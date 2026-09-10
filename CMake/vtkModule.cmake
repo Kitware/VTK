@@ -234,7 +234,8 @@ endfunction ()
 #[==[.rst:
   .. cmake:command:: _vtk_module_check_no_overlap
 
-  Check a set of lists for overlap between their values.
+  Check a set of lists for overlap between their values. Duplicates before a
+  literal ``<SEPARATOR>`` "variable" argument will be ignored.
   |module-internal|
 
   .. code-block:: cmake
@@ -248,13 +249,20 @@ function (_vtk_module_check_no_overlap desc)
   endif ()
 
   set(_vtk_check_no_overlap_seen "")
+  set(_vtk_check_no_overlap_update_seen 1)
   set(_vtk_check_no_overlap_duplicates "")
   foreach (_vtk_check_no_overlap_list IN LISTS ARGN)
+    # Reset at the "separator" entry.
+    if (_vtk_check_no_overlap_list STREQUAL "<SEPARATOR>")
+      set(_vtk_check_no_overlap_duplicates "")
+      set(_vtk_check_no_overlap_update_seen 0)
+      continue ()
+    endif ()
     foreach (_vtk_check_no_overlap_entry IN LISTS "${_vtk_check_no_overlap_list}")
       if (_vtk_check_no_overlap_entry IN_LIST _vtk_check_no_overlap_seen)
         list(APPEND _vtk_check_no_overlap_duplicates
           "${_vtk_check_no_overlap_entry}")
-      else ()
+      elseif (_vtk_check_no_overlap_update_seen)
         list(APPEND _vtk_check_no_overlap_seen
           "${_vtk_check_no_overlap_entry}")
       endif ()
@@ -453,6 +461,12 @@ macro (_vtk_module_parse_module_args name_output)
     "${_name_NAME}_PRIVATE_DEPENDS"
     "${_name_NAME}_OPTIONAL_DEPENDS"
     "${_name_NAME}_ORDER_DEPENDS")
+  _vtk_module_check_no_overlap(
+    "public module dependencies do not need to be listed as test dependencies in ${_name_NAME}"
+    "${_name_NAME}_DEPENDS"
+    "<SEPARATOR>"
+    "${_name_NAME}_TEST_DEPENDS"
+    "${_name_NAME}_TEST_OPTIONAL_DEPENDS")
   list(APPEND "${_name_NAME}_TEST_LABELS"
     "${${_name_NAME}_NAME}"
     "${${_name_NAME}_LIBRARY_NAME}")
