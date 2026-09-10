@@ -467,6 +467,14 @@ macro (_vtk_module_parse_module_args name_output)
     "<SEPARATOR>"
     "${_name_NAME}_TEST_DEPENDS"
     "${_name_NAME}_TEST_OPTIONAL_DEPENDS")
+  _vtk_module_check_no_overlap(
+    "direct dependency doesn't make sense as an optional test dependency in ${_name_NAME}"
+    "${_name_NAME}_DEPENDS"
+    "${_name_NAME}_PRIVATE_DEPENDS"
+    "${_name_NAME}_TEST_DEPENDS"
+    "<SEPARATOR>"
+    "${_name_NAME}_TEST_OPTIONAL_DEPENDS")
+
   list(APPEND "${_name_NAME}_TEST_LABELS"
     "${${_name_NAME}_NAME}"
     "${${_name_NAME}_LIBRARY_NAME}")
