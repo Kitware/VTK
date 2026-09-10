@@ -35,8 +35,6 @@ PRIVATE_DEPENDS
   VTK::jsoncpp
   VTK::vtksys
 TEST_DEPENDS
-  VTK::IOImage
-  VTK::IOXML
   VTK::CommonColor
   VTK::CommonSystem
   VTK::FiltersExtraction
