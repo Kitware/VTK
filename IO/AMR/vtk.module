@@ -22,8 +22,8 @@ PRIVATE_DEPENDS
   VTK::vtksys
 TEST_DEPENDS
   VTK::IOXML
+  VTK::ParallelCore
   VTK::TestingCore
   VTK::TestingRendering
 TEST_OPTIONAL_DEPENDS
   VTK::ParallelMPI
-  VTK::ParallelCore
