@@ -29,11 +29,8 @@ PRIVATE_DEPENDS
   VTK::jsoncpp
   VTK::vtksys
 TEST_DEPENDS
-  VTK::CommonCore
   VTK::CommonTransforms
   VTK::FiltersGeneral
   VTK::IOPLY
-  VTK::RenderingCore
-  VTK::RenderingOpenGL2
   VTK::TestingCore
   VTK::TestingRendering

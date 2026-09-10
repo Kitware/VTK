@@ -28,6 +28,5 @@ TEST_DEPENDS
   VTK::InteractionStyle
   VTK::IOChemistry
   VTK::IOGeometry
-  VTK::RenderingOpenGL2
   VTK::TestingCore
   VTK::TestingRendering

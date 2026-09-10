@@ -42,7 +42,6 @@ TEST_DEPENDS
   VTK::IOHDF
   VTK::IOImage
   VTK::IOImport
-  VTK::IOLegacy
   VTK::InteractionStyle
   VTK::RenderingOpenGL2
   VTK::TestingRendering

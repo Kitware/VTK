@@ -37,5 +37,4 @@ TEST_DEPENDS
   VTK::IOParallelXML
   VTK::IOXML
   VTK::ImagingCore
-  VTK::ParallelMPI
   VTK::TestingCore

@@ -27,7 +27,6 @@ PRIVATE_DEPENDS
   VTK::netcdf
   VTK::vtksys
 TEST_DEPENDS
-  VTK::CommonExecutionModel
   VTK::FiltersExtraction
   VTK::FiltersGeometry
   VTK::InteractionStyle

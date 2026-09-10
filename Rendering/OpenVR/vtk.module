@@ -26,7 +26,6 @@ TEST_DEPENDS
   VTK::CommonSystem
   VTK::IOPLY
   VTK::IOXML
-  VTK::InteractionWidgets
   VTK::RenderingVolume
   VTK::RenderingVRModels
   VTK::TestingCore

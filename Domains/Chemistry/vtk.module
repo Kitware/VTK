@@ -31,7 +31,6 @@ TEST_DEPENDS
   VTK::FiltersGeometry
   VTK::InteractionStyle
   VTK::IOChemistry
-  VTK::IOLegacy
   VTK::RenderingOpenGL2
   VTK::TestingCore
   VTK::TestingRendering

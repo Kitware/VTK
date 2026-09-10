@@ -47,7 +47,6 @@ TEST_DEPENDS
   VTK::IOLegacy
   VTK::IOParallelExodus
   VTK::IOXML
-  VTK::ParallelCore
   VTK::RenderingOpenGL2
   VTK::RenderingVolumeOpenGL2
   VTK::RenderingParallel
