@@ -232,6 +232,43 @@ function (_vtk_module_check_for_duplicates desc var)
 endfunction ()
 
 #[==[.rst:
+  .. cmake:command:: _vtk_module_check_no_overlap
+
+  Check a set of lists for overlap between their values.
+  |module-internal|
+
+  .. code-block:: cmake
+
+    _vtk_module_check_no_overlap(<description> <var>...)
+#]==]
+function (_vtk_module_check_no_overlap desc)
+  if (NOT _vtk_module_log STREQUAL "ALL" AND
+      NOT "lint_module_deps" IN_LIST _vtk_module_log)
+    return ()
+  endif ()
+
+  set(_vtk_check_no_overlap_seen "")
+  set(_vtk_check_no_overlap_duplicates "")
+  foreach (_vtk_check_no_overlap_list IN LISTS ARGN)
+    foreach (_vtk_check_no_overlap_entry IN LISTS "${_vtk_check_no_overlap_list}")
+      if (_vtk_check_no_overlap_entry IN_LIST _vtk_check_no_overlap_seen)
+        list(APPEND _vtk_check_no_overlap_duplicates
+          "${_vtk_check_no_overlap_entry}")
+      else ()
+        list(APPEND _vtk_check_no_overlap_seen
+          "${_vtk_check_no_overlap_entry}")
+      endif ()
+    endforeach ()
+  endforeach ()
+
+  if (_vtk_check_no_overlap_duplicates)
+    list(JOIN _vtk_check_no_overlap_duplicates ", " _vtk_check_no_overlap_duplicates_output)
+    message(AUTHOR_WARNING
+      "Overlap found in dependencies: ${desc}: ${_vtk_check_no_overlap_duplicates_output}")
+  endif ()
+endfunction ()
+
+#[==[.rst:
 
 .. _module-parse-module:
 
