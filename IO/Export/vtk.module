@@ -32,7 +32,6 @@ PRIVATE_DEPENDS
   VTK::DomainsChemistry
   VTK::FiltersCore
   VTK::FiltersGeometry
-  VTK::IOImage
   VTK::IOGeometry
   VTK::ImagingCore
   VTK::nlohmannjson

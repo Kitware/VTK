@@ -13,7 +13,6 @@ PRIVATE_DEPENDS
   VTK::CommonCore
   VTK::CommonDataModel
   VTK::CommonExecutionModel
-  VTK::RenderingOpenGL2
 TEST_DEPENDS
   VTK::InteractionStyle
   VTK::IOImage

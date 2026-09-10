@@ -24,7 +24,6 @@ DEPENDS
   VTK::ParallelMPI
 PRIVATE_DEPENDS
   VTK::CommonDataModel
-  VTK::CommonSystem
   VTK::FiltersExtraction
   VTK::FiltersGeneral
   VTK::IOLegacy
