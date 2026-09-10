@@ -197,6 +197,41 @@ function (_vtk_module_optional_dependency_exists dependency)
 endfunction ()
 
 #[==[.rst:
+  .. cmake:command:: _vtk_module_check_for_duplicates
+
+  Check a list and warn if there are duplicate entries.
+  |module-internal|
+
+  .. code-block:: cmake
+
+    _vtk_module_check_for_duplicates(<description> <var>)
+#]==]
+function (_vtk_module_check_for_duplicates desc var)
+  if (NOT _vtk_module_log STREQUAL "ALL" AND
+      NOT "lint_module_deps" IN_LIST _vtk_module_log)
+    return ()
+  endif ()
+
+  set(_vtk_check_for_duplicates_seen "")
+  set(_vtk_check_for_duplicates_duplicates "")
+  foreach (_vtk_check_for_duplicates_entry IN LISTS "${var}")
+    if (_vtk_check_for_duplicates_entry IN_LIST _vtk_check_for_duplicates_seen)
+      list(APPEND _vtk_check_for_duplicates_duplicates
+        "${_vtk_check_for_duplicates_entry}")
+    else ()
+      list(APPEND _vtk_check_for_duplicates_seen
+        "${_vtk_check_for_duplicates_entry}")
+    endif ()
+  endforeach ()
+
+  if (_vtk_check_for_duplicates_duplicates)
+    list(JOIN _vtk_check_for_duplicates_duplicates ", " _vtk_check_for_duplicates_duplicates_output)
+    message(AUTHOR_WARNING
+      "Duplicate entries found in ${desc}: ${_vtk_check_for_duplicates_duplicates_output}")
+  endif ()
+endfunction ()
+
+#[==[.rst:
 
 .. _module-parse-module:
 
@@ -356,6 +391,25 @@ macro (_vtk_module_parse_module_args name_output)
     message(FATAL_ERROR "The ${_name_NAME} module must have a non-empty `LIBRARY_NAME`.")
   endif ()
 
+  # No individual dependency list should have duplicate entries.
+  _vtk_module_check_for_duplicates(
+    "dependencies of ${_name_NAME}"
+    "${_name_NAME}_DEPENDS")
+  _vtk_module_check_for_duplicates(
+    "private dependencies of ${_name_NAME}"
+    "${_name_NAME}_PRIVATE_DEPENDS")
+  _vtk_module_check_for_duplicates(
+    "optional dependencies of ${_name_NAME}"
+    "${_name_NAME}_OPTIONAL_DEPENDS")
+  _vtk_module_check_for_duplicates(
+    "order dependencies of ${_name_NAME}"
+    "${_name_NAME}_ORDER_DEPENDS")
+  _vtk_module_check_for_duplicates(
+    "test dependencies of ${_name_NAME}"
+    "${_name_NAME}_TEST_DEPENDS")
+  _vtk_module_check_for_duplicates(
+    "optional test dependencies of ${_name_NAME}"
+    "${_name_NAME}_TEST_OPTIONAL_DEPENDS")
   list(APPEND "${_name_NAME}_TEST_LABELS"
     "${${_name_NAME}_NAME}"
     "${${_name_NAME}_LIBRARY_NAME}")

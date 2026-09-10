@@ -17,7 +17,9 @@ else ()
     kit
     module
     provide
-    testing)
+    testing
+
+    lint_module_deps)
   foreach (_domain IN LISTS _builtin_domains _debug_domains)
     cmake_dependent_option("${PROJECT_NAME}_DEBUG_MODULE_${_domain}" "Enable debugging of ${_domain} logic" OFF
       "${PROJECT_NAME}_DEBUG_MODULE" OFF)
