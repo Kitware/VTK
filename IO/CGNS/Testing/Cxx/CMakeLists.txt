@@ -7,6 +7,7 @@ vtk_add_test_cxx(vtkIOCGNSReaderCxxTests tests
   TestCGNSReaderBCNeumann.cxx
   TestCGNSReaderHOElements.cxx
   TestCGNSReaderIgnoreMesh.cxx
+  TestCGNSReaderLargeElementRange.cxx
   TestCGNSReaderMeshCaching.cxx
   TestCGNSReaderMissingBase.cxx
   TestCGNSReaderMixedElementNodes.cxx
