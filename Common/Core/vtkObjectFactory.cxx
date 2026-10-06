@@ -164,22 +164,6 @@ vtkObject* vtkObjectFactory::CreateInstance(const char* className, bool)
     vtkObjectFactory::Init();
   }
 
-  // if no preferences, check environment variable
-  if (vtkObjectFactory::Preferences.empty())
-  {
-    vtkLog(TRACE,
-      "No vtkObjectFactory preferences set. Checking environment variable "
-      "VTK_FACTORY_PREFER.");
-    if (const char* envPreferences = vtksys::SystemTools::GetEnv("VTK_FACTORY_PREFER"))
-    {
-      vtkLog(TRACE,
-        "Setting vtkObjectFactory preferences from environment variable "
-        "VTK_FACTORY_PREFER: "
-          << envPreferences);
-      vtkObjectFactory::SetPreferences(envPreferences);
-    }
-  }
-
   if (!vtkObjectFactory::Preferences.empty())
   {
     vtkNew<vtkOverrideInformationCollection> overrideInfos;
@@ -261,6 +245,15 @@ void vtkObjectFactory::Init()
   vtkObjectFactory::RegisteredFactories = vtkObjectFactoryCollection::New();
   vtkObjectFactory::RegisterDefaults();
   vtkObjectFactory::LoadDynamicFactories();
+
+  if (const char* envPreferences = vtksys::SystemTools::GetEnv("VTK_FACTORY_PREFER"))
+  {
+    vtkLog(TRACE,
+      "Setting vtkObjectFactory preferences from environment variable "
+      "VTK_FACTORY_PREFER: "
+        << envPreferences);
+    vtkObjectFactory::SetPreferences(envPreferences);
+  }
 }
 
 // Register any factories that are always present in VTK like
