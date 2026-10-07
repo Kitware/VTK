@@ -4,6 +4,8 @@
 
 #include "cgio_helpers.h"
 
+#include <algorithm>
+#include <cstring>
 #include <iostream>
 
 namespace CGNSRead
@@ -223,6 +225,9 @@ int readBaseIteration(int cgioNum, double nodeId, CGNSRead::BaseInformation& bas
   }
   int nstates = ndata[0];
   std::vector<double> childrenIterative;
+  std::vector<int> numberOfZones;
+  std::vector<char> zonePointers;
+  int maxNumberOfZones = 0;
 
   getNodeChildrenId(cgioNum, nodeId, childrenIterative);
 
@@ -300,9 +305,66 @@ int readBaseIteration(int cgioNum, double nodeId, CGNSRead::BaseInformation& bas
       }
       createIterStates = false;
     }
+    else if (isDataArray && (strcmp(nodeName, "NumberOfZones") == 0))
+    {
+      if (readNodeDataAs<int>(cgioNum, childrenIterative[nc], numberOfZones) != CG_OK ||
+        static_cast<int>(numberOfZones.size()) != nstates)
+      {
+        std::cerr << "Error reading NumberOfZones node" << std::endl;
+        numberOfZones.clear();
+      }
+      cgio_release_id(cgioNum, childrenIterative[nc]);
+    }
+    else if (isDataArray && (strcmp(nodeName, "ZonePointers") == 0))
+    {
+      // ZonePointers is a char array of dimensions [32, MaxNumberOfZones, nstates]
+      int ndim = 0;
+      cgsize_t dimVals[12];
+      std::vector<char> pointers;
+      if (cgio_get_dimensions(cgioNum, childrenIterative[nc], &ndim, dimVals) == CG_OK &&
+        ndim == 3 && dimVals[0] == 32 && dimVals[2] == nstates &&
+        readNodeData<char>(cgioNum, childrenIterative[nc], pointers) == 0)
+      {
+        maxNumberOfZones = static_cast<int>(dimVals[1]);
+        zonePointers.swap(pointers);
+      }
+      else
+      {
+        std::cerr << "Error reading ZonePointers node" << std::endl;
+      }
+      cgio_release_id(cgioNum, childrenIterative[nc]);
+    }
     else
     {
       cgio_release_id(cgioNum, childrenIterative[nc]);
+    }
+  }
+
+  // Store the zone names for each step. NumberOfZones is optional: if absent,
+  // all non "Null" entries are used.
+  baseInfo.zonePointers.clear();
+  if (!zonePointers.empty())
+  {
+    baseInfo.zonePointers.resize(nstates);
+    for (int step = 0; step < nstates; ++step)
+    {
+      int nz = maxNumberOfZones;
+      if (!numberOfZones.empty())
+      {
+        nz = std::max(0, std::min(numberOfZones[step], maxNumberOfZones));
+      }
+      for (int z = 0; z < nz; ++z)
+      {
+        CGNSRead::char_33 zname;
+        memcpy(
+          zname, &zonePointers[(static_cast<std::size_t>(step) * maxNumberOfZones + z) * 32], 32);
+        zname[32] = '\0';
+        CGNSRead::removeTrailingWhiteSpaces(zname);
+        if (zname[0] != '\0' && strcmp(zname, "Null") != 0)
+        {
+          baseInfo.zonePointers[step].emplace_back(zname);
+        }
+      }
     }
   }
 

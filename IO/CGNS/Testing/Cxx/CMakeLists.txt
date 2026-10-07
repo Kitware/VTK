@@ -11,6 +11,7 @@ vtk_add_test_cxx(vtkIOCGNSReaderCxxTests tests
   TestCGNSReaderMissingBase.cxx
   TestCGNSReaderMixedElementNodes.cxx
   TestCGNSReaderUserDefinedData.cxx
+  TestCGNSReaderZonePointers.cxx
   TestCGNSUnsteadyFields.cxx
   TestCGNSUnsteadyGrid.cxx
   TestCGNSUnsteadyTemporalSolution.cxx

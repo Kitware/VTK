@@ -235,21 +235,38 @@ private:
   std::vector<int> Queue;
 };
 
-// Helper structure to store zone ranges [start, end) for parallel distribution
-// Used in baseToZoneRange mapping to track which zones each rank processes
-struct ZoneRange
+/**
+ * Compute the index of the time step to read in the given base for the time
+ * value stored in the output information (if any). Returns false if the
+ * requested time is outside of the base time range, meaning that the base
+ * should be skipped.
+ */
+bool GetBaseTimeStep(
+  const CGNSRead::BaseInformation& baseInfo, vtkInformation* outputInfo, int& timeStep)
 {
-  ZoneRange()
+  timeStep = 0;
+  if (!outputInfo->Has(vtkDataObject::DATA_TIME_STEP()))
   {
-    range[0] = 0;
-    range[1] = 0;
+    return true;
   }
 
-  int& operator[](std::size_t n) { return range[n]; }
+  // Get the requested time step. We only support requests of a single time
+  // step in this reader right now
+  double requestedTimeValue = outputInfo->Get(vtkDataObject::DATA_TIME_STEP());
 
-private:
-  int range[2];
-};
+  // Check if requestedTimeValue is available in base time range.
+  if ((requestedTimeValue < baseInfo.times.front()) || (requestedTimeValue > baseInfo.times.back()))
+  {
+    return false;
+  }
+
+  auto iter = std::upper_bound(baseInfo.times.begin(), baseInfo.times.end(), requestedTimeValue);
+  if (iter != baseInfo.times.begin())
+  {
+    timeStep = static_cast<int>(iter - baseInfo.times.begin()) - 1;
+  }
+  return true;
+}
 
 class SectionInformation
 {
@@ -4821,73 +4838,6 @@ int vtkCGNSReader::RequestData(vtkInformation* vtkNotUsed(request),
     numProcessors = 1;
   }
 
-  int numBases = this->Internals->Internal->GetNumberOfBaseNodes();
-  int numZones = 0;
-  for (int bb = 0; bb < numBases; bb++)
-  {
-    numZones += this->Internals->Internal->GetBase(bb).nzones;
-  }
-
-  //------------------------------------------------------------------------
-  // ZONE DISTRIBUTION LOGIC
-  //------------------------------------------------------------------------
-  // Distribute zones evenly among MPI ranks. Each rank is assigned a
-  // contiguous range of zones to process. This ensures load balancing
-  // while minimizing communication overhead.
-  //
-  // Example with 10 zones and 3 ranks:
-  //   Rank 0: zones 0-3 (4 zones)
-  //   Rank 1: zones 4-6 (3 zones)
-  //   Rank 2: zones 7-9 (3 zones)
-  //------------------------------------------------------------------------
-  int zonesPerProcess = numZones / numProcessors;
-  int extraZones = numZones % numProcessors;
-
-  // Ranks with ID < extraZones get one additional zone
-  if (processNumber < extraZones)
-  {
-    startRange = processNumber * (zonesPerProcess + 1);
-    endRange = startRange + zonesPerProcess + 1;
-  }
-  else
-  {
-    startRange = processNumber * zonesPerProcess + extraZones;
-    endRange = startRange + zonesPerProcess;
-  }
-
-  //------------------------------------------------------------------------
-  // ZONE-TO-BASE MAPPING
-  //------------------------------------------------------------------------
-  // CGNS files can have multiple bases, each containing multiple zones.
-  // We need to map the global zone range [startRange, endRange) to
-  // base-specific ranges. This allows each rank to know which zones
-  // within each base it should process.
-  //
-  // baseToZoneRange[baseIdx] = [startZone, endZone) for that base
-  //------------------------------------------------------------------------
-  std::map<int, ZoneRange> baseToZoneRange;
-  int globalZoneIndex = 0;
-
-  for (int baseIndex = 0; baseIndex < numBases; baseIndex++)
-  {
-    int baseZoneCount = this->Internals->Internal->GetBase(baseIndex).nzones;
-    int baseStartZone = std::max(0, startRange - globalZoneIndex);
-    int baseEndZone = std::min(baseZoneCount, endRange - globalZoneIndex);
-
-    ZoneRange zoneRange;
-    if (baseEndZone > baseStartZone)
-    {
-      zoneRange[0] = baseStartZone;
-      zoneRange[1] = baseEndZone;
-    }
-    baseToZoneRange[baseIndex] = zoneRange;
-
-    globalZoneIndex += baseZoneCount;
-  }
-
-  // For parallel surface reading, we'll handle distribution within GetUnstructuredZone
-  // No longer disable surface/boundary patch loading in parallel
-
   if (!this->Internals->Internal->Parse(this->FileName.c_str()))
   {
     return 0;
@@ -4921,6 +4871,88 @@ int vtkCGNSReader::RequestData(vtkInformation* vtkNotUsed(request),
   {
     output->GetInformation()->Remove(vtkDataObject::DATA_TIME_STEP());
   }
+
+  //------------------------------------------------------------------------
+  // ACTIVE ZONES
+  //------------------------------------------------------------------------
+  // For each base, list the zones to read at the requested time. This is
+  // usually all the zones of the base, unless the base defines
+  // BaseIterativeData_t/ZonePointers, in which case only the zones listed for
+  // the current time step are read. Unselected bases and bases skipped for the
+  // requested time contribute no zone.
+  //------------------------------------------------------------------------
+  int numBases = this->Internals->Internal->GetNumberOfBaseNodes();
+  std::vector<std::vector<int>> baseActiveZones(numBases);
+  int numZones = 0;
+  for (int bb = 0; bb < numBases; bb++)
+  {
+    const CGNSRead::BaseInformation& baseInfo = this->Internals->Internal->GetBase(bb);
+    int timeStep = 0;
+    if (CGNSRead::ReadBase(this, baseInfo) &&
+      GetBaseTimeStep(baseInfo, output->GetInformation(), timeStep))
+    {
+      baseActiveZones[bb] = baseInfo.getActiveZones(timeStep);
+    }
+    numZones += static_cast<int>(baseActiveZones[bb].size());
+  }
+
+  //------------------------------------------------------------------------
+  // ZONE DISTRIBUTION LOGIC
+  //------------------------------------------------------------------------
+  // Distribute active zones evenly among MPI ranks. Each rank is assigned a
+  // contiguous range of zones to process. This ensures load balancing
+  // while minimizing communication overhead.
+  //
+  // Example with 10 zones and 3 ranks:
+  //   Rank 0: zones 0-3 (4 zones)
+  //   Rank 1: zones 4-6 (3 zones)
+  //   Rank 2: zones 7-9 (3 zones)
+  //------------------------------------------------------------------------
+  int zonesPerProcess = numZones / numProcessors;
+  int extraZones = numZones % numProcessors;
+
+  // Ranks with ID < extraZones get one additional zone
+  if (processNumber < extraZones)
+  {
+    startRange = processNumber * (zonesPerProcess + 1);
+    endRange = startRange + zonesPerProcess + 1;
+  }
+  else
+  {
+    startRange = processNumber * zonesPerProcess + extraZones;
+    endRange = startRange + zonesPerProcess;
+  }
+
+  //------------------------------------------------------------------------
+  // ZONE-TO-BASE MAPPING
+  //------------------------------------------------------------------------
+  // CGNS files can have multiple bases, each containing multiple zones.
+  // We need to map the global range of active zones [startRange, endRange) to
+  // base-specific zone indices. This allows each rank to know which zones
+  // within each base it should process.
+  //
+  // baseToZones[baseIdx] = indices of the zones of that base read by this rank
+  //------------------------------------------------------------------------
+  std::vector<std::vector<int>> baseToZones(numBases);
+  int globalZoneIndex = 0;
+
+  for (int baseIndex = 0; baseIndex < numBases; baseIndex++)
+  {
+    const std::vector<int>& activeZones = baseActiveZones[baseIndex];
+    int baseZoneCount = static_cast<int>(activeZones.size());
+    int baseStartZone = std::max(0, startRange - globalZoneIndex);
+    int baseEndZone = std::min(baseZoneCount, endRange - globalZoneIndex);
+    if (baseEndZone > baseStartZone)
+    {
+      baseToZones[baseIndex].assign(
+        activeZones.begin() + baseStartZone, activeZones.begin() + baseEndZone);
+    }
+
+    globalZoneIndex += baseZoneCount;
+  }
+
+  // For parallel surface reading, we'll handle distribution within GetUnstructuredZone
+  // No longer disable surface/boundary patch loading in parallel
 
   vtkDebugMacro(<< "CGNSReader::RequestData: Reading from file <" << this->FileName << ">...");
 
@@ -4967,41 +4999,7 @@ int vtkCGNSReader::RequestData(vtkInformation* vtkNotUsed(request),
     // if useFlowSolution read flowSolution and take name with index
     // same for use
     // Setup Global Time Information
-    this->ActualTimeStep = 0;
-    bool skipBase = false;
-
-    if (output->GetInformation()->Has(vtkDataObject::DATA_TIME_STEP()))
-    {
-      // Get the requested time step. We only support requests of a single time
-      // step in this reader right now
-      double requestedTimeValue = output->GetInformation()->Get(vtkDataObject::DATA_TIME_STEP());
-
-      vtkDebugMacro(<< "RequestData: requested time value: " << requestedTimeValue);
-
-      // Check if requestedTimeValue is available in base time range.
-      if ((requestedTimeValue < curBaseInfo.times.front()) ||
-        (requestedTimeValue > curBaseInfo.times.back()))
-      {
-        skipBase = true;
-        requestedTimeValue = this->Internals->Internal->GetTimes().front();
-      }
-
-      std::vector<double>::const_iterator iter;
-      iter =
-        std::upper_bound(curBaseInfo.times.begin(), curBaseInfo.times.end(), requestedTimeValue);
-
-      if (iter == curBaseInfo.times.begin())
-      {
-        // The requested time step is before any time
-        this->ActualTimeStep = 0;
-      }
-      else
-      {
-        iter--;
-        this->ActualTimeStep = static_cast<int>(iter - curBaseInfo.times.begin());
-      }
-    }
-    if (skipBase)
+    if (!GetBaseTimeStep(curBaseInfo, output->GetInformation(), this->ActualTimeStep))
     {
       continue;
     }
@@ -5060,12 +5058,12 @@ int vtkCGNSReader::RequestData(vtkInformation* vtkNotUsed(request),
     // multiblock structures, otherwise VTK's parallel infrastructure fails.
     //------------------------------------------------------------------------
     std::map<int, std::set<std::string>> zoneSurfaceNames; // zone index -> surface names
-    int zoneMin = baseToZoneRange[numBase][0];
-    int zoneMax = baseToZoneRange[numBase][1];
+    const std::vector<int>& activeZones = baseActiveZones[numBase];
+    const std::vector<int>& localZones = baseToZones[numBase];
 
     if (this->LoadSurfacePatch || this->LoadBndPatch)
     {
-      for (int zone = zoneMin; zone < zoneMax; ++zone)
+      for (int zone : localZones)
       {
         std::vector<double> zoneChildIds;
         CGNSRead::getNodeChildrenId(this->cgioNum, baseChildId[zone], zoneChildIds);
@@ -5243,9 +5241,9 @@ int vtkCGNSReader::RequestData(vtkInformation* vtkNotUsed(request),
     // Without this, ParaView's parallel filters (like D3) will fail with
     // "Structure is not expected" errors.
     //------------------------------------------------------------------------
-    for (int zone = 0; zone < nzones; ++zone)
+    for (int zone : activeZones)
     {
-      if (zone < baseToZoneRange[numBase][0] || zone >= baseToZoneRange[numBase][1])
+      if (std::find(localZones.begin(), localZones.end(), zone) == localZones.end())
       {
         CGNSRead::char_33 zoneName;
         if (cgio_get_name(this->cgioNum, baseChildId[zone], zoneName) != CG_OK)
@@ -5294,7 +5292,7 @@ int vtkCGNSReader::RequestData(vtkInformation* vtkNotUsed(request),
     }
 
     // Process zones assigned to this rank
-    for (int zone = zoneMin; zone < zoneMax; ++zone)
+    for (int zone : localZones)
     {
       CGNSRead::char_33 zoneName;
       cgsize_t zsize[9];
@@ -5426,6 +5424,25 @@ int vtkCGNSReader::RequestData(vtkInformation* vtkNotUsed(request),
       }
 
       this->UpdateProgress(0.5);
+    }
+
+    // With ZonePointers, only keep the zones active at the current time step,
+    // so that zones of other time steps do not show up as (empty) blocks.
+    if (curBaseInfo.useZonePointers())
+    {
+      vtkMultiBlockDataSet* activeBase = vtkMultiBlockDataSet::New();
+      activeBase->SetNumberOfBlocks(static_cast<unsigned int>(activeZones.size()));
+      for (unsigned int idx = 0; idx < activeZones.size(); ++idx)
+      {
+        const unsigned int zone = static_cast<unsigned int>(activeZones[idx]);
+        activeBase->SetBlock(idx, mbase->GetBlock(zone));
+        if (mbase->HasMetaData(zone))
+        {
+          activeBase->GetMetaData(idx)->Copy(mbase->GetMetaData(zone));
+        }
+      }
+      mbase->Delete();
+      mbase = activeBase;
     }
 
     rootNode->SetBlock(blockIndex, mbase);
