@@ -221,7 +221,11 @@ vtkObject* vtkObjectFactory::CreateInstance(const char* className, bool)
     }
   } // end if preferences not empty
 
-  for (auto* factory : vtk::Range(vtkObjectFactory::RegisteredFactories))
+  // Do not use vtk::Range here to prevent vtkGarbageCollector trigger
+  vtkCollectionSimpleIterator cookie;
+  vtkObjectFactory::RegisteredFactories->InitTraversal(cookie);
+  while (auto* factory = static_cast<vtkObjectFactory*>(
+           vtkObjectFactory::RegisteredFactories->GetNextItemAsObject(cookie)))
   {
     vtkObject* newobject = factory->CreateObject(className);
     if (newobject)
