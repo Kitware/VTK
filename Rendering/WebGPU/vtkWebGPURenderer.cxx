@@ -792,8 +792,20 @@ void vtkWebGPURenderer::DeviceRender()
 
   this->ConfigureComputePipelines();
   this->PreRenderComputePipelines();
-
-  this->RecordRenderCommands();
+  // Geometry pass
+  if (this->Pass != nullptr)
+  {
+    this->RenderStage = RenderStageEnum::RecordingCommands;
+    vtkRenderState s(this);
+    s.SetPropArrayAndCount(this->PropArray.data(), static_cast<int>(this->PropArray.size()));
+    s.SetFrameBuffer(nullptr);
+    this->Pass->Render(&s);
+    this->RenderStage = RenderStageEnum::Finished;
+  }
+  else
+  {
+    this->RecordRenderCommands();
+  }
 
   this->DrawBackgroundInClearPass = true;
 }
@@ -843,28 +855,16 @@ void vtkWebGPURenderer::RecordRenderCommands()
       wgpuRenderWindow->NewRenderPass(static_cast<WGPURenderPassDescriptor&>(renderPassDescriptor));
     this->BeginRecording();
 
-    // Geometry pass
-    if (this->Pass != nullptr)
+    // 1. Draw the background color/texture.
+    // updates viewport and scissor rectangles on the render pass encoder.
+    this->ActiveCamera->UpdateViewport(this);
+    // clear the viewport rectangle to background color, unless the render pass already did.
+    if (this->RenderWindow->GetErase() && this->Erase && !clearWithLoadOperations)
     {
-      vtkRenderState s(this);
-      s.SetPropArrayAndCount(this->PropArray.data(), static_cast<int>(this->PropArray.size()));
-      s.SetFrameBuffer(nullptr);
-      this->Pass->Render(&s);
+      this->Clear();
     }
-    else
-    {
-
-      // 1. Draw the background color/texture.
-      // updates viewport and scissor rectangles on the render pass encoder.
-      this->ActiveCamera->UpdateViewport(this);
-      // clear the viewport rectangle to background color, unless the render pass already did.
-      if (this->RenderWindow->GetErase() && this->Erase && !clearWithLoadOperations)
-      {
-        this->Clear();
-      }
-      // 2. Now render all opaque and translucent props.
-      this->UpdateGeometry();
-    }
+    // 2. Now render all opaque and translucent props.
+    this->UpdateGeometry();
     this->EndRecording();
   }
   else

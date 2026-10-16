@@ -149,6 +149,12 @@ public:
 
   void ReleaseGraphicsResources(vtkWindow* w) override;
 
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_IS_INTERNAL)
+  void SetRenderPassEncoder(WGPURenderPassEncoder renderEncoder)
+  {
+    this->WGPURenderEncoder = renderEncoder;
+  }
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_IS_INTERNAL)
   WGPURenderPassEncoder GetRenderPassEncoder() { return this->WGPURenderEncoder; }
 
   ///@{

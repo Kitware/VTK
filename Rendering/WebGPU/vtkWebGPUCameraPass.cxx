@@ -2,11 +2,14 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include "vtkWebGPUCameraPass.h"
+#include "Private/vtkWebGPUHandle.h"
+#include "Private/vtkWebGPURenderPassDescriptorInternals.h"
 #include "vtkObjectFactory.h"
 #include "vtkOverrideAttribute.h"
 #include "vtkRenderState.h"
 #include "vtkRenderWindow.h"
 #include "vtkRenderer.h"
+#include "vtkWebGPURenderWindow.h"
 #include "vtkWebGPURenderer.h"
 #include "vtkWindow.h"
 #include "vtk_wgpu.h"
@@ -61,7 +64,7 @@ void vtkWebGPUCameraPass::Render(const vtkRenderState* s)
 
   this->NumberOfRenderedProps = 0;
 
-  vtkRenderer* ren = s->GetRenderer();
+  vtkWebGPURenderer* ren = vtkWebGPURenderer::SafeDownCast(s->GetRenderer());
 
   if (!ren->IsActiveCameraCreated())
   {
@@ -77,23 +80,39 @@ void vtkWebGPUCameraPass::Render(const vtkRenderState* s)
     ren->GetActiveCamera();
     ren->ResetCamera();
   }
-
+  bool newRenderPassEncoder = false;
   auto* wgpuRenderer = reinterpret_cast<vtkWebGPURenderer*>(ren);
   // Before recording, the render passes only configure the renderer.
   if (wgpuRenderer->GetRenderStage() == vtkWebGPURenderer::RenderStageEnum::RecordingCommands)
   {
-    auto rpassEncoder = wgpuRenderer->GetRenderPassEncoder();
-    auto [originX, originY, width, height] = this->ComputeYInvertedViewport(ren);
-    // Set viewport frustum
-    wgpuRenderPassEncoderSetViewport(rpassEncoder, originX, originY, static_cast<float>(width),
-      static_cast<float>(height), 0.0, 1.0);
+    auto rpassEncoder = ren->GetRenderPassEncoder();
 
-    if (width > 0 && height > 0)
+    if (rpassEncoder == nullptr)
     {
-      // zero width/height case causes validation error. it can happen for certail tiled
-      // configurations.
-      wgpuRenderPassEncoderSetScissorRect(rpassEncoder, originX, originY,
-        static_cast<uint32_t>(width), static_cast<uint32_t>(height));
+      newRenderPassEncoder = true;
+      auto rw = vtkWebGPURenderWindow::SafeDownCast(ren->GetRenderWindow());
+      ren->SetUseRenderBundles(false);
+      vtkWebGPURenderPassDescriptorInternals renderPassDescriptor(
+        { rw->GetOffscreenColorAttachmentView(), rw->GetHardwareSelectorAttachmentView() },
+        rw->GetDepthStencilView(),
+        /*clearColor=*/false, /*clearDepth=*/false, /*clearStencil=*/false);
+      renderPassDescriptor.label = WGPUStringView{ "vtkWebGPUCameraPass::Render", WGPU_STRLEN };
+      rpassEncoder =
+        rw->NewRenderPass(static_cast<WGPURenderPassDescriptor&>(renderPassDescriptor));
+      ren->SetRenderPassEncoder(rpassEncoder);
+      wgpuRenderPassEncoderSetBindGroup(rpassEncoder, 0, ren->GetSceneBindGroup(), 0, nullptr);
+      auto [originX, originY, width, height] = this->ComputeYInvertedViewport(ren);
+      // Set viewport frustum
+      wgpuRenderPassEncoderSetViewport(rpassEncoder, originX, originY, static_cast<float>(width),
+        static_cast<float>(height), 0.0, 1.0);
+
+      if (width > 0 && height > 0)
+      {
+        // zero width/height case causes validation error. it can happen for certail tiled
+        // configurations.
+        wgpuRenderPassEncoderSetScissorRect(rpassEncoder, originX, originY,
+          static_cast<uint32_t>(width), static_cast<uint32_t>(height));
+      }
     }
 
     if (ren->GetRenderWindow()->GetErase() && ren->GetErase())
@@ -110,6 +129,13 @@ void vtkWebGPUCameraPass::Render(const vtkRenderState* s)
   else
   {
     vtkWarningMacro(<< " no delegate.");
+  }
+  if (newRenderPassEncoder)
+  {
+    auto rpassEncoder = ren->GetRenderPassEncoder();
+    wgpuRenderPassEncoderEnd(rpassEncoder);
+    vtkWebGPU::ReleaseAndNull(rpassEncoder, wgpuRenderPassEncoderRelease);
+    ren->SetRenderPassEncoder(nullptr);
   }
 }
 VTK_ABI_NAMESPACE_END

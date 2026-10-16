@@ -47,6 +47,7 @@ set(classes
   vtkWebGPURenderTextureDeviceResource
   vtkWebGPURenderWindow
   vtkWebGPURenderer
+  vtkWebGPUSSAAPass
   vtkWebGPUShaderDatabase
   vtkWebGPUShaderProperty
   vtkWebGPUSkybox
@@ -135,6 +136,7 @@ set(webgpu_overrides
   Uniforms
   Renderer
   # NI: RenderTimerLog
+  SSAAPass
   Skybox
   # NI: TextActor
   # NI: TextActor3D
@@ -174,6 +176,7 @@ set(private_shader_files
   wgsl/vtkPolyData2DFSWGSL.wgsl
   wgsl/vtkPolyDataVSWGSL.wgsl
   wgsl/vtkPolyDataFSWGSL.wgsl
+  wgsl/vtkSSAAPassFSWGSL.wgsl
   slang/vtkPolyDataSurfaceSlang.slang)
 
 set(public_shader_files

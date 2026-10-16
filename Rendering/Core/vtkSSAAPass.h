@@ -26,19 +26,13 @@
 #define vtkSSAAPass_h
 
 #include "vtkRenderPass.h"
-#include "vtkRenderingOpenGL2Module.h" // For export macro
-#include "vtkSmartPointer.h"           // for vtkSmartPointer
-#include "vtkTextureObject.h"          // for depth/color format
-#include "vtkWrappingHints.h"          // For VTK_MARSHALAUTO
-
-#include <memory> // for unique_ptr
+#include "vtkRenderingCoreModule.h" // For export macro
+#include "vtkSmartPointer.h"        // for vtkSmartPointer
+#include "vtkWrappingHints.h"       // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
-class vtkOpenGLFramebufferObject;
-class vtkOpenGLHelper;
-class vtkRenderbuffer;
 
-class VTKRENDERINGOPENGL2_EXPORT VTK_MARSHALAUTO vtkSSAAPass : public vtkRenderPass
+class VTKRENDERINGCORE_EXPORT VTK_MARSHALAUTO vtkSSAAPass : public vtkRenderPass
 {
 public:
   static vtkSSAAPass* New();
@@ -49,7 +43,7 @@ public:
    * Perform rendering according to a render state \p s.
    * \pre s_exists: s!=0
    */
-  void Render(const vtkRenderState* s) override;
+  void Render(const vtkRenderState*) override { vtkErrorMacro("vtkSSAAPass::Render"); };
 
   /**
    * Release graphics resources and ask components to release their own
@@ -71,7 +65,7 @@ public:
 
   ///@{
   /**
-   * Set/Get the format to use for the color texture.
+   * Set/Get the format to use for the color texture when using OpenGL.
    * vtkTextureObject::Float16, vtkTextureObject::Float32
    * and vtkTextureObject::Fixed8 are supported.
    * Fixed8 is the default.
@@ -82,7 +76,7 @@ public:
 
   ///@{
   /**
-   * Set/Get the format to use for the internal depth textures.
+   * Set/Get the format to use for the internal depth textures when using OpenGL.
    * vtkTextureObject::Fixed16, vtkTextureObject::Fixed24
    * and vtkTextureObject::Fixed32 are supported.
    * Fixed24 is the default.
@@ -105,26 +99,14 @@ protected:
    */
   ~vtkSSAAPass() override;
 
-  /**
-   * Graphics resources.
-   */
-  vtkSmartPointer<vtkOpenGLFramebufferObject> FrameBufferObject;
-  vtkSmartPointer<vtkTextureObject> Pass1; // render target for the scene (modifiedW x modifiedH)
-  vtkSmartPointer<vtkTextureObject> Pass2; // render target for the horizontal pass (W x modifiedH)
-  vtkSmartPointer<vtkTextureObject> DepthTexture1; // depth target paired with Pass1
-  vtkSmartPointer<vtkTextureObject> DepthTexture2; // depth target paired with Pass2
-
-  // Structures for the various cell types we render.
-  std::unique_ptr<vtkOpenGLHelper> SSAAHelper;
-
   vtkSmartPointer<vtkRenderPass> DelegatePass;
 
 private:
   vtkSSAAPass(const vtkSSAAPass&) = delete;
   void operator=(const vtkSSAAPass&) = delete;
 
-  int ColorFormat = vtkTextureObject::Fixed8;  // framebuffer color texture format
-  int DepthFormat = vtkTextureObject::Fixed24; // framebuffer depth texture format
+  int ColorFormat = 0; // OpenGL framebuffer color texture format
+  int DepthFormat = 0; // OpenGL framebuffer depth texture format
 };
 
 VTK_ABI_NAMESPACE_END
