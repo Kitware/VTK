@@ -15,12 +15,12 @@
 #include "vtkActor.h"
 #include "vtkCamera.h"
 #include "vtkNew.h"
-#include "vtkOpenGLRenderer.h"
 #include "vtkPLYReader.h"
 #include "vtkPolyDataMapper.h"
 #include "vtkProperty.h"
 #include "vtkRenderWindow.h"
 #include "vtkRenderWindowInteractor.h"
+#include "vtkRenderer.h"
 #include "vtkTextureObject.h"
 
 #include "vtkRenderStepsPass.h"
@@ -46,8 +46,6 @@ int TestSSAAPass(int argc, char* argv[])
   renderer->AddActor(actor);
   actor->SetMapper(mapper);
 
-  vtkOpenGLRenderer* glrenderer = vtkOpenGLRenderer::SafeDownCast(renderer);
-
   // create the basic VTK render steps
   vtkNew<vtkRenderStepsPass> basicPasses;
 
@@ -59,8 +57,8 @@ int TestSSAAPass(int argc, char* argv[])
   ssaa->SetColorFormat(vtkTextureObject::Float16);
 
   // tell the renderer to use our render pass pipeline
-  glrenderer->SetPass(ssaa);
-  //  glrenderer->SetPass(basicPasses);
+  renderer->SetPass(ssaa);
+  //  renderer->SetPass(basicPasses);
 
   renWin->SetSize(500, 500);
 

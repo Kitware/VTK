@@ -93,7 +93,6 @@ vtk_add_test_cxx(vtkRenderingOpenGL2CxxTests tests
   TestSpherePoints.cxx
   TestSphereVertex.cxx
   TestSRGB.cxx
-  TestSSAAPass.cxx
   TestSSAAPassDepthRestore.cxx
   TestSSAAPassChangeRenderers.cxx,NO_VALID
   TestSSAAPassMultiViewports.cxx
