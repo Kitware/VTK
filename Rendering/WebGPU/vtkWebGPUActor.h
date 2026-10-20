@@ -10,6 +10,7 @@
 #include "vtkWrappingHints.h"         // For VTK_MARSHALAUTO
 
 #include <memory> // for unique_ptr
+#include <string> // for std::string
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkMatrix3x3;
@@ -54,6 +55,17 @@ public:
   ///@}
 
   void SetMapper(vtkMapper* mapper) override;
+
+  int GetNumberOfSlangParameters();
+  std::string GetSlangParameterName(int index);
+  std::string GetSlangParameterType(int index);
+  std::string GetSlangParameterAttributes(int index);
+
+  /**
+   * The Slang parameters as JSON: each uniform field with its type, shape, and user
+   * attributes ([Range], [Label]), and each texture and sampler.
+   */
+  std::string GetSlangParameterSchema();
 
 protected:
   vtkWebGPUActor();

@@ -57,6 +57,8 @@ public:
     std::string& error, const std::string& label = std::string(),
     std::string* customizationError = nullptr);
 
+  static const char* GetSource();
+
   static bool IsSampler(const Parameters::Resource& resource);
 
   static int GetDimensions(const Parameters::Resource& resource);

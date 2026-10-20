@@ -36,6 +36,10 @@ vtkSlangShaderManager* GetManager()
   {
     vtkNew<vtkCallbackCommand> ignore;
     manager->AddObserver(vtkCommand::ErrorEvent, ignore);
+    if (const char* directory = std::getenv("VTK_SLANG_CACHE_DIR"))
+    {
+      manager->SetCacheDirectory(directory);
+    }
     return true;
   }();
   (void)quiet;
@@ -193,6 +197,12 @@ void vtkWebGPUSlangInternals::ReportIgnoredSpecializations(
       << ".");
   }
   reported = ignored;
+}
+
+//------------------------------------------------------------------------------
+const char* vtkWebGPUSlangInternals::GetSource()
+{
+  return vtkPolyDataSurfaceSlang;
 }
 
 //------------------------------------------------------------------------------

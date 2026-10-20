@@ -674,6 +674,83 @@ bool vtkWebGPUActor::UpdateSlangTextures(vtkRenderer* renderer)
     renderer, this->GetShaderProperty(), this->GetProperty(), nullptr);
 }
 
+namespace
+{
+struct SlangParameter
+{
+  std::string Name;
+  std::string Type;
+  std::string Attributes;
+};
+
+//------------------------------------------------------------------------------
+std::vector<SlangParameter> ListSlangParameters(
+  const vtkWebGPUSlangInternals::Parameters& parameters)
+{
+  std::vector<SlangParameter> list;
+  for (const auto& block : parameters.Blocks)
+  {
+    for (const auto& field : block.Fields)
+    {
+      std::string attributes;
+      for (const auto& attribute : field.Attributes)
+      {
+        attributes += (attributes.empty() ? "" : " ") + attribute.first + "(";
+        for (std::size_t i = 0; i < attribute.second.size(); ++i)
+        {
+          attributes += (i ? ", " : "") + attribute.second[i];
+        }
+        attributes += ")";
+      }
+      list.push_back({ field.Name, field.Type, attributes });
+    }
+  }
+  for (const auto& resource : parameters.Resources)
+  {
+    list.push_back({ resource.Field,
+      vtkWebGPUSlangInternals::IsSampler(resource)
+        ? std::string("SamplerState")
+        : "Texture" + std::to_string(vtkWebGPUSlangInternals::GetDimensions(resource)) + "D",
+      std::string() });
+  }
+  return list;
+}
+}
+
+//------------------------------------------------------------------------------
+int vtkWebGPUActor::GetNumberOfSlangParameters()
+{
+  return static_cast<int>(ListSlangParameters(this->Internals->Slang.Plan).size());
+}
+
+//------------------------------------------------------------------------------
+std::string vtkWebGPUActor::GetSlangParameterName(int index)
+{
+  const auto list = ListSlangParameters(this->Internals->Slang.Plan);
+  return index >= 0 && index < static_cast<int>(list.size()) ? list[index].Name : std::string();
+}
+
+//------------------------------------------------------------------------------
+std::string vtkWebGPUActor::GetSlangParameterType(int index)
+{
+  const auto list = ListSlangParameters(this->Internals->Slang.Plan);
+  return index >= 0 && index < static_cast<int>(list.size()) ? list[index].Type : std::string();
+}
+
+//------------------------------------------------------------------------------
+std::string vtkWebGPUActor::GetSlangParameterAttributes(int index)
+{
+  const auto list = ListSlangParameters(this->Internals->Slang.Plan);
+  return index >= 0 && index < static_cast<int>(list.size()) ? list[index].Attributes
+                                                             : std::string();
+}
+
+//------------------------------------------------------------------------------
+std::string vtkWebGPUActor::GetSlangParameterSchema()
+{
+  return vtkSlangShaderManager::GetParameterSchema(this->Internals->Slang.Plan);
+}
+
 //------------------------------------------------------------------------------
 void vtkWebGPUActor::UploadSlangParameters(vtkWebGPUConfiguration* wgpuConfiguration)
 {

@@ -2653,6 +2653,12 @@ void vtkWebGPUPolyDataMapper::SetupGraphicsPipelines(
 }
 
 //------------------------------------------------------------------------------
+const char* vtkWebGPUPolyDataMapper::GetSlangShaderSource()
+{
+  return vtkWebGPUSlangInternals::GetSource();
+}
+
+//------------------------------------------------------------------------------
 std::vector<std::pair<std::string, std::string>> vtkWebGPUPolyDataMapper::GetSlangDefines(
   vtkWebGPUActor* wgpuActor, GraphicsPipelineType pipelineType)
 {
