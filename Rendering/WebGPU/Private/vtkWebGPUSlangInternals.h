@@ -15,11 +15,13 @@
 VTK_ABI_NAMESPACE_BEGIN
 class vtkObject;
 class vtkShaderProperty;
+class vtkUniforms;
 
 class VTKRENDERINGWEBGPU_NO_EXPORT vtkWebGPUSlangInternals
 {
 public:
   static constexpr std::uint32_t ParameterBinding = 16;
+  static constexpr std::uint32_t HookBinding = 32;
 
   using Parameters = vtkSlangShaderManager::Plan;
 
@@ -54,6 +56,15 @@ public:
     const vtkSlangShaderManager::StringPairs& defines, std::string& wgsl, Parameters& parameters,
     std::string& error, const std::string& label = std::string(),
     std::string* customizationError = nullptr);
+
+  static bool IsSampler(const Parameters::Resource& resource);
+
+  static int GetDimensions(const Parameters::Resource& resource);
+
+  static std::vector<std::uint8_t> Pack(const Parameters& parameters, std::size_t block,
+    vtkUniforms* fragment, vtkUniforms* vertex, std::vector<std::string>* mismatched = nullptr);
+
+  static std::vector<std::string> Unmatched(const Parameters& parameters, vtkUniforms* uniforms);
 
 private:
   static bool CompileOnce(const Program& program, vtkShaderProperty* property,

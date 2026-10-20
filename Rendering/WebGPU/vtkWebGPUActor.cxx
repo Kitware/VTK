@@ -18,8 +18,10 @@
 #include "vtkProperty.h"
 #include "vtkRenderWindow.h"
 #include "vtkRenderer.h"
+#include "vtkShaderProperty.h"
 #include "vtkTexture.h"
 #include "vtkTransform.h"
+#include "vtkUniforms.h"
 #include "vtkWebGPUComputePointCloudMapper.h"
 #include "vtkWebGPURenderWindow.h"
 #include "vtkWebGPURenderer.h"
@@ -28,6 +30,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <map>
 
 namespace
 {
@@ -95,6 +98,7 @@ void vtkWebGPUActor::ReleaseGraphicsResources(vtkWindow* window)
   internals.ActorBindGroup = nullptr;
   internals.ActorBuffer = nullptr;
   internals.BoundActorTexture = nullptr;
+  internals.Slang.Release();
   internals.MapperHasOpaqueGeometry = {};
   internals.MapperHasTranslucentPolygonalGeometry = {};
   this->Superclass::ReleaseGraphicsResources(window);
@@ -118,6 +122,7 @@ void vtkWebGPUActor::ShallowCopy(vtkProp* other)
     internals.ActorBindGroupLayout = otherInternals.ActorBindGroupLayout;
     internals.ActorBindGroup = otherInternals.ActorBindGroup;
     internals.ActorBuffer = otherInternals.ActorBuffer;
+    internals.Slang = otherInternals.Slang;
 
     internals.MCWCMatrix->DeepCopy(otherInternals.MCWCMatrix);
     internals.NormalMatrix->DeepCopy(otherInternals.NormalMatrix);
@@ -153,7 +158,12 @@ void vtkWebGPUActor::Render(vtkRenderer* renderer, vtkMapper* mapper)
             }
           }
         }
-        if (this->NeedToRecreateBindGroups())
+        const bool slangTexturesChanged = this->UpdateSlangTextures(renderer);
+        if (slangTexturesChanged)
+        {
+          internals.Slang.BindingsModified.Modified();
+        }
+        if (slangTexturesChanged || this->NeedToRecreateBindGroups())
         {
           this->CreateBindGroups(wgpuConfiguration);
         }
@@ -168,6 +178,9 @@ void vtkWebGPUActor::Render(vtkRenderer* renderer, vtkMapper* mapper)
           wgpuRenderer->InvalidateBundle();
         }
         mapper->Render(renderer, this);
+        // The mapper may have replaced the plan the textures were checked against above.
+        internals.Slang.ReportTextureProblems(this);
+        this->UploadSlangParameters(wgpuConfiguration);
         bool updateBuffers = this->CacheActorRenderOptions();
         updateBuffers |= this->CacheActorShadeOptions();
         updateBuffers |= this->CacheActorTransforms();
@@ -542,12 +555,11 @@ void vtkWebGPUActor::CreateBindGroups(vtkWebGPUConfiguration* wgpuConfiguration)
   auto& internals = (*this->Internals);
   internals.BoundActorTexture = vtkWebGPUActorInternals::GetActorTexture(this);
   auto* property = this->GetProperty();
-  if (!internals.BoundActorTexture && property->GetInterpolation() != VTK_PBR &&
-    property->GetNumberOfTextures() > 1)
+  const auto colorTextures = vtkWebGPUActorInternals::GetColorTextures(property).size();
+  if (!internals.BoundActorTexture && property->GetInterpolation() != VTK_PBR && colorTextures > 1)
   {
-    vtkWarningMacro(<< "WebGPU renders only one property texture, so the "
-                    << property->GetNumberOfTextures() << " textures of "
-                    << property->GetObjectDescription() << " are ignored.");
+    vtkWarningMacro(<< "WebGPU renders only one property texture, so the " << colorTextures
+                    << " textures of " << property->GetObjectDescription() << " are ignored.");
   }
   const auto& device = wgpuConfiguration->GetDevice();
 
@@ -594,6 +606,9 @@ void vtkWebGPUActor::CreateBindGroups(vtkWebGPUConfiguration* wgpuConfiguration)
         bindingIdBGL++, static_cast<WGPUShaderStage>(WGPUShaderStage_Fragment)));
     }
   }
+  internals.Slang.CreateBuffers(wgpuConfiguration, actorDescription);
+  internals.Slang.AppendLayoutEntries(
+    bglEntries, static_cast<WGPUShaderStage>(WGPUShaderStage_Vertex | WGPUShaderStage_Fragment));
 
   internals.ActorBindGroupLayout = vtkWebGPU::BindGroupLayout::Acquire(
     vtkWebGPUBindGroupLayoutInternals::MakeBindGroupLayout(device, bglEntries, actorDescription));
@@ -628,6 +643,7 @@ void vtkWebGPUActor::CreateBindGroups(vtkWebGPUConfiguration* wgpuConfiguration)
       bgEntries.push_back(devRc->MakeTextureViewBindGroupEntry(bindingIdBG++));
     }
   }
+  internals.Slang.AppendBindGroupEntries(bgEntries);
 
   internals.ActorBindGroup =
     vtkWebGPU::BindGroup::Acquire(vtkWebGPUBindGroupInternals::MakeBindGroup(
@@ -638,5 +654,29 @@ void vtkWebGPUActor::CreateBindGroups(vtkWebGPUConfiguration* wgpuConfiguration)
   internals.ModelTransformsLastUpdated = vtkTimeStamp();
   internals.ShadingOptionsLastUpdated = vtkTimeStamp();
   internals.RenderOptionsLastUpdated = vtkTimeStamp();
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUActor::SlangParametersChanged(
+  vtkRenderer* renderer, vtkWebGPUConfiguration* wgpuConfiguration)
+{
+  auto& internals = (*this->Internals);
+  this->UpdateSlangTextures(renderer);
+  this->CreateBindGroups(wgpuConfiguration);
+  internals.Slang.BindingsModified.Modified();
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUActor::UpdateSlangTextures(vtkRenderer* renderer)
+{
+  // Render reports the problems once the mapper has settled the plan for the frame.
+  return this->Internals->Slang.UpdateTextures(
+    renderer, this->GetShaderProperty(), this->GetProperty(), nullptr);
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUActor::UploadSlangParameters(vtkWebGPUConfiguration* wgpuConfiguration)
+{
+  this->Internals->Slang.Upload(wgpuConfiguration, this->GetShaderProperty(), this);
 }
 VTK_ABI_NAMESPACE_END

@@ -92,6 +92,10 @@ private:
 
   bool NeedToRecreateBindGroups();
   void CreateBindGroups(vtkWebGPUConfiguration* wgpuConfiguration);
+
+  void SlangParametersChanged(vtkRenderer* renderer, vtkWebGPUConfiguration* wgpuConfiguration);
+  bool UpdateSlangTextures(vtkRenderer* renderer);
+  void UploadSlangParameters(vtkWebGPUConfiguration* wgpuConfiguration);
 };
 
 #define vtkWebGPUActor_OVERRIDE_ATTRIBUTES vtkWebGPUActor::CreateOverrideAttributes()

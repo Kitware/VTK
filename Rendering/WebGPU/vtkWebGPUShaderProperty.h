@@ -31,12 +31,14 @@
  *   module my_hooks;
  *   import slangkit_hooks;
  *   public struct Stripes : IShaderHooks {
+ *     float3 tint;
  *     public override void color(inout FragmentContext f) {
  *       if (frac(f.positionVC.y * 4.f) > 0.5f)
- *         f.diffuseColor = float3(1.f, 0.f, 0.f);
+ *         f.diffuseColor = tint;
  *     }
  *   };)");
  * prop->SetSlangSpecialization("IShaderHooks", "Stripes");
+ * prop->GetFragmentCustomUniforms()->SetUniform3f("hooks.tint", rgb);
  * \endcode
  *
  * The module can also be read from a .slang file (LoadSlangModule),
@@ -44,16 +46,51 @@
  * point its search paths at SlangKit's shaders directory.
  *
  * Higher-level interfaces (module slangkit_shading) replace whole parts of
- * the shading and are shared with anari-webgpu: IMaterial, ILightingModel,
- * INormalModifier, ISurfaceOutput (discard, final color, depth) and
- * IVertexModifier.
+ * the shading and are shared with anari-webgpu: IMaterial (`material.`),
+ * ILightingModel (`lighting.`), INormalModifier (`normal.`), ISurfaceOutput
+ * (`output.`; discard, final color, depth) and IVertexModifier (`vertex.`):
+ *
+ * \code{.cpp}
+ * prop->SetSlangModule(R"(
+ *   module my_materials;
+ *   import slangkit_shading;
+ *   public struct Tinted : IMaterial {
+ *     float4 tint;
+ *     public MaterialSample evaluate(SurfaceSample s) {
+ *       MaterialSample m = HostDrivenMaterial().evaluate(s); // vtkProperty values
+ *       m.baseColor *= tint.rgb;
+ *       return m;
+ *     }
+ *   };)");
+ * prop->SetSlangSpecialization("IMaterial", "Tinted");
+ * prop->GetFragmentCustomUniforms()->SetUniform4f("material.tint", rgba);
+ * \endcode
+ *
+ * Fields of the selected types are parameters, set as custom uniforms
+ * (fragment, or vertex) named by path: "hooks.<field>", "material.<field>",
+ * and so on. Fields without a value are zero. Matrices are read as columns,
+ * as with OpenGL. Texture1D/2D/3D fields are the vtkProperty textures of the
+ * same path, set with SetSlangTexture, and a SamplerState field takes the
+ * settings of the texture declared before it. Actors also find textures set
+ * with vtkProperty::SetTexture, as with OpenGL. A property texture named by
+ * such a path is bound to its field only and does not color the actor:
+ *
+ * \code{.cpp}
+ *   public struct Ramp : IMaterial {
+ *     Texture2D ramp;
+ *     SamplerState rampSampler;
+ *     ...
+ *   };
+ * prop->SetSlangTexture("material.ramp", texture);
+ * \endcode
  *
  * A module or type that fails to compile reports an error, and the mapper
- * renders its program's default types instead. Types with fields are not
- * supported yet and are reported the same way. Selecting any type, or a
- * module, turns the Slang shaders on for all of the mapper's pipelines
- * (points, lines, triangles). UseSlang turns them on with the default types,
- * and SetGlobalUseSlang (or VTK_WEBGPU_SLANG=1) turns them on for every prop.
+ * renders its program's default types instead. If a texture is missing or of
+ * another dimension, the prop warns and the mapper uses its WGSL shaders.
+ * Selecting any type, or a module, turns the Slang shaders on for all of the
+ * mapper's pipelines (points, lines, triangles). UseSlang turns them on with
+ * the default types, and SetGlobalUseSlang (or VTK_WEBGPU_SLANG=1) turns them
+ * on for every prop.
  */
 
 #ifndef vtkWebGPUShaderProperty_h
@@ -61,6 +98,7 @@
 
 #include "vtkRenderingWebGPUModule.h" // For export macro
 #include "vtkShaderProperty.h"
+#include "vtkSmartPointer.h"  // For vtkSmartPointer
 #include "vtkWrappingHints.h" // For VTK_MARSHALAUTO
 
 #include <string>  // For std::string
@@ -69,6 +107,7 @@
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkOverrideAttribute;
+class vtkTexture;
 
 class VTKRENDERINGWEBGPU_EXPORT VTK_MARSHALAUTO vtkWebGPUShaderProperty : public vtkShaderProperty
 {
@@ -150,6 +189,24 @@ public:
   VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
   const char* GetNthSlangSpecializationType(int n);
 
+  ///@{
+  /**
+   * Textures for Slang parameters, by parameter path ("material.ramp").
+   * Setting nullptr removes one. These take precedence over textures of the
+   * same name on an actor's vtkProperty.
+   */
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
+  void SetSlangTexture(const char* name, vtkTexture* texture);
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
+  vtkTexture* GetSlangTexture(const char* name);
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
+  void RemoveAllSlangTextures();
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
+  int GetNumberOfSlangTextures();
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
+  const char* GetNthSlangTextureName(int n);
+  ///@}
+
   bool HasSlang();
 
 protected:
@@ -160,6 +217,7 @@ protected:
   std::string SlangModule;
   std::vector<std::pair<std::string, std::string>> SlangSpecializations;
   std::vector<std::string> SlangSearchPaths;
+  std::vector<std::pair<std::string, vtkSmartPointer<vtkTexture>>> SlangTextures;
 
 private:
   vtkWebGPUShaderProperty(const vtkWebGPUShaderProperty&) = delete;

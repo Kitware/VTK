@@ -856,7 +856,12 @@ void vtkWebGPUPolyDataMapper::RenderPiece(vtkRenderer* renderer, vtkActor* actor
 //------------------------------------------------------------------------------
 vtkMTimeType vtkWebGPUPolyDataMapper::GetShaderStateMTime(vtkActor* actor)
 {
-  return vtkWebGPUSlangInternals::GetRequestMTime(actor->GetShaderProperty());
+  vtkMTimeType mtime = vtkWebGPUSlangInternals::GetRequestMTime(actor->GetShaderProperty());
+  if (auto* wgpuActor = vtkWebGPUActor::SafeDownCast(actor))
+  {
+    mtime = std::max(mtime, wgpuActor->Internals->Slang.BindingsModified.GetMTime());
+  }
+  return mtime;
 }
 
 bool vtkWebGPUPolyDataMapper::CacheActorRendererProperties(vtkActor* actor, vtkRenderer* renderer)
@@ -2595,6 +2600,11 @@ void vtkWebGPUPolyDataMapper::SetupGraphicsPipelines(
         fragmentShaderSource = std::move(slangShaders);
       }
     }
+    const std::string& actorLayout = wgpuActor->Internals->Slang.LayoutSignature;
+    if (!actorLayout.empty())
+    {
+      fragmentShaderSource += "\n// vtkWebGPUActor group 1 entries:" + actorLayout + "\n";
+    }
     // generate a unique key for the pipeline descriptor and shader source pointer
     this->GraphicsPipelineKeys[i] = wgpuPipelineCache->GetPipelineKey(
       (&descriptor), vertexShaderSource.c_str(), fragmentShaderSource.c_str());
@@ -2622,6 +2632,10 @@ void vtkWebGPUPolyDataMapper::SetupGraphicsPipelines(
           depthVertexShaderSource = slangShaders;
           depthFragmentShaderSource = std::move(slangShaders);
         }
+      }
+      if (!actorLayout.empty())
+      {
+        depthFragmentShaderSource += "\n// vtkWebGPUActor group 1 entries:" + actorLayout + "\n";
       }
       this->BuildingPointSelectionDepthPass = false;
       this->PointSelectionDepthKeys[i] = wgpuPipelineCache->GetPipelineKey(
@@ -2739,9 +2753,10 @@ std::vector<std::pair<std::string, std::string>> vtkWebGPUPolyDataMapper::GetSla
 }
 
 //------------------------------------------------------------------------------
-bool vtkWebGPUPolyDataMapper::PrepareSlangShaders(
-  vtkWebGPUActor* wgpuActor, vtkRenderer* vtkNotUsed(renderer))
+bool vtkWebGPUPolyDataMapper::PrepareSlangShaders(vtkWebGPUActor* wgpuActor, vtkRenderer* renderer)
 {
+  auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(renderer->GetRenderWindow());
+  auto* wgpuConfiguration = wgpuRenderWindow->GetWGPUConfiguration();
   vtkShaderProperty* shaderProperty = wgpuActor->GetShaderProperty();
   const std::string unsupported =
     vtkWebGPUSlangInternals::GetUnsupportedCustomizations(shaderProperty);
@@ -2793,6 +2808,11 @@ bool vtkWebGPUPolyDataMapper::PrepareSlangShaders(
     }
   }
   this->SlangCompileError = enabled ? customizationError : error;
+  if (parameters != wgpuActor->Internals->Slang.Plan)
+  {
+    wgpuActor->Internals->Slang.Plan = parameters;
+    wgpuActor->SlangParametersChanged(renderer, wgpuConfiguration);
+  }
   return enabled;
 }
 
@@ -2831,6 +2851,20 @@ bool vtkWebGPUPolyDataMapper::BuildSlangShaders(vtkWebGPURenderer* wgpuRenderer,
   {
     vtkErrorMacro(<< "Slang shading for " << this->GetGraphicsPipelineTypeAsString(pipelineType)
                   << ": " << customizationError << "; using the program's default types.");
+  }
+  if (parameters != wgpuActor->Internals->Slang.Plan)
+  {
+    vtkErrorMacro(<< "Slang shaders declare different parameters for "
+                  << this->GetGraphicsPipelineTypeAsString(pipelineType)
+                  << "; using the WGSL shaders.");
+    return false;
+  }
+  for (const auto& resource : parameters.Resources)
+  {
+    if (!wgpuActor->Internals->Slang.HasTexture(resource))
+    {
+      return false;
+    }
   }
   wgsl = std::move(compiled);
   if (wgpuRenderer->HasImageBasedLighting())
