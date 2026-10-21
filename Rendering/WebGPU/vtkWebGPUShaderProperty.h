@@ -171,10 +171,19 @@ public:
 
   bool LoadSlangModule(const char* fileName);
 
+  ///@{
+  /**
+   * Directories where Slang looks for the modules that the module imports.
+   * Compiled shaders are cached in memory, and on disk in the directory named
+   * by the environment variable VTK_SLANG_CACHE_DIR when it is set; shader
+   * properties with search paths are not cached, because the cache cannot
+   * tell when an imported file changes.
+   */
   void AddSlangSearchPath(const char* directory);
   void RemoveAllSlangSearchPaths();
   int GetNumberOfSlangSearchPaths();
   const char* GetNthSlangSearchPath(int n);
+  ///@}
 
   VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
   void SetSlangSpecialization(const char* interfaceName, const char* typeName);
