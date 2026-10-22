@@ -209,6 +209,28 @@ struct FragmentNode
 #ifdef VTK_CLIPPING_PLANES_BINDING
 [vk::binding(VTK_CLIPPING_PLANES_BINDING, 2)] StructuredBuffer<ClippingPlanes> clipping_planes;
 #endif
+#ifdef VTK_GLYPH_INSTANCES
+struct GlyphInstance
+{
+    [[vk::location(0)]] float4 color      : GLYPH_COLOR;
+    [[vk::location(1)]] float4 transform0 : GLYPH_TRANSFORM_A;
+    [[vk::location(2)]] float4 transform1 : GLYPH_TRANSFORM_B;
+    [[vk::location(3)]] float4 transform2 : GLYPH_TRANSFORM_C;
+    [[vk::location(4)]] float4 transform3 : GLYPH_TRANSFORM_D;
+    [[vk::location(5)]] float3 normal0    : GLYPH_NORMAL_TRANSFORM_A;
+    [[vk::location(6)]] float3 normal1    : GLYPH_NORMAL_TRANSFORM_B;
+    [[vk::location(7)]] float3 normal2    : GLYPH_NORMAL_TRANSFORM_C;
+    [[vk::location(8)]] uint   pick_id    : GLYPH_PICK_ID;
+};
+struct InstanceProperties
+{
+    uint composite_id;
+    uint pickable;
+    uint process_id;
+};
+[vk::binding(VTK_GLYPH_PROPERTIES_BINDING, 2)]
+ConstantBuffer<InstanceProperties> instance_properties;
+#endif
 #ifdef VTK_COMPOSITE_PROPERTIES_BINDING
 struct CompositeDataProperties
 {
@@ -354,11 +376,18 @@ VertexSample fetchTriangleVertex(uint primitive_id, uint k, uint cell_id,
 }
 #endif
 
-#ifdef VTK_PIPELINE_POINTS_SHAPED
+#if defined(VTK_PIPELINE_POINTS_SHAPED) && defined(VTK_GLYPH_INSTANCES)
+static const float2 kPointQuad[6] = { float2(-1.f, -1.f), float2(1.f, -1.f), float2(-1.f, 1.f),
+                                      float2(-1.f, 1.f), float2(1.f, -1.f), float2(1.f, 1.f) };
+#elif defined(VTK_PIPELINE_POINTS_SHAPED)
 static const float2 kPointQuad[4] = { float2(-1.f, -1.f), float2(1.f, -1.f), float2(-1.f, 1.f),
                                       float2(1.f, 1.f) };
 #endif
-#if defined(VTK_PIPELINE_LINES_THICK) || defined(VTK_PIPELINE_LINES_MITER)
+#if (defined(VTK_PIPELINE_LINES_THICK) || defined(VTK_PIPELINE_LINES_MITER)) && \
+  defined(VTK_GLYPH_INSTANCES)
+static const float2 kLineQuad[6] = { float2(0.f, -0.5f), float2(1.f, -0.5f), float2(0.f, 0.5f),
+                                     float2(0.f, 0.5f), float2(1.f, -0.5f), float2(1.f, 0.5f) };
+#elif defined(VTK_PIPELINE_LINES_THICK) || defined(VTK_PIPELINE_LINES_MITER)
 static const float2 kLineQuad[4] = { float2(0.f, -0.5f), float2(1.f, -0.5f), float2(0.f, 0.5f),
                                      float2(1.f, 0.5f) };
 #endif
@@ -401,6 +430,9 @@ float4 fromScreen(float2 p, float4 p_DC, float2 resolution)
 
 [shader("vertex")]
 VertexOutput vertexMain(uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID
+#ifdef VTK_GLYPH_INSTANCES
+                        , GlyphInstance glyph
+#endif
                         )
 {
     VertexOutput output = VertexOutput();
@@ -409,9 +441,19 @@ VertexOutput vertexMain(uint vertex_id : SV_VertexID, uint instance_id : SV_Inst
     float4x4 model_view_projection =
         mul(scene_transform.projection, mul(scene_transform.view, actor.transform.world));
     float3x3 normal_model_view = mul(scene_transform.normal, actor.transform.normal);
+#ifdef VTK_GLYPH_INSTANCES
+    model_view_projection = mul(model_view_projection,
+        transpose(float4x4(glyph.transform0, glyph.transform1, glyph.transform2, glyph.transform3)));
+    normal_model_view = mul(normal_model_view,
+        transpose(float3x3(glyph.normal0, glyph.normal1, glyph.normal2)));
+#endif
 
 #if defined(VTK_PIPELINE_POINTS)
     uint pull_vertex_id = vertex_id;
+    uint primitive_id   = pull_vertex_id;
+#elif defined(VTK_PIPELINE_POINTS_SHAPED) && defined(VTK_GLYPH_INSTANCES)
+    uint pull_vertex_id = vertex_id / 6u;
+    uint p_coord_id     = vertex_id % 6u;
     uint primitive_id   = pull_vertex_id;
 #elif defined(VTK_PIPELINE_POINTS_SHAPED)
     uint pull_vertex_id = instance_id;
@@ -420,6 +462,13 @@ VertexOutput vertexMain(uint vertex_id : SV_VertexID, uint instance_id : SV_Inst
 #elif defined(VTK_PIPELINE_LINES)
     uint pull_vertex_id = vertex_id;
     uint primitive_id   = pull_vertex_id / 2u;
+#elif defined(VTK_WIDE_LINES_PIPELINE) && defined(VTK_GLYPH_INSTANCES) && \
+  defined(VTK_PIPELINE_LINES_ROUND)
+    uint p_coord_id   = vertex_id % 36u;
+    uint primitive_id = vertex_id / 36u;
+#elif defined(VTK_WIDE_LINES_PIPELINE) && defined(VTK_GLYPH_INSTANCES)
+    uint p_coord_id   = vertex_id % 6u;
+    uint primitive_id = vertex_id / 6u;
 #elif defined(VTK_WIDE_LINES_PIPELINE)
     uint p_coord_id   = vertex_id;
     uint primitive_id = instance_id;
@@ -466,6 +515,9 @@ VertexOutput vertexMain(uint vertex_id : SV_VertexID, uint instance_id : SV_Inst
     uint point_id = connectivity[pull_vertex_id];
 
     VertexContext vc = vertexContext(self);
+#ifdef VTK_GLYPH_INSTANCES
+    vc.color = glyph.color;
+#endif
     vc.pointId           = point_id;
     vc.normalModelToView = normal_model_view;
     hookBlock.hooks.vertex(vc);
@@ -550,7 +602,10 @@ VertexOutput vertexMain(uint vertex_id : SV_VertexID, uint instance_id : SV_Inst
 
     output.position_VC = mul(scene_transform.inverted_projection, output.position);
 
-#ifdef VTK_COMPOSITE_PROPERTIES_BINDING
+#if defined(VTK_GLYPH_INSTANCES)
+    output.ids       = uint4(glyph.pick_id, point_id, primitive_id, actor.color_options.id);
+    output.group_ids = uint2(instance_properties.composite_id, instance_properties.process_id);
+#elif defined(VTK_COMPOSITE_PROPERTIES_BINDING)
     output.ids       = uint4(cell_id, point_id, primitive_id, actor.color_options.id);
     output.group_ids = uint2(composite_properties[0].composite_id, 0u);
 #else
@@ -692,10 +747,18 @@ struct VtkSurface : ISurfaceSource
         float3 ambientColor = options.ambient_color;
         float3 diffuseColor = options.diffuse_color;
         float  opacity      = 1.f;
-#ifdef VTK_HAS_VERTEX_COLORS
+#if defined(VTK_HAS_VERTEX_COLORS) || defined(VTK_GLYPH_INSTANCES)
         ambientColor = vertex.color.rgb;
         diffuseColor = vertex.color.rgb;
         opacity      = vertex.color.a;
+#if defined(VTK_GLYPH_INSTANCES) && defined(VTK_TRIANGLES_PIPELINE)
+        // Back faces with a backface property take its material instead of the glyph color.
+        if (!f.frontFacing && hasBackfaceProperty(actor.render_options.flags_2)) {
+            ambientColor = options.ambient_color;
+            diffuseColor = options.diffuse_color;
+            opacity      = 1.f;
+        }
+#endif
 #else
         ambientColor = ambientColor * vertex.color.rgb;
         diffuseColor = diffuseColor * vertex.color.rgb;
@@ -707,7 +770,7 @@ struct VtkSurface : ISurfaceSource
         opacity      = opacity * lut_tex_color.a;
 #endif
 #endif
-#ifdef VTK_ACTOR_TEXTURE
+#if defined(VTK_ACTOR_TEXTURE) && !defined(VTK_GLYPH_INSTANCES)
         float4 actor_tex_color = actor_texture.Sample(actor_texture_sampler, vertex.uv);
 #ifdef VTK_TRIANGLES_PIPELINE
         // Sample before branching so texture derivatives stay in uniform control flow.
@@ -905,6 +968,11 @@ FragmentOutput fragmentMain(VertexOutput vertex, bool is_front_facing : SV_IsFro
     f.ids = composite.pickable == 1u
         ? uint4(pick_id, vertex.ids.w + 1u, vertex.group_ids.x + 1u, vertex.group_ids.y + 1u)
         : uint4(0u);
+#elif defined(VTK_GLYPH_INSTANCES)
+    f.ids = instance_properties.pickable == 1u
+        ? uint4(vertex.ids.x + 1u, vertex.ids.w + 1u, vertex.group_ids.x + 1u,
+                vertex.group_ids.y + 1u)
+        : uint4(0u);
 #elif defined(VTK_SELECT_POINTS)
     f.ids = uint4(vertex.ids.y + 1u, vertex.ids.w + 1u, vertex.group_ids.x + 1u,
                   vertex.group_ids.y + 1u);
@@ -915,7 +983,8 @@ FragmentOutput fragmentMain(VertexOutput vertex, bool is_front_facing : SV_IsFro
 
     VtkSurface source = { vertex, actor_buffer[0] };
     shadeSurface(shading, hookBlock.hooks, source, f);
-#if defined(VTK_POINT_SELECTION_DEPTH_PASS) && !defined(VTK_COMPOSITE_PROPERTIES_BINDING)
+#if defined(VTK_POINT_SELECTION_DEPTH_PASS) && !defined(VTK_COMPOSITE_PROPERTIES_BINDING) && \
+  !defined(VTK_GLYPH_INSTANCES)
     f.ids   = uint4(0u);
     f.depth = min(f.depth + 0.0005f, 1.f);
 #endif

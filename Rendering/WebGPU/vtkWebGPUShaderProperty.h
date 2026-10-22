@@ -8,10 +8,10 @@
  * (Rendering/WebGPU/slang/vtkPolyDataSurfaceSlang.slang) and are customized
  * with Slang types implementing SlangKit interfaces, selected by name.
  *
- * The composite (batched) polydata mapper reads these settings from its
- * prop's shader property too and shades through the same surface program,
- * taking every interface below. A specialization of an interface that the
- * program does not take warns and is ignored.
+ * The composite (batched) polydata mapper and vtkWebGPUGlyph3DMapper read
+ * these settings from their prop's shader property too and shade through the
+ * same surface program, taking every interface below. A specialization of an
+ * interface that the program does not take warns and is ignored.
  *
  * String shader replacements (AddVertexShaderReplacement and friends) and
  * shader code (SetVertexShaderCode and friends) are not supported: they warn
