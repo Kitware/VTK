@@ -22,6 +22,8 @@
 #include "vtkWebGPURenderer.h"
 #include "vtkWindow.h"
 
+#include "vtkLabelsSlang.h"
+
 #include "Private/vtkWebGPUBindGroupInternals.h"
 #include "Private/vtkWebGPUBindGroupLayoutInternals.h"
 
@@ -141,6 +143,25 @@ bool vtkWebGPUBatchedLabeledDataMapperInternals::IsPipelineSupported(
 {
   return pipelineType == GFX_PIPELINE_POINTS_SHAPED ||
     pipelineType == GFX_PIPELINE_POINTS_SHAPED_HOMOGENEOUS_CELL_SIZE;
+}
+
+//----------------------------------------------------------------------------
+std::vector<std::pair<std::string, std::string>>
+vtkWebGPUBatchedLabeledDataMapperInternals::GetSlangDefines(
+  vtkWebGPUActor* actor, GraphicsPipelineType pipelineType)
+{
+  auto defines = this->Superclass::GetSlangDefines(actor, pipelineType);
+  defines.emplace_back("VTK_LABEL_ATLAS_BINDING",
+    vtk::to_string(this->Superclass::GetMeshBindGroupLayoutEntries().size()));
+  defines.emplace_back("VTK_LABEL_MAX_TEXT_PROPERTIES",
+    vtk::to_string(vtkBatchedLabeledDataMapper::MaxTextProperties));
+  return defines;
+}
+
+//----------------------------------------------------------------------------
+const char* vtkWebGPUBatchedLabeledDataMapperInternals::GetSlangProgramSource()
+{
+  return vtkLabelsSlang;
 }
 
 //----------------------------------------------------------------------------

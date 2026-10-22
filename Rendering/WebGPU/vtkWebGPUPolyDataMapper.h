@@ -317,6 +317,7 @@ protected:
 
   virtual std::vector<std::pair<std::string, std::string>> GetSlangDefines(
     vtkWebGPUActor* actor, GraphicsPipelineType pipelineType);
+  virtual const char* GetSlangProgramSource();
   static vtkMTimeType GetShaderStateMTime(vtkActor* actor);
   bool SlangShadersEnabled = false;
   std::string SlangUnsupportedCustomizations;

@@ -6,6 +6,7 @@
 #include "Private/vtkWebGPUHandle.h"
 
 #include "vtkActor.h"
+#include "vtkActor2D.h"
 #include "vtkDataObject.h"
 #include "vtkImageData.h"
 #include "vtkObjectFactory.h"
@@ -63,7 +64,7 @@ void vtkWebGPUBatchedLabeledDataMapper::SetupHelper()
 
 //----------------------------------------------------------------------------
 void vtkWebGPUBatchedLabeledDataMapper::RenderOpaqueGeometry(
-  vtkViewport* viewport, vtkActor2D* vtkNotUsed(actor))
+  vtkViewport* viewport, vtkActor2D* actor)
 {
   // Check input first, then renderer — same order as OpenGL.
   vtkDataObject* inputDO = this->GetInputDataObject(0, 0);
@@ -132,6 +133,10 @@ void vtkWebGPUBatchedLabeledDataMapper::RenderOpaqueGeometry(
   }
 
   this->Helper->SetInputData(this->GetPreparedPolyData());
+  if (actor)
+  {
+    this->DummyActor->SetShaderProperty(actor->GetShaderProperty());
+  }
   // WebGPU: DummyActor->Render instead of Helper->RenderPiece. The actor Render
   // sets up per-actor bind group 1 (transform buffer); bypassing it via RenderPiece
   // causes WebGPU pipeline validation errors. In OpenGL the equivalent state is set
