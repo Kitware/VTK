@@ -130,6 +130,9 @@ protected:
     return true;
   }
 
+  std::vector<std::pair<std::string, std::string>> GetSlangDefines(
+    vtkWebGPUActor* wgpuActor, GraphicsPipelineType pipelineType) override;
+
   void ReplaceShaderCustomDef(GraphicsPipelineType pipelineType, vtkWebGPURenderer* wgpuRenderer,
     vtkWebGPUActor* wgpuActor, std::string& vss, std::string& fss) override;
   void ReplaceShaderCustomBindings(GraphicsPipelineType pipelineType,

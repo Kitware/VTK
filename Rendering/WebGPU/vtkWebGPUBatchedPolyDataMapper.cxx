@@ -14,6 +14,7 @@
 #include "vtkPolyData.h"
 #include "vtkProperty.h"
 #include "vtkRenderer.h"
+#include "vtkStringFormatter.h"
 #include "vtkWebGPUActor.h"
 #include "vtkWebGPUCellToPrimitiveConverter.h"
 #include "vtkWebGPUPolyDataMapper.h"
@@ -171,7 +172,8 @@ void vtkWebGPUBatchedPolyDataMapper::RenderPiece(vtkRenderer* renderer, vtkActor
         });
       if (this->GetMTime() > this->ResourcesSyncTimeStamp || pointDataChanged ||
         this->SyncedForPointSelection != this->SelectingPoints ||
-        this->SyncedForTranslucentGeometry != translucent)
+        this->SyncedForTranslucentGeometry != translucent ||
+        vtkWebGPUPolyDataMapper::GetShaderStateMTime(actor) > this->ResourcesSyncTimeStamp)
       {
         vtkLogScopeF(TRACE, "SyncDeviceResources");
         // See the override methods - UpdateMeshGeometryBuffers and UpdateMeshTopologyBuffers
@@ -747,6 +749,16 @@ std::vector<WGPUBindGroupEntry> vtkWebGPUBatchedPolyDataMapper::GetTopologyBindG
     return this->Superclass::GetTopologyBindGroupEntries(
       topologySourceType, homogeneousCellSize, useEdgeArray);
   }
+}
+
+//------------------------------------------------------------------------------
+std::vector<std::pair<std::string, std::string>> vtkWebGPUBatchedPolyDataMapper::GetSlangDefines(
+  vtkWebGPUActor* wgpuActor, GraphicsPipelineType pipelineType)
+{
+  auto defines = this->Superclass::GetSlangDefines(wgpuActor, pipelineType);
+  defines.emplace_back("VTK_COMPOSITE_PROPERTIES_BINDING",
+    vtk::to_string(this->Superclass::GetMeshBindGroupLayoutEntries().size()));
+  return defines;
 }
 
 //------------------------------------------------------------------------------

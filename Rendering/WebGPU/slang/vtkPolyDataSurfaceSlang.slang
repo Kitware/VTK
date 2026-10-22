@@ -209,6 +209,35 @@ struct FragmentNode
 #ifdef VTK_CLIPPING_PLANES_BINDING
 [vk::binding(VTK_CLIPPING_PLANES_BINDING, 2)] StructuredBuffer<ClippingPlanes> clipping_planes;
 #endif
+#ifdef VTK_COMPOSITE_PROPERTIES_BINDING
+struct CompositeDataProperties
+{
+    uint   apply_override_colors;
+    float  opacity;
+    uint   composite_id;
+    uint   pickable;
+    float3 ambient;
+    uint   cell_id_offset_for_verts;
+    float3 diffuse;
+    uint   cell_id_offset_for_lines;
+    uint   cell_id_offset_for_polys;
+    uint   cell_id_offset_for_selector;
+    uint   point_id_offset_for_selector;
+};
+[vk::binding(VTK_COMPOSITE_PROPERTIES_BINDING, 2)]
+StructuredBuffer<CompositeDataProperties> composite_properties;
+
+uint compositeCellIdOffset(CompositeDataProperties composite)
+{
+#if defined(VTK_POINTS_PIPELINE)
+    return composite.cell_id_offset_for_verts;
+#elif defined(VTK_LINES_PIPELINE)
+    return composite.cell_id_offset_for_lines;
+#else
+    return composite.cell_id_offset_for_polys;
+#endif
+}
+#endif
 
 [vk::binding(0, 3)] StructuredBuffer<uint> connectivity;
 #ifdef VTK_HOMOGENEOUS_CELL_SIZE
@@ -399,7 +428,11 @@ VertexOutput vertexMain(uint vertex_id : SV_VertexID, uint instance_id : SV_Inst
     uint primitive_id   = pull_vertex_id / 3u;
     uint use_vertex_id  = pull_vertex_id % 3u;
 #endif
-#ifdef VTK_HOMOGENEOUS_CELL_SIZE
+#if defined(VTK_COMPOSITE_PROPERTIES_BINDING) && defined(VTK_HOMOGENEOUS_CELL_SIZE)
+    uint cell_id = primitive_id + compositeCellIdOffset(composite_properties[0]);
+#elif defined(VTK_COMPOSITE_PROPERTIES_BINDING)
+    uint cell_id = cell_ids[primitive_id] + compositeCellIdOffset(composite_properties[0]);
+#elif defined(VTK_HOMOGENEOUS_CELL_SIZE)
     uint cell_id = primitive_id + cell_id_offset;
 #else
     uint cell_id = cell_ids[primitive_id];
@@ -517,8 +550,13 @@ VertexOutput vertexMain(uint vertex_id : SV_VertexID, uint instance_id : SV_Inst
 
     output.position_VC = mul(scene_transform.inverted_projection, output.position);
 
+#ifdef VTK_COMPOSITE_PROPERTIES_BINDING
+    output.ids       = uint4(cell_id, point_id, primitive_id, actor.color_options.id);
+    output.group_ids = uint2(composite_properties[0].composite_id, 0u);
+#else
     output.ids       = uint4(cell_id, point_id, primitive_id, actor.color_options.id);
     output.group_ids = uint2(0u);
+#endif
 
     output.color = vc.color;
     output.uv    = vc.uv;
@@ -687,6 +725,20 @@ struct VtkSurface : ISurfaceSource
             opacity      = 1.f;
         }
 #endif
+#ifdef VTK_COMPOSITE_PROPERTIES_BINDING
+        CompositeDataProperties composite = composite_properties[0];
+#if defined(VTK_HAS_VERTEX_COLORS) || defined(VTK_POINT_COLOR_UVS_BINDING)
+        if (composite.apply_override_colors == 1u) {
+            ambientColor = composite.ambient;
+            diffuseColor = composite.diffuse;
+            opacity      = composite.opacity;
+        }
+#elif !defined(VTK_POINTS_PIPELINE)
+        ambientColor = composite.ambient;
+        diffuseColor = composite.diffuse;
+        opacity      = composite.opacity;
+#endif
+#endif
         f.ambientColor  = ambientColor;
         f.diffuseColor  = diffuseColor;
         f.opacity       = opacity;
@@ -843,7 +895,17 @@ FragmentOutput fragmentMain(VertexOutput vertex, bool is_front_facing : SV_IsFro
     f.primitiveId = vertex.ids.z;
     f.cellId      = vertex.ids.x;
     f.frontFacing = is_front_facing;
+#ifdef VTK_COMPOSITE_PROPERTIES_BINDING
+    CompositeDataProperties composite = composite_properties[0];
 #ifdef VTK_SELECT_POINTS
+    uint pick_id = vertex.ids.y + 1u - composite.point_id_offset_for_selector;
+#else
+    uint pick_id = vertex.ids.x + 1u - composite.cell_id_offset_for_selector;
+#endif
+    f.ids = composite.pickable == 1u
+        ? uint4(pick_id, vertex.ids.w + 1u, vertex.group_ids.x + 1u, vertex.group_ids.y + 1u)
+        : uint4(0u);
+#elif defined(VTK_SELECT_POINTS)
     f.ids = uint4(vertex.ids.y + 1u, vertex.ids.w + 1u, vertex.group_ids.x + 1u,
                   vertex.group_ids.y + 1u);
 #else
@@ -853,7 +915,7 @@ FragmentOutput fragmentMain(VertexOutput vertex, bool is_front_facing : SV_IsFro
 
     VtkSurface source = { vertex, actor_buffer[0] };
     shadeSurface(shading, hookBlock.hooks, source, f);
-#ifdef VTK_POINT_SELECTION_DEPTH_PASS
+#if defined(VTK_POINT_SELECTION_DEPTH_PASS) && !defined(VTK_COMPOSITE_PROPERTIES_BINDING)
     f.ids   = uint4(0u);
     f.depth = min(f.depth + 0.0005f, 1.f);
 #endif
