@@ -2,11 +2,15 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include "vtkActor.h"
+#include "vtkActor2D.h"
 #include "vtkCommand.h"
 #include "vtkImageData.h"
 #include "vtkNew.h"
 #include "vtkPolyDataMapper.h"
+#include "vtkPolyDataMapper2D.h"
 #include "vtkProperty.h"
+#include "vtkProperty2D.h"
+#include "vtkRegularPolygonSource.h"
 #include "vtkRenderWindow.h"
 #include "vtkRenderer.h"
 #include "vtkSlangShaderManager.h"
@@ -364,5 +368,58 @@ public struct ClippedRampHooks : IShaderHooks {
     return EXIT_FAILURE;
   }
 
+  renderer->RemoveActor(actor);
+  vtkNew<vtkRegularPolygonSource> square;
+  square->SetNumberOfSides(4);
+  square->SetCenter(Size / 2, Size / 2, 0);
+  square->SetRadius(40);
+  vtkNew<vtkPolyDataMapper2D> mapper2D;
+  mapper2D->SetInputConnection(square->GetOutputPort());
+  vtkNew<vtkActor2D> actor2D;
+  actor2D->SetMapper(mapper2D);
+  actor2D->GetProperty()->SetColor(1, 0.5, 0);
+  renderer->AddViewProp(actor2D);
+  vtkNew<vtkTest::ErrorObserver> mapper2DObserver;
+  mapper2D->AddObserver(vtkCommand::WarningEvent, mapper2DObserver);
+  auto* property2D = vtkWebGPUShaderProperty::SafeDownCast(actor2D->GetShaderProperty());
+  property2D->SetSlangModule(R"(
+module ramp_2d;
+import slangkit_hooks;
+public struct Ramp2D : IShaderHooks {
+  Texture2D ramp;
+  SamplerState rampSampler;
+  public override void color(inout FragmentContext f) {
+    f.diffuseColor = ramp.Sample(rampSampler, float2(0.75f, 0.5f)).rgb;
+  }
+};
+)");
+  property2D->SetSlangSpecialization("IShaderHooks", "Ramp2D");
+  // The image of `texture` was resized and filled with green above.
+  property2D->SetSlangTexture("hooks.ramp", makeTexture(2));
+  auto center = [&](vtkUnsignedCharArray* pixels, int c)
+  {
+    return static_cast<int>(
+      pixels->GetValue((Size / 2 * Size + Size / 2) * pixels->GetNumberOfComponents() + c));
+  };
+  vtkNew<vtkUnsignedCharArray> square2D, fallback2D;
+  ::Grab(renWin, square2D);
+  if (center(square2D, 2) < 150 || center(square2D, 0) > 60 || mapper2DObserver->GetWarning())
+  {
+    std::cerr << "A 2D prop did not sample its named texture (center " << center(square2D, 0)
+              << ", " << center(square2D, 1) << ", " << center(square2D, 2) << "). "
+              << mapper2DObserver->GetWarningMessage() << "\n";
+    return EXIT_FAILURE;
+  }
+  property2D->SetSlangTexture("hooks.ramp", nullptr);
+  ::Grab(renWin, fallback2D);
+  if (!mapper2DObserver->GetWarning() ||
+    mapper2DObserver->GetWarningMessage().find("'hooks.ramp' is not set") == std::string::npos ||
+    center(fallback2D, 0) < 200 || center(fallback2D, 2) > 60)
+  {
+    std::cerr << "A 2D prop without its texture did not warn and fall back to WGSL (center "
+              << center(fallback2D, 0) << ", " << center(fallback2D, 1) << ", "
+              << center(fallback2D, 2) << "). " << mapper2DObserver->GetWarningMessage() << "\n";
+    return EXIT_FAILURE;
+  }
   return EXIT_SUCCESS;
 }

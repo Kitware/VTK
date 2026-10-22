@@ -475,6 +475,7 @@ void vtkWebGPUImageMapper::RenderData(vtkViewport* viewport, vtkImageData* image
   this->ProxyActor->SetPosition(actorPos[0], actorPos[1]);
   this->ProxyActor->SetPosition2(actor->GetPosition2());
   this->ProxyActor->SetProperty(actor->GetProperty());
+  this->ProxyActor->SetShaderProperty(actor->GetShaderProperty());
   auto* wgpuRenderer = vtkWebGPURenderer::SafeDownCast(viewport);
   if (!wgpuRenderer)
   {

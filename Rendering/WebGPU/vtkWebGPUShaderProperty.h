@@ -11,9 +11,11 @@
  * The composite (batched) polydata mapper, vtkWebGPUGlyph3DMapper and
  * vtkWebGPUImageSliceMapper read these settings from their prop's shader
  * property too and shade through the same surface program, taking every
- * interface below. The batched label mapper (vtkLabelsSlang.slang) has no
- * lighting: it takes every interface but ILightingModel. A specialization of
- * an interface that a mapper's program does not take warns and is ignored.
+ * interface below. The batched label mapper (vtkLabelsSlang.slang),
+ * vtkWebGPUPolyDataMapper2D and vtkWebGPUImageMapper
+ * (vtkPolyData2DSlang.slang) have no lighting: they take every interface
+ * but ILightingModel. A specialization of an interface that a mapper's
+ * program does not take warns and is ignored.
  *
  * String shader replacements (AddVertexShaderReplacement and friends) and
  * shader code (SetVertexShaderCode and friends) are not supported: they warn

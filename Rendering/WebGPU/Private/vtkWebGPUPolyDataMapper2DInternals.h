@@ -5,6 +5,7 @@
 #define vtkWebGPUPolyDataMapper2DInternals_h
 
 #include "Private/vtkWebGPUHandle.h"
+#include "Private/vtkWebGPUSlangParameterBlocks.h"
 #include "vtkNew.h"
 #include "vtkRenderingWebGPUModule.h"
 #include "vtkSmartPointer.h"
@@ -138,6 +139,23 @@ class VTKRENDERINGWEBGPU_NO_EXPORT vtkWebGPUPolyDataMapper2DInternals
   vtkTimeStamp TextureBindTime;
   int ActorTextureUnit = -1;
   vtkWebGPU::BindGroupLayout MeshAttributeBindGroupLayout;
+
+  vtkWebGPUSlangParameterBlocks Slang;
+  vtkWebGPU::BindGroupLayout SlangBindGroupLayout;
+  vtkWebGPU::BindGroup SlangBindGroup;
+  vtkMTimeType LastShaderPropertyMTime = 0;
+  bool SlangEnabled = false;
+  bool SlangTextured = false;
+  bool SlangTextureSupported = true;
+  std::string SlangCompileError;
+  std::string SlangIgnoredSpecializations;
+
+  bool PrepareSlang(vtkActor2D* actor, vtkViewport* viewport, vtkWebGPUConfiguration* configuration,
+    vtkObject* reporter);
+  bool BuildSlang(
+    GraphicsPipeline2DType pipelineType, vtkActor2D* actor, std::string& wgsl, vtkObject* reporter);
+  std::vector<std::pair<std::string, std::string>> GetSlangDefines(
+    GraphicsPipeline2DType pipelineType) const;
 
   vtkNew<vtkWebGPUCellToPrimitiveConverter> CellConverter;
   std::unordered_set<vtkWebGPURenderer*> Renderers;

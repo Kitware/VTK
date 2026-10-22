@@ -11,6 +11,8 @@
 #include "vtkPointData.h"
 #include "vtkPolyData.h"
 #include "vtkProperty2D.h"
+#include "vtkShaderProperty.h"
+#include "vtkStringFormatter.h"
 #include "vtkWebGPUCellToPrimitiveConverter.h"
 #include "vtkWebGPUCommandEncoderDebugGroup.h"
 #include "vtkWebGPUComputePass.h"
@@ -21,6 +23,7 @@
 #include "vtkWebGPURenderer.h"
 
 #include "vtkPolyData2DFSWGSL.h"
+#include "vtkPolyData2DSlang.h"
 #include "vtkPolyData2DVSWGSL.h"
 
 #include "Private/vtkWebGPUBindGroupInternals.h"
@@ -1243,9 +1246,31 @@ void vtkWebGPUPolyDataMapper2DInternals::UpdateBuffers(
     }
   }
 
+  const vtkMTimeType shaderMTime =
+    vtkWebGPUSlangInternals::GetRequestMTime(actor->GetShaderProperty());
+  auto renderTexture = this->ActorTextureUnit >= 0
+    ? wgpuTextureCache->GetRenderTexture(this->ActorTextureUnit)
+    : nullptr;
+  const bool textured = renderTexture != nullptr;
+  this->SlangTextureSupported =
+    !textured || renderTexture->GetSampleType() == vtkWebGPUTextureDeviceResource::FLOAT;
+  if (shaderMTime != this->LastShaderPropertyMTime || textured != this->SlangTextured)
+  {
+    this->LastShaderPropertyMTime = shaderMTime;
+    this->RebuildGraphicsPipelines = true;
+  }
+  if (!this->Slang.Plan.Resources.empty() &&
+    this->Slang.UpdateTextures(
+      vtkRenderer::SafeDownCast(viewport), actor->GetShaderProperty(), nullptr, mapper))
+  {
+    this->RebuildGraphicsPipelines = true;
+  }
+
   if (this->RebuildGraphicsPipelines)
   {
     const auto& device = wgpuConfiguration->GetDevice();
+    this->SlangTextured = textured;
+    this->SlangEnabled = this->PrepareSlang(actor, viewport, wgpuConfiguration, mapper);
     auto* wgpuPipelineCache = wgpuRenderWindow->GetWGPUPipelineCache();
 
     vtkWebGPURenderPipelineDescriptorInternals descriptor;
@@ -1284,6 +1309,10 @@ void vtkWebGPUPolyDataMapper2DInternals::UpdateBuffers(
       auto bgls = basicBGLayouts;
       bgls.emplace_back(this->CreateTopologyBindGroupLayout(
         device, "TopologyBindGroupLayout", homogeneousCellSize));
+      if (this->SlangBindGroupLayout)
+      {
+        bgls.emplace_back(this->SlangBindGroupLayout);
+      }
       std::vector<WGPUBindGroupLayout> cBgls;
       cBgls.reserve(bgls.size());
       for (const auto& b : bgls)
@@ -1303,6 +1332,16 @@ void vtkWebGPUPolyDataMapper2DInternals::UpdateBuffers(
       std::string fragmentShaderSource = vtkPolyData2DFSWGSL;
       this->ApplyShaderReplacements(
         pipelineType, vertexShaderSource, fragmentShaderSource, wgpuRenderWindow, actor);
+      descriptor.vertex.entryPoint = WGPUStringView{ "main", WGPU_STRLEN };
+      descriptor.cFragment.entryPoint = WGPUStringView{ "main", WGPU_STRLEN };
+      std::string slangShaders;
+      if (this->SlangEnabled && this->BuildSlang(pipelineType, actor, slangShaders, mapper))
+      {
+        vertexShaderSource = slangShaders;
+        fragmentShaderSource = std::move(slangShaders);
+        descriptor.vertex.entryPoint = WGPUStringView{ "vertexMain", WGPU_STRLEN };
+        descriptor.cFragment.entryPoint = WGPUStringView{ "fragmentMain", WGPU_STRLEN };
+      }
       // generate a unique key for the pipeline descriptor and shader source pointer
       this->GraphicsPipeline2DKeys[i] = wgpuPipelineCache->GetPipelineKey(
         (&descriptor), vertexShaderSource.c_str(), fragmentShaderSource.c_str());
@@ -1324,6 +1363,145 @@ void vtkWebGPUPolyDataMapper2DInternals::UpdateBuffers(
     wgpuConfiguration->WriteBuffer(this->Mapper2DStateData.Buffer.Get(), 0, &(this->State),
       sizeof(Mapper2DState), "Mapper2DState");
   }
+  if (this->SlangEnabled)
+  {
+    this->Slang.Upload(wgpuConfiguration, actor->GetShaderProperty(), mapper);
+  }
+}
+
+//------------------------------------------------------------------------------
+std::vector<std::pair<std::string, std::string>>
+vtkWebGPUPolyDataMapper2DInternals::GetSlangDefines(GraphicsPipeline2DType pipelineType) const
+{
+  std::vector<std::pair<std::string, std::string>> defines;
+  switch (pipelineType)
+  {
+    case GFX_PIPELINE_2D_POINTS:
+    case GFX_PIPELINE_2D_POINTS_HOMOGENEOUS_CELL_SIZE:
+      defines.emplace_back("VTK_2D_POINTS", "1");
+      break;
+    case GFX_PIPELINE_2D_LINES:
+    case GFX_PIPELINE_2D_LINES_HOMOGENEOUS_CELL_SIZE:
+      defines.emplace_back("VTK_2D_LINES", "1");
+      break;
+    default:
+      defines.emplace_back("VTK_2D_TRIANGLES", "1");
+      break;
+  }
+  if (IsPipelineForHomogeneousCellSize(pipelineType))
+  {
+    defines.emplace_back("VTK_HOMOGENEOUS_CELL_SIZE", "1");
+  }
+  if (this->SlangTextured)
+  {
+    defines.emplace_back("VTK_2D_TEXTURE", "1");
+  }
+  defines.emplace_back("VTK_2D_USE_CELL_COLOR_BIT", vtk::to_string(BIT_POSITION_USE_CELL_COLOR));
+  defines.emplace_back("VTK_2D_USE_POINT_COLOR_BIT", vtk::to_string(BIT_POSITION_USE_POINT_COLOR));
+  return defines;
+}
+
+namespace
+{
+//------------------------------------------------------------------------------
+const vtkWebGPUSlangInternals::Program& Slang2DProgram()
+{
+  static const vtkWebGPUSlangInternals::Program program{ vtkPolyData2DSlang,
+    { "vertexMain", "fragmentMain" }, 2, vtkWebGPUSlangInternals::ParameterBinding };
+  return program;
+}
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUPolyDataMapper2DInternals::PrepareSlang(vtkActor2D* actor, vtkViewport* viewport,
+  vtkWebGPUConfiguration* configuration, vtkObject* reporter)
+{
+  vtkShaderProperty* property = actor->GetShaderProperty();
+  vtkWebGPUSlangInternals::Parameters parameters;
+  bool enabled = false;
+  std::string error, customizationError;
+  if (vtkWebGPUSlangInternals::IsRequested(property))
+  {
+    vtkWebGPUSlangInternals::ReportIgnoredSpecializations(
+      reporter, Slang2DProgram(), property, this->SlangIgnoredSpecializations);
+    std::string wgsl;
+    enabled = vtkWebGPUSlangInternals::Compile(Slang2DProgram(), property,
+      this->GetSlangDefines(GFX_PIPELINE_2D_TRIANGLES), wgsl, parameters, error, std::string(),
+      &customizationError);
+    if (enabled && !this->SlangTextureSupported)
+    {
+      enabled = false;
+      error = "the 2D Slang shader samples float textures only";
+    }
+    if (!enabled)
+    {
+      if (error != this->SlangCompileError)
+      {
+        vtkErrorWithObjectMacro(
+          reporter, << "Slang 2D shading: " << error << "; using the WGSL shaders.");
+      }
+      parameters = {};
+    }
+    else if (!customizationError.empty() && customizationError != this->SlangCompileError)
+    {
+      vtkErrorWithObjectMacro(reporter,
+        << "Slang 2D shading: " << customizationError << "; using the program's default types.");
+    }
+  }
+  this->SlangCompileError = enabled ? customizationError : error;
+  if (parameters != this->Slang.Plan)
+  {
+    this->Slang.Plan = std::move(parameters);
+    this->Slang.CreateBuffers(configuration, "PolyDataMapper2D");
+  }
+  this->Slang.UpdateTextures(
+    vtkRenderer::SafeDownCast(viewport), actor->GetShaderProperty(), nullptr, reporter);
+  for (const auto& resource : this->Slang.Plan.Resources)
+  {
+    enabled = enabled && this->Slang.HasTexture(resource);
+  }
+  std::vector<WGPUBindGroupLayoutEntry> layoutEntries;
+  this->Slang.AppendLayoutEntries(
+    layoutEntries, static_cast<WGPUShaderStage>(WGPUShaderStage_Vertex | WGPUShaderStage_Fragment));
+  if (layoutEntries.empty())
+  {
+    this->SlangBindGroupLayout = nullptr;
+    this->SlangBindGroup = nullptr;
+    return enabled;
+  }
+  const auto& device = configuration->GetDevice();
+  this->SlangBindGroupLayout =
+    vtkWebGPU::BindGroupLayout::Acquire(vtkWebGPUBindGroupLayoutInternals::MakeBindGroupLayout(
+      device, layoutEntries, "PolyDataMapper2DSlangLayout"));
+  std::vector<WGPUBindGroupEntry> entries;
+  this->Slang.AppendBindGroupEntries(entries);
+  this->SlangBindGroup = vtkWebGPU::BindGroup::Acquire(vtkWebGPUBindGroupInternals::MakeBindGroup(
+    device, this->SlangBindGroupLayout, entries, "PolyDataMapper2DSlang"));
+  return enabled;
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUPolyDataMapper2DInternals::BuildSlang(
+  GraphicsPipeline2DType pipelineType, vtkActor2D* actor, std::string& wgsl, vtkObject* reporter)
+{
+  std::string error, customizationError;
+  vtkWebGPUSlangInternals::Parameters parameters;
+  if (!vtkWebGPUSlangInternals::Compile(Slang2DProgram(), actor->GetShaderProperty(),
+        this->GetSlangDefines(pipelineType), wgsl, parameters, error,
+        std::string("vtkWebGPUPolyDataMapper2D-") + GetGraphicsPipelineTypeAsString(pipelineType),
+        &customizationError))
+  {
+    vtkErrorWithObjectMacro(
+      reporter, << "Slang 2D shading: " << error << "; using the WGSL shaders.");
+    return false;
+  }
+  if (!customizationError.empty() && customizationError != this->SlangCompileError)
+  {
+    vtkErrorWithObjectMacro(
+      reporter, << "Slang 2D shading for " << GetGraphicsPipelineTypeAsString(pipelineType) << ": "
+                << customizationError << "; using the program's default types.");
+  }
+  return parameters == this->Slang.Plan;
 }
 
 //------------------------------------------------------------------------------
@@ -1334,6 +1512,10 @@ void vtkWebGPUPolyDataMapper2DInternals::RecordDrawCommands(
   auto* wgpuPipelineCache = wgpuRenderWindow->GetWGPUPipelineCache();
 
   wgpuRenderPassEncoderSetBindGroup(encoder, 0, this->MeshAttributeBindGroup, 0, nullptr);
+  if (this->SlangBindGroupLayout && this->SlangBindGroup)
+  {
+    wgpuRenderPassEncoderSetBindGroup(encoder, 2, this->SlangBindGroup, 0, nullptr);
+  }
   for (const auto& pipelineMapping : this->PipelineBindGroupCombos)
   {
     const auto& pipelineType = pipelineMapping.first;
@@ -1390,6 +1572,10 @@ void vtkWebGPUPolyDataMapper2DInternals::RecordDrawCommands(
   auto* wgpuPipelineCache = wgpuRenderWindow->GetWGPUPipelineCache();
 
   wgpuRenderBundleEncoderSetBindGroup(encoder, 0, this->MeshAttributeBindGroup, 0, nullptr);
+  if (this->SlangBindGroupLayout && this->SlangBindGroup)
+  {
+    wgpuRenderBundleEncoderSetBindGroup(encoder, 2, this->SlangBindGroup, 0, nullptr);
+  }
   for (const auto& pipelineMapping : this->PipelineBindGroupCombos)
   {
     const auto& pipelineType = pipelineMapping.first;
