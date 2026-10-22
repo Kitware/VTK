@@ -186,6 +186,7 @@ void vtkWebGPUImageSliceMapper::Render(vtkRenderer* renderer, vtkImageSlice* pro
   // Where the slice sits, and how it is shaded, come from the prop.
   this->ProxyActor->SetUserMatrix(this->GetDataToWorldMatrix());
   this->ProxyActor->GetProperty()->SetOpacity(property->GetOpacity());
+  this->ProxyActor->SetShaderProperty(prop->GetShaderProperty());
   if (prop->GetPropertyKeys())
   {
     this->ProxyActor->SetPropertyKeys(prop->GetPropertyKeys());
