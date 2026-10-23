@@ -8,12 +8,13 @@
  * (Rendering/WebGPU/slang/vtkPolyDataSurfaceSlang.slang) and are customized
  * with Slang types implementing SlangKit interfaces, selected by name.
  *
+ * Every WebGPU mapper reads these settings from its prop's shader property.
  * The composite (batched) polydata mapper, vtkWebGPUGlyph3DMapper and
- * vtkWebGPUImageSliceMapper read these settings from their prop's shader
- * property too and shade through the same surface program, taking every
- * interface below. The batched label mapper (vtkLabelsSlang.slang),
+ * vtkWebGPUImageSliceMapper shade through the same surface program and take
+ * every interface below. The batched label mapper (vtkLabelsSlang.slang),
  * vtkWebGPUPolyDataMapper2D and vtkWebGPUImageMapper
- * (vtkPolyData2DSlang.slang) have no lighting: they take every interface
+ * (vtkPolyData2DSlang.slang), and vtkWebGPUComputePointCloudMapper
+ * (vtkPointCloudSlang.slang) have no lighting: they take every interface
  * but ILightingModel. A specialization of an interface that a mapper's
  * program does not take warns and is ignored.
  *
@@ -93,11 +94,10 @@
  *
  * A module or type that fails to compile reports an error, and the mapper
  * renders its program's default types instead. If a texture is missing or of
- * another dimension, the prop warns and the mapper uses its WGSL shaders.
- * Selecting any type, or a module, turns the Slang shaders on for all of the
- * mapper's pipelines (points, lines, triangles). UseSlang turns them on with
- * the default types, and SetGlobalUseSlang (or VTK_WEBGPU_SLANG=1) turns them
- * on for every prop.
+ * another dimension, the prop warns and the mapper uses its WGSL shaders. The point cloud mapper
+ * takes plain data parameters only. Selecting any type, or a module, turns the Slang shaders on for
+ * all of the mapper's pipelines (points, lines, triangles). UseSlang turns them on with the default
+ * types, and SetGlobalUseSlang (or VTK_WEBGPU_SLANG=1) turns them on for every prop.
  */
 
 #ifndef vtkWebGPUShaderProperty_h

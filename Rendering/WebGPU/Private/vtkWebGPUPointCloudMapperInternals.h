@@ -5,12 +5,18 @@
 #define vtkWebGPUPointCloudMapperInternals_h
 
 #include "Private/vtkWebGPUHandle.h"
+#include "Private/vtkWebGPUSlangInternals.h"
 #include "vtkObject.h"
 #include "vtkRenderingWebGPUModule.h"
 #include "vtkSmartPointer.h"
 #include "vtkWebGPUComputePointCloudMapper.h"
 #include "vtk_wgpu.h"
 
+#include <cstdint>
+#include <map>
+#include <string>
+
+class vtkActor;
 class vtkPolyData;
 class vtkRenderer;
 class vtkWebGPUComputeBuffer;
@@ -142,6 +148,12 @@ private:
    */
   void UploadCameraVPMatrix(vtkRenderer* renderer);
 
+  /**
+   * Compiles the point render pass through Slang when the actor's shader property asks for it, and
+   * uploads the hook parameters.
+   */
+  void UpdateSlang(vtkActor* actor);
+
   // Whether or not the compute pipeline has been initialized
   bool Initialized = false;
 
@@ -167,6 +179,13 @@ private:
   int PointDepthBufferIndex = -1;
   // Index of the view-projection matrix buffer in the render point pass
   int CameraVPBufferIndex = -1;
+
+  std::map<std::uint32_t, int> SlangBufferIndices;
+  vtkMTimeType LastShaderPropertyMTime = 0;
+  bool SlangRequested = false;
+  vtkWebGPUSlangInternals::Parameters SlangPlan;
+  std::string SlangIgnoredSpecializations;
+  vtkMTimeType SlangUniformsUploaded = 0;
   // Index of the framebuffer in the render point pass
   int FrameBufferRenderTextureIndex = -1;
 
