@@ -29,3 +29,5 @@ TEST_DEPENDS
   VTK::TestingRendering
   VTK::FiltersGeneral
   VTK::FiltersVerdict
+TEST_OPTIONAL_DEPENDS
+  VTK::ParallelMPI
