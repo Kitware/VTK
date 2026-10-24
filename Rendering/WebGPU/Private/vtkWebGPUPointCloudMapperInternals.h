@@ -187,6 +187,8 @@ private:
   bool SlangRequested = false;
   vtkWebGPUSlangInternals::Parameters SlangPlan;
   std::string SlangIgnoredSpecializations;
+  std::string SlangCopyDepthFromWindowError;
+  std::string SlangCopyDepthToWindowError;
   vtkMTimeType SlangUniformsUploaded = 0;
   // Index of the framebuffer in the render point pass
   int FrameBufferRenderTextureIndex = -1;

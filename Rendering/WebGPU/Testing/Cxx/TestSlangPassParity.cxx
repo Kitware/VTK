@@ -3,9 +3,11 @@
 
 #include "vtkActor.h"
 #include "vtkCamera.h"
+#include "vtkElevationFilter.h"
 #include "vtkImageData.h"
 #include "vtkNew.h"
 #include "vtkPointData.h"
+#include "vtkPointSource.h"
 #include "vtkPolyDataMapper.h"
 #include "vtkProperty.h"
 #include "vtkRenderWindow.h"
@@ -17,6 +19,7 @@
 #include "vtkTesting.h"
 #include "vtkTexture.h"
 #include "vtkUnsignedCharArray.h"
+#include "vtkWebGPUComputePointCloudMapper.h"
 #include "vtkWebGPURenderWindow.h"
 #include "vtkWebGPUShaderProperty.h"
 
@@ -113,6 +116,24 @@ void TranslucentSpheresAroundOpaque(vtkRenderer* renderer)
   actor->SetMapper(mapper);
   actor->GetProperty()->SetColor(0.9, 0.8, 0.2);
   renderer->AddActor(actor);
+}
+
+void PointCloud(vtkRenderer* renderer)
+{
+  vtkNew<vtkPointSource> points;
+  points->SetNumberOfPoints(1500);
+  points->SetRadius(0.8);
+  points->SetDistributionToShell();
+  vtkNew<vtkElevationFilter> elevation;
+  elevation->SetInputConnection(points->GetOutputPort());
+  elevation->SetLowPoint(0, -1, 0);
+  elevation->SetHighPoint(0, 1, 0);
+  vtkNew<vtkWebGPUComputePointCloudMapper> mapper;
+  mapper->SetInputConnection(elevation->GetOutputPort());
+  vtkNew<vtkActor> actor;
+  actor->SetMapper(mapper);
+  renderer->AddActor(actor);
+  AddSphere(renderer);
 }
 
 void Gradient(vtkRenderer* renderer, vtkViewport::GradientModes mode, bool dither)
@@ -264,6 +285,8 @@ int TestSlangPassParity(int, char*[])
     { "deep framebuffer resolve", { "DeepFramebufferResolve" }, TranslucentSpheres },
     { "deep framebuffer resolve around opaque geometry", { "DeepFramebufferResolve" },
       TranslucentSpheresAroundOpaque },
+    { "point cloud depth copies",
+      { "PointCloudCopyDepthFromWindow", "PointCloudCopyDepthToWindow" }, PointCloud },
     { "cube skybox", { "Skybox" },
       [](vtkRenderer* renderer) { Skybox(renderer, vtkSkybox::Cube, false); } },
     { "sphere skybox with gamma correction", { "Skybox" },

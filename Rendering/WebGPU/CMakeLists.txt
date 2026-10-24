@@ -205,7 +205,9 @@ set(private_shader_files
   slang/vtkColorCopySlang.slang
   slang/vtkCopyDepthTextureToBufferSlang.slang
   slang/vtkSkyboxSlang.slang
-  slang/vtkABufferResolveSlang.slang)
+  slang/vtkABufferResolveSlang.slang
+  slang/vtkPointCloudCopyDepthFromWindowSlang.slang
+  slang/vtkPointCloudCopyDepthToWindowSlang.slang)
 
 set(public_shader_files
   Testing/Cxx/TestShaders/TestComputePassShader.wgsl
