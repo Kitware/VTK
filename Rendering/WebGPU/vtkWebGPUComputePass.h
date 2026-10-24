@@ -65,7 +65,7 @@ public:
    * Set/get the WGSL source of the shader
    */
   vtkGetMacro(ShaderSource, std::string);
-  vtkSetMacro(ShaderSource, std::string);
+  void SetShaderSource(const std::string& source);
   ///@}
 
   void SetShaderSourceFromPath(const char* shaderFilePath);
