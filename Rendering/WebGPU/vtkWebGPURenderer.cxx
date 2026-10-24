@@ -14,6 +14,7 @@
 #include "Private/vtkWebGPURenderPassDescriptorInternals.h"
 #include "Private/vtkWebGPURenderPipelineDescriptorInternals.h"
 #include "Private/vtkWebGPUSlangInternals.h"
+#include "vtkABufferResolveSlang.h"
 #include "vtkAbstractMapper.h"
 #include "vtkAbstractVolumeMapper.h"
 #include "vtkActor2D.h"
@@ -223,6 +224,14 @@ const vtkWebGPUSlangInternals::Program& GetBackgroundProgram()
 {
   static const vtkWebGPUSlangInternals::Program program{ vtkBackgroundSlang,
     { "vertexMain", "fragmentMain" } };
+  return program;
+}
+
+//------------------------------------------------------------------------------
+const vtkWebGPUSlangInternals::Program& GetResolveProgram()
+{
+  static const vtkWebGPUSlangInternals::Program program{ vtkABufferResolveSlang,
+    { "resolveVertexMain", "resolveFragmentMain" } };
   return program;
 }
 }
@@ -2265,10 +2274,13 @@ void vtkWebGPURenderer::ResolveDeepFramebuffer(WGPURenderPassEncoder encoder)
       device, layouts, pipelineLabel + "-Layout"));
   pipelineDesc.layout = pipelineLayout;
 
-  std::string shaderSource = ABufferResolve;
-  vtkWebGPURenderPipelineCache::Substitute(shaderSource, "const MAX_LAYERS: u32 = 16u;",
-    "const MAX_LAYERS: u32 = " + std::to_string(this->DeepFramebufferMaximumLayersPerPixel) + "u;",
-    /*all=*/true);
+  const std::string maxLayers = std::to_string(this->DeepFramebufferMaximumLayersPerPixel);
+  std::string wgslSource = ABufferResolve;
+  vtkWebGPURenderPipelineCache::Substitute(wgslSource, "const MAX_LAYERS: u32 = 16u;",
+    "const MAX_LAYERS: u32 = " + maxLayers + "u;", /*all=*/true);
+  std::string shaderSource = vtkWebGPUSlangInternals::GetPassSource(this, GetResolveProgram(),
+    { { "VTK_ABUFFER_MAX_LAYERS", maxLayers } }, wgslSource.c_str(),
+    vtkWebGPUSlangInternals::GetGlobalRequest(), this->SlangResolveError, "DeepFramebufferResolve");
   if (this->LastUseIBL)
   {
     shaderSource += "\n// SceneBindGroupLayout with image based lighting\n";

@@ -688,6 +688,7 @@ private:
   bool WarnedAboutCullingWithRenderBundles = false;
 
   std::string SlangBackgroundError;
+  std::string SlangResolveError;
 };
 
 #define vtkWebGPURenderer_OVERRIDE_ATTRIBUTES vtkWebGPURenderer::CreateOverrideAttributes()

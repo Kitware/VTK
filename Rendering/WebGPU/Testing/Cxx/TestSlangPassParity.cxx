@@ -7,6 +7,7 @@
 #include "vtkNew.h"
 #include "vtkPointData.h"
 #include "vtkPolyDataMapper.h"
+#include "vtkProperty.h"
 #include "vtkRenderWindow.h"
 #include "vtkRenderer.h"
 #include "vtkSkybox.h"
@@ -74,6 +75,43 @@ void AddSphere(vtkRenderer* renderer)
   mapper->SetInputConnection(sphere->GetOutputPort());
   vtkNew<vtkActor> actor;
   actor->SetMapper(mapper);
+  renderer->AddActor(actor);
+}
+
+void TranslucentSpheres(vtkRenderer* renderer)
+{
+  const double colors[3][3] = { { 1.0, 0.3, 0.2 }, { 0.2, 0.9, 0.3 }, { 0.3, 0.4, 1.0 } };
+  for (int i = 0; i < 10; ++i)
+  {
+    vtkNew<vtkSphereSource> sphere;
+    sphere->SetThetaResolution(24);
+    sphere->SetPhiResolution(24);
+    sphere->SetCenter(0.04 * (i - 5), 0.03 * (i % 3), 0.1 * (i - 5));
+    vtkNew<vtkPolyDataMapper> mapper;
+    mapper->SetInputConnection(sphere->GetOutputPort());
+    vtkNew<vtkActor> actor;
+    actor->SetMapper(mapper);
+    actor->GetProperty()->SetColor(colors[i % 3][0], colors[i % 3][1], colors[i % 3][2]);
+    actor->GetProperty()->SetOpacity(0.08 + 0.01 * i);
+    renderer->AddActor(actor);
+  }
+  renderer->SetBackground(0.1, 0.1, 0.1);
+}
+
+void TranslucentSpheresAroundOpaque(vtkRenderer* renderer)
+{
+  TranslucentSpheres(renderer);
+  // The resolve drops the translucent fragments this square hides. It faces the camera: a
+  // silhouette's steep depth slope rounds differently in the two shaders.
+  vtkNew<vtkPlaneSource> square;
+  square->SetOrigin(-0.2, -0.25, 0.05);
+  square->SetPoint1(0.3, -0.25, 0.05);
+  square->SetPoint2(-0.2, 0.25, 0.05);
+  vtkNew<vtkPolyDataMapper> mapper;
+  mapper->SetInputConnection(square->GetOutputPort());
+  vtkNew<vtkActor> actor;
+  actor->SetMapper(mapper);
+  actor->GetProperty()->SetColor(0.9, 0.8, 0.2);
   renderer->AddActor(actor);
 }
 
@@ -223,6 +261,9 @@ int TestSlangPassParity(int, char*[])
     { "premultiplied textured background", { "BackgroundQuad" },
       [](vtkRenderer* renderer) { Textured(renderer, true); } },
     { "present and depth readback", { "ColorCopy", "DepthCopy" }, AddSphere, true },
+    { "deep framebuffer resolve", { "DeepFramebufferResolve" }, TranslucentSpheres },
+    { "deep framebuffer resolve around opaque geometry", { "DeepFramebufferResolve" },
+      TranslucentSpheresAroundOpaque },
     { "cube skybox", { "Skybox" },
       [](vtkRenderer* renderer) { Skybox(renderer, vtkSkybox::Cube, false); } },
     { "sphere skybox with gamma correction", { "Skybox" },
