@@ -7,6 +7,7 @@
 #include "Private/vtkWebGPUComputeBufferInternals.h"
 #include "Private/vtkWebGPUHandle.h"
 #include "Private/vtkWebGPUHelpersPrivate.h"
+#include "Private/vtkWebGPUSlangInternals.h"
 #include "VTKCellToGraphicsPrimitive.h"
 #include "vtkABINamespace.h"
 #include "vtkCellArray.h"
@@ -18,9 +19,12 @@
 #include "vtkPointData.h"
 #include "vtkPoints.h"
 #include "vtkPolyData.h"
+#include "vtkStringFormatter.h"
 #include "vtkUnsignedCharArray.h"
 #include "vtkWebGPUComputeBuffer.h"
 #include "vtkWebGPUComputePipeline.h"
+
+#include "vtkCellToGraphicsPrimitiveSlang.h"
 
 #include <algorithm>
 #include <unordered_map>
@@ -108,10 +112,11 @@ vtkSmartPointer<vtkWebGPUComputeBuffer> MakeTopologyFlagsBuffer(
   return buffer;
 }
 
+const vtkTypeUInt32 MAX_WORKGROUPS_PER_DIM = 65535;
+
 // Function to factor the number into three multiples
 int Factorize(vtkTypeUInt32 n, std::array<vtkTypeUInt32, 3>& result)
 {
-  const vtkTypeUInt32 MAX_WORKGROUPS_PER_DIM = 65535;
   if (n > MAX_WORKGROUPS_PER_DIM)
   {
     result[0] = MAX_WORKGROUPS_PER_DIM;
@@ -294,7 +299,8 @@ vtkIdType vtkWebGPUCellToPrimitiveConverter::GetTessellatedPrimitiveSizeOffsetFo
 bool vtkWebGPUCellToPrimitiveConverter::GetNeedToRebuildCellToPrimitiveComputePipeline(
   vtkCellArray* cellArray, TopologySourceType topologySourceType)
 {
-  return cellArray->GetMTime() > this->TopologyBuildTimestamp[topologySourceType];
+  const vtkMTimeType built = this->TopologyBuildTimestamp[topologySourceType].GetMTime();
+  return cellArray->GetMTime() > built || vtkWebGPUSlangInternals::GetRequestMTime(nullptr) > built;
 }
 
 //------------------------------------------------------------------------------
@@ -452,7 +458,13 @@ vtkWebGPUCellToPrimitiveConverter::CreateCellToPrimitiveComputePassForCellType(
   this->ComputePasses[topologySourceType] = pipeline->CreateComputePass();
   pass = this->ComputePasses[topologySourceType];
   pass->SetLabel(TopologyConversionShaderEntrypoints[topologySourceType]);
-  pass->SetShaderSource(VTKCellToGraphicsPrimitive);
+  static const vtkWebGPUSlangInternals::Program program{ vtkCellToGraphicsPrimitiveSlang,
+    { "polygon_to_triangle", "poly_line_to_line", "poly_vertex_to_vertex", "polygon_edges_to_lines",
+      "cell_to_points" } };
+  pass->SetShaderSource(vtkWebGPUSlangInternals::GetPassSource(this, program,
+    { { "VTK_MAX_WORKGROUPS_PER_DIMENSION", vtk::to_string(MAX_WORKGROUPS_PER_DIM) + "u" } },
+    VTKCellToGraphicsPrimitive, vtkWebGPUSlangInternals::GetGlobalRequest(), this->SlangError,
+    "CellToGraphicsPrimitive"));
   pass->SetShaderEntryPoint(::TopologyConversionShaderEntrypoints[topologySourceType]);
   return std::make_pair(pass, pipeline);
 }

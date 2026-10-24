@@ -3,11 +3,14 @@
 
 #include "vtkActor.h"
 #include "vtkCamera.h"
+#include "vtkCellArray.h"
 #include "vtkElevationFilter.h"
 #include "vtkImageData.h"
 #include "vtkNew.h"
 #include "vtkPointData.h"
 #include "vtkPointSource.h"
+#include "vtkPoints.h"
+#include "vtkPolyData.h"
 #include "vtkPolyDataMapper.h"
 #include "vtkProperty.h"
 #include "vtkRenderWindow.h"
@@ -134,6 +137,51 @@ void PointCloud(vtkRenderer* renderer)
   actor->SetMapper(mapper);
   renderer->AddActor(actor);
   AddSphere(renderer);
+}
+
+void Cells(vtkRenderer* renderer, int representation)
+{
+  const double coordinates[][3] = { { -0.9, -0.9, 0 }, { -0.1, -0.9, 0 }, { -0.1, -0.6, 0 },
+    { -0.6, -0.6, 0 }, { -0.6, -0.1, 0 }, { -0.9, -0.1, 0 }, { 0.1, -0.9, 0 }, { 0.9, -0.9, 0 },
+    { 0.9, -0.3, 0 }, { 0.5, -0.1, 0 }, { 0.1, -0.3, 0 }, { -0.9, 0.1, 0 }, { -0.1, 0.1, 0 },
+    { -0.1, 0.9, 0 }, { -0.9, 0.9, 0 }, { 0.1, 0.1, 0 }, { 0.9, 0.2, 0 }, { 0.4, 0.5, 0 },
+    { 0.1, 0.9, 0 }, { 0.5, 0.7, 0 }, { 0.9, 0.9, 0 } };
+  vtkNew<vtkPoints> points;
+  for (const auto& coordinate : coordinates)
+  {
+    points->InsertNextPoint(coordinate);
+  }
+  vtkNew<vtkCellArray> polys;
+  const vtkIdType lShape[] = { 0, 1, 2, 3, 4, 5 };
+  const vtkIdType pentagon[] = { 6, 7, 7, 8, 9, 10 };
+  const vtkIdType quad[] = { 11, 12, 13, 14 };
+  const vtkIdType triangle[] = { 15, 16, 17 };
+  polys->InsertNextCell(6, lShape);
+  polys->InsertNextCell(6, pentagon);
+  polys->InsertNextCell(4, quad);
+  polys->InsertNextCell(3, triangle);
+  vtkNew<vtkCellArray> lines;
+  const vtkIdType polyline[] = { 18, 19, 20, 16 };
+  lines->InsertNextCell(4, polyline);
+  vtkNew<vtkCellArray> verts;
+  const vtkIdType polyvertex[] = { 18, 19, 20 };
+  verts->InsertNextCell(3, polyvertex);
+  vtkNew<vtkPolyData> polyData;
+  polyData->SetPoints(points);
+  polyData->SetPolys(polys);
+  polyData->SetLines(lines);
+  polyData->SetVerts(verts);
+
+  vtkNew<vtkPolyDataMapper> mapper;
+  mapper->SetInputData(polyData);
+  vtkNew<vtkActor> actor;
+  actor->SetMapper(mapper);
+  actor->GetProperty()->SetRepresentation(representation);
+  actor->GetProperty()->SetEdgeVisibility(representation == VTK_SURFACE);
+  actor->GetProperty()->SetEdgeColor(1, 1, 0);
+  actor->GetProperty()->SetLineWidth(2);
+  actor->GetProperty()->SetPointSize(4);
+  renderer->AddActor(actor);
 }
 
 void Gradient(vtkRenderer* renderer, vtkViewport::GradientModes mode, bool dither)
@@ -285,6 +333,12 @@ int TestSlangPassParity(int, char*[])
     { "deep framebuffer resolve", { "DeepFramebufferResolve" }, TranslucentSpheres },
     { "deep framebuffer resolve around opaque geometry", { "DeepFramebufferResolve" },
       TranslucentSpheresAroundOpaque },
+    { "cells to triangles, lines and vertices", { "CellToGraphicsPrimitive" },
+      [](vtkRenderer* renderer) { Cells(renderer, VTK_SURFACE); } },
+    { "polygon edges to lines", { "CellToGraphicsPrimitive" },
+      [](vtkRenderer* renderer) { Cells(renderer, VTK_WIREFRAME); } },
+    { "cells to points", { "CellToGraphicsPrimitive" },
+      [](vtkRenderer* renderer) { Cells(renderer, VTK_POINTS); } },
     { "point cloud depth copies",
       { "PointCloudCopyDepthFromWindow", "PointCloudCopyDepthToWindow" }, PointCloud },
     { "cube skybox", { "Skybox" },
