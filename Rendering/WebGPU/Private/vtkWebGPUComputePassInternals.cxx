@@ -492,7 +492,7 @@ void vtkWebGPUComputePassInternals::CreateShaderModule()
 {
   this->ShaderModule =
     vtkWebGPU::ShaderModule::Acquire(vtkWebGPUShaderModuleInternals::CreateFromWGSL(
-      this->WGPUConfiguration->GetDevice(), this->ParentPass->ShaderSource));
+      this->WGPUConfiguration->GetDevice(), this->ParentPass->GetCompiledShaderSource()));
 }
 
 //------------------------------------------------------------------------------

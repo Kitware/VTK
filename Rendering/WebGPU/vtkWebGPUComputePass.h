@@ -73,6 +73,20 @@ public:
 
   ///@{
   /**
+   * Set/get the Slang source of the shader. When set, the pass compiles it to WGSL through
+   * SlangKit, with the entry point given by SetShaderEntryPoint(), and uses it in place of the WGSL
+   * source. If it fails to compile, the pass reports an error and uses the WGSL source, if any.
+   * Declare each binding with `[vk::binding(binding, group)]` to match the buffers and textures
+   * added to the pass.
+   */
+  vtkGetMacro(SlangShaderSource, std::string);
+  void SetSlangShaderSource(const std::string& source);
+  ///@}
+
+  void SetSlangShaderSourceFromPath(const char* shaderFilePath);
+
+  ///@{
+  /**
    * Set/get the entry (name of the function) of the WGSL compute shader
    */
   vtkGetMacro(ShaderEntryPoint, std::string);
@@ -357,8 +371,13 @@ private:
   friend class vtkWebGPURenderWindow;
   friend class vtkWebGPURenderer;
 
+  const std::string& GetCompiledShaderSource();
+
   std::string ShaderSource;
   std::string ShaderEntryPoint;
+  std::string SlangShaderSource;
+  std::string SlangCompiledKey;
+  std::string SlangWGSL;
 
   // How many groups to launch when dispatching the compute
   unsigned int GroupsX = 0, GroupsY = 0, GroupsZ = 0;

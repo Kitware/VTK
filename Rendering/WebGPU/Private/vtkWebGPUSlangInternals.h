@@ -57,6 +57,10 @@ public:
     std::string& error, const std::string& label = std::string(),
     std::string* customizationError = nullptr);
 
+  static bool CompileSource(const std::string& source, const std::vector<std::string>& entryPoints,
+    const vtkSlangShaderManager::StringPairs& defines, std::string& wgsl, std::string& error,
+    const std::string& label);
+
   static const char* GetPassSource(vtkObject* reporter, const Program& program,
     const vtkSlangShaderManager::StringPairs& defines, const char* wgsl, bool requested,
     std::string& reported, const std::string& label);

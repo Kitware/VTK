@@ -201,6 +201,23 @@ void vtkWebGPUSlangInternals::ReportIgnoredSpecializations(
 }
 
 //------------------------------------------------------------------------------
+bool vtkWebGPUSlangInternals::CompileSource(const std::string& source,
+  const std::vector<std::string>& entryPoints, const vtkSlangShaderManager::StringPairs& defines,
+  std::string& wgsl, std::string& error, const std::string& label)
+{
+  std::lock_guard<std::mutex> lock(GetManagerMutex());
+  vtkSlangShaderManager* manager = GetManager();
+  wgsl = manager->CompileSourceToWGSL(source, entryPoints, defines, {}, {}, {}, label);
+  if (wgsl.empty())
+  {
+    error = "the Slang shaders failed to compile:\n" + manager->GetLastDiagnostics();
+    return false;
+  }
+  error.clear();
+  return true;
+}
+
+//------------------------------------------------------------------------------
 const char* vtkWebGPUSlangInternals::GetPassSource(vtkObject* reporter, const Program& program,
   const vtkSlangShaderManager::StringPairs& defines, const char* wgsl, bool requested,
   std::string& reported, const std::string& label)
@@ -231,14 +248,7 @@ const char* vtkWebGPUSlangInternals::GetPassSource(vtkObject* reporter, const Pr
   if (found == passes.end())
   {
     Compiled pass;
-    std::lock_guard<std::mutex> managerLock(GetManagerMutex());
-    vtkSlangShaderManager* manager = GetManager();
-    pass.WGSL =
-      manager->CompileSourceToWGSL(program.Source, program.EntryPoints, defines, {}, {}, {}, label);
-    if (pass.WGSL.empty())
-    {
-      pass.Error = "the Slang shaders failed to compile:\n" + manager->GetLastDiagnostics();
-    }
+    CompileSource(program.Source, program.EntryPoints, defines, pass.WGSL, pass.Error, label);
     found = passes.emplace(key, std::move(pass)).first;
   }
   const Compiled& pass = found->second;

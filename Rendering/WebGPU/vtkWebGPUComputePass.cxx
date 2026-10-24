@@ -5,6 +5,7 @@
 #include "Private/vtkWebGPUComputePassBufferStorageInternals.h"
 #include "Private/vtkWebGPUComputePassInternals.h"
 #include "Private/vtkWebGPUComputePassTextureStorageInternals.h"
+#include "Private/vtkWebGPUSlangInternals.h"
 #include "vtkAOSDataArrayTemplate.h"
 #include "vtkArrayDispatch.h"
 #include "vtkDataArray.h"
@@ -73,6 +74,7 @@ vtkWebGPUComputePass::~vtkWebGPUComputePass()
 void vtkWebGPUComputePass::PrintSelf(ostream& os, vtkIndent indent)
 {
   os << indent << "ShaderSource: " << this->ShaderSource << std::endl;
+  os << indent << "SlangShaderSource: " << this->SlangShaderSource << std::endl;
   os << indent << "ShaderEntryPoint: " << this->ShaderEntryPoint << std::endl;
 
   os << indent << "Groups X/Y/Z: " << this->GroupsX << ", " << this->GroupsY << ", "
@@ -120,6 +122,61 @@ void vtkWebGPUComputePass::SetShaderSourceFromPath(const char* shaderFilePath)
     (std::istreambuf_iterator<char>(inputFileStream)), std::istreambuf_iterator<char>());
 
   this->SetShaderSource(source);
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUComputePass::SetSlangShaderSource(const std::string& source)
+{
+  if (this->SlangShaderSource == source)
+  {
+    return;
+  }
+  this->SlangShaderSource = source;
+  if (this->Internals->Initialized)
+  {
+    this->Internals->Initialized = false;
+    this->Internals->BindGroupOrLayoutsInvalidated = true;
+  }
+  this->Modified();
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUComputePass::SetSlangShaderSourceFromPath(const char* shaderFilePath)
+{
+  if (!vtksys::SystemTools::FileExists(shaderFilePath))
+  {
+    vtkLogF(ERROR, "Given shader file path '%s' doesn't exist", shaderFilePath);
+
+    return;
+  }
+
+  vtksys::ifstream inputFileStream(shaderFilePath);
+  std::string source(
+    (std::istreambuf_iterator<char>(inputFileStream)), std::istreambuf_iterator<char>());
+
+  this->SetSlangShaderSource(source);
+}
+
+//------------------------------------------------------------------------------
+const std::string& vtkWebGPUComputePass::GetCompiledShaderSource()
+{
+  if (this->SlangShaderSource.empty())
+  {
+    return this->ShaderSource;
+  }
+  std::string key = this->ShaderEntryPoint + '\n' + this->SlangShaderSource;
+  if (key != this->SlangCompiledKey)
+  {
+    this->SlangCompiledKey = std::move(key);
+    std::string error;
+    if (!vtkWebGPUSlangInternals::CompileSource(this->SlangShaderSource, { this->ShaderEntryPoint },
+          {}, this->SlangWGSL, error, this->Label))
+    {
+      vtkErrorMacro(<< "Slang compute shader: " << error
+                    << (this->ShaderSource.empty() ? "." : "; using the WGSL shader."));
+    }
+  }
+  return this->SlangWGSL.empty() ? this->ShaderSource : this->SlangWGSL;
 }
 
 //------------------------------------------------------------------------------
