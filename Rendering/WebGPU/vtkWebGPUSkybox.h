@@ -100,6 +100,8 @@ private:
   bool LastUnfilterableTexture = false;
   // The renderer draws a blurred skybox into another format than the rest of its geometry.
   WGPUTextureFormat LastColorTextureFormat = WGPUTextureFormat_Undefined;
+  bool LastSlang = false;
+  std::string SlangError;
 
   WGPURenderPipeline Pipeline = nullptr;
   WGPUBindGroupLayout BindGroupLayout = nullptr;

@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include "vtkActor.h"
+#include "vtkCamera.h"
 #include "vtkImageData.h"
 #include "vtkNew.h"
 #include "vtkPointData.h"
 #include "vtkPolyDataMapper.h"
 #include "vtkRenderWindow.h"
 #include "vtkRenderer.h"
+#include "vtkSkybox.h"
 #include "vtkSlangShaderManager.h"
 #include "vtkSphereSource.h"
 #include "vtkStringOutputWindow.h"
@@ -119,6 +121,55 @@ void Textured(vtkRenderer* renderer, bool premultiplied)
   AddSphere(renderer);
 }
 
+vtkSmartPointer<vtkImageData> Pattern(int face)
+{
+  constexpr int n = 32;
+  auto image = vtkSmartPointer<vtkImageData>::New();
+  image->SetDimensions(n, n, 1);
+  image->AllocateScalars(VTK_UNSIGNED_CHAR, 3);
+  auto* pixels = static_cast<unsigned char*>(image->GetScalarPointer());
+  for (int j = 0; j < n; ++j)
+  {
+    for (int i = 0; i < n; ++i)
+    {
+      unsigned char* pixel = pixels + 3 * (i + n * j);
+      pixel[0] = static_cast<unsigned char>(8 * i);
+      pixel[1] = static_cast<unsigned char>(8 * j);
+      pixel[2] = static_cast<unsigned char>(((i / 4 + j / 4) % 2) ? 40 * face + 40 : 20);
+    }
+  }
+  return image;
+}
+
+void Skybox(vtkRenderer* renderer, int projection, bool gamma)
+{
+  vtkNew<vtkTexture> texture;
+  if (projection == vtkSkybox::Cube)
+  {
+    texture->CubeMapOn();
+    for (int face = 0; face < 6; ++face)
+    {
+      texture->SetInputDataObject(face, Pattern(face));
+    }
+  }
+  else
+  {
+    texture->SetInputData(Pattern(0));
+  }
+  texture->InterpolateOn();
+  texture->RepeatOn();
+  vtkNew<vtkSkybox> skybox;
+  skybox->SetProjection(projection);
+  skybox->SetGammaCorrect(gamma);
+  skybox->SetFloorPlane(0.f, 1.f, 0.f, -1.f);
+  skybox->SetTexture(texture);
+  renderer->AddActor(skybox);
+  AddSphere(renderer);
+  renderer->ResetCamera();
+  renderer->GetActiveCamera()->Azimuth(30);
+  renderer->GetActiveCamera()->Elevation(projection == vtkSkybox::Floor ? -20 : 20);
+}
+
 struct Variant
 {
   std::string Name;
@@ -172,6 +223,14 @@ int TestSlangPassParity(int, char*[])
     { "premultiplied textured background", { "BackgroundQuad" },
       [](vtkRenderer* renderer) { Textured(renderer, true); } },
     { "present and depth readback", { "ColorCopy", "DepthCopy" }, AddSphere, true },
+    { "cube skybox", { "Skybox" },
+      [](vtkRenderer* renderer) { Skybox(renderer, vtkSkybox::Cube, false); } },
+    { "sphere skybox with gamma correction", { "Skybox" },
+      [](vtkRenderer* renderer) { Skybox(renderer, vtkSkybox::Sphere, true); } },
+    { "stereo sphere skybox", { "Skybox" },
+      [](vtkRenderer* renderer) { Skybox(renderer, vtkSkybox::StereoSphere, false); } },
+    { "floor seen from below", { "Skybox" },
+      [](vtkRenderer* renderer) { Skybox(renderer, vtkSkybox::Floor, false); } },
   };
 
   int result = EXIT_SUCCESS;
