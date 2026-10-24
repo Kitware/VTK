@@ -13,6 +13,7 @@
 #include "vtk_wgpu.h"                 // for webgpu C API
 
 #include <memory>        // for std::unique_ptr
+#include <string>        // for the Slang errors already reported
 #include <unordered_set> // for the set of actors rendered last frame
 #include <vector>        // for the list of visible props
 
@@ -685,6 +686,8 @@ private:
   /// The vtkFrustumCoverageCuller that vtkRenderer's constructor installs. Not owned.
   vtkWeakPtr<vtkCuller> DefaultCuller;
   bool WarnedAboutCullingWithRenderBundles = false;
+
+  std::string SlangBackgroundError;
 };
 
 #define vtkWebGPURenderer_OVERRIDE_ATTRIBUTES vtkWebGPURenderer::CreateOverrideAttributes()

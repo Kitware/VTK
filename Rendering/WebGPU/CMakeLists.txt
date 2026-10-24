@@ -200,7 +200,10 @@ set(private_shader_files
   slang/vtkPolyDataSurfaceSlang.slang
   slang/vtkLabelsSlang.slang
   slang/vtkPolyData2DSlang.slang
-  slang/vtkPointCloudSlang.slang)
+  slang/vtkPointCloudSlang.slang
+  slang/vtkBackgroundSlang.slang
+  slang/vtkColorCopySlang.slang
+  slang/vtkCopyDepthTextureToBufferSlang.slang)
 
 set(public_shader_files
   Testing/Cxx/TestShaders/TestComputePassShader.wgsl

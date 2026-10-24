@@ -57,6 +57,10 @@ public:
     std::string& error, const std::string& label = std::string(),
     std::string* customizationError = nullptr);
 
+  static const char* GetPassSource(vtkObject* reporter, const Program& program,
+    const vtkSlangShaderManager::StringPairs& defines, const char* wgsl, bool requested,
+    std::string& reported, const std::string& label);
+
   static const char* GetSource();
 
   static bool IsSampler(const Parameters::Resource& resource);

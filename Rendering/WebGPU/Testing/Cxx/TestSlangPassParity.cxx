@@ -1,0 +1,234 @@
+// SPDX-FileCopyrightText: Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
+// SPDX-License-Identifier: BSD-3-Clause
+
+#include "vtkActor.h"
+#include "vtkImageData.h"
+#include "vtkNew.h"
+#include "vtkPointData.h"
+#include "vtkPolyDataMapper.h"
+#include "vtkRenderWindow.h"
+#include "vtkRenderer.h"
+#include "vtkSlangShaderManager.h"
+#include "vtkSphereSource.h"
+#include "vtkStringOutputWindow.h"
+#include "vtkTesting.h"
+#include "vtkTexture.h"
+#include "vtkUnsignedCharArray.h"
+#include "vtkWebGPURenderWindow.h"
+#include "vtkWebGPUShaderProperty.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <functional>
+#include <iostream>
+#include <string>
+#include <vector>
+
+namespace
+{
+constexpr int Size = 120;
+
+int Fail(const std::string& what)
+{
+  std::cerr << "FAILED: " << what << "\n";
+  return EXIT_FAILURE;
+}
+
+void Grab(vtkRenderWindow* renWin, vtkUnsignedCharArray* pixels, std::vector<float>& depth)
+{
+  renWin->Render();
+  renWin->GetPixelData(0, 0, Size - 1, Size - 1, 1, pixels);
+  depth.assign(Size * Size, 0.f);
+  renWin->GetZbufferData(0, 0, Size - 1, Size - 1, depth.data());
+}
+
+double DifferingFraction(vtkUnsignedCharArray* a, vtkUnsignedCharArray* b, int threshold)
+{
+  const vtkIdType n = a->GetNumberOfTuples();
+  const int comps = a->GetNumberOfComponents();
+  vtkIdType differing = 0;
+  for (vtkIdType i = 0; i < n; ++i)
+  {
+    int maxDiff = 0;
+    for (int c = 0; c < 3; ++c)
+    {
+      const int d = std::abs(static_cast<int>(a->GetValue(i * comps + c)) -
+        static_cast<int>(b->GetValue(i * comps + c)));
+      maxDiff = d > maxDiff ? d : maxDiff;
+    }
+    differing += maxDiff > threshold ? 1 : 0;
+  }
+  return static_cast<double>(differing) / static_cast<double>(n);
+}
+
+void AddSphere(vtkRenderer* renderer)
+{
+  vtkNew<vtkSphereSource> sphere;
+  sphere->SetThetaResolution(24);
+  sphere->SetPhiResolution(24);
+  vtkNew<vtkPolyDataMapper> mapper;
+  mapper->SetInputConnection(sphere->GetOutputPort());
+  vtkNew<vtkActor> actor;
+  actor->SetMapper(mapper);
+  renderer->AddActor(actor);
+}
+
+void Gradient(vtkRenderer* renderer, vtkViewport::GradientModes mode, bool dither)
+{
+  renderer->GradientBackgroundOn();
+  renderer->SetBackground(0.1, 0.2, 0.6);
+  renderer->SetBackground2(0.9, 0.7, 0.3);
+  renderer->SetGradientMode(mode);
+  renderer->SetDitherGradient(dither);
+  AddSphere(renderer);
+}
+
+void Textured(vtkRenderer* renderer, bool premultiplied)
+{
+  constexpr int side = 32;
+  vtkNew<vtkImageData> image;
+  image->SetDimensions(side, side, 1);
+  image->AllocateScalars(VTK_UNSIGNED_CHAR, 4);
+  auto* scalars = vtkUnsignedCharArray::SafeDownCast(image->GetPointData()->GetScalars());
+  for (int j = 0; j < side; ++j)
+  {
+    for (int i = 0; i < side; ++i)
+    {
+      // A checkerboard whose alpha ramps up the image shows how the texture covers the background.
+      const bool odd = ((i / 4) + (j / 4)) % 2 != 0;
+      const int alpha = 8 * j;
+      int rgb[3] = { odd ? 230 : 40, 120, odd ? 40 : 200 };
+      for (int& c : rgb)
+      {
+        c = premultiplied ? c * alpha / 255 : c;
+      }
+      const unsigned char tuple[4] = { static_cast<unsigned char>(rgb[0]),
+        static_cast<unsigned char>(rgb[1]), static_cast<unsigned char>(rgb[2]),
+        static_cast<unsigned char>(alpha) };
+      scalars->SetTypedTuple(j * side + i, tuple);
+    }
+  }
+  vtkNew<vtkTexture> texture;
+  texture->SetInputData(image);
+  texture->SetPremultipliedAlpha(premultiplied);
+  renderer->TexturedBackgroundOn();
+  renderer->SetBackgroundTexture(texture);
+  renderer->SetBackground(0.1, 0.2, 0.6);
+  AddSphere(renderer);
+}
+
+struct Variant
+{
+  std::string Name;
+  std::vector<std::string> Labels;
+  std::function<void(vtkRenderer*)> Setup;
+  bool OnScreen = false;
+};
+}
+
+int TestSlangPassParity(int, char*[])
+{
+  if (!vtkSlangShaderManager::IsSlangAvailable())
+  {
+    std::cout << "Slang is unavailable; skipping.\n";
+    return VTK_SKIP_RETURN_CODE;
+  }
+
+  const auto dump = std::filesystem::temp_directory_path() / "TestSlangPassParity";
+  std::filesystem::remove_all(dump);
+#ifdef _WIN32
+  _putenv_s("SLANGKIT_DUMP_DIR", dump.string().c_str());
+#else
+  setenv("SLANGKIT_DUMP_DIR", dump.string().c_str(), 1);
+#endif
+
+  vtkNew<vtkStringOutputWindow> output;
+  vtkOutputWindow::SetInstance(output);
+
+  using Modes = vtkViewport::GradientModes;
+  const std::vector<Variant> variants = {
+    // A renderer that covers its window clears with load operations. One that covers part of it
+    // draws the background with the shader.
+    { "solid background", { "Background" },
+      [](vtkRenderer* renderer)
+      {
+        renderer->SetViewport(0, 0, 0.5, 1);
+        renderer->SetBackground(0.2, 0.3, 0.4);
+        AddSphere(renderer);
+      } },
+    { "vertical gradient", { "BackgroundQuad" },
+      [](vtkRenderer* renderer) { Gradient(renderer, Modes::VTK_GRADIENT_VERTICAL, false); } },
+    { "horizontal gradient", { "BackgroundQuad" },
+      [](vtkRenderer* renderer) { Gradient(renderer, Modes::VTK_GRADIENT_HORIZONTAL, false); } },
+    { "radial gradient to the farthest side", { "BackgroundQuad" }, [](vtkRenderer* renderer)
+      { Gradient(renderer, Modes::VTK_GRADIENT_RADIAL_VIEWPORT_FARTHEST_SIDE, false); } },
+    { "dithered radial gradient to the farthest corner", { "BackgroundQuad" },
+      [](vtkRenderer* renderer)
+      { Gradient(renderer, Modes::VTK_GRADIENT_RADIAL_VIEWPORT_FARTHEST_CORNER, true); } },
+    { "textured background", { "BackgroundQuad" },
+      [](vtkRenderer* renderer) { Textured(renderer, false); } },
+    { "premultiplied textured background", { "BackgroundQuad" },
+      [](vtkRenderer* renderer) { Textured(renderer, true); } },
+    { "present and depth readback", { "ColorCopy", "DepthCopy" }, AddSphere, true },
+  };
+
+  int result = EXIT_SUCCESS;
+  for (const auto& variant : variants)
+  {
+    vtkNew<vtkRenderWindow> renWin;
+    if (vtkWebGPURenderWindow::SafeDownCast(renWin) == nullptr)
+    {
+      return Fail("this test needs the WebGPU rendering backend");
+    }
+    renWin->SetSize(Size, Size);
+    renWin->SetShowWindow(variant.OnScreen);
+    renWin->SetUseOffScreenBuffers(!variant.OnScreen);
+    vtkNew<vtkRenderer> renderer;
+    renWin->AddRenderer(renderer);
+    variant.Setup(renderer);
+
+    const std::size_t mark = output->GetOutput().size();
+    vtkNew<vtkUnsignedCharArray> wgsl, slang;
+    std::vector<float> wgslDepth, slangDepth;
+    vtkWebGPUShaderProperty::GlobalUseSlangOff();
+    Grab(renWin, wgsl, wgslDepth);
+    vtkWebGPUShaderProperty::GlobalUseSlangOn();
+    Grab(renWin, slang, slangDepth);
+    vtkWebGPUShaderProperty::GlobalUseSlangOff();
+
+    for (const auto& label : variant.Labels)
+    {
+      if (!std::filesystem::exists(dump / label))
+      {
+        result = Fail(variant.Name + ": " + label + " did not compile through Slang");
+      }
+    }
+    const std::string messages = output->GetOutput().substr(mark);
+    if (messages.find("Slang shading") != std::string::npos)
+    {
+      result = Fail(variant.Name + ": " + messages);
+    }
+    const double differing = DifferingFraction(wgsl, slang, 1);
+    std::cout << variant.Name << ": " << 100 * differing << "% of pixels differ\n";
+    if (differing > 0.001)
+    {
+      result = Fail(variant.Name + ": Slang differs from WGSL in " +
+        std::to_string(100 * differing) + "% of pixels");
+    }
+    float depthDifference = 0.f;
+    for (std::size_t i = 0; i < wgslDepth.size(); ++i)
+    {
+      depthDifference = std::max(depthDifference, std::abs(wgslDepth[i] - slangDepth[i]));
+    }
+    std::cout << variant.Name << ": depth differs by up to " << depthDifference << "\n";
+    if (depthDifference > 1e-5f)
+    {
+      result = Fail(variant.Name + ": the depth read back with Slang differs by " +
+        std::to_string(depthDifference));
+    }
+  }
+  std::filesystem::remove_all(dump);
+  return result;
+}
