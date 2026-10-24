@@ -310,6 +310,10 @@ private:
   // Callback command for when the render window that this occlusion culler is attached to is
   // resized
   vtkSmartPointer<vtkCallbackCommand> WindowResizedCallbackCommand;
+
+  std::string SlangCopyDepthError;
+  std::string SlangMipmapsError;
+  std::string SlangCullingError;
 };
 
 VTK_ABI_NAMESPACE_END

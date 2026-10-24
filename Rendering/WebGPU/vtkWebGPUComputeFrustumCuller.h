@@ -176,6 +176,8 @@ private:
   int OutputIndicesBufferIndex = -1;
   // Index of the buffer that contains the number of actors that were not culled
   int OutputObjectCountBufferIndex = -1;
+
+  std::string SlangError;
 };
 
 VTK_ABI_NAMESPACE_END

@@ -4,9 +4,11 @@
 #include "vtkActor.h"
 #include "vtkCamera.h"
 #include "vtkCellArray.h"
+#include "vtkCullerCollection.h"
 #include "vtkElevationFilter.h"
 #include "vtkImageData.h"
 #include "vtkNew.h"
+#include "vtkPlaneSource.h"
 #include "vtkPointData.h"
 #include "vtkPointSource.h"
 #include "vtkPoints.h"
@@ -15,6 +17,7 @@
 #include "vtkProperty.h"
 #include "vtkRenderWindow.h"
 #include "vtkRenderer.h"
+#include "vtkRendererCollection.h"
 #include "vtkSkybox.h"
 #include "vtkSlangShaderManager.h"
 #include "vtkSphereSource.h"
@@ -22,8 +25,11 @@
 #include "vtkTesting.h"
 #include "vtkTexture.h"
 #include "vtkUnsignedCharArray.h"
+#include "vtkWebGPUComputeFrustumCuller.h"
+#include "vtkWebGPUComputeOcclusionCuller.h"
 #include "vtkWebGPUComputePointCloudMapper.h"
 #include "vtkWebGPURenderWindow.h"
+#include "vtkWebGPURenderer.h"
 #include "vtkWebGPUShaderProperty.h"
 
 #include <algorithm>
@@ -45,9 +51,14 @@ int Fail(const std::string& what)
   return EXIT_FAILURE;
 }
 
-void Grab(vtkRenderWindow* renWin, vtkUnsignedCharArray* pixels, std::vector<float>& depth)
+void Grab(vtkRenderWindow* renWin, int frames, vtkUnsignedCharArray* pixels,
+  std::vector<float>& depth, int& props)
 {
-  renWin->Render();
+  for (int frame = 0; frame < frames; ++frame)
+  {
+    renWin->Render();
+  }
+  props = renWin->GetRenderers()->GetFirstRenderer()->GetNumberOfPropsRendered();
   renWin->GetPixelData(0, 0, Size - 1, Size - 1, 1, pixels);
   depth.assign(Size * Size, 0.f);
   renWin->GetZbufferData(0, 0, Size - 1, Size - 1, depth.data());
@@ -184,6 +195,68 @@ void Cells(vtkRenderer* renderer, int representation)
   renderer->AddActor(actor);
 }
 
+void AddBall(vtkRenderer* renderer, double x, double y, double z, double radius)
+{
+  vtkNew<vtkSphereSource> sphere;
+  sphere->SetCenter(x, y, z);
+  sphere->SetRadius(radius);
+  vtkNew<vtkPolyDataMapper> mapper;
+  mapper->SetInputConnection(sphere->GetOutputPort());
+  vtkNew<vtkActor> actor;
+  actor->SetMapper(mapper);
+  actor->GetProperty()->SetColor(0.5 + 0.1 * x, 0.5 + 0.1 * y, 0.8);
+  renderer->AddActor(actor);
+}
+
+void FrustumCulling(vtkRenderer* renderer)
+{
+  renderer->GetCullers()->RemoveAllItems();
+  vtkNew<vtkWebGPUComputeFrustumCuller> culler;
+  renderer->GetCullers()->AddItem(culler);
+  vtkWebGPURenderer::SafeDownCast(renderer)->UseRenderBundlesOff();
+  for (int i = -2; i <= 2; ++i)
+  {
+    for (int j = -2; j <= 2; ++j)
+    {
+      AddBall(renderer, i, j, 0, 0.3);
+    }
+  }
+  renderer->GetActiveCamera()->SetPosition(0, 0, 4);
+  renderer->GetActiveCamera()->SetFocalPoint(0, 0, 0);
+  renderer->ResetCameraClippingRange();
+}
+
+void OcclusionCulling(vtkRenderer* renderer)
+{
+  renderer->GetCullers()->RemoveAllItems();
+  vtkNew<vtkWebGPUComputeOcclusionCuller> culler;
+  renderer->GetRenderWindow()->Initialize();
+  culler->SetRenderWindow(vtkWebGPURenderWindow::SafeDownCast(renderer->GetRenderWindow()));
+  renderer->GetCullers()->AddItem(culler);
+  vtkWebGPURenderer::SafeDownCast(renderer)->UseRenderBundlesOff();
+  vtkNew<vtkPlaneSource> plane;
+  plane->SetOrigin(-0.6, -0.6, 1);
+  plane->SetPoint1(0.6, -0.6, 1);
+  plane->SetPoint2(-0.6, 0.6, 1);
+  vtkNew<vtkPolyDataMapper> mapper;
+  mapper->SetInputConnection(plane->GetOutputPort());
+  vtkNew<vtkActor> occluder;
+  occluder->SetMapper(mapper);
+  renderer->AddActor(occluder);
+  for (double x : { -0.3, 0.3 })
+  {
+    for (double y : { -0.3, 0.3 })
+    {
+      AddBall(renderer, x, y, -1, 0.15);
+    }
+  }
+  AddBall(renderer, -1.2, 0, -1, 0.15);
+  AddBall(renderer, 1.2, 0, -1, 0.15);
+  renderer->GetActiveCamera()->SetPosition(0, 0, 5);
+  renderer->GetActiveCamera()->SetFocalPoint(0, 0, 0);
+  renderer->ResetCameraClippingRange();
+}
+
 void Gradient(vtkRenderer* renderer, vtkViewport::GradientModes mode, bool dither)
 {
   renderer->GradientBackgroundOn();
@@ -283,6 +356,7 @@ struct Variant
   std::vector<std::string> Labels;
   std::function<void(vtkRenderer*)> Setup;
   bool OnScreen = false;
+  int Frames = 1;
 };
 }
 
@@ -339,6 +413,11 @@ int TestSlangPassParity(int, char*[])
       [](vtkRenderer* renderer) { Cells(renderer, VTK_WIREFRAME); } },
     { "cells to points", { "CellToGraphicsPrimitive" },
       [](vtkRenderer* renderer) { Cells(renderer, VTK_POINTS); } },
+    { "frustum culling", { "FrustumCulling" }, FrustumCulling, false, 2 },
+    { "occlusion culling",
+      { "OcclusionCullingCopyDepthTexture", "OcclusionCullingDepthMipmaps",
+        "OcclusionCullingPropsCulling" },
+      OcclusionCulling, false, 3 },
     { "point cloud depth copies",
       { "PointCloudCopyDepthFromWindow", "PointCloudCopyDepthToWindow" }, PointCloud },
     { "cube skybox", { "Skybox" },
@@ -369,11 +448,18 @@ int TestSlangPassParity(int, char*[])
     const std::size_t mark = output->GetOutput().size();
     vtkNew<vtkUnsignedCharArray> wgsl, slang;
     std::vector<float> wgslDepth, slangDepth;
+    int wgslProps = 0, slangProps = 0;
     vtkWebGPUShaderProperty::GlobalUseSlangOff();
-    Grab(renWin, wgsl, wgslDepth);
+    Grab(renWin, variant.Frames, wgsl, wgslDepth, wgslProps);
     vtkWebGPUShaderProperty::GlobalUseSlangOn();
-    Grab(renWin, slang, slangDepth);
+    Grab(renWin, variant.Frames, slang, slangDepth, slangProps);
     vtkWebGPUShaderProperty::GlobalUseSlangOff();
+
+    if (wgslProps != slangProps)
+    {
+      result = Fail(variant.Name + ": " + std::to_string(slangProps) +
+        " props rendered with Slang, " + std::to_string(wgslProps) + " with WGSL");
+    }
 
     for (const auto& label : variant.Labels)
     {
@@ -388,7 +474,8 @@ int TestSlangPassParity(int, char*[])
       result = Fail(variant.Name + ": " + messages);
     }
     const double differing = DifferingFraction(wgsl, slang, 1);
-    std::cout << variant.Name << ": " << 100 * differing << "% of pixels differ\n";
+    std::cout << variant.Name << ": " << 100 * differing << "% of pixels differ, " << wgslProps
+              << " props rendered\n";
     if (differing > 0.001)
     {
       result = Fail(variant.Name + ": Slang differs from WGSL in " +

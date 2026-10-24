@@ -5,9 +5,10 @@
 #include "OcclusionCullingCopyDepthTexture.h" // for copy depth buffer shader
 #include "OcclusionCullingDepthMipmaps.h"     // for depth buffer mipmap computation shader
 #include "OcclusionCullingPropsCulling.h"     // for occlusion culling shader
-#include "vtkCamera.h"                        // for manipulating the camera
-#include "vtkMatrix4x4.h"                     // for the view projection matrix
-#include "vtkObjectFactory.h"                 // for vtk standard new macro
+#include "Private/vtkWebGPUSlangInternals.h"
+#include "vtkCamera.h"        // for manipulating the camera
+#include "vtkMatrix4x4.h"     // for the view projection matrix
+#include "vtkObjectFactory.h" // for vtk standard new macro
 #include "vtkRendererCollection.h"
 #include "vtkStringFormatter.h"
 #include "vtkWebGPUComputeBuffer.h"
@@ -16,6 +17,10 @@
 #include "vtkWebGPUComputeTextureView.h"   // for texture views
 #include "vtkWebGPURenderWindow.h" // for submitting command buffers to the render window of the renderer
 #include "vtkWebGPURenderer.h" // for getting the actors rendered last frame
+
+#include "vtkOcclusionCullingCopyDepthTextureSlang.h"
+#include "vtkOcclusionCullingDepthMipmapsSlang.h"
+#include "vtkOcclusionCullingPropsCullingSlang.h"
 
 #include <unordered_set>
 
@@ -222,6 +227,21 @@ double vtkWebGPUComputeOcclusionCuller::Cull(
 
     this->Initialized = true;
   }
+
+  static const vtkWebGPUSlangInternals::Program copyDepth{ vtkOcclusionCullingCopyDepthTextureSlang,
+    { "computeMain" } };
+  static const vtkWebGPUSlangInternals::Program mipmaps{ vtkOcclusionCullingDepthMipmapsSlang,
+    { "computeMain" } };
+  static const vtkWebGPUSlangInternals::Program culling{ vtkOcclusionCullingPropsCullingSlang,
+    { "computeMain" } };
+  const bool slang = vtkWebGPUSlangInternals::GetGlobalRequest();
+  this->DepthBufferCopyPass->SetShaderSource(
+    vtkWebGPUSlangInternals::GetPassSource(this, copyDepth, {}, OcclusionCullingCopyDepthTexture,
+      slang, this->SlangCopyDepthError, "OcclusionCullingCopyDepthTexture"));
+  this->DepthMipmapsPass->SetShaderSource(vtkWebGPUSlangInternals::GetPassSource(this, mipmaps, {},
+    OcclusionCullingDepthMipmaps, slang, this->SlangMipmapsError, "OcclusionCullingDepthMipmaps"));
+  this->CullingPass->SetShaderSource(vtkWebGPUSlangInternals::GetPassSource(this, culling, {},
+    OcclusionCullingPropsCulling, slang, this->SlangCullingError, "OcclusionCullingPropsCulling"));
 
   // First rendering the actors that were rendered last frame to fill the z-buffer
   this->FirstPassRender(renderer, propList, listLength);

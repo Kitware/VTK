@@ -3,15 +3,18 @@
 
 #include "vtkWebGPUComputeFrustumCuller.h"
 #include "FrustumCullingShader.h" // For the frustum culling shader source code
-#include "vtkActor.h"             // for safe downcasting in the bounds recomputed callback
-#include "vtkCamera.h"            // for manipulating the camera data used by the shader
-#include "vtkCommand.h"           // for handling observers on bounds recomputed
-#include "vtkMatrix4x4.h"         // for manipulating the view-projection matrix
-#include "vtkObjectFactory.h"     // for vtk standard new macro
-#include "vtkProp.h"              // for manipulating props
-#include "vtkRenderer.h"          // for manipulating the renderer
+#include "Private/vtkWebGPUSlangInternals.h"
+#include "vtkActor.h"         // for safe downcasting in the bounds recomputed callback
+#include "vtkCamera.h"        // for manipulating the camera data used by the shader
+#include "vtkCommand.h"       // for handling observers on bounds recomputed
+#include "vtkMatrix4x4.h"     // for manipulating the view-projection matrix
+#include "vtkObjectFactory.h" // for vtk standard new macro
+#include "vtkProp.h"          // for manipulating props
+#include "vtkRenderer.h"      // for manipulating the renderer
 #include "vtkWebGPUComputeBuffer.h"
 #include "vtkWebGPUComputePass.h"
+
+#include "vtkFrustumCullingSlang.h"
 
 VTK_ABI_NAMESPACE_BEGIN
 
@@ -75,6 +78,12 @@ double vtkWebGPUComputeFrustumCuller::Cull(
   this->UpdateCamera(renderer);
 
   this->PreviousPropsCount = listLength;
+
+  static const vtkWebGPUSlangInternals::Program program{ vtkFrustumCullingSlang,
+    { "frustumCullingEntryPoint" } };
+  this->FrustumCullingPass->SetShaderSource(
+    vtkWebGPUSlangInternals::GetPassSource(this, program, {}, FrustumCullingShader,
+      vtkWebGPUSlangInternals::GetGlobalRequest(), this->SlangError, "FrustumCulling"));
 
   // Zeroing the counter of objects that passed the culling test
   std::vector<int> zero = { 0 };

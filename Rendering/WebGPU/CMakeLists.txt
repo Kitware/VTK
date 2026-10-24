@@ -208,7 +208,11 @@ set(private_shader_files
   slang/vtkABufferResolveSlang.slang
   slang/vtkPointCloudCopyDepthFromWindowSlang.slang
   slang/vtkPointCloudCopyDepthToWindowSlang.slang
-  slang/vtkCellToGraphicsPrimitiveSlang.slang)
+  slang/vtkCellToGraphicsPrimitiveSlang.slang
+  slang/vtkFrustumCullingSlang.slang
+  slang/vtkOcclusionCullingCopyDepthTextureSlang.slang
+  slang/vtkOcclusionCullingDepthMipmapsSlang.slang
+  slang/vtkOcclusionCullingPropsCullingSlang.slang)
 
 set(public_shader_files
   Testing/Cxx/TestShaders/TestComputePassShader.wgsl
