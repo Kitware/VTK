@@ -169,9 +169,12 @@ public:
   ///@{
   /**
    * Render every WebGPU prop with the Slang shaders, as if each shader
-   * property had UseSlang on. Props rebuild their pipelines when this
-   * changes. The initial value is on when the environment variable
-   * VTK_WEBGPU_SLANG is 1, and off otherwise.
+   * property had UseSlang on. The renderer and render window's own passes
+   * follow it too: the background, the deep framebuffer resolve, presenting,
+   * depth readback, cell to primitive conversion and the compute cullers.
+   * Props and passes rebuild their pipelines when this changes. The initial
+   * value is on when the environment variable VTK_WEBGPU_SLANG is 1, and off
+   * otherwise.
    */
   static void SetGlobalUseSlang(bool use);
   static bool GetGlobalUseSlang();
