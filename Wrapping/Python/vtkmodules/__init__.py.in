@@ -139,6 +139,9 @@ MODULE_MAPPER = {
     "vtkInteractionWidgets": [
         "vtkmodules.util.widgets",
     ],
+    "vtkRenderingWebGPU": [
+        "vtkmodules.util.webgpu",
+    ],
     "vtkViewsScivis": [
         "vtkmodules.util.views_scivis",
     ],

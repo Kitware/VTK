@@ -706,7 +706,15 @@ if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "wheel")
   list(APPEND test_exclusions
     # The wheels have a broken `proj.db`.
     # https://gitlab.kitware.com/vtk/vtk/-/issues/18750
-    "^VTK::GeovisCorePython-TestGeoProjection$")
+    "^VTK::GeovisCorePython-TestGeoProjection$"
+
+    # Wheel test jobs do not install a WebGPU implementation, and the following
+    # tests neither select WebGPU nor skip without one.
+    "^VTK::RenderingWebGPUPython-TestComputePipeline$"
+    "^VTK::RenderingWebGPUPython-TestReadPixels$"
+    "^VTK::RenderingWebGPUPython-TestTranslucentFirstFrame$"
+    "^VTK::RenderingWebGPUPython-TestWritePixels$"
+    "^VTK::RenderingVolumeWebGPUPython-TestWebGPUExternalVolumeMapper$")
 
   if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "linux" OR
       "$ENV{CMAKE_CONFIGURATION}" MATCHES "osmesa")
