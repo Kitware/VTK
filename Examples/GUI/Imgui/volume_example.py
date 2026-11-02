@@ -1,5 +1,5 @@
 # /// script
-# requires-python = ">=3.10"
+# requires-python = ">=3.11"
 # dependencies = [
 #     # VTK::ViewsScivis is not part of a released wheel yet.
 #     "vtk>=9.7",

@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # /// script
-# requires-python = ">=3.10"
+# requires-python = ">=3.11"
 # dependencies = [
 #     "imgui-bundle",
 #     # VTK::ViewsScivis is not part of a released wheel yet.
