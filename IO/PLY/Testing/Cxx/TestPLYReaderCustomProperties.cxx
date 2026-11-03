@@ -1,0 +1,250 @@
+// SPDX-FileCopyrightText: Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
+// SPDX-License-Identifier: BSD-3-Clause
+// Tests custom vertex fields in ASCII and binary PLY, numbered-field grouping,
+// type validation, and copying grouped fields across texture seams.
+#include "vtkByteSwap.h"
+#include "vtkDataArray.h"
+#include "vtkExecutive.h"
+#include "vtkNew.h"
+#include "vtkPLYReader.h"
+#include "vtkPointData.h"
+#include "vtkPolyData.h"
+#include "vtkStringFormatter.h"
+#include "vtkTestErrorObserver.h"
+
+#include <cstdlib>
+#include <iostream>
+#include <string>
+
+namespace
+{
+#define CHECK(condition)                                                                           \
+  do                                                                                               \
+  {                                                                                                \
+    if (!(condition))                                                                              \
+    {                                                                                              \
+      std::cerr << "Line " << __LINE__ << ": check failed: " #condition << std::endl;              \
+      return EXIT_FAILURE;                                                                         \
+    }                                                                                              \
+  } while (false)
+
+// Append a scalar as ASCII, little-endian binary, or big-endian binary.
+template <typename T>
+void Append(std::string& data, T value, int format)
+{
+  if (format == 0)
+  {
+    data += vtk::format("{:.17g} ", static_cast<double>(value));
+  }
+  else
+  {
+    if (format == 1)
+    {
+      vtkByteSwap::SwapLE(&value);
+    }
+    else
+    {
+      vtkByteSwap::SwapBE(&value);
+    }
+    data.append(reinterpret_cast<const char*>(&value), sizeof(value));
+  }
+}
+
+// Check a scalar array's type, tuple count, and two expected values.
+int CheckArray(vtkPointData* data, const char* name, int type, double first, double second)
+{
+  auto* array = data->GetArray(name);
+  CHECK(array);
+  CHECK(array->GetDataType() == type);
+  CHECK(array->GetNumberOfComponents() == 1);
+  CHECK(array->GetNumberOfTuples() == 2);
+  CHECK(array->GetTuple1(0) == first);
+  CHECK(array->GetTuple1(1) == second);
+  return EXIT_SUCCESS;
+}
+
+/**
+ * Check custom scalar types, type aliases, and numeric ordering of grouped
+ * properties in ASCII, little-endian binary, and big-endian binary PLY input.
+ */
+int TestCustomFields()
+{
+  const char* formats[] = { "ascii", "binary_little_endian", "binary_big_endian" };
+  for (int format = 0; format < 3; ++format)
+  {
+    for (bool aliases : { false, true })
+    {
+      std::string input = std::string("ply\nformat ") + formats[format] +
+        " 1.0\nelement vertex 2\nproperty float x\nproperty float y\nproperty float z\n";
+      input += aliases ? "property int8 signed_byte\nproperty uint8 unsigned_byte\n"
+                         "property int16 signed_short\nproperty uint16 unsigned_short\n"
+                         "property int32 signed_int\nproperty uint32 unsigned_int\n"
+                         "property float32 scale_0\nproperty float64 precise\n"
+                       : "property char signed_byte\nproperty uchar unsigned_byte\n"
+                         "property short signed_short\nproperty ushort unsigned_short\n"
+                         "property int signed_int\nproperty uint unsigned_int\n"
+                         "property float scale_0\nproperty double precise\n";
+      input += "property float scale_10\nproperty float scale_2\nproperty float scale_1\n"
+               "property list uchar int neighbors\nproperty float opacity\n"
+               "property uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n";
+      for (int i = 0; i < 2; ++i)
+      {
+        Append(input, static_cast<float>(i), format); // x
+        Append(input, 2.f, format);                   // y
+        Append(input, 3.f, format);                   // z
+        Append(input, static_cast<signed char>(-128 + i),
+          format); // signed_byte
+        Append(input, static_cast<unsigned char>(255 - i),
+          format); // unsigned_byte
+        Append(input, static_cast<short>(-32768 + i),
+          format); // signed_short
+        Append(input, static_cast<unsigned short>(65535 - i),
+          format);                                    // unsigned_short
+        Append(input, -2147483647 - 1 + i, format);   // signed_int
+        Append(input, 4294967295u - i, format);       // unsigned_int
+        Append(input, -1.5f + i, format);             // scale_0
+        Append(input, 1.000000000000001 + i, format); // precise
+        Append(input, 10.5f + i, format);             // scale_10
+        Append(input, 2.5f + i, format);              // scale_2
+        Append(input, 1.5f + i, format);              // scale_1
+        Append(input, static_cast<unsigned char>(i),
+          format); // neighbors count
+        if (i)
+        {
+          Append(input, 42, format); // neighbors item
+        }
+        Append(input, 0.25f + i, format); // opacity
+        Append(input, static_cast<unsigned char>(10 + i),
+          format); // red
+        Append(input, static_cast<unsigned char>(20 + i),
+          format); // green
+        Append(input, static_cast<unsigned char>(30 + i),
+          format); // blue
+        if (format == 0)
+        {
+          input += '\n';
+        }
+      }
+
+      vtkNew<vtkPLYReader> reader;
+      CHECK(reader->GetGroupNumberedProperties());
+      reader->GroupNumberedPropertiesOff();
+      reader->ReadFromInputStringOn();
+      reader->SetInputString(input);
+      reader->Update();
+      auto* output = reader->GetOutput();
+      auto* data = output->GetPointData();
+      CHECK(output->GetNumberOfPoints() == 2);
+      CHECK(output->GetPoint(1)[0] == 1);
+      CHECK(data->GetNumberOfArrays() == 13);
+      CHECK(data->GetScalars());
+      CHECK(std::string(data->GetScalars()->GetName()) == "RGB");
+      CHECK(data->GetScalars()->GetComponent(1, 2) == 31);
+      CHECK(CheckArray(data, "signed_byte", VTK_TYPE_INT8, -128, -127) == EXIT_SUCCESS);
+      CHECK(CheckArray(data, "unsigned_byte", VTK_TYPE_UINT8, 255, 254) == EXIT_SUCCESS);
+      CHECK(CheckArray(data, "signed_short", VTK_TYPE_INT16, -32768, -32767) == EXIT_SUCCESS);
+      CHECK(CheckArray(data, "unsigned_short", VTK_TYPE_UINT16, 65535, 65534) == EXIT_SUCCESS);
+      CHECK(
+        CheckArray(data, "signed_int", VTK_TYPE_INT32, -2147483648., -2147483647.) == EXIT_SUCCESS);
+      CHECK(CheckArray(data, "unsigned_int", VTK_TYPE_UINT32, 4294967295., 4294967294.) ==
+        EXIT_SUCCESS);
+      CHECK(CheckArray(data, "scale_0", VTK_FLOAT, -1.5, -0.5) == EXIT_SUCCESS);
+      CHECK(CheckArray(data, "scale_1", VTK_FLOAT, 1.5, 2.5) == EXIT_SUCCESS);
+      CHECK(CheckArray(data, "scale_2", VTK_FLOAT, 2.5, 3.5) == EXIT_SUCCESS);
+      CHECK(CheckArray(data, "scale_10", VTK_FLOAT, 10.5, 11.5) == EXIT_SUCCESS);
+      CHECK(CheckArray(data, "precise", VTK_DOUBLE, 1.000000000000001, 2.000000000000001) ==
+        EXIT_SUCCESS);
+      CHECK(CheckArray(data, "opacity", VTK_FLOAT, 0.25, 1.25) == EXIT_SUCCESS);
+
+      reader->GroupNumberedPropertiesOn();
+      reader->Update();
+      data = reader->GetOutput()->GetPointData();
+      auto* scale = data->GetArray("scale");
+      CHECK(data->GetNumberOfArrays() == 10);
+      CHECK(data->HasArray("scale_0") == 0);
+      CHECK(scale);
+      CHECK(scale->GetDataType() == VTK_FLOAT);
+      CHECK(scale->GetNumberOfComponents() == 4);
+      CHECK(scale->GetNumberOfTuples() == 2);
+      const double values[] = { -1.5, 1.5, 2.5, 10.5 };
+      const char* names[] = { "scale_0", "scale_1", "scale_2", "scale_10" };
+      for (int component = 0; component < 4; ++component)
+      {
+        CHECK(scale->GetComponent(0, component) == values[component]);
+        CHECK(scale->GetComponent(1, component) == values[component] + 1);
+        CHECK(std::string(scale->GetComponentName(component)) == names[component]);
+      }
+    }
+  }
+
+  return EXIT_SUCCESS;
+}
+
+/**
+ * Reject mixed numeric types when grouping, and accept them as separate arrays.
+ */
+int TestMixedPropertyTypes()
+{
+  // Mixed types must fail when grouped and succeed with grouping disabled.
+  vtkNew<vtkPLYReader> mixedReader;
+  vtkNew<vtkTest::ErrorObserver> errors;
+  vtkNew<vtkTest::ErrorObserver> executiveErrors;
+  mixedReader->AddObserver(vtkCommand::ErrorEvent, errors);
+  mixedReader->GetExecutive()->AddObserver(vtkCommand::ErrorEvent, executiveErrors);
+  mixedReader->ReadFromInputStringOn();
+  mixedReader->SetInputString("ply\nformat ascii 1.0\nelement vertex 2\n"
+                              "property float x\nproperty float y\nproperty float z\n"
+                              "property float scale_0\nproperty double scale_1\nend_header\n"
+                              "0 0 0 1 2\n1 0 0 3 4\n");
+  mixedReader->Update();
+  CHECK(errors->HasErrorMessage("properties must have the same numeric type"));
+  errors->Clear();
+  mixedReader->GroupNumberedPropertiesOff();
+  mixedReader->Update();
+  CHECK(!errors->GetError());
+  CHECK(CheckArray(mixedReader->GetOutput()->GetPointData(), "scale_0", VTK_FLOAT, 1, 3) ==
+    EXIT_SUCCESS);
+  CHECK(CheckArray(mixedReader->GetOutput()->GetPointData(), "scale_1", VTK_DOUBLE, 2, 4) ==
+    EXIT_SUCCESS);
+
+  return EXIT_SUCCESS;
+}
+
+/**
+ * Preserve custom property tuples when texture seams duplicate vertices.
+ */
+int TestTextureSeam()
+{
+  // Two triangles share vertex 0 but assign it UVs (0, 0) and (0.5, 0.5).
+  // Since each point can have only one UV tuple, the reader adds a fourth
+  // point; verify it copies vertex 0's grouped opacity tuple (0.25, 1).
+  vtkNew<vtkPLYReader> reader;
+  reader->ReadFromInputStringOn();
+  reader->SetInputString("ply\nformat ascii 1.0\nelement vertex 3\n"
+                         "property float x\nproperty float y\nproperty float z\n"
+                         "property float opacity_0\nproperty float opacity_1\nelement face 2\n"
+                         "property list uchar int vertex_indices\n"
+                         "property list uchar float texcoord\nend_header\n"
+                         "0 0 0 0.25 1\n1 0 0 0.5 2\n0 1 0 0.75 3\n"
+                         "3 0 1 2 6 0 0 1 0 0 1\n"
+                         "3 0 1 2 6 0.5 0.5 1 0 0 1\n");
+  reader->Update();
+  auto* output = reader->GetOutput();
+  auto* opacity = output->GetPointData()->GetArray("opacity");
+  CHECK(output->GetNumberOfPoints() == 4);
+  CHECK(opacity);
+  CHECK(opacity->GetNumberOfTuples() == 4);
+  CHECK(opacity->GetNumberOfComponents() == 2);
+  CHECK(opacity->GetComponent(3, 0) == 0.25);
+  CHECK(opacity->GetComponent(3, 1) == 1);
+  return EXIT_SUCCESS;
+}
+}
+
+int TestPLYReaderCustomProperties(int, char*[])
+{
+  CHECK(TestCustomFields() == EXIT_SUCCESS);
+  CHECK(TestMixedPropertyTypes() == EXIT_SUCCESS);
+  CHECK(TestTextureSeam() == EXIT_SUCCESS);
+  return EXIT_SUCCESS;
+}

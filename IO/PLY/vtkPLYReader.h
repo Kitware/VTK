@@ -13,6 +13,11 @@
  * element has the properties "intensity" and/or the triplet "red",
  * "green", "blue", and optionally "alpha"; these are read and added as scalars
  * to the output data.
+ * Additional scalar properties of the "vertex" element are read as point-data
+ * arrays, preserving their numeric types. Custom list properties
+ * (variable-length lists of values per vertex) are not read. Numbered
+ * properties such as "scale_0" and "scale_1" are grouped according to
+ * GroupNumberedProperties.
  * If the "face" element has the property "texcoord" a new TCoords
  * point array is created and points are duplicated if they have 2 or
  * more different texture coordinates. Points are duplicated only if
@@ -61,6 +66,21 @@ public:
   ///@}
 
   vtkGetObjectMacro(Comments, vtkStringArray);
+
+  ///@{
+  /**
+   * Group custom scalar vertex properties named "name_N", where N is a
+   * nonnegative integer, into components of an array named "name".
+   * Components are ordered by numeric suffix, even if suffixes are not
+   * consecutive or start above zero. Properties in a group must have the
+   * same numeric type; otherwise reading fails with an error. If false,
+   * each property is read as a separate single-component array with its
+   * original name. Defaults to true.
+   */
+  vtkSetMacro(GroupNumberedProperties, bool);
+  vtkGetMacro(GroupNumberedProperties, bool);
+  vtkBooleanMacro(GroupNumberedProperties, bool);
+  ///@}
 
   /**
    * Tolerance used to detect different texture coordinates for shared
@@ -124,6 +144,7 @@ private:
 
   float FaceTextureTolerance;
   bool DuplicatePointsForFaceTexture;
+  bool GroupNumberedProperties = true;
 };
 
 VTK_ABI_NAMESPACE_END

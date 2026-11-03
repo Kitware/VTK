@@ -1,5 +1,6 @@
 vtk_add_test_cxx(vtkIOPLYCxxTests tests
   TestPLYReader.cxx
+  TestPLYReaderCustomProperties.cxx,NO_VALID,NO_OUTPUT
   TestPLYReaderIntensity.cxx
   TestPLYReaderPointCloud.cxx
   TestPLYWriterAlpha.cxx
