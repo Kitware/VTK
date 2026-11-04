@@ -170,6 +170,7 @@ set(private_shader_files
   wgsl/ContextDevice2D.wgsl
   wgsl/CopyDepthTextureToBuffer.wgsl
   wgsl/FrustumCullingShader.wgsl
+  wgsl/FXAA.wgsl
   wgsl/IBLBRDFLookupTable.wgsl
   wgsl/IBLCommon.wgsl
   wgsl/IBLEnvironmentCube.wgsl
