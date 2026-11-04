@@ -462,6 +462,7 @@ private:
   // For accessing SubmitCommandBuffer to submit custom prop render work
   friend class vtkWebGPUComputeOcclusionCuller;
   friend class vtkWebGPURenderer;
+  friend class vtkWebGPUFXAAFilter;
 
   vtkWebGPURenderWindow(const vtkWebGPURenderWindow&) = delete;
   void operator=(const vtkWebGPURenderWindow&) = delete;
