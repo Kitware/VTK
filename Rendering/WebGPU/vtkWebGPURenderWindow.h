@@ -488,6 +488,7 @@ private:
    * after the main rasterization pass
    */
   void PostRasterizationRender();
+  void GetOffscreenColorAttachmentSize(int size[2]);
 
   struct ComponentMapping
   {

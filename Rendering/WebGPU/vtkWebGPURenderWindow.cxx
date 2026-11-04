@@ -575,6 +575,16 @@ WGPUTextureView vtkWebGPURenderWindow::GetHardwareSelectorAttachmentView()
   return this->IdsAttachment.View;
 }
 
+void vtkWebGPURenderWindow::GetOffscreenColorAttachmentSize(int size[2])
+{
+  size[0] = this->ColorAttachment.Texture
+    ? static_cast<int>(wgpuTextureGetWidth(this->ColorAttachment.Texture))
+    : 0;
+  size[1] = this->ColorAttachment.Texture
+    ? static_cast<int>(wgpuTextureGetHeight(this->ColorAttachment.Texture))
+    : 0;
+}
+
 //------------------------------------------------------------------------------
 WGPUTextureView vtkWebGPURenderWindow::GetDepthStencilView()
 {
