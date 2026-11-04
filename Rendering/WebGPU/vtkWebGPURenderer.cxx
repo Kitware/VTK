@@ -6,6 +6,7 @@
 #include "Private/vtkWebGPUBindGroupLayoutInternals.h"
 #include "Private/vtkWebGPUComputePassInternals.h"
 #include "Private/vtkWebGPUEnvironmentMap.h"
+#include "Private/vtkWebGPUFXAAFilter.h"
 #include "Private/vtkWebGPUHandle.h"
 #include "Private/vtkWebGPUHelpersPrivate.h"
 #include "Private/vtkWebGPUImageProcessingStage.h"
@@ -830,6 +831,12 @@ void vtkWebGPURenderer::DeviceRender()
 
   this->DrawBackgroundInClearPass = true;
 
+  if (this->DeferPropsForFXAA)
+  {
+    this->ApplyFXAA();
+    this->RenderDeferredProps();
+  }
+
   // The render window renders the post rasterization props once every renderer has drawn. A
   // renderer drawn after this one (on a higher layer, or later on the same one) would then be
   // covered by them, and might have cleared the depth they read: render them now, over this
@@ -882,15 +889,12 @@ void vtkWebGPURenderer::RenderPostRasterizationNow()
   // As vtkWebGPURenderWindow::Frame() does: flush what has been recorded, so that the attachments
   // can be read and sampled, then give the post rasterization props a new command encoder, which
   // the renderers drawn after this one record into too.
+  window->SubmitCommandEncoder();
+  if (!this->PostRenderComputePipelinesDispatched)
   {
-    vtkWebGPU::CommandBuffer commandBuffer =
-      vtkWebGPU::CommandBuffer::Acquire(wgpuCommandEncoderFinish(window->CommandEncoder, nullptr));
-    WGPUCommandBuffer buffer = commandBuffer;
-    vtkWebGPU::ReleaseAndNull(window->CommandEncoder, wgpuCommandEncoderRelease);
-    window->FlushCommandBuffers(1, &buffer);
+    this->PostRenderComputePipelines();
+    this->PostRenderComputePipelinesDispatched = true;
   }
-  this->PostRenderComputePipelines();
-  this->PostRenderComputePipelinesDispatched = true;
   window->CreateCommandEncoder();
   this->PostRasterizationRender();
 }
@@ -898,6 +902,7 @@ void vtkWebGPURenderer::RenderPostRasterizationNow()
 //------------------------------------------------------------------------------
 void vtkWebGPURenderer::RecordRenderCommands()
 {
+  this->DeferredProps.clear();
   if (auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(this->RenderWindow))
   {
     // This comes before the load operations are chosen, which must keep the blurred background.
@@ -1272,6 +1277,12 @@ void vtkWebGPURenderer::UpdateBuffers()
       this->PreviousLightCount = this->LightIDs.size();
     }
   }
+  const bool deferProps = this->ShouldApplyFXAA();
+  if (this->DeferPropsForFXAA != deferProps)
+  {
+    this->DeferPropsForFXAA = deferProps;
+    this->RebuildRenderBundle = true;
+  }
   this->UpdateGeometry(); // mappers prepare geometry SSBO and pipeline layout.
 
   this->CreateBuffers();
@@ -1331,28 +1342,33 @@ int vtkWebGPURenderer::UpdateGeometry(vtkFrameBufferObjectBase* /*fbo=nullptr*/)
     this->DeviceRenderTranslucentPolygonalGeometry();
   }
 
-  // loop through props and give them a chance to
-  // render themselves as volumetric geometry.
-  if (hasTranslucentPolygonalGeometry == 0 || !this->UseDepthPeelingForVolumes)
+  const bool renderVolumes =
+    hasTranslucentPolygonalGeometry == 0 || !this->UseDepthPeelingForVolumes;
+  if (this->DeferPropsForFXAA && this->RenderStage == RenderStageEnum::RecordingCommands)
   {
-    for (std::size_t i = 0; i < this->PropArray.size(); i++)
-    {
-      this->NumberOfPropsRendered += this->PropArray[i]->RenderVolumetricGeometry(this);
-    }
+    this->DeferredProps.assign(this->PropArray.begin(), this->PropArray.end());
+    this->DeferredPropsIncludeVolumes = renderVolumes;
   }
-
-  // loop through props and give them a chance to
-  // render themselves as an overlay (or underlay)
-  for (std::size_t i = 0; i < this->PropArray.size(); i++)
+  else
   {
-    if (auto* actor2D = vtkActor2D::SafeDownCast(this->PropArray[i]))
+    if (renderVolumes)
     {
-      if (auto* mapper2D = vtkWebGPUPolyDataMapper2D::SafeDownCast(actor2D->GetMapper()))
+      for (std::size_t i = 0; i < this->PropArray.size(); i++)
       {
-        mapper2D->SetPropId(static_cast<vtkTypeUInt32>(i));
+        this->NumberOfPropsRendered += this->PropArray[i]->RenderVolumetricGeometry(this);
       }
     }
-    this->NumberOfPropsRendered += this->PropArray[i]->RenderOverlay(this);
+    for (std::size_t i = 0; i < this->PropArray.size(); i++)
+    {
+      if (auto* actor2D = vtkActor2D::SafeDownCast(this->PropArray[i]))
+      {
+        if (auto* mapper2D = vtkWebGPUPolyDataMapper2D::SafeDownCast(actor2D->GetMapper()))
+        {
+          mapper2D->SetPropId(static_cast<vtkTypeUInt32>(i));
+        }
+      }
+      this->NumberOfPropsRendered += this->PropArray[i]->RenderOverlay(this);
+    }
   }
 
   this->RenderTime.Modified();
@@ -1850,6 +1866,11 @@ bool vtkWebGPURenderer::PrepareDeepFramebuffer()
 
 void vtkWebGPURenderer::ReleaseGraphicsResources(vtkWindow* w)
 {
+  if (this->FXAAFilter)
+  {
+    this->FXAAFilter->ReleaseGraphicsResources();
+  }
+  this->DeferredProps.clear();
   this->Superclass::ReleaseGraphicsResources(w);
   if (w && this->Pass)
   {
@@ -2337,6 +2358,129 @@ void vtkWebGPURenderer::PostRasterizationRender()
   this->ImageProcessingStages.clear();
   this->BackgroundImageProcessingStages.clear();
   this->RenderStage = RenderStageEnum::AwaitingPreparation; // for next frame.
+}
+
+bool vtkWebGPURenderer::GetFXAAViewport(int origin[2], int size[2])
+{
+  auto* window = vtkWebGPURenderWindow::SafeDownCast(this->RenderWindow);
+  if (!window)
+  {
+    return false;
+  }
+  int attachmentSize[2];
+  window->GetOffscreenColorAttachmentSize(attachmentSize);
+  int width, height, x, y;
+  this->GetTiledSizeAndOrigin(&width, &height, &x, &y);
+  y = attachmentSize[1] - y - height;
+  const int endX = std::min(attachmentSize[0], x + width);
+  const int endY = std::min(attachmentSize[1], y + height);
+  origin[0] = std::max(0, x);
+  origin[1] = std::max(0, y);
+  size[0] = endX - origin[0];
+  size[1] = endY - origin[1];
+  return size[0] > 0 && size[1] > 0;
+}
+
+bool vtkWebGPURenderer::ShouldApplyFXAA()
+{
+  int origin[2], size[2];
+  return this->UseFXAA && !this->Selector && !this->Pass && !this->PropArray.empty() &&
+    this->GetFXAAViewport(origin, size);
+}
+
+void vtkWebGPURenderer::ApplyFXAA()
+{
+  auto* window = vtkWebGPURenderWindow::SafeDownCast(this->RenderWindow);
+  if (!window)
+  {
+    return;
+  }
+  this->RenderPostRasterizationNow();
+
+  int origin[2], size[2];
+  if (!this->GetFXAAViewport(origin, size))
+  {
+    return;
+  }
+  if (!this->FXAAFilter)
+  {
+    this->FXAAFilter = std::make_unique<vtkWebGPUFXAAFilter>();
+  }
+  if (!this->FXAAFilter->Execute(window, origin, size, this->FXAAOptions))
+  {
+    vtkWarningMacro(<< "FXAA could not process the viewport; retaining the original scene color.");
+  }
+}
+
+void vtkWebGPURenderer::RenderDeferredProps()
+{
+  if (this->DeferredProps.empty())
+  {
+    return;
+  }
+  auto* window = vtkWebGPURenderWindow::SafeDownCast(this->RenderWindow);
+  if (!window)
+  {
+    this->DeferredProps.clear();
+    return;
+  }
+
+  WGPUCommandEncoderDescriptor encoderDescriptor = WGPU_COMMAND_ENCODER_DESCRIPTOR_INIT;
+  encoderDescriptor.label = WGPUStringView{ "FXAA deferred props", WGPU_STRLEN };
+  vtkWebGPU::CommandEncoder encoder = vtkWebGPU::CommandEncoder::Acquire(
+    wgpuDeviceCreateCommandEncoder(window->GetDevice(), &encoderDescriptor));
+  vtkWebGPURenderPassDescriptorInternals passDescriptor(
+    { window->GetOffscreenColorAttachmentView(), window->GetHardwareSelectorAttachmentView() },
+    window->GetDepthStencilView(), false, false, false);
+  passDescriptor.label = WGPUStringView{ "FXAA deferred props", WGPU_STRLEN };
+  vtkWebGPU::RenderPassEncoder propEncoder = vtkWebGPU::RenderPassEncoder::Acquire(
+    wgpuCommandEncoderBeginRenderPass(encoder, &passDescriptor));
+
+  const auto previousStage = this->RenderStage;
+  const auto previousEncoder = this->WGPURenderEncoder;
+  const bool previousUseBundles = this->UseRenderBundles;
+  this->RenderStage = RenderStageEnum::RecordingCommands;
+  this->WGPURenderEncoder = propEncoder;
+  this->UseRenderBundles = false;
+  wgpuRenderPassEncoderSetBindGroup(propEncoder, 0, this->SceneBindGroup, 0, nullptr);
+  this->ActiveCamera->UpdateViewport(this);
+  int unfilteredPropsRendered = 0;
+  if (this->DeferredPropsIncludeVolumes)
+  {
+    for (const auto& prop : this->DeferredProps)
+    {
+      if (prop->GetVisibility())
+      {
+        unfilteredPropsRendered += prop->RenderVolumetricGeometry(this);
+      }
+    }
+  }
+  for (std::size_t i = 0; i < this->DeferredProps.size(); ++i)
+  {
+    vtkProp* prop = this->DeferredProps[i];
+    if (!prop->GetVisibility())
+    {
+      continue;
+    }
+    if (auto* actor2D = vtkActor2D::SafeDownCast(prop))
+    {
+      if (auto* mapper2D = vtkWebGPUPolyDataMapper2D::SafeDownCast(actor2D->GetMapper()))
+      {
+        mapper2D->SetPropId(static_cast<vtkTypeUInt32>(i));
+      }
+    }
+    unfilteredPropsRendered += prop->RenderOverlay(this);
+  }
+  this->NumberOfPropsRendered += unfilteredPropsRendered;
+  this->UseRenderBundles = previousUseBundles;
+  this->WGPURenderEncoder = previousEncoder;
+  this->RenderStage = previousStage;
+  this->DeferredProps.clear();
+  wgpuRenderPassEncoderEnd(propEncoder);
+  vtkWebGPU::CommandBuffer commands =
+    vtkWebGPU::CommandBuffer::Acquire(wgpuCommandEncoderFinish(encoder, nullptr));
+  WGPUCommandBuffer rawCommands = commands;
+  window->FlushCommandBuffers(1, &rawCommands);
 }
 
 //------------------------------------------------------------------------------
