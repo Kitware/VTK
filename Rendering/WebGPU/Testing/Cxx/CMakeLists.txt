@@ -1,9 +1,12 @@
 if (CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
   set(_vtk_test_cxx_wasm_enabled_in_browser ON)
 endif ()
+list(APPEND VTK::RenderingWebGPU_ARGS
+  --vtk-factory-prefer RenderingBackend=WebGPU)
 # (vtk/vtk#19322): Add baselines for these unit tests
 vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   TestClippingPlaneRemoval.cxx,NO_DATA,NO_VALID
+  TestFXAA.cxx,NO_DATA,NO_VALID
   TestComputeDoublePipelineRenderBuffer.cxx,NO_DATA
   TestDeepFramebufferCapacity.cxx,NO_DATA,NO_SERDES
   TestDeepFramebufferTraversalLimit.cxx,NO_DATA,NO_VALID
