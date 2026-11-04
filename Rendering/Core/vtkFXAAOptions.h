@@ -6,7 +6,7 @@
  * @brief   Configuration for FXAA implementations.
  *
  *
- * This class encapsulates the settings for vtkOpenGLFXAAFilter.
+ * This class encapsulates the settings for FXAA implementations.
  */
 
 #ifndef vtkFXAAOptions_h
