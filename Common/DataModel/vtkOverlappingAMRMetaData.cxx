@@ -2,14 +2,17 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "vtkOverlappingAMRMetaData.h"
 
+#include "vtkDataArrayRange.h"
 #include "vtkDoubleArray.h"
 #include "vtkIntArray.h"
 #include "vtkMathUtilities.h"
 #include "vtkObjectFactory.h"
+#include "vtkStringFormatter.h"
 #include "vtkStructuredData.h"
 
 #include <iostream>
 #include <set>
+#include <string>
 
 VTK_ABI_NAMESPACE_BEGIN
 vtkStandardNewMacro(vtkOverlappingAMRMetaData);
@@ -369,6 +372,81 @@ void vtkOverlappingAMRMetaData::SetAMRBox(unsigned int level, unsigned int id, c
   unsigned int index = this->GetAbsoluteBlockIndex(level, id);
   this->Boxes[index] = box;
   this->UpdateBounds(level, id);
+}
+
+//------------------------------------------------------------------------------
+bool vtkOverlappingAMRMetaData::SetAMRBoxes(vtkDataArray* boxes)
+{
+  const vtkIdType numBlocks = this->GetNumberOfBlocks();
+  if (!boxes || !boxes->IsIntegral() || boxes->GetNumberOfComponents() != 6 ||
+    boxes->GetNumberOfTuples() != numBlocks)
+  {
+    const std::string given = boxes ? vtk::to_string(boxes->GetNumberOfTuples()) + " tuples of " +
+        vtk::to_string(boxes->GetNumberOfComponents()) + " components of " +
+        boxes->GetDataTypeAsString()
+                                    : std::string("none");
+    vtkErrorMacro("SetAMRBoxes takes an integer array of 6 components (the low corner, then "
+                  "the high corner) and one tuple for each of the "
+      << numBlocks << " blocks, not " << given);
+    return false;
+  }
+  // Each value is cast to int below: refuse one that would not fit rather than let it wrap.
+  for (int component = 0; component < 6 && numBlocks > 0; ++component)
+  {
+    double range[2];
+    boxes->GetRange(range, component);
+    if (range[0] < VTK_INT_MIN || range[1] > VTK_INT_MAX)
+    {
+      vtkErrorMacro("SetAMRBoxes takes values that fit in an int, not component "
+        << component << "'s range [" << range[0] << ", " << range[1] << "]");
+      return false;
+    }
+  }
+  const auto tuples = vtk::DataArrayTupleRange<6>(boxes);
+  vtkIdType index = 0;
+  for (unsigned int level = 0; level < this->GetNumberOfLevels(); ++level)
+  {
+    const unsigned int numLevelBlocks = this->GetNumberOfBlocks(level);
+    for (unsigned int id = 0; id < numLevelBlocks; ++id, ++index)
+    {
+      const auto tuple = tuples[index];
+      const int lo[3] = { static_cast<int>(tuple[0]), static_cast<int>(tuple[1]),
+        static_cast<int>(tuple[2]) };
+      const int hi[3] = { static_cast<int>(tuple[3]), static_cast<int>(tuple[4]),
+        static_cast<int>(tuple[5]) };
+      vtkAMRBox& box = this->Boxes[index];
+      if (hi[0] < lo[0] - 1 || hi[1] < lo[1] - 1 || hi[2] < lo[2] - 1)
+      {
+        box.Invalidate();
+        continue;
+      }
+      box.SetDimensions(lo, hi);
+      this->UpdateBounds(level, id);
+    }
+  }
+  return true;
+}
+
+//------------------------------------------------------------------------------
+void vtkOverlappingAMRMetaData::GetAMRBoxes(vtkIntArray* boxes) const
+{
+  if (!boxes)
+  {
+    return;
+  }
+  const vtkIdType numBlocks = static_cast<vtkIdType>(this->Boxes.size());
+  boxes->SetNumberOfComponents(6);
+  boxes->SetNumberOfTuples(numBlocks);
+  int* out = boxes->GetPointer(0);
+  for (const vtkAMRBox& box : this->Boxes)
+  {
+    for (int axis = 0; axis < 3; ++axis)
+    {
+      out[axis] = box.GetLoCorner()[axis];
+      out[3 + axis] = box.GetHiCorner()[axis];
+    }
+    out += 6;
+  }
 }
 
 //------------------------------------------------------------------------------

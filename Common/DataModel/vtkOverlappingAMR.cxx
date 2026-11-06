@@ -8,6 +8,7 @@
 #include "vtkDataSet.h"
 #include "vtkDataSetAttributes.h"
 #include "vtkInformationIdTypeKey.h"
+#include "vtkIntArray.h"
 #include "vtkObjectFactory.h"
 #include "vtkOverlappingAMRMetaData.h"
 #include "vtkUniformGrid.h"
@@ -142,6 +143,34 @@ const vtkAMRBox& vtkOverlappingAMR::GetAMRBox(unsigned int level, unsigned int i
   vtkOverlappingAMRMetaData* oamrMetaData = this->GetOverlappingAMRMetaData();
   assert(oamrMetaData);
   return oamrMetaData->GetAMRBox(level, id);
+}
+
+//------------------------------------------------------------------------------
+bool vtkOverlappingAMR::SetAMRBoxes(vtkDataArray* boxes)
+{
+  vtkOverlappingAMRMetaData* oamrMetaData = this->GetOverlappingAMRMetaData();
+  if (!oamrMetaData)
+  {
+    vtkErrorMacro("SetAMRBoxes needs the meta data: call Initialize first");
+    return false;
+  }
+  return oamrMetaData->SetAMRBoxes(boxes);
+}
+
+//------------------------------------------------------------------------------
+void vtkOverlappingAMR::GetAMRBoxes(vtkIntArray* boxes)
+{
+  vtkOverlappingAMRMetaData* oamrMetaData = this->GetOverlappingAMRMetaData();
+  if (oamrMetaData)
+  {
+    oamrMetaData->GetAMRBoxes(boxes);
+  }
+  else if (boxes)
+  {
+    // No blocks: an empty array rather than whatever it held.
+    boxes->SetNumberOfComponents(6);
+    boxes->SetNumberOfTuples(0);
+  }
 }
 
 //------------------------------------------------------------------------------
