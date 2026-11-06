@@ -12,6 +12,7 @@
 #include "vtkDataArray.h"
 #include "vtkDataObject.h"
 #include "vtkDeprecation.h" // For VTK_DEPRECATED_IN_9_7_0
+#include "vtkHDF5ScopedHandle.h"
 #include "vtkIOHDFModule.h" // For export macro
 #include "vtkStringArray.h"
 #include "vtkType.h"
@@ -80,6 +81,22 @@ VTKIOHDF_EXPORT void MakeObjectNameValid(std::string& objectName);
  * Returns H5I_INVALID_HID if no corresponding type is found
  */
 VTKIOHDF_EXPORT hid_t getH5TypeFromVtkType(int dataType);
+
+/**
+ * Return true if the given path exists
+ */
+VTKIOHDF_EXPORT bool PathExists(hid_t group, const std::string& path);
+
+/**
+ * Read one integer metadata value at row/col. Use column >= 0 for a two-dimensional dataset.
+ */
+VTKIOHDF_EXPORT bool ReadMetadataValue(
+  hid_t group, const std::string& path, hsize_t row, vtkIdType& value, int column = -1);
+
+/**
+ * Create a variable-length string datatype
+ */
+VTKIOHDF_EXPORT vtkHDF::ScopedH5THandle CreateVariableLengthStringType();
 
 /*
  * @struct TemporalGeometryOffsets

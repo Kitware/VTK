@@ -204,11 +204,6 @@ public:
    */
   hsize_t GetDataSetSize(hid_t group, const char* name);
 
-  /**
-   * Return true if the given dataset exists in the given existing group.
-   */
-  bool DatasetAndGroupExist(const std::string& dataset, hid_t group);
-
   //--------------- Data writing ---------------
   /**
    * Creates a dataset in the given group from a dataArray and write data to it
@@ -246,8 +241,7 @@ public:
    * The `PolyData` version does the same operation in 2 dimensions, for offsets array of size
    * nbTimeSteps*nbPrimitives.
    */
-  bool WriteSumSteps(hid_t group, const char* name);
-  bool WriteSumStepsPolyData(hid_t group, const char* name);
+  bool WriteSumSteps(hid_t group, const char* name, int components = 1);
   ///@}
 
   /**
@@ -276,11 +270,6 @@ public:
    * Write all time values into an extendible dataset for subsequent appends.
    */
   bool WriteTimeValues(hid_t group, const std::vector<double>& values);
-
-  /**
-   * Create a variable-length string datatype.
-   */
-  vtkHDF::ScopedH5THandle GetStringType();
 
   /**
    * Initialize empty data object array structures from a base group.
@@ -425,6 +414,17 @@ private:
     const std::vector<hsize_t>& dims = {});
 
   //--------------- Meta-file tools ---------------
+  struct SubfilePartRange
+  {
+    hsize_t Offset = 0;
+    hsize_t Count = 0;
+    bool Temporal = false;
+  };
+
+  /** Locate the partitions belonging to a subfile timestep. */
+  bool GetSubfilePartRange(
+    const std::string& basePath, std::size_t file, hsize_t step, SubfilePartRange& range);
+
   /**
    * Look into subfile `subfileId` and return the number of cells in part `part`.
    * Supports UnstructuredGrid and PolyData subfiles.
@@ -440,7 +440,7 @@ private:
    * Unless `primitive` is specified, assume that the array is 1-D.
    */
   hsize_t GetSubfileNumberOf(const std::string& base, const std::string_view& qualifier,
-    std::size_t subfileId, hsize_t part, char primitive = 0xff);
+    std::size_t subfileId, hsize_t part, int primitive = -1);
 
   /**
    * Create a virtual dataset from all the subfiles that have been added.

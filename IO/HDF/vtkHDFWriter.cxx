@@ -1517,8 +1517,10 @@ bool vtkHDFWriter::UpdateStepsGroup(hid_t group, vtkPolyData* input, unsigned in
   if (this->Impl->GetSubFilesReady() && this->NbPieces > 1 &&
     !this->Impl->GetSubfilesAreTimeSteps())
   {
-    result &= this->Impl->WriteSumStepsPolyData(stepsGroup, "ConnectivityIdOffsets");
-    result &= this->Impl->WriteSumStepsPolyData(stepsGroup, "CellOffsets");
+    result &= this->Impl->WriteSumSteps(
+      stepsGroup, "ConnectivityIdOffsets", vtkHDFUtilities::NUM_POLY_DATA_TOPOS);
+    result &=
+      this->Impl->WriteSumSteps(stepsGroup, "CellOffsets", vtkHDFUtilities::NUM_POLY_DATA_TOPOS);
   }
   else
   {
@@ -2285,7 +2287,7 @@ bool vtkHDFWriter::AppendDataSetAttributes(hid_t baseGroup, vtkDataObject* input
       int attrId = attributes->IsArrayAnAttribute(iArray);
       if (attrId >= 0)
       {
-        if (!this->Impl->DatasetAndGroupExist(arrayName, attributeGroup))
+        if (!vtkHDFUtilities::PathExists(attributeGroup, arrayName))
         {
           continue;
         }
@@ -2384,12 +2386,7 @@ bool vtkHDFWriter::AppendFieldDataArrays(hid_t baseGroup, vtkDataObject* input, 
     vtkHDF::ScopedH5THandle stringType;
     if (dataType == H5T_C_S1)
     {
-      stringType = this->Impl->GetStringType();
-      if (stringType == H5I_INVALID_HID)
-      {
-        vtkErrorMacro(<< "Could not set the size for : " << arrayName << ".");
-        return false;
-      }
+      stringType = vtkHDFUtilities::CreateVariableLengthStringType();
       dataType = stringType;
     }
 
