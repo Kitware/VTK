@@ -1037,6 +1037,11 @@ bool FillConduitMultiMeshNode(vtkPartitionedDataSetCollection* pdc, conduit_cpp:
     for (unsigned int partId = 0; partId < pds->GetNumberOfPartitions(); partId++)
     {
       auto obj = pds->GetPartition(partId);
+      if (!obj)
+      {
+        // A null partition, or one that is not a vtkDataSet, has no mesh.
+        continue;
+      }
       const std::string mesh_name = "mesh_" + vtk::to_string(partId);
       const std::string coords_name = "coords_" + vtk::to_string(partId);
       ::FillConduitNodeFromDataSet(obj, node, coords_name, mesh_name);
