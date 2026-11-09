@@ -386,8 +386,11 @@ bool vtkDataAssemblyUtilities::GenerateHierarchyInternal(
         }
       }
     }
-    else if (dobj)
+    else
     {
+      // A null block gets a null partition, so that the structure is the same
+      // on all ranks of a distributed dataset, where a block is usually null
+      // on every rank but the one that holds it.
       output->SetPartition(oid, 0, dobj);
     }
   };

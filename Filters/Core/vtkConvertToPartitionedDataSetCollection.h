@@ -10,6 +10,11 @@
  * vtkPartitionedDataSetCollection that reflects the input's hierarchical
  * organization.
  *
+ * For a multiblock input, block names, metadata and field data are kept, and
+ * a null block becomes a partitioned dataset with one null partition, so the
+ * output has the same structure on all ranks. See
+ * vtkDataAssemblyUtilities::GenerateHierarchy for the details.
+ *
  * @sa vtkDataAssemblyUtilities
  */
 

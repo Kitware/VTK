@@ -97,6 +97,11 @@ public:
    * `vtk_field.<index>`; each array comes back as the class that
    * `vtkAbstractArray::CreateArray` gives for its data type.
    *
+   * A null leaf block becomes a partitioned dataset with one null partition,
+   * so that the output has the same structure on all ranks whether the block
+   * is null or not. An empty `vtkMultiPieceDataSet` becomes a partitioned
+   * dataset without partitions.
+   *
    * If input is not a `vtkMultiBlockDataSet`, `vtkPartitionedDataSetCollection`, or
    * `vtkUniformGridAMR`, then there's no hierarchy to represent and hence this
    * function will return `false`.
