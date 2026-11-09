@@ -181,7 +181,7 @@ bool vtkExtractBlock::Prune(vtkPartitionedDataSet* mpartition)
       if (oindex != iindex)
       {
         assert(oindex < iindex);
-        mpartition->SetPartition(oindex, mpartition->GetPartition(iindex));
+        mpartition->SetPartition(oindex, mpartition->GetPartitionAsDataObject(iindex));
         mpartition->GetMetaData(oindex)->Copy(iinfo);
       }
       ++oindex;
