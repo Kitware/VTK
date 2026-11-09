@@ -63,6 +63,7 @@ vtk_add_test_cxx(vtkFiltersCoreCxxTests tests
   TestImplicitProjectOnPlaneDistance.cxx
   TestMaskPoints.cxx,NO_VALID
   TestMaskPointsModes.cxx
+  TestMultiBlockRoundTrip.cxx,NO_VALID
   TestNamedComponents.cxx,NO_VALID
   TestPartitionedDataSetCollectionConvertors.cxx,NO_VALID
   TestPlaneCutter.cxx,NO_VALID
