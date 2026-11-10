@@ -24,7 +24,7 @@ from vtkmodules.vtkCommonDataModel import (
 from vtkmodules.vtkFiltersCore import vtkElevationFilter
 from vtkmodules.vtkFiltersGeneral import (
     vtkBrownianPoints,
-    vtkMultiBlockDataGroupFilter,
+    vtkGroupDataSetsFilter,
 )
 from vtkmodules.vtkFiltersSources import vtkSphereSource
 from vtkmodules.vtkImagingCore import vtkRTAnalyticSource
@@ -43,7 +43,8 @@ elev.SetLowPoint(-10, 0, 0)
 elev.SetHighPoint(10, 0, 0)
 elev.SetScalarRange(0, 20)
 
-g = vtkMultiBlockDataGroupFilter()
+g = vtkGroupDataSetsFilter()
+g.SetOutputTypeToMultiBlockDataSet()
 g.AddInputConnection(elev.GetOutputPort())
 g.AddInputConnection(elev.GetOutputPort())
 
@@ -55,7 +56,8 @@ elev2.SetLowPoint(0, -10, 0)
 elev2.SetHighPoint(0, 10, 0)
 elev2.SetScalarRange(0, 20)
 
-g2 = vtkMultiBlockDataGroupFilter()
+g2 = vtkGroupDataSetsFilter()
+g2.SetOutputTypeToMultiBlockDataSet()
 g2.AddInputConnection(elev2.GetOutputPort())
 g2.AddInputConnection(elev2.GetOutputPort())
 
@@ -83,7 +85,8 @@ cell_array = numpy.zeros(ds1.GetNumberOfCells())
 cell_array[1] = numpy.nan
 assert algs.make_cell_mask_from_NaNs(ds1, cell_array)[1] == vtkDataSetAttributes.HIDDENCELL
 
-g3 = vtkMultiBlockDataGroupFilter()
+g3 = vtkGroupDataSetsFilter()
+g3.SetOutputTypeToMultiBlockDataSet()
 g3.AddInputConnection(elev3.GetOutputPort())
 g3.AddInputConnection(elev3.GetOutputPort())
 
@@ -165,7 +168,8 @@ fd.SetName("field array")
 
 output.GetFieldData().AddArray(fd)
 
-g2 = vtkMultiBlockDataGroupFilter()
+g2 = vtkGroupDataSetsFilter()
+g2.SetOutputTypeToMultiBlockDataSet()
 g2.AddInputData(output)
 g2.AddInputData(output)
 

@@ -2,7 +2,7 @@
 from vtkmodules.vtkCommonCore import vtkMath
 from vtkmodules.vtkFiltersCore import vtkPolyDataNormals
 from vtkmodules.vtkFiltersGeneral import (
-    vtkMultiBlockDataGroupFilter,
+    vtkGroupDataSetsFilter,
     vtkRandomAttributeGenerator,
 )
 from vtkmodules.vtkFiltersSources import (
@@ -30,7 +30,8 @@ def PlaneSphereActors():
     ss = vtkSphereSource()
     ss.SetRadius (0.3)
 
-    group = vtkMultiBlockDataGroupFilter()
+    group = vtkGroupDataSetsFilter()
+    group.SetOutputTypeToMultiBlockDataSet()
     group.AddInputConnection(ps.GetOutputPort())
     group.AddInputConnection(ss.GetOutputPort())
 

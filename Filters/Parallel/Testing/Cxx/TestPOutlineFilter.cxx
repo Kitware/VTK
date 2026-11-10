@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include "vtkGroupDataSetsFilter.h"
 #include "vtkImageData.h"
-#include "vtkMultiBlockDataGroupFilter.h"
 #include "vtkMultiBlockDataSet.h"
 #include "vtkNew.h"
 #include "vtkPOutlineFilter.h"
@@ -37,7 +37,8 @@ int TestPOutlineFilter(int argc, char* argv[])
   outlineDS->SetInputConnection(wavelet->GetOutputPort());
   outlineDS->Update();
 
-  vtkNew<vtkMultiBlockDataGroupFilter> grouper;
+  vtkNew<vtkGroupDataSetsFilter> grouper;
+  grouper->SetOutputTypeToMultiBlockDataSet();
   grouper->AddInputConnection(wavelet->GetOutputPort());
 
   vtkNew<vtkPOutlineFilter> outlineMB;

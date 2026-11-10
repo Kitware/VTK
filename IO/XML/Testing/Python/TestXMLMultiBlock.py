@@ -2,7 +2,7 @@
 
 import os
 from vtkmodules.vtkCommonCore import vtkFloatArray
-from vtkmodules.vtkFiltersGeneral import vtkMultiBlockDataGroupFilter
+from vtkmodules.vtkFiltersGeneral import vtkGroupDataSetsFilter
 from vtkmodules.vtkIOXML import (
     vtkXMLMultiBlockDataReader,
     vtkXMLMultiBlockDataWriter,
@@ -16,7 +16,8 @@ VTK_TEMP_DIR = vtkGetTempDir()
 
 w = vtkRTAnalyticSource()
 
-g = vtkMultiBlockDataGroupFilter()
+g = vtkGroupDataSetsFilter()
+g.SetOutputTypeToMultiBlockDataSet()
 g.AddInputConnection(w.GetOutputPort())
 
 g.Update()

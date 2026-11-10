@@ -6,11 +6,11 @@
 #include "vtkInformation.h"
 #include "vtkInformationVector.h"
 #include "vtkMathUtilities.h"
-#include "vtkMultiBlockDataGroupFilter.h"
 #include "vtkMultiBlockDataSet.h"
 #include "vtkNew.h"
 #include "vtkObjectFactory.h"
 #include "vtkSMPTools.h"
+#include "vtkSmartPointer.h"
 #include "vtkStreamingDemandDrivenPipeline.h"
 
 #include <algorithm>
@@ -226,17 +226,28 @@ int vtkMergeTimeFilter::RequestData(vtkInformation* vtkNotUsed(request),
     return 0;
   }
 
-  vtkNew<vtkMultiBlockDataGroupFilter> groupInputs;
-  int numInputs = inputVector[0]->GetNumberOfInformationObjects();
-  for (int idx = 0; idx < numInputs; idx++)
+  // Each input becomes a block, except that a single multiblock input is the
+  // output itself.
+  const int numInputs = inputVector[0]->GetNumberOfInformationObjects();
+  vtkMultiBlockDataSet* inputMB =
+    numInputs == 1 ? vtkMultiBlockDataSet::GetData(inputVector[0], 0) : nullptr;
+  if (inputMB)
   {
-    vtkInformation* inInfo = inputVector[0]->GetInformationObject(idx);
-    vtkDataObject* input = inInfo->Get(vtkDataObject::DATA_OBJECT());
-    groupInputs->AddInputData(input);
+    output->CompositeShallowCopy(inputMB);
   }
-  groupInputs->SetContainerAlgorithm(this);
-  groupInputs->Update();
-  output->CompositeShallowCopy(groupInputs->GetOutput());
+  else
+  {
+    output->SetNumberOfBlocks(numInputs);
+    for (int idx = 0; idx < numInputs && !this->CheckAbort(); idx++)
+    {
+      if (vtkDataObject* input = vtkDataObject::GetData(inputVector[0], idx))
+      {
+        auto copy = vtk::TakeSmartPointer(input->NewInstance());
+        copy->ShallowCopy(input);
+        output->SetBlock(idx, copy);
+      }
+    }
+  }
 
   output->GetInformation()->Set(vtkDataObject::DATA_TIME_STEP(), this->RequestedTimeValue);
 
