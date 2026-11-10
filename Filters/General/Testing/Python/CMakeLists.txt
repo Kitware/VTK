@@ -59,7 +59,7 @@ vtk_add_test_python(
   subPixelPositionMin.py
   testDataSetTriangleFilter.py
   testDataSetTriangleFilter2.py
-  testReflect.py
+  testAxisAlignedReflect.py
   warplens.py
   TestRandomAttributeGenerator.py
   TestRandomAttributeGeneratorScalar.py

@@ -9,7 +9,7 @@
  * one of the planes parallel to the bounding box of the data set.
  *
  * @sa
- * vtkHyperTreeGrid vtkHyperTreeGridAlgorithm vtkReflectionFilter
+ * vtkHyperTreeGrid vtkHyperTreeGridAlgorithm vtkAxisAlignedReflectionFilter
  *
  * @par Thanks:
  * This class was written by Philippe Pebay based on a idea of Guenole

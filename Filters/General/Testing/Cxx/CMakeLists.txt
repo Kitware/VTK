@@ -58,7 +58,7 @@ vtk_add_test_cxx(vtkFiltersGeneralCxxTests tests
   TestRandomAttributeGeneratorFilter.cxx,NO_VALID
   TestRandomAttributeGeneratorHTG.cxx,NO_VALID
   TestRectilinearGridToPointSet.cxx,NO_VALID
-  TestReflectionFilter.cxx,NO_VALID
+  TestAxisAlignedReflectionFilterUnstructuredGrid.cxx,NO_VALID
   TestSpatioTemporalHarmonicsAttribute.cxx
   TestExplodeDataSetByCellScalar.cxx,NO_VALID
   TestTableBasedClipDataSet.cxx,NO_VALID

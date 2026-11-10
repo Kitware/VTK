@@ -8,19 +8,26 @@
  * planes formed by the data set's bounding box.
  * Since it converts data sets into unstructured grids, it is not efficient
  * for structured data sets.
+ *
+ * @deprecated in VTK 9.8: use vtkAxisAlignedReflectionFilter, which keeps the
+ * input type, supports hyper tree grids, and outputs a
+ * vtkPartitionedDataSetCollection.
  */
 
 #ifndef vtkReflectionFilter_h
 #define vtkReflectionFilter_h
 
 #include "vtkDataObjectAlgorithm.h"
+#include "vtkDeprecation.h"          // For VTK_DEPRECATED_IN_9_8_0
 #include "vtkFiltersGeneralModule.h" // For export macro
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkUnstructuredGrid;
 class vtkDataSet;
 
-class VTKFILTERSGENERAL_EXPORT vtkReflectionFilter : public vtkDataObjectAlgorithm
+class VTK_DEPRECATED_IN_9_8_0(
+  "Use vtkAxisAlignedReflectionFilter") VTKFILTERSGENERAL_EXPORT vtkReflectionFilter
+  : public vtkDataObjectAlgorithm
 {
 public:
   static vtkReflectionFilter* New();
