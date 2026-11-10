@@ -7,16 +7,22 @@
  *
  * vtkExtractLevel filter extracts the levels between (and including) the user
  * specified min and max levels.
+ *
+ * @deprecated in VTK 9.8: use vtkExtractBlockUsingDataAssembly with one
+ * "/Root/LevelN" selector per level, which outputs a
+ * vtkPartitionedDataSetCollection with one partitioned dataset per level.
  */
 
 #ifndef vtkExtractLevel_h
 #define vtkExtractLevel_h
 
+#include "vtkDeprecation.h"             // For VTK_DEPRECATED_IN_9_8_0
 #include "vtkFiltersExtractionModule.h" // For export macro
 #include "vtkMultiBlockDataSetAlgorithm.h"
 
 VTK_ABI_NAMESPACE_BEGIN
-class VTKFILTERSEXTRACTION_EXPORT vtkExtractLevel : public vtkMultiBlockDataSetAlgorithm
+class VTK_DEPRECATED_IN_9_8_0("Use vtkExtractBlockUsingDataAssembly with /Root/LevelN selectors")
+  VTKFILTERSEXTRACTION_EXPORT vtkExtractLevel : public vtkMultiBlockDataSetAlgorithm
 {
 public:
   static vtkExtractLevel* New();

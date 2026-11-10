@@ -4,7 +4,8 @@
  * @class   vtkHierarchicalDataExtractLevel
  * @brief   extract levels between min and max
  *
- * Legacy class. Use vtkExtractLevel instead.
+ * Legacy class. Use vtkExtractBlockUsingDataAssembly with "/Root/LevelN"
+ * selectors instead.
  */
 
 #ifndef vtkHierarchicalDataExtractLevel_h
@@ -16,9 +17,8 @@
 
 VTK_ABI_NAMESPACE_BEGIN
 
-class VTK_DEPRECATED_IN_9_7_0(
-  "Use vtkExtractLevel") VTKFILTERSEXTRACTION_EXPORT vtkHierarchicalDataExtractLevel
-  : public vtkExtractLevel
+class VTK_DEPRECATED_IN_9_7_0("Use vtkExtractBlockUsingDataAssembly with /Root/LevelN selectors")
+  VTKFILTERSEXTRACTION_EXPORT vtkHierarchicalDataExtractLevel : public vtkExtractLevel
 {
 public:
   vtkTypeMacro(vtkHierarchicalDataExtractLevel, vtkExtractLevel);

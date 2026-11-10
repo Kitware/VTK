@@ -15,7 +15,7 @@
 #include "vtkCompositePolyDataMapper.h"
 #include "vtkContourFilter.h"
 #include "vtkDebugLeaks.h"
-#include "vtkExtractLevel.h"
+#include "vtkExtractBlockUsingDataAssembly.h"
 #include "vtkOutlineCornerFilter.h"
 #include "vtkProperty.h"
 #include "vtkRenderWindow.h"
@@ -79,9 +79,9 @@ int main(int argc, char* argv[])
   ren->AddActor(ocActor);
 
   // cell 2 point and contour
-  vtkExtractLevel* el = vtkExtractLevel::New();
+  vtkExtractBlockUsingDataAssembly* el = vtkExtractBlockUsingDataAssembly::New();
   el->SetInputConnection(0, reader->GetOutputPort(0));
-  el->AddLevel(2);
+  el->AddSelector("/Root/Level2");
 
   vtkCellDataToPointData* c2p = vtkCellDataToPointData::New();
   pipeline = vtkCompositeDataPipeline::New();
