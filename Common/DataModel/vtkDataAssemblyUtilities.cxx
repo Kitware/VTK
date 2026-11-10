@@ -2,10 +2,20 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "vtkDataAssemblyUtilities.h"
 
+#include "vtkAbstractArray.h"
 #include "vtkDataAssembly.h"
 #include "vtkDataAssemblyVisitor.h"
 #include "vtkDataObjectTypes.h"
+#include "vtkFieldData.h"
 #include "vtkInformation.h"
+#include "vtkInformationInformationKey.h"
+#include "vtkInformationInformationVectorKey.h"
+#include "vtkInformationIterator.h"
+#include "vtkInformationKey.h"
+#include "vtkInformationKeyLookup.h"
+#include "vtkInformationKeyText.h"
+#include "vtkInformationStringKey.h"
+#include "vtkInformationVector.h"
 #include "vtkLogger.h"
 #include "vtkMultiBlockDataSet.h"
 #include "vtkMultiPieceDataSet.h"
@@ -13,17 +23,157 @@
 #include "vtkPartitionedDataSetCollection.h"
 #include "vtkSMPTools.h"
 #include "vtkStringFormatter.h"
+#include "vtkStringScanner.h"
 #include "vtkUniformGrid.h"
 #include "vtkUniformGridAMR.h"
+#include "vtkVariant.h"
+#include "vtkVariantArray.h"
 
 #include <cassert>
 #include <functional>
 #include <set>
+#include <string>
 #include <tuple>
+#include <vector>
 
 VTK_ABI_NAMESPACE_BEGIN
 namespace
 {
+
+// A nested vtkMultiBlockDataSet has no entry in the output collection, so its
+// field data is kept as text in attributes of its node in the hierarchy. A
+// vtkInformation, such as the information of an array, is kept under a prefix:
+// "<prefix>.keys" lists its keys as "Location.Name", and
+// "<prefix>.Location.Name" holds the value of each one. A key whose value is
+// a vtkInformation or a vtkInformationVector has its own prefix instead.
+const char* FIELD_DATA_COUNT = "vtk_field_data";
+
+std::string GetKeyId(vtkInformationKey* key)
+{
+  return std::string(key->GetLocation()) + "." + key->GetName();
+}
+
+void StoreInformation(vtkDataAssembly* hierarchy, int nodeid, vtkInformation* info,
+  const std::string& prefix, vtkInformationKey* skippedKey);
+
+// Returns false for a key whose value cannot be written as text: a key that
+// holds an object other than a vtkInformation or a vtkInformationVector.
+bool StoreValue(vtkDataAssembly* hierarchy, int nodeid, vtkInformation* info,
+  vtkInformationKey* key, const std::string& attribute)
+{
+  std::string value;
+  if (auto informationKey = vtkInformationInformationKey::SafeDownCast(key))
+  {
+    ::StoreInformation(hierarchy, nodeid, informationKey->Get(info), attribute, nullptr);
+    return true;
+  }
+  else if (auto informationVectorKey = vtkInformationInformationVectorKey::SafeDownCast(key))
+  {
+    vtkInformationVector* vector = informationVectorKey->Get(info);
+    const int count = vector ? vector->GetNumberOfInformationObjects() : 0;
+    for (int i = 0; i < count; ++i)
+    {
+      ::StoreInformation(hierarchy, nodeid, vector->GetInformationObject(i),
+        attribute + "." + vtk::to_string(i), nullptr);
+    }
+    value = vtk::to_string(count);
+  }
+  else if (!key->GetValueAsString(info, value))
+  {
+    return false;
+  }
+  hierarchy->SetAttribute(nodeid, attribute.c_str(), value.c_str());
+  return true;
+}
+
+void StoreInformation(vtkDataAssembly* hierarchy, int nodeid, vtkInformation* info,
+  const std::string& prefix, vtkInformationKey* skippedKey)
+{
+  if (!info)
+  {
+    return;
+  }
+  std::string keyIds;
+  vtkNew<vtkInformationIterator> iter;
+  iter->SetInformationWeak(info);
+  for (iter->InitTraversal(); !iter->IsDoneWithTraversal(); iter->GoToNextItem())
+  {
+    vtkInformationKey* key = iter->GetCurrentKey();
+    const std::string keyId = ::GetKeyId(key);
+    if (key != skippedKey && ::StoreValue(hierarchy, nodeid, info, key, prefix + "." + keyId))
+    {
+      keyIds += (keyIds.empty() ? "" : " ") + keyId;
+    }
+  }
+  if (!keyIds.empty())
+  {
+    hierarchy->SetAttribute(nodeid, (prefix + ".keys").c_str(), keyIds.c_str());
+  }
+}
+
+// Every value of an array, separated by spaces; a vtkVariantArray value also
+// gives its type.
+std::string GetArrayValues(vtkAbstractArray* array)
+{
+  const bool isVariantArray = vtkVariantArray::SafeDownCast(array) != nullptr;
+  std::string text;
+  for (vtkIdType i = 0, count = array->GetNumberOfValues(); i < count; ++i)
+  {
+    const vtkVariant value = array->GetVariantValue(i);
+    std::string valueText;
+    if (isVariantArray)
+    {
+      valueText = vtkInformationKeyText::GetTypedVariantText(value);
+    }
+    else
+    {
+      vtkInformationKeyText::GetVariantText(value, valueText);
+    }
+    text += (i > 0 ? " " : "") + valueText;
+  }
+  return text;
+}
+
+// Each array of the field data goes under "vtk_field.<index>": its name, type,
+// shape ("components tuples"), component names, values and information.
+void StoreFieldData(vtkDataAssembly* hierarchy, int nodeid, vtkFieldData* fieldData)
+{
+  int count = 0;
+  for (int i = 0; i < fieldData->GetNumberOfArrays(); ++i)
+  {
+    vtkAbstractArray* array = fieldData->GetAbstractArray(i);
+    if (!array)
+    {
+      continue;
+    }
+    const std::string prefix = "vtk_field." + vtk::to_string(count++);
+    if (array->GetName())
+    {
+      hierarchy->SetAttribute(nodeid, (prefix + ".name").c_str(), array->GetName());
+    }
+    hierarchy->SetAttribute(nodeid, (prefix + ".type").c_str(), array->GetDataType());
+    const std::string shape = vtk::to_string(array->GetNumberOfComponents()) + " " +
+      vtk::to_string(array->GetNumberOfTuples());
+    hierarchy->SetAttribute(nodeid, (prefix + ".shape").c_str(), shape.c_str());
+    for (int c = 0; c < array->GetNumberOfComponents(); ++c)
+    {
+      if (const char* componentName = array->GetComponentName(c))
+      {
+        hierarchy->SetAttribute(
+          nodeid, (prefix + ".component." + vtk::to_string(c)).c_str(), componentName);
+      }
+    }
+    hierarchy->SetAttribute(nodeid, (prefix + ".values").c_str(), ::GetArrayValues(array).c_str());
+    if (array->HasInformation())
+    {
+      ::StoreInformation(hierarchy, nodeid, array->GetInformation(), prefix + ".info", nullptr);
+    }
+  }
+  if (count > 0)
+  {
+    hierarchy->SetAttribute(nodeid, ::FIELD_DATA_COUNT, count);
+  }
+}
 
 std::pair<std::string, std::string> GetBlockNameAndLabel(
   vtkInformation* metadata, const std::string& defaultName)
@@ -212,6 +362,7 @@ bool vtkDataAssemblyUtilities::GenerateHierarchyInternal(
     else if (auto mp = vtkMultiPieceDataSet::SafeDownCast(dobj))
     {
       auto pd = output->GetPartitionedDataSet(oid);
+      pd->GetFieldData()->ShallowCopy(mp->GetFieldData());
       for (unsigned int cc = 0; cc < mp->GetNumberOfPieces(); ++cc)
       {
         pd->SetPartition(pd->GetNumberOfPartitions(), mp->GetPieceAsDataObject(cc));
@@ -237,6 +388,11 @@ bool vtkDataAssemblyUtilities::GenerateHierarchyInternal(
     if (auto mb = vtkMultiBlockDataSet::SafeDownCast(dobj))
     {
       hierarchy->SetAttribute(nodeid, ::ORIGINAL_TYPE_KEY, dobj->GetDataObjectType());
+      if (nodeid != vtkDataAssembly::GetRootNode())
+      {
+        // The field data of the root is the output's.
+        ::StoreFieldData(hierarchy, nodeid, mb->GetFieldData());
+      }
       for (unsigned int bidx = 0, numBlocks = mb->GetNumberOfBlocks(); bidx < numBlocks; ++bidx)
       {
         auto metadata = mb->HasMetaData(bidx) ? mb->GetMetaData(bidx) : nullptr;
@@ -279,6 +435,8 @@ bool vtkDataAssemblyUtilities::GenerateHierarchyInternal(
 
   if (output)
   {
+    output->GetFieldData()->ShallowCopy(input->GetFieldData());
+
     // if output is non-null, create a vtkDataAssembly that represents the
     // hierarchy for the input and update dataset indices in it to point to the
     // partitioned-dataset index in the output.
@@ -368,6 +526,126 @@ bool vtkDataAssemblyUtilities::GenerateHierarchyInternal(vtkPartitionedDataSetCo
 
 namespace
 {
+vtkInformationKey* FindKey(const std::string& keyId)
+{
+  const size_t dot = keyId.find('.');
+  return dot == std::string::npos
+    ? nullptr
+    : vtkInformationKeyLookup::Find(keyId.substr(dot + 1), keyId.substr(0, dot));
+}
+
+void RestoreInformation(
+  const vtkDataAssembly* hierarchy, int nodeid, vtkInformation* info, const std::string& prefix);
+
+void RestoreValue(const vtkDataAssembly* hierarchy, int nodeid, vtkInformation* info,
+  vtkInformationKey* key, const std::string& attribute)
+{
+  const std::string value = hierarchy->GetAttributeOrDefault(nodeid, attribute.c_str(), "");
+  if (auto informationKey = vtkInformationInformationKey::SafeDownCast(key))
+  {
+    vtkNew<vtkInformation> nested;
+    ::RestoreInformation(hierarchy, nodeid, nested, attribute);
+    informationKey->Set(info, nested);
+  }
+  else if (auto informationVectorKey = vtkInformationInformationVectorKey::SafeDownCast(key))
+  {
+    vtkNew<vtkInformationVector> vector;
+    for (int i = 0, count = vtkInformationKeyText::ParseValue<int>(value); i < count; ++i)
+    {
+      vtkNew<vtkInformation> nested;
+      ::RestoreInformation(hierarchy, nodeid, nested, attribute + "." + vtk::to_string(i));
+      vector->Append(nested);
+    }
+    informationVectorKey->Set(info, vector);
+  }
+  else
+  {
+    key->SetValueFromString(info, value);
+  }
+}
+
+// Restores what StoreInformation kept under a prefix. A key whose class is not
+// loaded is skipped.
+void RestoreInformation(
+  const vtkDataAssembly* hierarchy, int nodeid, vtkInformation* info, const std::string& prefix)
+{
+  const std::string keyIds =
+    hierarchy->GetAttributeOrDefault(nodeid, (prefix + ".keys").c_str(), "");
+  if (keyIds.empty())
+  {
+    return;
+  }
+  for (const std::string& keyId : vtkInformationKeyText::Split(keyIds))
+  {
+    if (vtkInformationKey* key = ::FindKey(keyId))
+    {
+      ::RestoreValue(hierarchy, nodeid, info, key, prefix + "." + keyId);
+    }
+  }
+}
+
+void SetArrayValues(vtkAbstractArray* array, const std::string& text)
+{
+  const vtkIdType count = array->GetNumberOfValues();
+  if (count == 0)
+  {
+    return;
+  }
+  const bool isVariantArray = vtkVariantArray::SafeDownCast(array) != nullptr;
+  const std::vector<std::string> values = vtkInformationKeyText::Split(text);
+  for (vtkIdType i = 0; i < count && i < static_cast<vtkIdType>(values.size()); ++i)
+  {
+    array->SetVariantValue(i,
+      isVariantArray ? vtkInformationKeyText::GetTypedVariant(values[i])
+                     : vtkInformationKeyText::ParseVariant(values[i], array->GetDataType()));
+  }
+}
+
+// Restores the arrays that StoreFieldData kept in the attributes of a node.
+void RestoreFieldData(const vtkDataAssembly* hierarchy, int nodeid, vtkFieldData* fieldData)
+{
+  const int count = hierarchy->GetAttributeOrDefault(nodeid, ::FIELD_DATA_COUNT, 0);
+  for (int i = 0; i < count; ++i)
+  {
+    const std::string prefix = "vtk_field." + vtk::to_string(i);
+    const int type = hierarchy->GetAttributeOrDefault(nodeid, (prefix + ".type").c_str(), -1);
+    auto array = vtk::TakeSmartPointer(vtkAbstractArray::CreateArray(type));
+    if (!array)
+    {
+      continue;
+    }
+    const std::string namePath = prefix + ".name";
+    if (hierarchy->HasAttribute(nodeid, namePath.c_str()))
+    {
+      array->SetName(hierarchy->GetAttributeOrDefault(nodeid, namePath.c_str(), ""));
+    }
+    const std::vector<vtkIdType> shape = vtkInformationKeyText::ParseValues<vtkIdType>(
+      hierarchy->GetAttributeOrDefault(nodeid, (prefix + ".shape").c_str(), ""));
+    if (shape.size() != 2)
+    {
+      continue;
+    }
+    array->SetNumberOfComponents(static_cast<int>(shape[0]));
+    array->SetNumberOfTuples(shape[1]);
+    for (int c = 0; c < array->GetNumberOfComponents(); ++c)
+    {
+      const std::string componentPath = prefix + ".component." + vtk::to_string(c);
+      if (hierarchy->HasAttribute(nodeid, componentPath.c_str()))
+      {
+        array->SetComponentName(
+          c, hierarchy->GetAttributeOrDefault(nodeid, componentPath.c_str(), ""));
+      }
+    }
+    ::SetArrayValues(
+      array, hierarchy->GetAttributeOrDefault(nodeid, (prefix + ".values").c_str(), ""));
+    if (hierarchy->HasAttribute(nodeid, (prefix + ".info.keys").c_str()))
+    {
+      ::RestoreInformation(hierarchy, nodeid, array->GetInformation(), prefix + ".info");
+    }
+    fieldData->AddArray(array);
+  }
+}
+
 class vtkVisitor : public vtkDataAssemblyVisitor
 {
   vtkMultiBlockDataSet* Output;
@@ -407,6 +685,7 @@ public:
         top->GetMetaData(index)->Set(
           vtkCompositeDataSet::NAME(), hierarchy->GetAttributeOrDefault(nodeid, "label", ""));
       }
+      ::RestoreFieldData(hierarchy, nodeid, block->GetFieldData());
       this->TraverseSubtree = true;
     }
     else if (dataType == VTK_MULTIPIECE_DATA_SET)
@@ -430,6 +709,7 @@ public:
       for (auto idx : this->GetCurrentDataSetIndices())
       {
         auto pd = this->Input->GetPartitionedDataSet(idx);
+        mp->GetFieldData()->ShallowCopy(pd->GetFieldData());
         for (unsigned int cc = 0; cc < pd->GetNumberOfPartitions(); ++cc)
         {
           mp->SetPartition(next++, pd->GetPartitionAsDataObject(cc));
@@ -612,6 +892,7 @@ vtkDataAssemblyUtilities::GenerateCompositeDataSetFromHierarchy(
     builder->SetOutput(mb);
     builder->SetInput(input);
     hierarchy->Visit(builder, vtkDataAssembly::TraversalOrder::DepthFirst);
+    mb->GetFieldData()->ShallowCopy(input->GetFieldData());
     return mb;
   }
 
