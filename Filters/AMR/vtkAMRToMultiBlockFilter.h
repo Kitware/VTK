@@ -7,6 +7,10 @@
  * A filter that accepts as input an AMR dataset and produces a corresponding
  * vtkMultiBlockDataset as output.
  *
+ * @deprecated in VTK 9.8: use vtkConvertToPartitionedDataSetCollection, which
+ * outputs a vtkPartitionedDataSetCollection with one partitioned dataset per
+ * level.
+ *
  * @sa
  * vtkOverlappingAMR vtkMultiBlockDataSet
  */
@@ -14,6 +18,7 @@
 #ifndef vtkAMRToMultiBlockFilter_h
 #define vtkAMRToMultiBlockFilter_h
 
+#include "vtkDeprecation.h"      // For VTK_DEPRECATED_IN_9_8_0
 #include "vtkFiltersAMRModule.h" // For export macro
 #include "vtkMultiBlockDataSetAlgorithm.h"
 
@@ -25,7 +30,9 @@ class vtkMultiProcessController;
 class vtkOverlappingAMR;
 class vtkMultiBlockDataSet;
 
-class VTKFILTERSAMR_EXPORT vtkAMRToMultiBlockFilter : public vtkMultiBlockDataSetAlgorithm
+class VTK_DEPRECATED_IN_9_8_0(
+  "Use vtkConvertToPartitionedDataSetCollection") VTKFILTERSAMR_EXPORT vtkAMRToMultiBlockFilter
+  : public vtkMultiBlockDataSetAlgorithm
 {
 public:
   static vtkAMRToMultiBlockFilter* New();
