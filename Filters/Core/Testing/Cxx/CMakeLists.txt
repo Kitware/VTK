@@ -141,6 +141,7 @@ if (TARGET VTK::ParallelMPI)
     TESTING_DATA
     TestAppendFilterDistributed.cxx,NO_VALID
     TestCleanPolyDataWithGhostCells.cxx
+    TestConvertToPartitionedDataSetCollectionDistributed.cxx,NO_VALID
   )
 
   vtk_test_cxx_executable(vtkFiltersCoreCxxTests-MPI mpi_test)
