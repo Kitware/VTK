@@ -83,7 +83,7 @@
  * \enddot
  *
  * The filled rectangles represent sets that are output.
- * @sa vtkThreshold, vtkSplitByCellScalarFilter, vtkExplodeDataset
+ * @sa vtkThreshold, vtkExplodeDataSet
  */
 
 #ifndef vtkMultiThreshold_h

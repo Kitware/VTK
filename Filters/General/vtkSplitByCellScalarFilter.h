@@ -11,9 +11,8 @@
  * input is of type vtkPolyData. In that case output blocks are of type
  * vtkPolyData.
  *
- * As vtkMultiBlockDataSets tends to be replaced by vtkPartitionedDataSetCollection,
- * vtkExplodeDataSet should be used in place. Also vtkExplodeDataSet benefits from
- * SMPTools threading acceleration.
+ * @deprecated in VTK 9.8: use vtkExplodeDataSet, which outputs a
+ * vtkPartitionedDataSetCollection and is multithreaded.
  *
  * @sa
  * vtkThreshold, vtkExplodeDataSet
@@ -25,11 +24,14 @@
 #ifndef vtkSplitByCellScalarFilter_h
 #define vtkSplitByCellScalarFilter_h
 
+#include "vtkDeprecation.h"          // For VTK_DEPRECATED_IN_9_8_0
 #include "vtkFiltersGeneralModule.h" // For export macro
 #include "vtkMultiBlockDataSetAlgorithm.h"
 
 VTK_ABI_NAMESPACE_BEGIN
-class VTKFILTERSGENERAL_EXPORT vtkSplitByCellScalarFilter : public vtkMultiBlockDataSetAlgorithm
+class VTK_DEPRECATED_IN_9_8_0(
+  "Use vtkExplodeDataSet") VTKFILTERSGENERAL_EXPORT vtkSplitByCellScalarFilter
+  : public vtkMultiBlockDataSetAlgorithm
 {
 public:
   static vtkSplitByCellScalarFilter* New();
