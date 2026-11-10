@@ -18,7 +18,7 @@
 
 - extensions: [.step, .iges]
   description: "VTK Reader for STEP and IGES files using OpenCASCADE"
-  reader_class: vtkOCCTReader
+  reader_class: vtkOCCTPDCReader
   writer_class: null
   vtk_module: VTK::IOOCCT
 

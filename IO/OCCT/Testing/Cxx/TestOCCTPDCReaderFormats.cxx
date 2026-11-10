@@ -3,7 +3,6 @@
 
 #include <vtkActor.h>
 #include <vtkCompositePolyDataMapper.h>
-#include <vtkMultiBlockDataSet.h>
 #include <vtkNew.h>
 #include <vtkRegressionTestImage.h>
 #include <vtkRenderWindow.h>
@@ -11,7 +10,7 @@
 #include <vtkRenderer.h>
 #include <vtkTestUtilities.h>
 
-#include "vtkOCCTReader.h"
+#include "vtkOCCTPDCReader.h"
 
 namespace
 {
@@ -19,7 +18,7 @@ namespace
 // int argc, char* argv are required for vtkRegressionTestImage
 int TestReader(int argc, char* argv[], const std::string& path, unsigned int format)
 {
-  vtkNew<vtkOCCTReader> reader;
+  vtkNew<vtkOCCTPDCReader> reader;
   reader->RelativeDeflectionOn();
   reader->SetLinearDeflection(0.1);
   reader->SetAngularDeflection(0.5);
@@ -55,7 +54,7 @@ int TestReader(int argc, char* argv[], const std::string& path, unsigned int for
 }
 } // End Anonymous Namespace
 
-int TestOCCTReader(int argc, char* argv[])
+int TestOCCTPDCReaderFormats(int argc, char* argv[])
 {
   if (argc < 3)
   {
@@ -63,13 +62,13 @@ int TestOCCTReader(int argc, char* argv[])
   }
 
   if (!TestReader(
-        argc, argv, std::string{ argv[2] } += "/Data/wall.stp", vtkOCCTReader::Format::STEP))
+        argc, argv, std::string{ argv[2] } += "/Data/wall.stp", vtkOCCTPDCReader::Format::STEP))
   {
     return EXIT_FAILURE;
   }
 
   if (!TestReader(
-        argc, argv, std::string{ argv[2] } += "/Data/wall.iges", vtkOCCTReader::Format::IGES))
+        argc, argv, std::string{ argv[2] } += "/Data/wall.iges", vtkOCCTPDCReader::Format::IGES))
   {
     return EXIT_FAILURE;
   }

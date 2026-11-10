@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: Copyright 2019-2021 Kitware SAS
 // SPDX-FileCopyrightText: Copyright 2021-2022 Michael Migliore, Mathieu Westphal
 // SPDX-License-Identifier: BSD-3-Clause
+// VTK_DEPRECATED_IN_9_8_0()
+#define VTK_DEPRECATION_LEVEL 0
 #include "vtkOCCTReader.h"
 
 #include <Standard_Version.hxx>
