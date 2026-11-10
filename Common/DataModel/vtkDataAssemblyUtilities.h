@@ -80,15 +80,22 @@ public:
    * back to the original vtkCompositeDataSet subclass using
    * `GenerateCompositeDataSetFromHierarchy`.
    *
-   * When converting a `vtkMultiBlockDataSet`, the field data of the input and
-   * of each multipiece goes to the field data of the output and of the
-   * partitioned dataset. A nested `vtkMultiBlockDataSet` has no partitioned
-   * dataset, so its field data is kept as text in attributes of its node in
-   * the hierarchy, under `vtk_field.<index>`; each array comes back as the
-   * class that `vtkAbstractArray::CreateArray` gives for its data type.
-   * Variants that hold an object, and array information keys whose value is
-   * an object other than a `vtkInformation` or a `vtkInformationVector`,
-   * are lost.
+   * When converting a `vtkMultiBlockDataSet`, the metadata of each leaf block
+   * and multipiece goes to the output's metadata for its partitioned dataset
+   * (`output->GetMetaData(index)`), and the metadata of each piece to its
+   * partitioned dataset's metadata for the partition. A nested
+   * `vtkMultiBlockDataSet` has no partitioned dataset, so the metadata of its
+   * block is kept as text in attributes of its node in the hierarchy: a
+   * non-empty name as the `label` attribute, and the other keys (an empty
+   * name included) under `vtk_metadata`. Keys whose value is an object other
+   * than a `vtkInformation` or a `vtkInformationVector`, and variants that
+   * hold an object, are lost.
+   *
+   * The field data of the input and of each multipiece goes to the field data
+   * of the output and of the partitioned dataset. The field data of a nested
+   * `vtkMultiBlockDataSet` is kept in attributes of its node, under
+   * `vtk_field.<index>`; each array comes back as the class that
+   * `vtkAbstractArray::CreateArray` gives for its data type.
    *
    * If input is not a `vtkMultiBlockDataSet`, `vtkPartitionedDataSetCollection`, or
    * `vtkUniformGridAMR`, then there's no hierarchy to represent and hence this
@@ -111,9 +118,9 @@ public:
    * - vtkMultiBlockDataSet
    * - vtkUniformGridAMR
    *
-   * For a vtkMultiBlockDataSet, the field data that `GenerateHierarchy`
-   * moved to the PDC and its hierarchy is restored on the blocks and
-   * multipieces.
+   * For a vtkMultiBlockDataSet, the metadata and field data that
+   * `GenerateHierarchy` moved to the PDC and its hierarchy are restored on
+   * the blocks, multipieces and pieces.
    *
    * A note about vtkOverlappingAMR: since all meta-data necessary for
    * defining a valid vtkOverlappingAMR is not encoded in the hierarchy, the

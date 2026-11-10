@@ -40,12 +40,13 @@ VTK_ABI_NAMESPACE_BEGIN
 namespace
 {
 
-// A nested vtkMultiBlockDataSet has no entry in the output collection, so its
-// field data is kept as text in attributes of its node in the hierarchy. A
-// vtkInformation, such as the information of an array, is kept under a prefix:
+// A nested vtkMultiBlockDataSet has no entry in the output collection, so the
+// metadata of its block and its field data are kept as text in attributes of
+// its node in the hierarchy. A vtkInformation is kept under a prefix:
 // "<prefix>.keys" lists its keys as "Location.Name", and
 // "<prefix>.Location.Name" holds the value of each one. A key whose value is
 // a vtkInformation or a vtkInformationVector has its own prefix instead.
+const char* METADATA_PREFIX = "vtk_metadata";
 const char* FIELD_DATA_COUNT = "vtk_field_data";
 
 std::string GetKeyId(vtkInformationKey* key)
@@ -109,6 +110,18 @@ void StoreInformation(vtkDataAssembly* hierarchy, int nodeid, vtkInformation* in
   {
     hierarchy->SetAttribute(nodeid, (prefix + ".keys").c_str(), keyIds.c_str());
   }
+}
+
+void StoreMetaData(vtkDataAssembly* hierarchy, int nodeid, vtkInformation* metadata)
+{
+  if (!metadata)
+  {
+    return;
+  }
+  // A non-empty name is already the node label.
+  const char* name = metadata->Get(vtkCompositeDataSet::NAME());
+  ::StoreInformation(hierarchy, nodeid, metadata, ::METADATA_PREFIX,
+    name && *name ? vtkCompositeDataSet::NAME() : nullptr);
 }
 
 // Every value of an array, separated by spaces; a vtkVariantArray value also
@@ -365,7 +378,12 @@ bool vtkDataAssemblyUtilities::GenerateHierarchyInternal(
       pd->GetFieldData()->ShallowCopy(mp->GetFieldData());
       for (unsigned int cc = 0; cc < mp->GetNumberOfPieces(); ++cc)
       {
-        pd->SetPartition(pd->GetNumberOfPartitions(), mp->GetPieceAsDataObject(cc));
+        const unsigned int partition = pd->GetNumberOfPartitions();
+        pd->SetPartition(partition, mp->GetPieceAsDataObject(cc));
+        if (mp->HasMetaData(cc))
+        {
+          pd->GetMetaData(partition)->Copy(mp->GetMetaData(cc));
+        }
       }
     }
     else if (dobj)
@@ -390,7 +408,8 @@ bool vtkDataAssemblyUtilities::GenerateHierarchyInternal(
       hierarchy->SetAttribute(nodeid, ::ORIGINAL_TYPE_KEY, dobj->GetDataObjectType());
       if (nodeid != vtkDataAssembly::GetRootNode())
       {
-        // The field data of the root is the output's.
+        // The root metadata does not exist, and its field data is the output's.
+        ::StoreMetaData(hierarchy, nodeid, dobjMetaData);
         ::StoreFieldData(hierarchy, nodeid, mb->GetFieldData());
       }
       for (unsigned int bidx = 0, numBlocks = mb->GetNumberOfBlocks(); bidx < numBlocks; ++bidx)
@@ -685,6 +704,10 @@ public:
         top->GetMetaData(index)->Set(
           vtkCompositeDataSet::NAME(), hierarchy->GetAttributeOrDefault(nodeid, "label", ""));
       }
+      if (hierarchy->HasAttribute(nodeid, (std::string(::METADATA_PREFIX) + ".keys").c_str()))
+      {
+        ::RestoreInformation(hierarchy, nodeid, top->GetMetaData(index), ::METADATA_PREFIX);
+      }
       ::RestoreFieldData(hierarchy, nodeid, block->GetFieldData());
       this->TraverseSubtree = true;
     }
@@ -708,10 +731,18 @@ public:
       unsigned int next = 0;
       for (auto idx : this->GetCurrentDataSetIndices())
       {
+        if (this->Input->HasMetaData(idx))
+        {
+          top->GetMetaData(index)->Copy(this->Input->GetMetaData(idx));
+        }
         auto pd = this->Input->GetPartitionedDataSet(idx);
         mp->GetFieldData()->ShallowCopy(pd->GetFieldData());
         for (unsigned int cc = 0; cc < pd->GetNumberOfPartitions(); ++cc)
         {
+          if (pd->HasMetaData(cc))
+          {
+            mp->GetMetaData(next)->Copy(pd->GetMetaData(cc));
+          }
           mp->SetPartition(next++, pd->GetPartitionAsDataObject(cc));
         }
       }
@@ -754,6 +785,10 @@ public:
         top->SetBlock(index, nullptr);
       }
 
+      if (datasets.size() == 1 && this->Input->HasMetaData(datasets[0]))
+      {
+        top->GetMetaData(index)->Copy(this->Input->GetMetaData(datasets[0]));
+      }
       if (hierarchy->HasAttribute(nodeid, "label"))
       {
         top->GetMetaData(index)->Set(
