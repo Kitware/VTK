@@ -4,10 +4,11 @@
  * @class   vtkHierarchicalDataExtractDataSets
  * @brief   extract a number of datasets
  *
- * Legacy class. Use vtkExtractDataSets instead.
+ * Legacy class. Use vtkExtractBlockUsingDataAssembly with "/Root/LevelN"
+ * selectors instead.
  *
  * @sa
- * vtkExtractDataSets
+ * vtkExtractBlockUsingDataAssembly
  */
 
 #ifndef vtkHierarchicalDataExtractDataSets_h
@@ -20,7 +21,7 @@
 VTK_ABI_NAMESPACE_BEGIN
 struct vtkHierarchicalDataExtractDataSetsInternals;
 
-class VTK_DEPRECATED_IN_9_7_0("Use vtkHierarchicalDataExtractDataSets")
+class VTK_DEPRECATED_IN_9_7_0("Use vtkExtractBlockUsingDataAssembly with /Root/LevelN selectors")
   VTKFILTERSEXTRACTION_EXPORT vtkHierarchicalDataExtractDataSets : public vtkExtractDataSets
 {
 public:
