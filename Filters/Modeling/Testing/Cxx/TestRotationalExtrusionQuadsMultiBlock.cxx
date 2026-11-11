@@ -11,16 +11,16 @@
 #include "vtkPolyDataMapper.h"
 #include "vtkPolyDataNormals.h"
 #include "vtkProperty.h"
-#include "vtkQuadRotationalExtrusionFilter.h"
 #include "vtkRegressionTestImage.h"
 #include "vtkRenderWindow.h"
 #include "vtkRenderWindowInteractor.h"
 #include "vtkRenderer.h"
+#include "vtkRotationalExtrusionFilter.h"
 #include "vtkTestUtilities.h"
 #include "vtkXMLPolyDataReader.h"
 
 //------------------------------------------------------------------------------
-int TestQuadRotationalExtrusionMultiBlock(int argc, char* argv[])
+int TestRotationalExtrusionQuadsMultiBlock(int argc, char* argv[])
 {
   // Read block 0 of 2D polygonal input mesh
   char* fName0 = vtkTestUtilities::ExpandDataFileName(argc, argv, "Data/SemiDisk/SemiDisk-0.vtp");
@@ -48,13 +48,14 @@ int TestQuadRotationalExtrusionMultiBlock(int argc, char* argv[])
   inMesh2->SetBlock(0, reader1->GetOutput());
 
   // Create 3/4 of a cylinder by rotational extrusion
-  vtkNew<vtkQuadRotationalExtrusionFilter> sweeper;
+  vtkNew<vtkRotationalExtrusionFilter> sweeper;
   sweeper->SetResolution(18);
   sweeper->SetInputData(inMesh);
-  sweeper->SetAxisToX();
-  sweeper->SetDefaultAngle(270);
-  sweeper->AddPerBlockAngle(1, 90.);
-  sweeper->AddPerBlockAngle(3, 45.);
+  sweeper->SetRotationAxis(1., 0., 0.);
+  sweeper->SetAngle(270);
+  sweeper->GenerateQuadsOn();
+  sweeper->AddAngleSelector("/Root/Block0", 90.);
+  sweeper->AddAngleSelector("/Root/Block1/Block1", 45.);
 
   // Turn composite output into single polydata
   vtkNew<vtkCompositeDataGeometryFilter> outMesh;
@@ -78,7 +79,8 @@ int TestQuadRotationalExtrusionMultiBlock(int argc, char* argv[])
 
   // Retrieve polydata blocks output by sweeper
   sweeper->Update();
-  vtkMultiBlockDataSet* outMeshMB = sweeper->GetOutput();
+  vtkMultiBlockDataSet* outMeshMB =
+    vtkMultiBlockDataSet::SafeDownCast(sweeper->GetOutputDataObject(0));
   vtkPolyData* outMesh0 = vtkPolyData::SafeDownCast(outMeshMB->GetBlock(0));
   vtkMultiBlockDataSet* outMeshMB2 = vtkMultiBlockDataSet::SafeDownCast(outMeshMB->GetBlock(1));
   vtkPolyData* outMesh1 = vtkPolyData::SafeDownCast(outMeshMB2->GetBlock(0));
