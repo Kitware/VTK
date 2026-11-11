@@ -21,7 +21,6 @@
 #include "vtkInformationVector.h"
 #include "vtkKdTreePointLocator.h"
 #include "vtkLogger.h"
-#include "vtkMultiBlockDataSet.h"
 #include "vtkMultiProcessController.h"
 #include "vtkNew.h"
 #include "vtkObjectFactory.h"

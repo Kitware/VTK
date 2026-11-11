@@ -30,7 +30,6 @@
 #include "vtkInformationVector.h"
 #include "vtkMath.h"
 #include "vtkMinimalStandardRandomSequence.h"
-#include "vtkMultiBlockDataSet.h"
 #include "vtkMultiProcessController.h"
 #include "vtkNew.h"
 #include "vtkObjectFactory.h"

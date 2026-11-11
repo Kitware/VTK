@@ -12,8 +12,6 @@
 #include "vtkDataSetAttributes.h"
 #include "vtkExpandMarkedElements.h"
 #include "vtkInformation.h"
-#include "vtkMultiBlockDataSet.h"
-#include "vtkMultiPieceDataSet.h"
 #include "vtkPartitionedDataSetCollection.h"
 #include "vtkSMPTools.h"
 #include "vtkSelectionNode.h"
