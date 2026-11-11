@@ -630,16 +630,17 @@ bool vtkRotationalExtrusionFilter::ExecuteSurfacic(
   // We also need to add a set of points
   bool partialSweep = ((fabs(360. - fabs(this->Angle)) > 1024 * VTK_DBL_EPSILON) ||
     (this->DeltaRadius != 0.0) || (this->Translation != 0.0));
+  // A full sweep has no points for its last step: it wraps around to the first one.
+  const int numSteps = this->Resolution + static_cast<int>(partialSweep);
 
   // Allocate memory for output. We don't copy normals because surface geometry
   // is modified.
   // add one resolution step if partialSweep is true to close the surface
   outPD->CopyNormalsOff();
-  outPD->CopyAllocate(pd, (this->Resolution + static_cast<int>(partialSweep)) * numPts);
+  outPD->CopyAllocate(pd, numSteps * numPts);
   // Set up output points and point data
 
-  newPts->SetNumberOfPoints(
-    input->GetNumberOfPoints() * (this->Resolution + static_cast<int>(partialSweep)));
+  newPts->SetNumberOfPoints(input->GetNumberOfPoints() * numSteps);
 
   vtkIdType ncells;
   if ((ncells = inVerts->GetNumberOfCells()) > 0)
@@ -676,7 +677,7 @@ bool vtkRotationalExtrusionFilter::ExecuteSurfacic(
           newLines->InsertNextCell(this->Resolution + 1);
           for (int j = 0; j <= this->Resolution; j++)
           {
-            newLines->InsertCellPoint(ptId + j * numPts);
+            newLines->InsertCellPoint(ptId + (j % numSteps) * numPts);
           }
           outCD->CopyData(cd, cellId, newCellId++);
         }
@@ -690,8 +691,7 @@ bool vtkRotationalExtrusionFilter::ExecuteSurfacic(
   // copy 2D cells to output (plus create cap). Notice
   // that polygons are done first, then strips.
   //
-  if (this->Capping &&
-    (this->Angle != 360.0 || this->DeltaRadius != 0.0 || this->Translation != 0.0))
+  if (this->Capping && partialSweep)
   {
     if (inPolys->GetNumberOfCells() > 0)
     {
@@ -758,8 +758,8 @@ bool vtkRotationalExtrusionFilter::ExecuteSurfacic(
           newStrips->InsertNextCell(2 * (this->Resolution + 1));
           for (int j = 0; j <= this->Resolution; j++)
           {
-            newStrips->InsertCellPoint(p2 + j * numPts);
-            newStrips->InsertCellPoint(p1 + j * numPts);
+            newStrips->InsertCellPoint(p2 + (j % numSteps) * numPts);
+            newStrips->InsertCellPoint(p1 + (j % numSteps) * numPts);
           }
           outCD->CopyData(cd, cellId, newCellId++);
         }
@@ -784,8 +784,8 @@ bool vtkRotationalExtrusionFilter::ExecuteSurfacic(
               newStrips->InsertNextCell(2 * (this->Resolution + 1));
               for (int k = 0; k <= this->Resolution; k++)
               {
-                newStrips->InsertCellPoint(p2 + k * numPts);
-                newStrips->InsertCellPoint(p1 + k * numPts);
+                newStrips->InsertCellPoint(p2 + (k % numSteps) * numPts);
+                newStrips->InsertCellPoint(p1 + (k % numSteps) * numPts);
               }
               outCD->CopyData(cd, cellId, newCellId++);
             } // if boundary edge
