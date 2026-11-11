@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
 // SPDX-FileCopyrightText: Copyright 2010 Sandia Corporation
 // SPDX-License-Identifier: LicenseRef-BSD-3-Clause-Sandia-USGov
+// VTK_DEPRECATED_IN_9_8_0()
+#define VTK_DEPRECATION_LEVEL 0
 
 #include "vtkStreamingStatistics.h"
 

@@ -13,11 +13,15 @@
  * @par Thanks:
  * Thanks to the Universe for unfolding in a way that allowed this class
  * to be implemented, also Godzilla for not crushing my computer.
+ *
+ * @deprecated in VTK 9.8: pass the previous output model of the statistics algorithm to its
+ * SetInputModel(); it aggregates the new data into that model.
  */
 
 #ifndef vtkStreamingStatistics_h
 #define vtkStreamingStatistics_h
 
+#include "vtkDeprecation.h"             // For VTK_DEPRECATED_IN_9_8_0
 #include "vtkFiltersStatisticsModule.h" // For export macro
 #include "vtkTableAlgorithm.h"
 
@@ -26,7 +30,9 @@ class vtkMultiBlockDataSet;
 class vtkStatisticsAlgorithm;
 class vtkTable;
 
-class VTKFILTERSSTATISTICS_EXPORT vtkStreamingStatistics : public vtkTableAlgorithm
+class VTK_DEPRECATED_IN_9_8_0("Pass the previous output model to the statistics algorithm's "
+                              "SetInputModel()") VTKFILTERSSTATISTICS_EXPORT vtkStreamingStatistics
+  : public vtkTableAlgorithm
 {
 public:
   vtkTypeMacro(vtkStreamingStatistics, vtkTableAlgorithm);
