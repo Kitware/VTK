@@ -11,11 +11,11 @@
 #include "vtkLogger.h"
 #include "vtkMPIController.h"
 #include "vtkMath.h"
-#include "vtkMultiBlockDataSet.h"
 #include "vtkMultiProcessController.h"
 #include "vtkNew.h"
 #include "vtkOutputWindow.h"
 #include "vtkPartitionedDataSet.h"
+#include "vtkPartitionedDataSetCollection.h"
 #include "vtkPointData.h"
 #include "vtkPointDataToCellData.h"
 #include "vtkPolyData.h"
@@ -363,60 +363,60 @@ int Test3DProbing(vtkMultiProcessController* controller)
     ProbingUniformly.data(), ProbingUniformly.size(), "RTData", "SAMPLE_LINE_UNIFORMLY", myrank);
 
   // ---------------------------------
-  // Check result for multiblock output
-  vtkLog(INFO, << "Testing vtkProbeLineFilter with multiblock output");
+  // Check result for vtkPartitionedDataSetCollection output
+  vtkLog(INFO, << "Testing vtkProbeLineFilter with vtkPartitionedDataSetCollection output");
   probeLine->AggregateAsPolyDataOff();
-  vtkMultiBlockDataSet* mbds;
+  vtkPartitionedDataSetCollection* pdc;
 
   probeLine->SetSamplingPattern(vtkProbeLineFilter::SAMPLE_LINE_AT_CELL_BOUNDARIES);
   probeLine->Update();
-  mbds = vtkMultiBlockDataSet::SafeDownCast(probeLine->GetOutputDataObject(0));
-  if (mbds == nullptr)
+  pdc = vtkPartitionedDataSetCollection::SafeDownCast(probeLine->GetOutputDataObject(0));
+  if (pdc == nullptr)
   {
-    vtkLog(ERROR, << "Expecting a multiblock output, found something else");
+    vtkLog(ERROR, << "Expecting a vtkPartitionedDataSetCollection output, found something else");
     return EXIT_FAILURE;
   }
-  if (mbds->GetNumberOfBlocks() != 1)
+  if (pdc->GetNumberOfPartitionedDataSets() != 1)
   {
-    vtkLog(ERROR, "Wrong number of blocks in the output");
+    vtkLog(ERROR, "Wrong number of entries in the output");
     return EXIT_FAILURE;
   }
-  retVal |=
-    CheckForErrors(vtkPolyData::SafeDownCast(mbds->GetBlock(0)), ProbingAtCellBoundaries.data(),
-      ProbingAtCellBoundaries.size(), "RTData", "SAMPLE_LINE_AT_CELL_BOUNDARIES", myrank);
+  retVal |= CheckForErrors(vtkPolyData::SafeDownCast(pdc->GetPartition(0, 0)),
+    ProbingAtCellBoundaries.data(), ProbingAtCellBoundaries.size(), "RTData",
+    "SAMPLE_LINE_AT_CELL_BOUNDARIES", myrank);
 
   probeLine->SetSamplingPattern(vtkProbeLineFilter::SAMPLE_LINE_AT_SEGMENT_CENTERS);
   probeLine->Update();
-  mbds = vtkMultiBlockDataSet::SafeDownCast(probeLine->GetOutputDataObject(0));
-  if (mbds == nullptr)
+  pdc = vtkPartitionedDataSetCollection::SafeDownCast(probeLine->GetOutputDataObject(0));
+  if (pdc == nullptr)
   {
-    vtkLog(ERROR, << "Expecting a multiblock output, found something else");
+    vtkLog(ERROR, << "Expecting a vtkPartitionedDataSetCollection output, found something else");
     return EXIT_FAILURE;
   }
-  if (mbds->GetNumberOfBlocks() != 1)
+  if (pdc->GetNumberOfPartitionedDataSets() != 1)
   {
-    vtkLog(ERROR, "Wrong number of blocks in the output");
+    vtkLog(ERROR, "Wrong number of entries in the output");
     return EXIT_FAILURE;
   }
-  retVal |=
-    CheckForErrors(vtkPolyData::SafeDownCast(mbds->GetBlock(0)), ProbingAtSegmentCenters.data(),
-      ProbingAtSegmentCenters.size(), "RTData", "SAMPLE_LINE_AT_SEGMENT_CENTERS", myrank);
+  retVal |= CheckForErrors(vtkPolyData::SafeDownCast(pdc->GetPartition(0, 0)),
+    ProbingAtSegmentCenters.data(), ProbingAtSegmentCenters.size(), "RTData",
+    "SAMPLE_LINE_AT_SEGMENT_CENTERS", myrank);
 
   probeLine->SetSamplingPattern(vtkProbeLineFilter::SAMPLE_LINE_UNIFORMLY);
   probeLine->Update();
-  mbds = vtkMultiBlockDataSet::SafeDownCast(probeLine->GetOutputDataObject(0));
-  if (mbds == nullptr)
+  pdc = vtkPartitionedDataSetCollection::SafeDownCast(probeLine->GetOutputDataObject(0));
+  if (pdc == nullptr)
   {
-    vtkLog(ERROR, << "Expecting a multiblock output, found something else");
+    vtkLog(ERROR, << "Expecting a vtkPartitionedDataSetCollection output, found something else");
     return EXIT_FAILURE;
   }
-  if (mbds->GetNumberOfBlocks() != 1)
+  if (pdc->GetNumberOfPartitionedDataSets() != 1)
   {
-    vtkLog(ERROR, "Wrong number of blocks in the output");
+    vtkLog(ERROR, "Wrong number of entries in the output");
     return EXIT_FAILURE;
   }
-  retVal |= CheckForErrors(vtkPolyData::SafeDownCast(mbds->GetBlock(0)), ProbingUniformly.data(),
-    ProbingUniformly.size(), "RTData", "SAMPLE_LINE_UNIFORMLY", myrank);
+  retVal |= CheckForErrors(vtkPolyData::SafeDownCast(pdc->GetPartition(0, 0)),
+    ProbingUniformly.data(), ProbingUniformly.size(), "RTData", "SAMPLE_LINE_UNIFORMLY", myrank);
 
   return retVal;
 }
