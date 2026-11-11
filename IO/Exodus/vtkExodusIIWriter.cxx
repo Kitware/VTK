@@ -441,7 +441,7 @@ bool Contains(const std::vector<vtkDataObject*>& entries, vtkDataObject* object)
 int vtkExodusIIWriter::FlattenHierarchy(vtkDataObject* input, const char* name, bool& changed)
 {
   auto pdc = vtkPartitionedDataSetCollection::SafeDownCast(input);
-  if (input->IsA("vtkMultiBlockDataSet") || pdc)
+  if (input->GetDataObjectType() == VTK_MULTIBLOCK_DATA_SET || pdc)
   {
     const std::vector<vtkDataObject*> sets =
       ::GetSetEntries(pdc, { "Element Sets", "Side Sets", "Face Sets", "Edge Sets", "Node Sets" });
@@ -1409,7 +1409,7 @@ int vtkExodusIIWriter::CreateSetsMetadata(vtkModelMetadata* em)
   bool isANodeSet = false;
 
   auto pdc = vtkPartitionedDataSetCollection::SafeDownCast(this->OriginalInput);
-  if (this->OriginalInput->IsA("vtkMultiBlockDataSet") || pdc)
+  if (this->OriginalInput->GetDataObjectType() == VTK_MULTIBLOCK_DATA_SET || pdc)
   {
     int numNodeSets = 0;
     int sumNodes = 0;
@@ -1448,7 +1448,7 @@ int vtkExodusIIWriter::CreateSetsMetadata(vtkModelMetadata* em)
       {
         name = entryName;
       }
-      if (object->IsA("vtkMultiBlockDataSet"))
+      if (object->GetDataObjectType() == VTK_MULTIBLOCK_DATA_SET)
       {
         isASideSet = (name != nullptr && strncmp(name, "Side Sets", 9) == 0);
         isANodeSet = (name != nullptr && strncmp(name, "Node Sets", 9) == 0);

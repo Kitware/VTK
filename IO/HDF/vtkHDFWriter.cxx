@@ -2532,7 +2532,7 @@ bool vtkHDFWriter::AppendMultiblock(hid_t assemblyGroup, vtkMultiBlockDataSet* m
     }
 
     if (treeIter->GetCurrentDataObject() &&
-      treeIter->GetCurrentDataObject()->IsA("vtkMultiBlockDataSet"))
+      treeIter->GetCurrentDataObject()->GetDataObjectType() == VTK_MULTIBLOCK_DATA_SET)
     {
       // Create a subgroup and recurse
       auto subTree = vtkMultiBlockDataSet::SafeDownCast(treeIter->GetCurrentDataObject());
