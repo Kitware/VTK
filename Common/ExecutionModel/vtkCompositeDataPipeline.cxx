@@ -19,7 +19,6 @@
 #include "vtkInformationObjectBaseKey.h"
 #include "vtkInformationStringKey.h"
 #include "vtkInformationVector.h"
-#include "vtkMultiBlockDataSet.h"
 #include "vtkObjectFactory.h"
 #include "vtkPartitionedDataSetCollection.h"
 #include "vtkPolyData.h"
@@ -1000,8 +999,9 @@ std::vector<vtkSmartPointer<vtkDataObject>> vtkCompositeDataPipeline::CreateOutp
   vtkCompositeDataSet* input, int compositePort, int numOutputPorts)
 {
   // pre: the algorithm is a non-composite algorithm.
-  // pre: the question is
-  //      whether to create vtkHierarchicalBoxDataSet or vtkMultiBlockDataSet.
+  // An AMR input gives an output of the same type when the algorithm produces
+  // vtkUniformGrid, a vtkPartitionedDataSetCollection otherwise. Any other input
+  // gives an output of its own type.
   std::vector<vtkSmartPointer<vtkDataObject>> outputVector;
 
   if (input->IsA("vtkOverlappingAMR") || input->IsA("vtkNonOverlappingAMR"))
@@ -1026,7 +1026,7 @@ std::vector<vtkSmartPointer<vtkDataObject>> vtkCompositeDataPipeline::CreateOutp
     {
       for (int i = 0; i < numOutputPorts; ++i)
       {
-        outputVector.emplace_back(vtkSmartPointer<vtkMultiBlockDataSet>::New());
+        outputVector.emplace_back(vtkSmartPointer<vtkPartitionedDataSetCollection>::New());
       }
     }
     else
@@ -1067,7 +1067,7 @@ std::vector<vtkSmartPointer<vtkDataObject>> vtkCompositeDataPipeline::CreateOutp
         vtkDataObject* curOutput = outInfo->Get(vtkDataObject::DATA_OBJECT());
         if (!curOutput->IsA("vtkUniformGrid"))
         {
-          outputVector.emplace_back(vtkSmartPointer<vtkMultiBlockDataSet>::New());
+          outputVector.emplace_back(vtkSmartPointer<vtkPartitionedDataSetCollection>::New());
         }
         else
         {

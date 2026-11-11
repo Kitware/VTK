@@ -177,11 +177,9 @@ protected:
   /**
    * Tries to create the best possible composite data output for the given input
    * and non-composite algorithm output. Returns a new instance on success.
-   * It's main purpose is
-   * to determine if vtkHierarchicalBoxDataSet can be propagated as
-   * vtkHierarchicalBoxDataSet in the output (if the algorithm can produce
-   * vtkUniformGrid given vtkUniformGrid inputs) or if it should be downgraded
-   * to a vtkMultiBlockDataSet.
+   * An AMR input gives an output of its own type if the algorithm produces
+   * vtkUniformGrid given vtkUniformGrid inputs, a vtkPartitionedDataSetCollection
+   * otherwise.
    */
   std::vector<vtkSmartPointer<vtkDataObject>> CreateOutputCompositeDataSet(
     vtkCompositeDataSet* input, int compositePort, int numOutputPorts);
