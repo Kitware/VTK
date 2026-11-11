@@ -27,11 +27,13 @@
  * points are shallow copied to the output, no additional memory is consumed.
  *
  * @warning
- * When the input is of type vtkCompositeDataSet the filter will process the
- * unstructured grid(s) contained in the composite data set. As a result the
- * output of this filter is then a vtkMultiBlockDataSet containing multiple
- * vtkUnstructuredGrids. When a vtkUnstructuredGrid is provided as input the
- * output is a single vtkUnstructuredGrid.
+ * When the input is a vtkCompositeDataSet and the filter's pipeline is a
+ * vtkCompositeDataPipeline (the default pipeline created for filters) or a
+ * subclass, the pipeline runs the filter on each unstructured grid the input
+ * contains. The output is a composite dataset of the same type and structure
+ * as the input, holding a vtkUnstructuredGrid per grid (an AMR input gives a
+ * vtkPartitionedDataSetCollection). When a vtkUnstructuredGrid is provided as
+ * input the output is a single vtkUnstructuredGrid.
  *
  * @warning
  * Input cells that are not of 3D linear type (tetrahedron, hexahedron,

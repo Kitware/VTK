@@ -16,7 +16,7 @@
 #include "vtkInformation.h"
 #include "vtkInformationVector.h"
 #include "vtkLogger.h"
-#include "vtkMultiBlockDataSet.h"
+#include "vtkNew.h"
 #include "vtkObjectFactory.h"
 #include "vtkPlane.h"
 #include "vtkPointData.h"
@@ -820,47 +820,18 @@ int vtk3DLinearGridCrinkleExtractor::ProcessPiece(
 }
 
 //------------------------------------------------------------------------------
-// The output dataset type varies depending on the input type.
+// The output is always a vtkUnstructuredGrid. For a composite input, the pipeline asks
+// for it once per leaf.
 int vtk3DLinearGridCrinkleExtractor::RequestDataObject(
-  vtkInformation*, vtkInformationVector** inputVector, vtkInformationVector* outputVector)
+  vtkInformation*, vtkInformationVector**, vtkInformationVector* outputVector)
 {
-  vtkInformation* inInfo = inputVector[0]->GetInformationObject(0);
-  if (!inInfo)
-  {
-    return 0;
-  }
-
-  vtkDataObject* inputDO = vtkDataObject::GetData(inputVector[0], 0);
-  vtkDataObject* outputDO = vtkDataObject::GetData(outputVector, 0);
-  assert(inputDO != nullptr);
-
   vtkInformation* outInfo = outputVector->GetInformationObject(0);
-
-  if (vtkUnstructuredGrid::SafeDownCast(inputDO))
+  if (vtkUnstructuredGrid::SafeDownCast(vtkDataObject::GetData(outInfo)) == nullptr)
   {
-    if (vtkUnstructuredGrid::SafeDownCast(outputDO) == nullptr)
-    {
-      outputDO = vtkUnstructuredGrid::New();
-      outInfo->Set(vtkDataObject::DATA_OBJECT(), outputDO);
-      outputDO->Delete();
-    }
-    return 1;
+    vtkNew<vtkUnstructuredGrid> output;
+    outInfo->Set(vtkDataObject::DATA_OBJECT(), output);
   }
-
-  if (vtkCompositeDataSet::SafeDownCast(inputDO))
-  {
-    // For any composite dataset, we're create a vtkMultiBlockDataSet as output;
-    if (vtkMultiBlockDataSet::SafeDownCast(outputDO) == nullptr)
-    {
-      outputDO = vtkMultiBlockDataSet::New();
-      outInfo->Set(vtkDataObject::DATA_OBJECT(), outputDO);
-      outputDO->Delete();
-    }
-    return 1;
-  }
-
-  vtkLog(ERROR, "Not sure what type of output to create!");
-  return 0;
+  return 1;
 }
 
 //------------------------------------------------------------------------------
@@ -879,16 +850,17 @@ int vtk3DLinearGridCrinkleExtractor::RequestData(
   vtkUnstructuredGrid* outputGrid =
     vtkUnstructuredGrid::SafeDownCast(outInfo->Get(vtkDataObject::DATA_OBJECT()));
 
-  vtkCompositeDataSet* inputCDS =
-    vtkCompositeDataSet::SafeDownCast(inInfo->Get(vtkDataObject::DATA_OBJECT()));
-  vtkMultiBlockDataSet* outputMBDS =
-    vtkMultiBlockDataSet::SafeDownCast(outInfo->Get(vtkDataObject::DATA_OBJECT()));
-
-  // Make sure we have valid input and output of some form
-  if ((inputGrid == nullptr || outputGrid == nullptr) &&
-    (inputCDS == nullptr || outputMBDS == nullptr))
+  if (outputGrid == nullptr)
   {
     return 0;
+  }
+
+  // A leaf of a composite input that is not an unstructured grid gives an
+  // empty output.
+  if (inputGrid == nullptr)
+  {
+    vtkLog(TRACE, "This filter only processes unstructured grids");
+    return 1;
   }
 
   // Need an implicit function to do the cutting
@@ -899,43 +871,9 @@ int vtk3DLinearGridCrinkleExtractor::RequestData(
     return 0;
   }
 
-  // If the input is an unstructured grid, then simply process this single
-  // grid producing a single output vtkUnstructuredGrid.
-  if (inputGrid)
-  {
-    this->ProcessPiece(inputGrid, f, outputGrid);
-  }
-
-  // Otherwise it is an input composite data set and each unstructured grid
-  // contained in it is processed, producing a vtkGrid that is added to
-  // the output multiblock dataset.
-  else
-  {
-    vtkUnstructuredGrid* grid;
-    vtkUnstructuredGrid* output;
-    outputMBDS->CopyStructure(inputCDS);
-    vtkSmartPointer<vtkCompositeDataIterator> inIter;
-    inIter.TakeReference(inputCDS->NewIterator());
-    for (inIter->InitTraversal(); !inIter->IsDoneWithTraversal(); inIter->GoToNextItem())
-    {
-      if (this->GetAbortOutput())
-      {
-        break;
-      }
-      auto ds = inIter->GetCurrentDataObject();
-      if ((grid = vtkUnstructuredGrid::SafeDownCast(ds)))
-      {
-        output = vtkUnstructuredGrid::New();
-        this->ProcessPiece(grid, f, output);
-        outputMBDS->SetDataSet(inIter, output);
-        output->Delete();
-      }
-      else
-      {
-        vtkLog(TRACE, << "This filter only processes unstructured grids");
-      }
-    }
-  }
+  // vtkCompositeDataPipeline runs the filter on each unstructured grid of a
+  // composite input.
+  this->ProcessPiece(inputGrid, f, outputGrid);
 
   return 1;
 }
@@ -1004,7 +942,6 @@ bool vtk3DLinearGridCrinkleExtractor::CanFullyProcessDataObject(vtkDataObject* o
 int vtk3DLinearGridCrinkleExtractor::FillInputPortInformation(int, vtkInformation* info)
 {
   info->Set(vtkAlgorithm::INPUT_REQUIRED_DATA_TYPE(), "vtkUnstructuredGrid");
-  info->Append(vtkAlgorithm::INPUT_REQUIRED_DATA_TYPE(), "vtkCompositeDataSet");
   return 1;
 }
 
