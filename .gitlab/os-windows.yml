@@ -504,7 +504,12 @@
         - if ("$env:CMAKE_CONFIGURATION" -notmatch "windows\d+t") { python -c "import xarray" }
         - python -c "import vtk"
         - if ( "$env:VTK_DISABLE_PYI_TESTING" -ne "1" ) { python -m vtkmodules.generate_pyi --test -p vtkmodules } else { echo "pyi test is disabled." }
+        # Render every test with WebGPU in `dawnwheel` wheel tests, after checking
+        # that a WebGPU device can be created.
+        - if ("$env:CMAKE_CONFIGURATION" -match "dawnwheel") { python .gitlab/ci/check_webgpu_device.py; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
+        - if ("$env:CMAKE_CONFIGURATION" -match "dawnwheel") { Set-Item -Force -Path "env:VTK_FACTORY_PREFER" -Value "RenderingBackend=WebGPU,OpenGL" }
         - ctest -V --output-on-failure -S .gitlab/ci/ctest_test_external_wheel.cmake
+        - if ("$env:CMAKE_CONFIGURATION" -match "dawnwheel") { Remove-Item -Path "env:VTK_FACTORY_PREFER" }
         # Verify default render window backend works.
         - Set-Item -Force -Path "env:VTK_DEFAULT_OPENGL_WINDOW" -Value ""
         - python -c "import vtk; assert(vtk.vtkRenderWindow().GetClassName() == 'vtkWin32OpenGLRenderWindow')"
