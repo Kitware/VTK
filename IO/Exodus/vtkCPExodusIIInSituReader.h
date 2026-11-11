@@ -11,11 +11,14 @@
  * This class can be used to import Exodus II files into VTK without repacking
  * the data into the standard VTK memory layout, avoiding the cost of a deep
  * copy.
+ *
+ * @deprecated in VTK 9.8: use vtkIOSSReader.
  */
 
 #ifndef vtkCPExodusIIInSituReader_h
 #define vtkCPExodusIIInSituReader_h
 
+#include "vtkDeprecation.h"    // For VTK_DEPRECATED_IN_9_8_0
 #include "vtkIOExodusModule.h" // For export macro
 #include "vtkMultiBlockDataSetAlgorithm.h"
 #include "vtkNew.h" // For vtkNew
@@ -27,7 +30,8 @@ class vtkDataArrayCollection;
 class vtkPointData;
 class vtkPoints;
 
-class VTKIOEXODUS_EXPORT vtkCPExodusIIInSituReader : public vtkMultiBlockDataSetAlgorithm
+class VTK_DEPRECATED_IN_9_8_0("Use vtkIOSSReader") VTKIOEXODUS_EXPORT vtkCPExodusIIInSituReader
+  : public vtkMultiBlockDataSetAlgorithm
 {
 public:
   static vtkCPExodusIIInSituReader* New();

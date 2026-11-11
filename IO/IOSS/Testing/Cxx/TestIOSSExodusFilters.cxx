@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include "vtkCPExodusIIInSituReader.h"
+#include "vtkIOSSReader.h"
 
 #include "vtkAOSDataArrayTemplate.h"
 #include "vtkConeSource.h"
@@ -9,6 +9,7 @@
 #include "vtkExodusIIReader.h"
 #include "vtkMultiBlockDataSet.h"
 #include "vtkNew.h"
+#include "vtkPartitionedDataSetCollection.h"
 #include "vtkPlane.h"
 #include "vtkPointData.h"
 #include "vtkSOADataArrayTemplate.h"
@@ -536,7 +537,7 @@ bool testCopies(vtkUnstructuredGrid* test)
   vtkTarget->DeepCopy(test);
   if (!vtkTestUtilities::CompareDataObjects(test, vtkTarget))
   {
-    FAILB("Deep copy insitu --> VTK failed.")
+    FAILB("Deep copy IOSS --> VTK failed.")
   }
   vtkTarget->Reset();
 
@@ -544,14 +545,14 @@ bool testCopies(vtkUnstructuredGrid* test)
   vtkTarget->ShallowCopy(test); // Should really deep copy.
   if (!vtkTestUtilities::CompareDataObjects(test, vtkTarget))
   {
-    FAILB("Shallow copy insitu --> VTK failed.")
+    FAILB("Shallow copy IOSS --> VTK failed.")
   }
 
   // Shallow copy: test --> test
   mappedTarget->ShallowCopy(test);
   if (!vtkTestUtilities::CompareDataObjects(test, mappedTarget))
   {
-    FAILB("Shallow copy insitu --> insitu failed.")
+    FAILB("Shallow copy IOSS --> IOSS failed.")
   }
 
   return true;
@@ -576,7 +577,7 @@ void testSaveArrays()
     /*deletMethod*/ vtkAbstractArray::VTK_DATA_ARRAY_DELETE);
 }
 
-int TestInSituExodus(int argc, char* argv[])
+int TestIOSSExodusFilters(int argc, char* argv[])
 {
   vtkNew<vtkTimerLog> timer;
   timer->StartTimer();
@@ -593,14 +594,17 @@ int TestInSituExodus(int argc, char* argv[])
   {
     FAIL("Error retrieving reference element block container.");
   }
-  refGrid->GetFieldData()->Initialize(); // in-situ doesn't have field data
+  refGrid->GetFieldData()->Initialize(); // vtkIOSSReader adds no field data
 
-  // Read in-situ copy
-  vtkNew<vtkCPExodusIIInSituReader> reader;
+  // Read the first element block with vtkIOSSReader, keeping all points and no
+  // id arrays like the reference.
+  vtkNew<vtkIOSSReader> reader;
   reader->SetFileName(fileName.c_str());
+  reader->SetRemoveUnusedPoints(false);
+  reader->SetReadIds(false);
   reader->Update();
-  vtkMultiBlockDataSet* testMBDS = reader->GetOutput();
-  vtkUnstructuredGrid* grid(getConnectivityBlock(testMBDS));
+  auto testPDC = vtkPartitionedDataSetCollection::SafeDownCast(reader->GetOutputDataObject(0));
+  vtkUnstructuredGrid* grid = vtkUnstructuredGrid::SafeDownCast(testPDC->GetPartition(0, 0));
   if (!grid)
   {
     FAIL("Error retrieving testing element block container.")
@@ -609,7 +613,7 @@ int TestInSituExodus(int argc, char* argv[])
   // Compare
   if (!vtkTestUtilities::CompareDataObjects(refGrid, grid))
   {
-    FAIL("In-situ data set doesn't match reference data!")
+    FAIL("vtkIOSSReader data set doesn't match reference data!")
   }
 
   if (!testCopies(grid))
