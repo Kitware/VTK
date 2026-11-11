@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 from vtkmodules.vtkCommonExecutionModel import vtkCompositeDataPipeline
 from vtkmodules.vtkFiltersGeometry import vtkGeometryFilter
-from vtkmodules.vtkIOEnSight import vtkEnSightMasterServerReader
+from vtkmodules.vtkIOEnSight import vtkEnSightSOSGoldReader
 from vtkmodules.vtkRenderingCore import (
     vtkActor,
     vtkCompositePolyDataMapper,
@@ -22,12 +22,11 @@ renWin.AddRenderer(ren1)
 renWin.StereoCapableWindowOn()
 iren = vtkRenderWindowInteractor()
 iren.SetRenderWindow(renWin)
-reader = vtkEnSightMasterServerReader()
+reader = vtkEnSightSOSGoldReader()
 # Make sure all algorithms use the composite data pipeline
 cdp = vtkCompositeDataPipeline()
 reader.SetDefaultExecutivePrototype(cdp)
 reader.SetCaseFileName(VTK_DATA_ROOT + "/Data/EnSight/elements.sos")
-reader.SetCurrentPiece(0)
 geom0 = vtkGeometryFilter()
 geom0.SetInputConnection(reader.GetOutputPort())
 mapper0 = vtkCompositePolyDataMapper()

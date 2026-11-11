@@ -3,18 +3,23 @@
 /**
  * @class   vtkEnSightMasterServerReader
  * @brief   reader for compound EnSight files
+ *
+ * @deprecated in VTK 9.8: use vtkEnSightSOSGoldReader.
  */
 
 #ifndef vtkEnSightMasterServerReader_h
 #define vtkEnSightMasterServerReader_h
 
+#include "vtkDeprecation.h" // For VTK_DEPRECATED_IN_9_8_0
 #include "vtkGenericEnSightReader.h"
 #include "vtkIOEnSightModule.h" // For export macro
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkCollection;
 
-class VTKIOENSIGHT_EXPORT vtkEnSightMasterServerReader : public vtkGenericEnSightReader
+class VTK_DEPRECATED_IN_9_8_0(
+  "Use vtkEnSightSOSGoldReader") VTKIOENSIGHT_EXPORT vtkEnSightMasterServerReader
+  : public vtkGenericEnSightReader
 {
 public:
   vtkTypeMacro(vtkEnSightMasterServerReader, vtkGenericEnSightReader);
