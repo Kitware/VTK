@@ -1038,7 +1038,7 @@ void vtkGeometryFilterDispatcher::AddDataObjectTreeArrays(
         // MB increments the iterator by the number of partitions, while PDC increments it by 1
         block_id += pds->GetNumberOfPartitions();
       }
-      else if (!block->IsA("vtkMultiBlockDataSet"))
+      else if (!vtkDataObjectTree::SafeDownCast(block))
       {
         this->AddBlockColors(block, block_id);
         ++block_id;
