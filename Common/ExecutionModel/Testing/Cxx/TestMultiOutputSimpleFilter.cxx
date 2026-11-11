@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "vtkCompositeDataIterator.h"
 #include "vtkCompositeDataSet.h"
+#include "vtkDataObjectTypes.h"
 #include "vtkFieldData.h"
 #include "vtkInformation.h"
 #include "vtkInformationVector.h"
@@ -190,9 +191,13 @@ int TestComposite(std::string& inputDataFile, bool isAMR)
 
   vtkDataObject* data0 = testAlg->GetOutputDataObject(0);
   vtkDataObject* data1 = testAlg->GetOutputDataObject(1);
-  if (!vtkMultiBlockDataSet::SafeDownCast(data0))
+  // An AMR input gives a vtkPartitionedDataSetCollection where the output is not vtkUniformGrid.
+  const int expectedType = isAMR ? VTK_PARTITIONED_DATA_SET_COLLECTION : VTK_MULTIBLOCK_DATA_SET;
+  if (data0->GetDataObjectType() != expectedType)
   {
-    std::cout << "Error: output 0 is not multiblock after composite data pipeline run" << std::endl;
+    std::cout << "Error: output 0 is not "
+              << vtkDataObjectTypes::GetClassNameFromTypeId(expectedType)
+              << " after composite data pipeline run" << std::endl;
     std::cout << "instead it is " << data0->GetClassName() << std::endl;
     retVal = VTK_FAILURE;
   }
