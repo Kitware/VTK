@@ -22,10 +22,10 @@
 #include "vtkIntArray.h"
 #include "vtkJumpAndWalkCellLocator.h"
 #include "vtkMath.h"
-#include "vtkMultiBlockDataSet.h"
 #include "vtkNew.h"
 #include "vtkObjectFactory.h"
 #include "vtkOverlappingAMR.h"
+#include "vtkPartitionedDataSetCollection.h"
 #include "vtkPointData.h"
 #include "vtkPointSet.h"
 #include "vtkPolyData.h"
@@ -437,11 +437,11 @@ int vtkStreamTracer::SetupOutput(vtkInformation* inInfo, vtkInformation* outInfo
   }
   else if (dsInput)
   {
-    vtkNew<vtkMultiBlockDataSet> mb;
-    mb->SetNumberOfBlocks(numPieces);
-    mb->SetBlock(piece, dsInput);
-    this->InputData = mb;
-    mb->Register(this);
+    vtkNew<vtkPartitionedDataSetCollection> pdc;
+    pdc->SetNumberOfPartitions(0, numPieces);
+    pdc->SetPartition(0, piece, dsInput);
+    this->InputData = pdc;
+    pdc->Register(this);
   }
   else
   {

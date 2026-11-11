@@ -207,10 +207,10 @@ def _global_per_block(impl, array, axis=None, controller=None):
         dataset = None
     t = type(array)
     if t == dsa.VTKArray or t == numpy.ndarray:
-        from ..vtkCommonDataModel import vtkMultiBlockDataSet
+        from ..vtkCommonDataModel import vtkPartitionedDataSetCollection
         array = dsa.VTKCompositeDataArray([array])
-        ds = vtkMultiBlockDataSet()
-        ds.SetBlock(0, dataset.VTKObject)
+        ds = vtkPartitionedDataSetCollection()
+        ds.SetPartition(0, 0, dataset.VTKObject)
         dataset = ds
     # A block with no values gets NoneArray, like a block without the array.
     op2 = impl.op2()
