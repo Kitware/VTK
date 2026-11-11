@@ -19,7 +19,10 @@
  * the notion of groups, declared within "()" braces, to specify AMR depth.
  * "HB[ (UF1)(UF1)(UF1) ]" will create a vtkOverlappingAMR representing
  * an octree that is three levels deep, in which the firstmost cell in each level
- * is refined.
+ * is refined. "PDC{}" creates a vtkPartitionedDataSetCollection: each data set
+ * in it is an entry with one partition, and each group is an entry with one
+ * partition per data set in the group, so "PDC{ ID1 (PD1 PD1) }" gives two
+ * entries, the second with two partitions.
  */
 
 #ifndef vtkDataObjectGenerator_h
