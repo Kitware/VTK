@@ -171,7 +171,9 @@ int vtkSMPToolsImpl<BackendType::TBB>::GetEstimatedDefaultNumberOfThreads()
 template <>
 bool vtkSMPToolsImpl<BackendType::TBB>::GetSingleThread()
 {
-  return threadIdStack->top() == tbb::this_task_arena::current_thread_index();
+  // Outside of a vtkSMPTools::For, the stack is empty and the caller is the only thread.
+  return threadIdStack->empty() ||
+    threadIdStack->top() == tbb::this_task_arena::current_thread_index();
 }
 
 //------------------------------------------------------------------------------

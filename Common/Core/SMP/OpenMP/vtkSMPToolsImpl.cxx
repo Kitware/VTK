@@ -80,7 +80,8 @@ int GetNumberOfThreadsOpenMP()
 //------------------------------------------------------------------------------
 bool GetSingleThreadOpenMP()
 {
-  return threadIdStack->top() == omp_get_thread_num();
+  // Outside of a vtkSMPTools::For, the stack is empty and the caller is the only thread.
+  return threadIdStack->empty() || threadIdStack->top() == omp_get_thread_num();
 }
 
 //------------------------------------------------------------------------------
