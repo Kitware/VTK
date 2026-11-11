@@ -8,8 +8,8 @@ from vtkmodules.vtkCommonDataModel import (
     vtkPointLocator,
 )
 from vtkmodules.vtkFiltersGeneral import (
+    vtkLocatorRepresentationFilter,
     vtkOBBTree,
-    vtkSpatialRepresentationFilter,
 )
 from vtkmodules.vtkIOGeometry import vtkSTLReader
 from vtkmodules.vtkRenderingCore import (
@@ -27,9 +27,9 @@ import vtkmodules.test.Testing
 from vtkmodules.util.misc import vtkGetDataRoot
 VTK_DATA_ROOT = vtkGetDataRoot()
 
-class spatialRepAll(vtkmodules.test.Testing.vtkTest):
+class locatorRepresentationAll(vtkmodules.test.Testing.vtkTest):
 
-    def testspatialRepAll(self):
+    def testLocatorRepresentationAll(self):
 
         ren = vtkRenderer()
         renWin = vtkRenderWindow()
@@ -57,13 +57,17 @@ class spatialRepAll(vtkmodules.test.Testing.vtkTest):
             locator[idx].AutomaticOff()
             locator[idx].SetMaxLevel(3)
 
-            boxes.append(vtkSpatialRepresentationFilter())
+            boxes.append(vtkLocatorRepresentationFilter())
             boxes[idx].SetInputConnection(asource.GetOutputPort())
-            boxes[idx].SetSpatialRepresentation(locator[idx])
+            boxes[idx].SetLocator(locator[idx])
             boxes[idx].SetGenerateLeaves(1)
             boxes[idx].Update()
 
-            output = boxes[idx].GetOutput().GetBlock(boxes[idx].GetMaximumLevel() + 1)
+            assembly = boxes[idx].GetOutput().GetDataAssembly()
+            leaves = assembly.GetDataSetIndices(
+                assembly.GetFirstNodeByPath("/Root/Leaves"), False
+            )[0]
+            output = boxes[idx].GetOutput().GetPartition(leaves, 0)
 
             boxMapper.append(vtkPolyDataMapper())
             boxMapper[idx].SetInputData(output)
@@ -94,9 +98,9 @@ class spatialRepAll(vtkmodules.test.Testing.vtkTest):
         iRen.SetRenderWindow(renWin);
         renWin.Render()
 
-        img_file = "spatialRepAll.png"
+        img_file = "locatorRepresentationAll.png"
         vtkmodules.test.Testing.compareImage(iRen.GetRenderWindow(), vtkmodules.test.Testing.getAbsImagePath(img_file))
         vtkmodules.test.Testing.interact()
 
 if __name__ == "__main__":
-     vtkmodules.test.Testing.main([(spatialRepAll, 'test')])
+     vtkmodules.test.Testing.main([(locatorRepresentationAll, 'test')])

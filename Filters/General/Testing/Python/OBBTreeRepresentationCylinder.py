@@ -2,8 +2,8 @@
 from vtkmodules.vtkCommonTransforms import vtkTransform
 from vtkmodules.vtkFiltersCore import vtkExtractEdges
 from vtkmodules.vtkFiltersGeneral import (
+    vtkLocatorRepresentationFilter,
     vtkOBBTree,
-    vtkSpatialRepresentationFilter,
     vtkTransformFilter,
 )
 from vtkmodules.vtkFiltersSources import vtkCylinderSource
@@ -48,13 +48,15 @@ obb.SetMaxLevel(10)
 obb.SetNumberOfCellsPerNode(5)
 obb.AutomaticOff()
 
-boxes = vtkSpatialRepresentationFilter()
+boxes = vtkLocatorRepresentationFilter()
 boxes.SetInputConnection(transPD.GetOutputPort())
-boxes.SetSpatialRepresentation(obb)
+boxes.SetLocator(obb)
 boxes.SetGenerateLeaves(1)
 boxes.Update()
 
-output = boxes.GetOutput().GetBlock(boxes.GetMaximumLevel() + 1)
+assembly = boxes.GetOutput().GetDataAssembly()
+leaves = assembly.GetDataSetIndices(assembly.GetFirstNodeByPath("/Root/Leaves"), False)[0]
+output = boxes.GetOutput().GetPartition(leaves, 0)
 boxEdges = vtkExtractEdges()
 boxEdges.SetInputData(output)
 

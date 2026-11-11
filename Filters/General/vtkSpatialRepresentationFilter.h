@@ -29,12 +29,16 @@
  * block with id MaximumLevel + 1.
  *
  * @sa
- * vtkLocator vtkPointLocator vtkCellLocator vtkOBBTree
+ * vtkLocator vtkPointLocator vtkCellLocator vtkOBBTree vtkLocatorRepresentationFilter
+ *
+ * @deprecated in VTK 9.8: use vtkLocatorRepresentationFilter, which has the same
+ * properties and outputs a vtkPartitionedDataSetCollection.
  */
 
 #ifndef vtkSpatialRepresentationFilter_h
 #define vtkSpatialRepresentationFilter_h
 
+#include "vtkDeprecation.h"          // For VTK_DEPRECATED_IN_9_8_0
 #include "vtkFiltersGeneralModule.h" // For export macro
 #include "vtkMultiBlockDataSetAlgorithm.h"
 
@@ -43,7 +47,9 @@ class vtkLocator;
 class vtkDataSet;
 class vtkSpatialRepresentationFilterInternal;
 
-class VTKFILTERSGENERAL_EXPORT vtkSpatialRepresentationFilter : public vtkMultiBlockDataSetAlgorithm
+class VTK_DEPRECATED_IN_9_8_0(
+  "Use vtkLocatorRepresentationFilter") VTKFILTERSGENERAL_EXPORT vtkSpatialRepresentationFilter
+  : public vtkMultiBlockDataSetAlgorithm
 {
 public:
   static vtkSpatialRepresentationFilter* New();
