@@ -12,7 +12,9 @@
  *
  * I may also add block id and level as extra cell arrays.
  * This source produces a vtkOverlappingAMR when
- * GenerateRectilinearGrids is off, otherwise produces a vtkMultiBlockDataSet.
+ * GenerateRectilinearGrids is off, otherwise produces a
+ * vtkPartitionedDataSetCollection with one entry per grid, grouped by level
+ * in its assembly (nodes LevelN).
  */
 
 #ifndef vtkTemporalFractal_h

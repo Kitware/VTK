@@ -6,6 +6,7 @@
 #include "vtkCellData.h"
 #include "vtkCompositeDataIterator.h"
 #include "vtkCompositeDataPipeline.h"
+#include "vtkDataAssembly.h"
 #include "vtkDoubleArray.h"
 #include "vtkFloatArray.h"
 #include "vtkImageMandelbrotSource.h"
@@ -13,17 +14,21 @@
 #include "vtkInformationVector.h"
 #include "vtkIntArray.h"
 #include "vtkMath.h"
-#include "vtkMultiBlockDataSet.h"
+#include "vtkNew.h"
 #include "vtkObjectFactory.h"
 #include "vtkOverlappingAMR.h"
+#include "vtkPartitionedDataSetCollection.h"
 #include "vtkPointData.h"
 #include "vtkRectilinearGrid.h"
 #include "vtkSmartPointer.h"
 #include "vtkStreamingDemandDrivenPipeline.h"
+#include "vtkStringFormatter.h"
 #include "vtkUniformGrid.h"
 #include "vtkUnsignedCharArray.h"
 
 #include <cassert>
+#include <string>
+#include <vector>
 
 //------------------------------------------------------------------------------
 VTK_ABI_NAMESPACE_BEGIN
@@ -49,22 +54,24 @@ public:
     this->Levels.clear();
   }
 
-  void CreateOutput(vtkMultiBlockDataSet* mbs)
+  void CreateOutput(vtkPartitionedDataSetCollection* pdc)
   {
+    // One entry per dataset, grouped by an assembly node per level.
+    vtkNew<vtkDataAssembly> assembly;
+    std::vector<int> levelNodes;
     for (size_t i = 0; i < this->DataSets.size(); i++)
     {
-      vtkDataObject* dataSet = DataSets[i];
-      unsigned int level = this->Levels[i];
-      vtkMultiBlockDataSet* block = vtkMultiBlockDataSet::SafeDownCast(mbs->GetBlock(level));
-      if (!block)
+      const unsigned int level = this->Levels[i];
+      while (levelNodes.size() <= level)
       {
-        block = vtkMultiBlockDataSet::New();
-        mbs->SetBlock(level, block);
-        block->Delete();
+        levelNodes.push_back(assembly->AddNode(
+          ("Level" + vtk::to_string(levelNodes.size())).c_str(), vtkDataAssembly::GetRootNode()));
       }
-      unsigned int index = block->GetNumberOfBlocks();
-      block->SetBlock(index, dataSet);
+      const unsigned int entry = pdc->GetNumberOfPartitionedDataSets();
+      pdc->SetPartition(entry, 0, this->DataSets[i]);
+      assembly->AddDataSetIndex(levelNodes[level], entry);
     }
+    pdc->SetDataAssembly(assembly);
   }
   void CreateOutput(vtkOverlappingAMR* oamr)
   {
@@ -481,7 +488,7 @@ int vtkTemporalFractal::RequestDataObject(
   vtkInformation* info = outputVector->GetInformationObject(0);
 
   vtkCompositeDataSet* dset = this->GenerateRectilinearGrids
-    ? vtkCompositeDataSet::SafeDownCast(vtkMultiBlockDataSet::New())
+    ? vtkCompositeDataSet::SafeDownCast(vtkPartitionedDataSetCollection::New())
     : vtkCompositeDataSet::SafeDownCast(vtkOverlappingAMR::New());
 
   info->Set(vtkDataObject::DATA_OBJECT(), dset);
@@ -539,7 +546,7 @@ int vtkTemporalFractal::RequestData(
 
   this->CurrentTime = timeStep;
   vtkCompositeDataSet* dset = this->GenerateRectilinearGrids
-    ? vtkCompositeDataSet::SafeDownCast(vtkMultiBlockDataSet::New())
+    ? vtkCompositeDataSet::SafeDownCast(vtkPartitionedDataSetCollection::New())
     : vtkCompositeDataSet::SafeDownCast(vtkOverlappingAMR::New());
 
   this->RequestOneTimeStep(dset, request, inputVector, outputVector);
@@ -610,13 +617,13 @@ int vtkTemporalFractal ::RequestOneTimeStep(vtkCompositeDataSet* output,
   this->Levels->Initialize();
   this->Traverse(blockId, 0, output, ext[0], ext[1], ext[2], ext[3], ext[4], ext[5], onFace);
 
-  if (vtkOverlappingAMR::SafeDownCast(output))
+  if (auto oamr = vtkOverlappingAMR::SafeDownCast(output))
   {
-    this->OutputUtil->CreateOutput(vtkOverlappingAMR::SafeDownCast(output));
+    this->OutputUtil->CreateOutput(oamr);
   }
-  else if (vtkMultiBlockDataSet::SafeDownCast(output))
+  else
   {
-    this->OutputUtil->CreateOutput(vtkMultiBlockDataSet::SafeDownCast(output));
+    this->OutputUtil->CreateOutput(vtkPartitionedDataSetCollection::SafeDownCast(output));
   }
 
   double bounds[6];
