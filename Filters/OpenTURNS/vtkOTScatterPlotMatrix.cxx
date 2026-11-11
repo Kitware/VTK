@@ -10,10 +10,10 @@
 #include "vtkColor.h"
 #include "vtkColorTransferFunction.h"
 #include "vtkCompositeDataIterator.h"
+#include "vtkCompositeDataSet.h"
 #include "vtkExecutive.h"
 #include "vtkImageData.h"
 #include "vtkInformation.h"
-#include "vtkMultiBlockDataSet.h"
 #include "vtkNew.h"
 #include "vtkOTDensityMap.h"
 #include "vtkObjectFactory.h"
@@ -104,9 +104,10 @@ void vtkOTScatterPlotMatrix::AddSupplementaryPlot(
     density->SetInputArrayToProcess(1, 0, 0, vtkDataObject::FIELD_ASSOCIATION_ROWS, column.c_str());
     density->Update();
 
-    // Iterate over multiblock output to drow the density maps
-    vtkMultiBlockDataSet* mb = vtkMultiBlockDataSet::SafeDownCast(density->GetOutput());
-    vtkCompositeDataIterator* iter = mb->NewIterator();
+    // Iterate over the composite output to draw the density maps
+    vtkCompositeDataSet* densityMaps =
+      vtkCompositeDataSet::SafeDownCast(density->GetOutputDataObject(0));
+    vtkCompositeDataIterator* iter = densityMaps->NewIterator();
     for (iter->InitTraversal(); !iter->IsDoneWithTraversal(); iter->GoToNextItem())
     {
       vtkTable* densityLineTable = vtkTable::SafeDownCast(iter->GetCurrentDataObject());
