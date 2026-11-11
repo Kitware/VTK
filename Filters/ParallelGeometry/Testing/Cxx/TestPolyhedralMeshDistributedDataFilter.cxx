@@ -1,9 +1,16 @@
 // SPDX-FileCopyrightText: Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
 // SPDX-License-Identifier: BSD-3-Clause
+#include "vtkCommunicator.h"
+#include "vtkDataAssembly.h"
+#include "vtkDataObjectTreeRange.h"
 #include "vtkDistributedDataFilter.h"
+#include "vtkImageData.h"
 #include "vtkMPIController.h"
+#include "vtkMultiBlockDataSet.h"
 #include "vtkMultiProcessController.h"
 #include "vtkNew.h"
+#include "vtkPartitionedDataSet.h"
+#include "vtkPartitionedDataSetCollection.h"
 #include "vtkSmartPointer.h"
 #include "vtkTestUtilities.h"
 #include "vtkUnstructuredGrid.h"
@@ -19,6 +26,96 @@ void AbortTest(vtkMPIController* controller, const std::string& message)
   }
   controller->Finalize();
   exit(EXIT_FAILURE);
+}
+
+namespace
+{
+vtkSmartPointer<vtkImageData> MakeGrid(int rank, int index)
+{
+  auto grid = vtkSmartPointer<vtkImageData>::New();
+  grid->SetDimensions(4, 4, 4);
+  grid->SetOrigin(4.0 * index, 4.0 * rank, 0.0);
+  return grid;
+}
+
+vtkSmartPointer<vtkDataObject> Redistribute(vtkDataObject* input)
+{
+  vtkNew<vtkDistributedDataFilter> d3;
+  d3->SetInputData(input);
+  d3->Update();
+  return d3->GetOutputDataObject(0);
+}
+
+vtkIdType CountCells(vtkMultiProcessController* controller, vtkDataObjectTree* tree)
+{
+  vtkIdType local = 0;
+  using Opts = vtk::DataObjectTreeOptions;
+  for (vtkDataObject* leaf :
+    vtk::Range(tree, Opts::SkipEmptyNodes | Opts::VisitOnlyLeaves | Opts::TraverseSubTree))
+  {
+    local += vtkDataSet::SafeDownCast(leaf)->GetNumberOfCells();
+  }
+  vtkIdType global = 0;
+  controller->AllReduce(&local, &global, 1, vtkCommunicator::SUM_OP);
+  return global;
+}
+
+// A vtkPartitionedDataSetCollection keeps its type and assembly, and each entry gets the
+// same number of partitions on all ranks. Entry 0 has rank + 1 partitions, entry 1 has one.
+bool CheckPartitionedDataSetCollection(vtkMultiProcessController* controller)
+{
+  const int rank = controller->GetLocalProcessId();
+  vtkNew<vtkPartitionedDataSetCollection> input;
+  input->SetNumberOfPartitionedDataSets(2);
+  for (int index = 0; index <= rank; ++index)
+  {
+    input->SetPartition(0, index, ::MakeGrid(rank, index));
+  }
+  input->SetPartition(1, 0, ::MakeGrid(rank, 0));
+  vtkNew<vtkDataAssembly> assembly;
+  const int node = assembly->AddNode("first");
+  assembly->AddDataSetIndex(node, 0);
+  input->SetDataAssembly(assembly);
+
+  auto redistributed = ::Redistribute(input);
+  auto output = vtkPartitionedDataSetCollection::SafeDownCast(redistributed);
+  if (!output || output->GetNumberOfPartitionedDataSets() != 2 || !output->GetDataAssembly() ||
+    output->GetDataAssembly()->FindFirstNodeWithName("first") == -1)
+  {
+    return false;
+  }
+  const unsigned int counts[2] = { output->GetNumberOfPartitions(0),
+    output->GetNumberOfPartitions(1) };
+  unsigned int maxCounts[2];
+  controller->AllReduce(counts, maxCounts, 2, vtkCommunicator::MAX_OP);
+  return counts[0] == static_cast<unsigned int>(controller->GetNumberOfProcesses()) &&
+    counts[0] == maxCounts[0] && counts[1] == maxCounts[1] &&
+    ::CountCells(controller, input) == ::CountCells(controller, output);
+}
+
+// A vtkMultiBlockDataSet stays one.
+bool CheckMultiBlockDataSet(vtkMultiProcessController* controller)
+{
+  const int rank = controller->GetLocalProcessId();
+  vtkNew<vtkMultiBlockDataSet> input;
+  input->SetBlock(0, ::MakeGrid(rank, 0));
+  input->SetBlock(1, ::MakeGrid(rank, 1));
+  auto redistributed = ::Redistribute(input);
+  auto output = vtkMultiBlockDataSet::SafeDownCast(redistributed);
+  return output && output->GetNumberOfBlocks() == 2 &&
+    ::CountCells(controller, input) == ::CountCells(controller, output);
+}
+
+// A vtkPartitionedDataSet becomes the only entry of a vtkPartitionedDataSetCollection.
+bool CheckPartitionedDataSet(vtkMultiProcessController* controller)
+{
+  vtkNew<vtkPartitionedDataSet> input;
+  input->SetPartition(0, ::MakeGrid(controller->GetLocalProcessId(), 0));
+  auto redistributed = ::Redistribute(input);
+  auto output = vtkPartitionedDataSetCollection::SafeDownCast(redistributed);
+  return output && output->GetNumberOfPartitionedDataSets() == 1 &&
+    ::CountCells(controller, input) == ::CountCells(controller, output);
+}
 }
 
 int TestPolyhedralMeshDistributedDataFilter(int argc, char* argv[])
@@ -83,6 +180,17 @@ int TestPolyhedralMeshDistributedDataFilter(int argc, char* argv[])
   {
     AbortTest(controller,
       "ERROR: Invalid mesh distribution - input and output mesh have different number of cells.");
+  }
+
+  // Check the output type and structure for composite inputs
+  success = ::CheckPartitionedDataSetCollection(controller) &&
+      ::CheckMultiBlockDataSet(controller) && ::CheckPartitionedDataSet(controller)
+    ? 1
+    : 0;
+  controller->AllReduce(&success, &allsuccess, 1, vtkCommunicator::MIN_OP);
+  if (allsuccess == 0)
+  {
+    AbortTest(controller, "ERROR: Invalid output for a composite input.");
   }
 
   controller->Finalize();
