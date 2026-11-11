@@ -205,8 +205,10 @@ protected:
 
   /**
    * Overridden to create the correct type of data output. If input is dataset,
-   * output is vtkUnstructuredGrid. If input is composite dataset, output is
-   * vtkMultiBlockDataSet.
+   * output is vtkUnstructuredGrid. If input is vtkMultiBlockDataSet, output is
+   * vtkMultiBlockDataSet. If input is a vtkPartitionedDataSet, output is a
+   * vtkPartitionedDataSetCollection with a single vtkPartitionedDataSet. If input is
+   * another composite dataset, output is a vtkPartitionedDataSetCollection with its entries.
    */
   int RequestDataObject(vtkInformation*, vtkInformationVector**, vtkInformationVector*) override;
 

@@ -11,7 +11,9 @@
 #include "vtkCellData.h"
 #include "vtkCharArray.h"
 #include "vtkClipDataSet.h"
+#include "vtkCommunicator.h"
 #include "vtkCompositeDataIterator.h"
+#include "vtkCompositeDataSet.h"
 #include "vtkDataObjectTypes.h"
 #include "vtkDataSetReader.h"
 #include "vtkDataSetWriter.h"
@@ -24,10 +26,12 @@
 #include "vtkInformationVector.h"
 #include "vtkIntArray.h"
 #include "vtkMergeCells.h"
-#include "vtkMultiBlockDataSet.h"
 #include "vtkMultiProcessController.h"
+#include "vtkNew.h"
 #include "vtkObjectFactory.h"
 #include "vtkPKdTree.h"
+#include "vtkPartitionedDataSet.h"
+#include "vtkPartitionedDataSetCollection.h"
 #include "vtkPlane.h"
 #include "vtkPointData.h"
 #include "vtkPointLocator.h"
@@ -215,14 +219,54 @@ int vtkPDistributedDataFilter::RequestData(vtkInformation* vtkNotUsed(request),
   }
 
   vtkCompositeDataSet* inputCD = vtkCompositeDataSet::GetData(inputVector[0], 0);
-  vtkMultiBlockDataSet* outputMB = vtkMultiBlockDataSet::GetData(outputVector, 0);
-  if (!inputCD || !outputMB)
+  vtkCompositeDataSet* outputCD = vtkCompositeDataSet::GetData(outputVector, 0);
+  if (!inputCD || !outputCD)
   {
     vtkErrorMacro("Input must either be a composite dataset or a vtkDataSet.");
     return 0;
   }
 
-  outputMB->CopyStructure(inputCD);
+  // A vtkPartitionedDataSet becomes the only entry of the output collection.
+  vtkNew<vtkPartitionedDataSetCollection> wrappedInput;
+  if (auto inputPDS = vtkPartitionedDataSet::SafeDownCast(inputCD))
+  {
+    wrappedInput->SetNumberOfPartitionedDataSets(1);
+    wrappedInput->SetPartitionedDataSet(0, inputPDS);
+    inputCD = wrappedInput;
+  }
+
+  // Every leaf below is redistributed collectively, so all ranks need the same leaves. A
+  // vtkPartitionedDataSetCollection only has the same number of partitioned datasets on all
+  // ranks, so give each partitioned dataset the largest number of partitions across ranks.
+  vtkNew<vtkPartitionedDataSetCollection> paddedInput;
+  if (auto inputPDC = vtkPartitionedDataSetCollection::SafeDownCast(inputCD))
+  {
+    const unsigned int numberOfEntries = inputPDC->GetNumberOfPartitionedDataSets();
+    std::vector<unsigned int> localCounts(numberOfEntries);
+    std::vector<unsigned int> globalCounts(numberOfEntries);
+    paddedInput->CopyStructure(inputPDC);
+    for (unsigned int entry = 0; entry < numberOfEntries; ++entry)
+    {
+      localCounts[entry] = inputPDC->GetNumberOfPartitions(entry);
+      for (unsigned int partition = 0; partition < localCounts[entry]; ++partition)
+      {
+        paddedInput->SetPartition(
+          entry, partition, inputPDC->GetPartitionAsDataObject(entry, partition));
+      }
+    }
+    if (numberOfEntries > 0)
+    {
+      this->Controller->AllReduce(
+        localCounts.data(), globalCounts.data(), numberOfEntries, vtkCommunicator::MAX_OP);
+    }
+    for (unsigned int entry = 0; entry < numberOfEntries; ++entry)
+    {
+      paddedInput->SetNumberOfPartitions(entry, globalCounts[entry]);
+    }
+    inputCD = paddedInput;
+  }
+
+  outputCD->CopyStructure(inputCD);
 
   TimeLog::StartEvent("Classify leaves", this->Timing);
   vtkSmartPointer<vtkCompositeDataIterator> iter;
@@ -311,7 +355,7 @@ int vtkPDistributedDataFilter::RequestData(vtkInformation* vtkNotUsed(request),
     }
     if (ug->GetNumberOfPoints() > 0)
     {
-      outputMB->SetDataSet(iter, ug);
+      outputCD->SetDataSet(iter, ug);
     }
   }
 
