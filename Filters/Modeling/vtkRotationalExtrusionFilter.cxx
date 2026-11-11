@@ -550,6 +550,60 @@ int vtkRotationalExtrusionFilter::RequestData(vtkInformation* vtkNotUsed(request
 }
 
 //------------------------------------------------------------------------------
+namespace
+{
+// Copies the triangle strips of the input at both ends of a partial sweep.
+void CapStrips(vtkPolyData* mesh, int resolution, vtkIdType numPts, vtkCellArray* newStrips,
+  vtkCellData* cd, vtkCellData* outCD, vtkIdType& newCellId)
+{
+  vtkIdType npts;
+  const vtkIdType* pts;
+  for (vtkIdType cellId = 0; cellId < mesh->GetNumberOfCells(); cellId++)
+  {
+    if (mesh->GetCellType(cellId) == VTK_TRIANGLE_STRIP)
+    {
+      mesh->GetCellPoints(cellId, npts, pts);
+      newStrips->InsertNextCell(npts, pts);
+      outCD->CopyData(cd, cellId, newCellId++);
+      newStrips->InsertNextCell(npts);
+      for (int i = 0; i < npts; i++)
+      {
+        newStrips->InsertCellPoint(pts[i] + resolution * numPts);
+      }
+      outCD->CopyData(cd, cellId, newCellId++);
+    }
+  }
+}
+
+// Sweeps the edge (p1, p2) of the input cell cellId, as one triangle strip or
+// as one quad per resolution step.
+void SweepEdge(vtkIdType p1, vtkIdType p2, int resolution, int numSteps, vtkIdType numPts,
+  bool generateQuads, vtkCellArray* newPolys, vtkCellArray* newStrips, vtkCellData* cd,
+  vtkIdType cellId, vtkCellData* outCD, vtkIdType& newCellId)
+{
+  if (generateQuads)
+  {
+    for (int k = 0; k < resolution; k++)
+    {
+      const vtkIdType offset = (k % numSteps) * numPts;
+      const vtkIdType nextOffset = ((k + 1) % numSteps) * numPts;
+      const vtkIdType quad[4] = { p2 + offset, p1 + offset, p1 + nextOffset, p2 + nextOffset };
+      newPolys->InsertNextCell(4, quad);
+      outCD->CopyData(cd, cellId, newCellId++);
+    }
+    return;
+  }
+  newStrips->InsertNextCell(2 * (resolution + 1));
+  for (int k = 0; k <= resolution; k++)
+  {
+    newStrips->InsertCellPoint(p2 + (k % numSteps) * numPts);
+    newStrips->InsertCellPoint(p1 + (k % numSteps) * numPts);
+  }
+  outCD->CopyData(cd, cellId, newCellId++);
+}
+}
+
+//------------------------------------------------------------------------------
 // This method delegates to the appropriate algorithm
 bool vtkRotationalExtrusionFilter::ExecuteSurfacic(
   vtkSmartPointer<vtkPolyData> input, vtkSmartPointer<vtkPolyData> output)
@@ -689,9 +743,12 @@ bool vtkRotationalExtrusionFilter::ExecuteSurfacic(
 
   // If capping is on and if the points don't end up aligning,
   // copy 2D cells to output (plus create cap). Notice
-  // that polygons are done first, then strips.
+  // that polygons are done first, then strips. Cell data follows the order of
+  // the output cells, so the strip caps come after the skirt when the skirt is
+  // made of quads.
   //
-  if (this->Capping && partialSweep)
+  const bool capping = this->Capping && partialSweep;
+  if (capping)
   {
     if (inPolys->GetNumberOfCells() > 0)
     {
@@ -716,23 +773,11 @@ bool vtkRotationalExtrusionFilter::ExecuteSurfacic(
       }
     }
 
-    for (cellId = 0; cellId < numCells && !abort; cellId++)
-    {
-      type = mesh->GetCellType(cellId);
-      if (type == VTK_TRIANGLE_STRIP)
-      {
-        mesh->GetCellPoints(cellId, npts, pts);
-        newStrips->InsertNextCell(npts, pts);
-        outCD->CopyData(cd, cellId, newCellId++);
-        newStrips->InsertNextCell(npts);
-        for (int i = 0; i < npts; i++)
-        {
-          newStrips->InsertCellPoint(pts[i] + this->Resolution * numPts);
-        }
-        outCD->CopyData(cd, cellId, newCellId++);
-      }
-    }
   } // if capping
+  if (capping && !this->GenerateQuads && !abort)
+  {
+    CapStrips(mesh, this->Resolution, numPts, newStrips, cd, outCD, newCellId);
+  }
   this->UpdateProgress(0.5);
   abort = this->CheckAbort();
 
@@ -755,13 +800,8 @@ bool vtkRotationalExtrusionFilter::ExecuteSurfacic(
         {
           p1 = pts[i];
           p2 = pts[i + 1];
-          newStrips->InsertNextCell(2 * (this->Resolution + 1));
-          for (int j = 0; j <= this->Resolution; j++)
-          {
-            newStrips->InsertCellPoint(p2 + (j % numSteps) * numPts);
-            newStrips->InsertCellPoint(p1 + (j % numSteps) * numPts);
-          }
-          outCD->CopyData(cd, cellId, newCellId++);
+          SweepEdge(p1, p2, this->Resolution, numSteps, numPts, this->GenerateQuads, newPolys,
+            newStrips, cd, cellId, outCD, newCellId);
         }
       } // if a line
 
@@ -779,15 +819,10 @@ bool vtkRotationalExtrusionFilter::ExecuteSurfacic(
             p2 = edge->PointIds->GetId(j + 1);
             mesh->GetCellEdgeNeighbors(cellId, p1, p2, cellIds);
 
-            if (cellIds->GetNumberOfIds() < 1) // generate strip
+            if (cellIds->GetNumberOfIds() < 1) // sweep a boundary edge
             {
-              newStrips->InsertNextCell(2 * (this->Resolution + 1));
-              for (int k = 0; k <= this->Resolution; k++)
-              {
-                newStrips->InsertCellPoint(p2 + (k % numSteps) * numPts);
-                newStrips->InsertCellPoint(p1 + (k % numSteps) * numPts);
-              }
-              outCD->CopyData(cd, cellId, newCellId++);
+              SweepEdge(p1, p2, this->Resolution, numSteps, numPts, this->GenerateQuads, newPolys,
+                newStrips, cd, cellId, outCD, newCellId);
             } // if boundary edge
           } // for each sub-edge
         } // for each edge
@@ -795,6 +830,10 @@ bool vtkRotationalExtrusionFilter::ExecuteSurfacic(
     } // for all cells
 
   } // if strips are being generated
+  if (capping && this->GenerateQuads && !abort)
+  {
+    CapStrips(mesh, this->Resolution, numPts, newStrips, cd, outCD, newCellId);
+  }
   this->UpdateProgress(1.00);
 
   // Update ourselves and release memory
@@ -916,6 +955,7 @@ void vtkRotationalExtrusionFilter::PrintSelf(ostream& os, vtkIndent indent)
 
   os << indent << "Resolution: " << this->Resolution << "\n";
   os << indent << "Capping: " << (this->Capping ? "On\n" : "Off\n");
+  os << indent << "GenerateQuads: " << (this->GenerateQuads ? "On\n" : "Off\n");
   os << indent << "Angle: " << this->Angle << "\n";
   os << indent << "Translation: " << this->Translation << "\n";
   os << indent << "Delta Radius: " << this->DeltaRadius << "\n";

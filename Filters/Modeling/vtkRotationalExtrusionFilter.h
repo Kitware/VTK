@@ -21,6 +21,8 @@
  * The filter provides several controls:
  * - **Capping**: optionally closes off the swept geometry with the original
  *   generating surface (effective only in Surfacic mode).
+ * - **GenerateQuads**: builds the skirt from quads instead of triangle strips
+ *   (effective only in Surfacic mode).
  * - **Angle of rotation**: defines how far the geometry is swept.
  * - **Translation** along the axis: can be combined with rotation to create
  *   helical shapes such as springs.
@@ -91,6 +93,18 @@ public:
   vtkSetMacro(Capping, bool);
   vtkGetMacro(Capping, bool);
   vtkBooleanMacro(Capping, bool);
+  ///@}
+
+  ///@{
+  /**
+   * Turn on/off the generation of the skirt as quads, one per edge and
+   * resolution step, instead of one triangle strip per edge. The quads have
+   * the orientation of the strips. Effective only in Surfacic mode. Off by
+   * default.
+   */
+  vtkSetMacro(GenerateQuads, bool);
+  vtkGetMacro(GenerateQuads, bool);
+  vtkBooleanMacro(GenerateQuads, bool);
   ///@}
 
   ///@{
@@ -167,6 +181,7 @@ protected:
   int Resolution{ 12 };
   int OutputPointsPrecision{ DEFAULT_PRECISION };
   bool Capping{ true };
+  bool GenerateQuads{ false };
   bool Volumetric{ false };
   double Angle{ 360.0 };
   double Translation{ 0.0 };
