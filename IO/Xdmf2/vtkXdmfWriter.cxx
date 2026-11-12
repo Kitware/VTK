@@ -18,8 +18,9 @@
 #include "vtkImageData.h"
 #include "vtkInformation.h"
 #include "vtkInformationVector.h"
-#include "vtkMultiBlockDataSet.h"
+#include "vtkNew.h"
 #include "vtkObjectFactory.h"
+#include "vtkPartitionedDataSet.h"
 #include "vtkPointData.h"
 #include "vtkPointSet.h"
 #include "vtkPoints.h"
@@ -29,7 +30,6 @@
 #include "vtkStringScanner.h"
 #include "vtkStructuredGrid.h"
 #include "vtkTypeTraits.h"
-#include "vtkUniformGridAMRIterator.h"
 #include "vtkUnstructuredGrid.h"
 #include "vtksys/SystemTools.hxx"
 
@@ -437,15 +437,15 @@ int vtkXdmfWriter::WriteDataSet(vtkDataObject* dobj, xdmf2::XdmfGrid* grid)
 int vtkXdmfWriter::WriteCompositeDataSet(vtkCompositeDataSet* dobj, xdmf2::XdmfGrid* grid)
 {
   // std::cerr << "internal node " << dobj << " is a " << dobj->GetClassName() << endl;
-  if (dobj->IsA("vtkMultiPieceDataSet"))
+  if (vtkPartitionedDataSet::SafeDownCast(dobj))
   {
     grid->SetGridType(XDMF_GRID_COLLECTION);
     grid->SetCollectionType(XDMF_GRID_COLLECTION_SPATIAL);
   }
   else
   {
-    // fine for vtkMultiBlockDataSet
-    // vtkOverlappingAMR would be better served by a different xdmf tree type
+    // fine for vtkMultiBlockDataSet and vtkPartitionedDataSetCollection; an AMR is a
+    // vtkPartitionedDataSetCollection, written as one spatial collection per level
     grid->SetGridType(XDMF_GRID_TREE);
   }
 
@@ -454,15 +454,11 @@ int vtkXdmfWriter::WriteCompositeDataSet(vtkCompositeDataSet* dobj, xdmf2::XdmfG
   XdmfGeometry* geo = grid->GetGeometry();
   geo->SetGeometryType(XDMF_GEOMETRY_NONE);
 
-  vtkCompositeDataIterator* iter = dobj->NewIterator();
-  vtkDataObjectTreeIterator* treeIter = vtkDataObjectTreeIterator::SafeDownCast(iter);
-  vtkUniformGridAMRIterator* amrIter = vtkUniformGridAMRIterator::SafeDownCast(iter);
-  if (treeIter && !amrIter)
-  {
-    treeIter->VisitOnlyLeavesOff();
-    treeIter->TraverseSubTreeOff();
-  }
-  vtkMultiBlockDataSet* mbds = vtkMultiBlockDataSet::SafeDownCast(dobj);
+  // A plain tree iterator, not dobj->NewIterator(), which only visits the leaves of an AMR.
+  vtkNew<vtkDataObjectTreeIterator> iter;
+  iter->SetDataSet(dobj);
+  iter->VisitOnlyLeavesOff();
+  iter->TraverseSubTreeOff();
   iter->GoToFirstItem();
   while (!iter->IsDoneWithTraversal())
   {
@@ -471,10 +467,10 @@ int vtkXdmfWriter::WriteCompositeDataSet(vtkCompositeDataSet* dobj, xdmf2::XdmfG
     grid->Insert(childsGrid);
     vtkDataObject* ds = iter->GetCurrentDataObject();
 
-    if (mbds)
+    if (iter->HasCurrentMetaData())
     {
-      vtkInformation* info = mbds->GetMetaData(iter->GetCurrentFlatIndex() - 1);
-      if (info)
+      vtkInformation* info = iter->GetCurrentMetaData();
+      if (info->Has(vtkCompositeDataSet::NAME()))
       {
         childsGrid->SetName(info->Get(vtkCompositeDataSet::NAME()));
       }
@@ -484,7 +480,6 @@ int vtkXdmfWriter::WriteCompositeDataSet(vtkCompositeDataSet* dobj, xdmf2::XdmfG
     // delete childsGrid; //parent deletes children in Xdmf
     iter->GoToNextItem();
   }
-  iter->Delete();
 
   return 1;
 }
