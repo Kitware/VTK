@@ -4,12 +4,14 @@
 #include "vtkXdmf3Writer.h"
 
 #include "vtkDataObject.h"
+#include "vtkDataObjectTree.h"
+#include "vtkDataObjectTreeIterator.h"
 #include "vtkDirectedGraph.h"
 #include "vtkDoubleArray.h"
 #include "vtkImageData.h"
 #include "vtkInformation.h"
 #include "vtkInformationVector.h"
-#include "vtkMultiBlockDataSet.h"
+#include "vtkNew.h"
 #include "vtkObjectFactory.h"
 #include "vtkPointSet.h"
 #include "vtkRectilinearGrid.h"
@@ -72,26 +74,35 @@ public:
     {
       return;
     }
+    if (auto tree = vtkDataObjectTree::SafeDownCast(dataSet))
+    {
+      shared_ptr<XdmfGridCollection> group = XdmfGridCollection::New();
+      if (name)
+      {
+        group->setName(name);
+      }
+      this->Destination->insert(group);
+      this->DestinationGroups.emplace(group);
+      this->Destination = this->DestinationGroups.top();
+      vtkNew<vtkDataObjectTreeIterator> iter;
+      iter->SetDataSet(tree);
+      iter->VisitOnlyLeavesOff();
+      iter->TraverseSubTreeOff();
+      iter->SkipEmptyNodesOff();
+      for (iter->InitTraversal(); !iter->IsDoneWithTraversal(); iter->GoToNextItem())
+      {
+        vtkInformation* metaData =
+          iter->HasCurrentMetaData() ? iter->GetCurrentMetaData() : nullptr;
+        const char* blockName = metaData ? metaData->Get(vtkCompositeDataSet::NAME()) : nullptr;
+        this->WriteDataObject(iter->GetCurrentDataObject(), hasTime, time, blockName);
+        this->Domain->accept(this->Writer);
+      }
+      this->DestinationGroups.pop();
+      this->Destination = this->DestinationGroups.top();
+      return;
+    }
     switch (dataSet->GetDataObjectType())
     {
-      case VTK_MULTIBLOCK_DATA_SET:
-      {
-        shared_ptr<XdmfGridCollection> group = XdmfGridCollection::New();
-        this->Destination->insert(group);
-        this->DestinationGroups.emplace(group);
-        this->Destination = this->DestinationGroups.top();
-        vtkMultiBlockDataSet* mbds = vtkMultiBlockDataSet::SafeDownCast(dataSet);
-        for (unsigned int i = 0; i < mbds->GetNumberOfBlocks(); i++)
-        {
-          vtkDataObject* next = mbds->GetBlock(i);
-          const char* blockName = mbds->GetMetaData(i)->Get(vtkCompositeDataSet::NAME());
-          this->WriteDataObject(next, hasTime, time, blockName);
-          this->Domain->accept(this->Writer);
-        }
-        this->DestinationGroups.pop();
-        this->Destination = this->DestinationGroups.top();
-        break;
-      }
       case VTK_STRUCTURED_POINTS:
       case VTK_IMAGE_DATA:
       case VTK_UNIFORM_GRID:
