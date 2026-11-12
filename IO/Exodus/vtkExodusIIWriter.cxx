@@ -6,7 +6,9 @@
 #include "vtkCellData.h"
 #include "vtkCompositeDataIterator.h"
 #include "vtkCompositeDataSet.h"
+#include "vtkDataAssembly.h"
 #include "vtkDataObject.h"
+#include "vtkDataObjectTree.h"
 #include "vtkDataObjectTreeIterator.h"
 #include "vtkDoubleArray.h"
 #include "vtkFieldData.h"
@@ -19,6 +21,8 @@
 #include "vtkMultiBlockDataSet.h"
 #include "vtkNew.h"
 #include "vtkObjectFactory.h"
+#include "vtkPartitionedDataSet.h"
+#include "vtkPartitionedDataSetCollection.h"
 #include "vtkPlatform.h" // for VTK_MAXPATH
 #include "vtkPointData.h"
 #include "vtkStreamingDemandDrivenPipeline.h"
@@ -30,6 +34,7 @@
 
 #include "vtk_exodusII.h"
 
+#include <algorithm>
 #include <cctype>
 #include <ctime>
 #include <map>
@@ -401,11 +406,46 @@ void vtkExodusIIWriter::StringUppercase(std::string& str)
 }
 
 //------------------------------------------------------------------------------
+namespace
+{
+// The entries of a vtkPartitionedDataSetCollection under the assembly nodes of the given groups
+// of vtkExodusIIReader ("Side Sets", ...), named as vtkDataAssembly::MakeValidNodeName names them.
+std::vector<vtkDataObject*> GetSetEntries(
+  vtkPartitionedDataSetCollection* pdc, const std::vector<std::string>& groups)
+{
+  std::vector<vtkDataObject*> entries;
+  vtkDataAssembly* assembly = pdc ? pdc->GetDataAssembly() : nullptr;
+  if (assembly)
+  {
+    std::vector<std::string> selectors;
+    selectors.reserve(groups.size());
+    for (const std::string& group : groups)
+    {
+      selectors.push_back("//" + vtkDataAssembly::MakeValidNodeName(group.c_str()));
+    }
+    for (unsigned int index : assembly->GetDataSetIndices(assembly->SelectNodes(selectors)))
+    {
+      entries.push_back(pdc->GetPartitionedDataSet(index));
+    }
+  }
+  return entries;
+}
+
+bool Contains(const std::vector<vtkDataObject*>& entries, vtkDataObject* object)
+{
+  return std::find(entries.begin(), entries.end(), object) != entries.end();
+}
+}
+
+//------------------------------------------------------------------------------
 int vtkExodusIIWriter::FlattenHierarchy(vtkDataObject* input, const char* name, bool& changed)
 {
-  if (input->IsA("vtkMultiBlockDataSet"))
+  auto pdc = vtkPartitionedDataSetCollection::SafeDownCast(input);
+  if (input->IsA("vtkMultiBlockDataSet") || pdc)
   {
-    vtkMultiBlockDataSet* castObj = vtkMultiBlockDataSet::SafeDownCast(input);
+    const std::vector<vtkDataObject*> sets =
+      ::GetSetEntries(pdc, { "Element Sets", "Side Sets", "Face Sets", "Edge Sets", "Node Sets" });
+    vtkDataObjectTree* castObj = vtkDataObjectTree::SafeDownCast(input);
     vtkSmartPointer<vtkDataObjectTreeIterator> iter;
     iter.TakeReference(castObj->NewTreeIterator());
     iter->VisitOnlyLeavesOff();
@@ -414,7 +454,8 @@ int vtkExodusIIWriter::FlattenHierarchy(vtkDataObject* input, const char* name, 
     for (iter->InitTraversal(); !iter->IsDoneWithTraversal(); iter->GoToNextItem())
     {
       name = iter->GetCurrentMetaData()->Get(vtkCompositeDataSet::NAME());
-      if (name != nullptr && strstr(name, "Sets") != nullptr)
+      if ((name != nullptr && strstr(name, "Sets") != nullptr) ||
+        ::Contains(sets, iter->GetCurrentDataObject()))
       {
         continue;
       }
@@ -1367,7 +1408,8 @@ int vtkExodusIIWriter::CreateSetsMetadata(vtkModelMetadata* em)
   bool isASideSet = false;
   bool isANodeSet = false;
 
-  if (this->OriginalInput->IsA("vtkMultiBlockDataSet"))
+  auto pdc = vtkPartitionedDataSetCollection::SafeDownCast(this->OriginalInput);
+  if (this->OriginalInput->IsA("vtkMultiBlockDataSet") || pdc)
   {
     int numNodeSets = 0;
     int sumNodes = 0;
@@ -1385,7 +1427,13 @@ int vtkExodusIIWriter::CreateSetsMetadata(vtkModelMetadata* em)
     vtkSmartPointer<vtkIntArray> sideSetElementList = vtkSmartPointer<vtkIntArray>::New();
     vtkSmartPointer<vtkIntArray> sideSetSideList = vtkSmartPointer<vtkIntArray>::New();
 
-    vtkMultiBlockDataSet* castObj = vtkMultiBlockDataSet::SafeDownCast(this->OriginalInput);
+    // A collection has no group blocks: its entries under "Side Sets" or "Node Sets" are the sets,
+    // and their partitions take their names.
+    const std::vector<vtkDataObject*> sideSets = ::GetSetEntries(pdc, { "Side Sets" });
+    const std::vector<vtkDataObject*> nodeSets = ::GetSetEntries(pdc, { "Node Sets" });
+    const char* entryName = nullptr;
+
+    vtkDataObjectTree* castObj = vtkDataObjectTree::SafeDownCast(this->OriginalInput);
     vtkSmartPointer<vtkDataObjectTreeIterator> iter;
     iter.TakeReference(castObj->NewTreeIterator());
     iter->VisitOnlyLeavesOff();
@@ -1394,11 +1442,22 @@ int vtkExodusIIWriter::CreateSetsMetadata(vtkModelMetadata* em)
     int side_id = 0;
     for (iter->InitTraversal(); !iter->IsDoneWithTraversal(); iter->GoToNextItem())
     {
+      vtkDataObject* object = iter->GetCurrentDataObject();
       const char* name = iter->GetCurrentMetaData()->Get(vtkCompositeDataSet::NAME());
-      if (iter->GetCurrentDataObject()->IsA("vtkMultiBlockDataSet"))
+      if (name == nullptr)
+      {
+        name = entryName;
+      }
+      if (object->IsA("vtkMultiBlockDataSet"))
       {
         isASideSet = (name != nullptr && strncmp(name, "Side Sets", 9) == 0);
         isANodeSet = (name != nullptr && strncmp(name, "Node Sets", 9) == 0);
+      }
+      else if (pdc && vtkPartitionedDataSet::SafeDownCast(object))
+      {
+        isASideSet = ::Contains(sideSets, object);
+        isANodeSet = ::Contains(nodeSets, object);
+        entryName = name;
       }
       else if (isANodeSet)
       {
@@ -1419,7 +1478,7 @@ int vtkExodusIIWriter::CreateSetsMetadata(vtkModelMetadata* em)
         nodeSetNames->SetValue(node_id, name);
 
         node_id++; // Make sure the node_id is unique if id_str is invalid
-        vtkUnstructuredGrid* grid = vtkUnstructuredGrid::SafeDownCast(iter->GetCurrentDataObject());
+        vtkUnstructuredGrid* grid = vtkUnstructuredGrid::SafeDownCast(object);
         vtkFieldData* field = grid->GetPointData();
         vtkIdTypeArray* globalIds =
           vtkArrayDownCast<vtkIdTypeArray>(field ? field->GetArray("GlobalNodeId") : nullptr);
@@ -1464,7 +1523,7 @@ int vtkExodusIIWriter::CreateSetsMetadata(vtkModelMetadata* em)
         }
         sideSetNames->SetValue(side_id, name);
         side_id++; // Make sure the side_id is unique if id_str is invalid
-        vtkUnstructuredGrid* grid = vtkUnstructuredGrid::SafeDownCast(iter->GetCurrentDataObject());
+        vtkUnstructuredGrid* grid = vtkUnstructuredGrid::SafeDownCast(object);
         vtkFieldData* field = grid->GetCellData();
         int cells = grid->GetNumberOfCells();
         vtkIdTypeArray* sourceElement =
@@ -3054,27 +3113,26 @@ unsigned int GetLongestDataSetName(vtkDataSet* ds)
 unsigned int vtkExodusIIWriter::GetMaxNameLength()
 {
   unsigned int maxName = 32;
-  if (vtkMultiBlockDataSet* mb = vtkMultiBlockDataSet::SafeDownCast(this->OriginalInput))
+  if (vtkDataObjectTree* tree = vtkDataObjectTree::SafeDownCast(this->OriginalInput))
   {
-    vtkCompositeDataIterator* iter = mb->NewIterator();
-    iter->SkipEmptyNodesOn();
+    // Inner nodes too: a vtkPartitionedDataSetCollection names its entries, not their partitions.
+    vtkSmartPointer<vtkDataObjectTreeIterator> iter;
+    iter.TakeReference(tree->NewTreeIterator());
+    iter->VisitOnlyLeavesOff();
     for (iter->InitTraversal(); !iter->IsDoneWithTraversal(); iter->GoToNextItem())
     {
       if (vtkDataSet* dataSet = vtkDataSet::SafeDownCast(iter->GetCurrentDataObject()))
       {
-        unsigned int maxDataSetName = GetLongestDataSetName(dataSet);
-        maxName = std::max(maxDataSetName, maxName);
-        if (vtkInformation* info = iter->GetCurrentMetaData())
+        maxName = std::max(GetLongestDataSetName(dataSet), maxName);
+      }
+      if (iter->HasCurrentMetaData())
+      {
+        if (const char* objectName = iter->GetCurrentMetaData()->Get(vtkCompositeDataSet::NAME()))
         {
-          if (const char* objectName = info->Get(vtkCompositeDataSet::NAME()))
-          {
-            maxDataSetName = static_cast<unsigned int>(strlen(objectName));
-            maxName = std::max(maxDataSetName, maxName);
-          }
+          maxName = std::max(static_cast<unsigned int>(strlen(objectName)), maxName);
         }
       }
     }
-    iter->Delete();
   }
   else if (vtkDataSet* dataSet = vtkDataSet::SafeDownCast(this->OriginalInput))
   {
