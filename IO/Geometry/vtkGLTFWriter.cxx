@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
 // SPDX-License-Identifier: BSD-3-Clause
 
+// Hide VTK_DEPRECATED_IN_9_8_0() warnings for this class.
+#define VTK_DEPRECATION_LEVEL 0
+
 #include "vtkGLTFWriter.h"
 #include "vtkDataArray.h"
 #include "vtkGLTFWriterUtils.h"
@@ -19,6 +22,7 @@
 #include "vtkCamera.h"
 #include "vtkCompositeDataIterator.h"
 #include "vtkCompositeDataSet.h"
+#include "vtkDataObjectTree.h"
 #include "vtkDataObjectTreeIterator.h"
 #include "vtkFloatArray.h"
 #include "vtkImageData.h"
@@ -870,17 +874,17 @@ bool vtkGLTFWriter::WriteDataAndReturn()
 
 void vtkGLTFWriter::WriteToStream(ostream& output, vtkDataObject* vtkNotUsed(data))
 {
-  vtkMultiBlockDataSet* mb = vtkMultiBlockDataSet::SafeDownCast(this->GetInput());
-  if (mb == nullptr)
+  vtkDataObjectTree* tree = vtkDataObjectTree::SafeDownCast(this->GetInput());
+  if (tree == nullptr)
   {
-    vtkErrorMacro(<< "We need vtkMultiBlockDataSet input but got: "
+    vtkErrorMacro(<< "We need vtkDataObjectTree input but got: "
                   << this->GetInput()->GetClassName());
     return;
   }
-  WriteToStreamMultiBlock(output, mb);
+  this->WriteToStreamTree(output, tree);
 }
 
-void vtkGLTFWriter::WriteToStreamMultiBlock(ostream& output, vtkMultiBlockDataSet* mb)
+void vtkGLTFWriter::WriteToStreamTree(ostream& output, vtkDataObjectTree* tree)
 {
   nlohmann::json cameras;
   nlohmann::json bufferViews;
@@ -899,7 +903,7 @@ void vtkGLTFWriter::WriteToStreamMultiBlock(ostream& output, vtkMultiBlockDataSe
 
   vtkNew<vtkRenderer> ren;
   double bounds[6];
-  mb->GetBounds(bounds);
+  tree->GetBounds(bounds);
   ren->ResetCamera(bounds);
 
   // setup the camera data in case we need to use it later
@@ -940,7 +944,7 @@ void vtkGLTFWriter::WriteToStreamMultiBlock(ostream& output, vtkMultiBlockDataSe
     }
   }
 
-  auto buildingIt = vtk::TakeSmartPointer(mb->NewTreeIterator());
+  auto buildingIt = vtk::TakeSmartPointer(tree->NewTreeIterator());
   buildingIt->VisitOnlyLeavesOff();
   buildingIt->TraverseSubTreeOff();
 
@@ -959,7 +963,18 @@ void vtkGLTFWriter::WriteToStreamMultiBlock(ostream& output, vtkMultiBlockDataSe
   }
   for (buildingIt->InitTraversal(); !buildingIt->IsDoneWithTraversal(); buildingIt->GoToNextItem())
   {
-    auto building = vtkMultiBlockDataSet::SafeDownCast(buildingIt->GetCurrentDataObject());
+    vtkDataObject* buildingObject = buildingIt->GetCurrentDataObject();
+    auto building = vtkCompositeDataSet::SafeDownCast(buildingObject);
+    if (!building)
+    {
+      if (buildingObject)
+      {
+        vtkLog(WARNING,
+          "Expecting a composite dataset for each building, got: "
+            << buildingObject->GetClassName());
+      }
+      continue;
+    }
     // all parts of a buildings
     auto it = vtk::TakeSmartPointer(building->NewIterator());
     for (it->InitTraversal(); !it->IsDoneWithTraversal(); it->GoToNextItem())
@@ -1132,9 +1147,14 @@ void vtkGLTFWriter::PrintSelf(ostream& os, vtkIndent indent)
   }
 }
 
+void vtkGLTFWriter::WriteToStreamMultiBlock(ostream& output, vtkMultiBlockDataSet* mb)
+{
+  this->WriteToStreamTree(output, mb);
+}
+
 int vtkGLTFWriter::FillInputPortInformation(int, vtkInformation* info)
 {
-  info->Set(vtkAlgorithm::INPUT_REQUIRED_DATA_TYPE(), "vtkMultiBlockDataSet");
+  info->Set(vtkAlgorithm::INPUT_REQUIRED_DATA_TYPE(), "vtkDataObjectTree");
   return 1;
 }
 VTK_ABI_NAMESPACE_END

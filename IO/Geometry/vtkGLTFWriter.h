@@ -5,9 +5,10 @@
  * @brief   export a scene into GLTF 2.0 format.
  *
  * vtkGLTFWriter is a concrete subclass of vtkWriter that writes GLTF
- * 2.0 files. Its input is a multiblock dataset as it is produced by
- * the CityGML reader. The dataset contains a list of buildings, a mesh
- * or a point cloud.
+ * 2.0 files. Its input is a vtkDataObjectTree, such as a
+ * vtkMultiBlockDataSet or a vtkPartitionedDataSetCollection, as it is
+ * produced by the CityGML reader. The dataset contains a list of buildings,
+ * a mesh or a point cloud.
  *
  * For buildings, each building is made of pieces (polydata), each
  * piece could potentially have several textures. The mesh input
@@ -27,12 +28,14 @@
 #ifndef vtkGLTFWriter_h
 #define vtkGLTFWriter_h
 
+#include "vtkDeprecation.h"      // For VTK_DEPRECATED_IN_9_8_0
 #include "vtkIOGeometryModule.h" // For export macro
 #include "vtkWriter.h"
 
 #include <string> // for std::string
 
 VTK_ABI_NAMESPACE_BEGIN
+class vtkDataObjectTree;
 class vtkMultiBlockDataSet;
 class VTKIOGEOMETRY_EXPORT vtkGLTFWriter : public vtkWriter
 {
@@ -189,6 +192,8 @@ protected:
 
   bool WriteDataAndReturn() override;
   int FillInputPortInformation(int port, vtkInformation* info) override;
+  void WriteToStreamTree(ostream& out, vtkDataObjectTree* in);
+  VTK_DEPRECATED_IN_9_8_0("Use WriteToStreamTree instead.")
   void WriteToStreamMultiBlock(ostream& out, vtkMultiBlockDataSet* in);
 
   char* FileName;
