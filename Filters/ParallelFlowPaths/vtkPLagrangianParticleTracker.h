@@ -25,9 +25,11 @@
 #ifndef vtkPLagrangianParticleTracker_h
 #define vtkPLagrangianParticleTracker_h
 
+#include "vtkDeprecation.h"                    // For VTK_DEPRECATED_IN_9_8_0
 #include "vtkFiltersParallelFlowPathsModule.h" // For export macro
 #include "vtkLagrangianParticleTracker.h"
-#include "vtkNew.h" // for ivars
+#include "vtkNew.h"          // for ivars
+#include "vtkSmartPointer.h" // for ivars
 
 #include <map> // for std::map
 
@@ -36,6 +38,7 @@ class ParticleFeedManager;
 class ParticleIdManager;
 class ParticleStreamManager;
 class vtkMPIController;
+class vtkCompositeDataSet;
 class vtkMultiBlockDataSet;
 class vtkUnstructuredGrid;
 
@@ -111,7 +114,9 @@ protected:
   void SetController(vtkMPIController*);
 
   vtkNew<vtkUnstructuredGrid> TmpSurfaceInput;
+  VTK_DEPRECATED_IN_9_8_0("Use TmpSurfaceInputComposite instead.")
   vtkNew<vtkMultiBlockDataSet> TmpSurfaceInputMB;
+  vtkSmartPointer<vtkCompositeDataSet> TmpSurfaceInputComposite;
   vtkMPIController* Controller;
   ParticleStreamManager* StreamManager;
   ParticleIdManager* TransferredParticleIdManager;
