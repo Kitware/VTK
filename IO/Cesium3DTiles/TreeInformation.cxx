@@ -23,9 +23,10 @@
 #include "vtkLogger.h"
 #include "vtkMath.h"
 #include "vtkMathUtilities.h"
-#include "vtkMultiBlockDataSet.h"
 #include "vtkPNGReader.h"
 #include "vtkPNGWriter.h"
+#include "vtkPartitionedDataSet.h"
+#include "vtkPartitionedDataSetCollection.h"
 #include "vtkPointData.h"
 #include "vtkPolyData.h"
 #include "vtkPolyDataMaterial.h"
@@ -604,6 +605,26 @@ bool TreeInformation::ForEachBuilding(
 }
 
 //------------------------------------------------------------------------------
+namespace
+{
+// The parts of a building as the partitions of a partitioned dataset.
+vtkSmartPointer<vtkPartitionedDataSet> ToPartitionedDataSet(vtkCompositeDataSet* building)
+{
+  if (auto pds = vtkPartitionedDataSet::SafeDownCast(building))
+  {
+    return pds;
+  }
+  auto pds = vtkSmartPointer<vtkPartitionedDataSet>::New();
+  auto it = vtk::TakeSmartPointer(building->NewIterator());
+  for (it->InitTraversal(); !it->IsDoneWithTraversal(); it->GoToNextItem())
+  {
+    pds->SetPartition(pds->GetNumberOfPartitions(), it->GetCurrentDataObject());
+  }
+  return pds;
+}
+}
+
+//------------------------------------------------------------------------------
 void TreeInformation::SaveTileBuildings(vtkIncrementalOctreeNode* node, void* aux)
 {
   MergePolyDataInfo info = *static_cast<MergePolyDataInfo*>(aux);
@@ -612,7 +633,7 @@ void TreeInformation::SaveTileBuildings(vtkIncrementalOctreeNode* node, void* au
     std::ostringstream ostr;
     vtkIdList* pointIds = node->GetPointIds();
     // ostr << "Rendering buildings for node " << node->GetID() << ": ";
-    vtkNew<vtkMultiBlockDataSet> tile;
+    vtkNew<vtkPartitionedDataSetCollection> tile;
     std::string textureBaseDirectory;
     if (info.MergePolyData)
     {
@@ -700,7 +721,7 @@ void TreeInformation::SaveTileBuildings(vtkIncrementalOctreeNode* node, void* au
         }
       }
 
-      vtkNew<vtkMultiBlockDataSet> b;
+      vtkNew<vtkPartitionedDataSet> b;
       int meshBlockIndex = 0;
       // merge meshes without textures
       if (meshes.size() > 1)
@@ -712,13 +733,13 @@ void TreeInformation::SaveTileBuildings(vtkIncrementalOctreeNode* node, void* au
         }
         append->Update();
         vtkPolyData* tileMeshWithoutTexture = vtkPolyData::SafeDownCast(append->GetOutput());
-        b->SetBlock(meshBlockIndex++, tileMeshWithoutTexture);
+        b->SetPartition(meshBlockIndex++, tileMeshWithoutTexture);
       }
       else
       {
         if (!meshes.empty())
         {
-          b->SetBlock(meshBlockIndex++, meshes[0]);
+          b->SetPartition(meshBlockIndex++, meshes[0]);
         }
       }
 
@@ -732,7 +753,7 @@ void TreeInformation::SaveTileBuildings(vtkIncrementalOctreeNode* node, void* au
         }
         append->Update();
         vtkPolyData* tileMeshWithTexture = vtkPolyData::SafeDownCast(append->GetOutput());
-        b->SetBlock(meshBlockIndex++, tileMeshWithTexture);
+        b->SetPartition(meshBlockIndex++, tileMeshWithTexture);
         vtkPolyDataMaterial::SetField(
           tileMeshWithTexture, vtkPolyDataMaterial::GetTextureURIName(), mergedFileNames);
         textureBaseDirectory = this->OutputDir + "/" + vtk::to_string(node->GetID());
@@ -741,11 +762,11 @@ void TreeInformation::SaveTileBuildings(vtkIncrementalOctreeNode* node, void* au
       {
         if (!meshesWithTexture.empty())
         {
-          b->SetBlock(meshBlockIndex++, meshesWithTexture[0]);
+          b->SetPartition(meshBlockIndex++, meshesWithTexture[0]);
           textureBaseDirectory = this->TextureBaseDirectory;
         }
       }
-      tile->SetBlock(0, b);
+      tile->SetPartitionedDataSet(0, b);
     }
     else
     {
@@ -753,7 +774,7 @@ void TreeInformation::SaveTileBuildings(vtkIncrementalOctreeNode* node, void* au
       {
         int buildingId = pointIds->GetId(i);
         // add all buildings to the tile
-        tile->SetBlock(i, (*this->Buildings)[buildingId]);
+        tile->SetPartitionedDataSet(i, ::ToPartitionedDataSet((*this->Buildings)[buildingId]));
         // ostr << buildingId << " ";
       }
       textureBaseDirectory = this->TextureBaseDirectory;
@@ -1063,13 +1084,9 @@ void TreeInformation::SaveTileMesh(vtkIncrementalOctreeNode* node, void* voidAux
       vtkPolyDataMaterial::SetField(
         tileMesh, vtkPolyDataMaterial::GetTextureURIName(), tileTextureFileNames);
     }
-    // store tileMesh into a multiblock
-    vtkNew<vtkMultiBlockDataSet> buildings;
-    vtkNew<vtkMultiBlockDataSet> building;
-    buildings->SetNumberOfBlocks(1);
-    building->SetNumberOfBlocks(1);
-    buildings->SetBlock(0, building);
-    building->SetBlock(0, tileMesh);
+    // store tileMesh as the only building
+    vtkNew<vtkPartitionedDataSetCollection> buildings;
+    buildings->SetPartition(0, 0, tileMesh);
 
     // write tileMesh to GLTF
     vtkNew<vtkGLTFWriter> writer;
