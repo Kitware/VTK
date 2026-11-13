@@ -784,6 +784,14 @@ void vtkWebGPUPolyDataMapper::RenderPiece(vtkRenderer* renderer, vtkActor* actor
   {
     case vtkWebGPURenderer::RenderStageEnum::SyncDeviceResources:
     {
+      // Follow a new input (SetInputData): without a culler, nothing else calls
+      // ComputeBounds(), which refreshes CachedInput. A helper given its mesh directly
+      // (the glyph mapper's) has no input connection, and keeps it.
+      if (this->CachedInput != nullptr && this->GetNumberOfInputConnections(0) > 0 &&
+        this->GetInput() != this->CachedInput)
+      {
+        this->CachedInput = this->GetInput();
+      }
       if (this->ShouldReleaseGraphicsResourcesOnSync())
       {
         // invalidate any existing pipeline/bindgroups because input mesh changed.
