@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "vtkWebGPUShaderProperty.h"
 #include "Private/vtkWebGPUSlangInternals.h"
+#include "vtkDataArray.h"
 #include "vtkObjectFactory.h"
 #include "vtkOverrideAttribute.h"
 #include "vtkTexture.h"
@@ -171,6 +172,73 @@ const char* vtkWebGPUShaderProperty::GetNthSlangTextureName(int n)
 {
   return n >= 0 && n < this->GetNumberOfSlangTextures() ? this->SlangTextures[n].first.c_str()
                                                         : nullptr;
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUShaderProperty::SetSlangBuffer(const char* name, vtkDataArray* array)
+{
+  if (!name)
+  {
+    return;
+  }
+  for (auto it = this->SlangBuffers.begin(); it != this->SlangBuffers.end(); ++it)
+  {
+    if (it->first == name)
+    {
+      if (!array)
+      {
+        this->SlangBuffers.erase(it);
+        this->Modified();
+      }
+      else if (it->second != array)
+      {
+        it->second = array;
+        this->Modified();
+      }
+      return;
+    }
+  }
+  if (array)
+  {
+    this->SlangBuffers.emplace_back(name, array);
+    this->Modified();
+  }
+}
+
+//------------------------------------------------------------------------------
+vtkDataArray* vtkWebGPUShaderProperty::GetSlangBuffer(const char* name)
+{
+  for (const auto& buffer : this->SlangBuffers)
+  {
+    if (name && buffer.first == name)
+    {
+      return buffer.second;
+    }
+  }
+  return nullptr;
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUShaderProperty::RemoveAllSlangBuffers()
+{
+  if (!this->SlangBuffers.empty())
+  {
+    this->SlangBuffers.clear();
+    this->Modified();
+  }
+}
+
+//------------------------------------------------------------------------------
+int vtkWebGPUShaderProperty::GetNumberOfSlangBuffers()
+{
+  return static_cast<int>(this->SlangBuffers.size());
+}
+
+//------------------------------------------------------------------------------
+const char* vtkWebGPUShaderProperty::GetNthSlangBufferName(int n)
+{
+  return n >= 0 && n < this->GetNumberOfSlangBuffers() ? this->SlangBuffers[n].first.c_str()
+                                                       : nullptr;
 }
 
 //------------------------------------------------------------------------------

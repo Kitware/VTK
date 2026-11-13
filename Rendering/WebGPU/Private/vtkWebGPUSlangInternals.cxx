@@ -383,7 +383,7 @@ bool vtkWebGPUSlangInternals::CompileOnce(const Program& program, vtkShaderPrope
         "' must be declared after the texture whose settings it uses";
       return false;
     }
-    if (!IsSampler(resource) && GetDimensions(resource) == 0)
+    if (!IsSampler(resource) && !IsBuffer(resource) && GetDimensions(resource) == 0)
     {
       error = "Slang override texture '" + resource.Field +
         "' must be a Texture1D, Texture2D, or Texture3D";
@@ -404,6 +404,12 @@ bool vtkWebGPUSlangInternals::CompileOnce(const Program& program, vtkShaderPrope
 bool vtkWebGPUSlangInternals::IsSampler(const Parameters::Resource& resource)
 {
   return resource.Kind == vtkSlangShaderManager::Binding::Sampler;
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUSlangInternals::IsBuffer(const Parameters::Resource& resource)
+{
+  return resource.Kind == vtkSlangShaderManager::Binding::StorageBuffer;
 }
 
 //------------------------------------------------------------------------------

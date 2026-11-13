@@ -119,6 +119,7 @@
 #include <vector>  // For std::vector
 
 VTK_ABI_NAMESPACE_BEGIN
+class vtkDataArray;
 class vtkOverrideAttribute;
 class vtkTexture;
 
@@ -233,6 +234,25 @@ public:
   const char* GetNthSlangTextureName(int n);
   ///@}
 
+  ///@{
+  /**
+   * Arrays for Slang StructuredBuffer parameters (read-only storage buffers), by
+   * parameter path ("hooks.values"). The array's values are uploaded as they are
+   * (32-bit types only: float, int, unsigned int), and again whenever the array is
+   * modified. Setting nullptr removes one.
+   */
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
+  void SetSlangBuffer(const char* name, vtkDataArray* array);
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
+  vtkDataArray* GetSlangBuffer(const char* name);
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
+  void RemoveAllSlangBuffers();
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
+  int GetNumberOfSlangBuffers();
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
+  const char* GetNthSlangBufferName(int n);
+  ///@}
+
   bool HasSlang();
 
 protected:
@@ -244,6 +264,7 @@ protected:
   std::vector<std::pair<std::string, std::string>> SlangSpecializations;
   std::vector<std::string> SlangSearchPaths;
   std::vector<std::pair<std::string, vtkSmartPointer<vtkTexture>>> SlangTextures;
+  std::vector<std::pair<std::string, vtkSmartPointer<vtkDataArray>>> SlangBuffers;
 
 private:
   vtkWebGPUShaderProperty(const vtkWebGPUShaderProperty&) = delete;

@@ -717,8 +717,9 @@ std::vector<SlangParameter> ListSlangParameters(
   for (const auto& resource : parameters.Resources)
   {
     list.push_back({ resource.Field,
-      vtkWebGPUSlangInternals::IsSampler(resource)
-        ? std::string("SamplerState")
+      vtkWebGPUSlangInternals::IsSampler(resource) ? std::string("SamplerState")
+        : vtkWebGPUSlangInternals::IsBuffer(resource)
+        ? std::string("StructuredBuffer")
         : "Texture" + std::to_string(vtkWebGPUSlangInternals::GetDimensions(resource)) + "D",
       std::string() });
   }

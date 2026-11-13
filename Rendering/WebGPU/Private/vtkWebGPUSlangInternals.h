@@ -69,6 +69,9 @@ public:
 
   static bool IsSampler(const Parameters::Resource& resource);
 
+  /// A StructuredBuffer field: bound from vtkWebGPUShaderProperty::SetSlangBuffer.
+  static bool IsBuffer(const Parameters::Resource& resource);
+
   static int GetDimensions(const Parameters::Resource& resource);
 
   /**
