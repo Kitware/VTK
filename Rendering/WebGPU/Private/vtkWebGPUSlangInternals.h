@@ -13,6 +13,7 @@
 #include <vector>
 
 VTK_ABI_NAMESPACE_BEGIN
+class vtkActor;
 class vtkObject;
 class vtkShaderProperty;
 class vtkUniforms;
@@ -34,6 +35,10 @@ public:
   };
 
   static const Program& GetSurfaceProgram();
+
+  /// The shader property whose Slang customization draws `actor`: its mapper's own
+  /// (vtkWebGPUPolyDataMapper::SetSlangShaderProperty) when it has one, else the actor's.
+  static vtkShaderProperty* GetSlangProperty(vtkActor* actor);
 
   static bool IsRequested(vtkShaderProperty* property);
 

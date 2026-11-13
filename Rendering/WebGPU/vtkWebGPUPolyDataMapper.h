@@ -10,6 +10,7 @@
 #include "vtkWeakPointer.h"                    // for ivar
 #include "vtkWebGPUCellToPrimitiveConverter.h" // for TopologySourceType
 #include "vtkWebGPUComputePipeline.h"          // for ivar
+#include "vtkWebGPUShaderProperty.h"           // for the Slang shader property ivar
 #include "vtkWrappingHints.h"                  // For VTK_MARSHALAUTO
 #include "vtk_wgpu.h"                          // for webgpu C API
 
@@ -187,6 +188,36 @@ public:
     int uniformsBinding);
 
   static const char* GetSlangShaderSource();
+
+  ///@{
+  /**
+   * The mapper's own Slang customization (module, specializations, buffers, uniforms),
+   * used instead of the actor's shader property when set: how the data is drawn is the
+   * mapper's decision. None by default.
+   */
+  void SetSlangShaderProperty(vtkWebGPUShaderProperty* property);
+  vtkGetSmartPointerMacro(SlangShaderProperty, vtkWebGPUShaderProperty);
+  ///@}
+
+  /**
+   * Called by the actor before it binds its Slang resources each frame: brings the input
+   * up to date and fires vtkCommand::UpdateShaderEvent, so that an observer (Python's
+   * vtkmodules.util.vtkMapper.VTKPythonMapperBase, say) sets up the mapper's Slang
+   * customization from the input. Without an observer (a browser's renderer) the mapper
+   * draws the state it has.
+   */
+  virtual void PrepareSlang(vtkRenderer* renderer, vtkActor* actor);
+
+  ///@{
+  /**
+   * The renderer and actor PrepareSlang prepares, while it fires UpdateShaderEvent, for
+   * the observer to read; nullptr otherwise.
+   */
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_IS_INTERNAL)
+  vtkRenderer* GetCurrentRenderer() { return this->CurrentRenderer; }
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_IS_INTERNAL)
+  vtkActor* GetCurrentActor() { return this->CurrentActor; }
+  ///@}
 
   ///@{
   /**
@@ -607,6 +638,13 @@ the actor's display properties select it and it matches the required topology so
   // calls to get the input and allow for rendering of
   // other polydata when this mapper is run in batch mode
   vtkPolyData* CurrentInput = nullptr;
+  vtkSmartPointer<vtkWebGPUShaderProperty> SlangShaderProperty;
+  // What PrepareSlang prepares, while it fires UpdateShaderEvent.
+  vtkRenderer* CurrentRenderer = nullptr;
+  vtkActor* CurrentActor = nullptr;
+  // When SlangShaderProperty was last set: a property set again, even one older than the
+  // actor's state, changes the shaders.
+  vtkTimeStamp SlangShaderPropertyTime;
   // Input supplied directly by a helper mapper, such as a glyph source mesh.
   vtkPolyData* CachedInput = nullptr;
   vtkSmartPointer<vtkWebGPUTexture> ColorTextureHostResource;

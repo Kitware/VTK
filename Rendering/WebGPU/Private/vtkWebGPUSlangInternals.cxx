@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "Private/vtkWebGPUSlangInternals.h"
 
+#include "vtkActor.h"
 #include "vtkCallbackCommand.h"
 #include "vtkNew.h"
 #include "vtkObject.h"
 #include "vtkTimeStamp.h"
 #include "vtkUniforms.h"
+#include "vtkWebGPUPolyDataMapper.h"
 #include "vtkWebGPUShaderProperty.h"
 
 #include "vtkComputeThreadsSlang.h"
@@ -109,6 +111,23 @@ GlobalRequest& GetGlobalRequestState()
   }();
   return state;
 }
+}
+
+//------------------------------------------------------------------------------
+vtkShaderProperty* vtkWebGPUSlangInternals::GetSlangProperty(vtkActor* actor)
+{
+  if (!actor)
+  {
+    return nullptr;
+  }
+  if (auto* mapper = vtkWebGPUPolyDataMapper::SafeDownCast(actor->GetMapper()))
+  {
+    if (auto* own = mapper->GetSlangShaderProperty())
+    {
+      return own;
+    }
+  }
+  return actor->GetShaderProperty();
 }
 
 //------------------------------------------------------------------------------

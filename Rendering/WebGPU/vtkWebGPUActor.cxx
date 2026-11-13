@@ -7,6 +7,7 @@
 #include "Private/vtkWebGPUActorInternals.h"
 #include "Private/vtkWebGPUBindGroupInternals.h"
 #include "Private/vtkWebGPUBindGroupLayoutInternals.h"
+#include "Private/vtkWebGPUSlangInternals.h"
 
 #include "vtkCompositePolyDataMapper.h"
 #include "vtkImageData.h"
@@ -23,6 +24,7 @@
 #include "vtkTransform.h"
 #include "vtkUniforms.h"
 #include "vtkWebGPUComputePointCloudMapper.h"
+#include "vtkWebGPUPolyDataMapper.h"
 #include "vtkWebGPURenderWindow.h"
 #include "vtkWebGPURenderer.h"
 #include "vtkWebGPUTexture.h"
@@ -157,6 +159,11 @@ void vtkWebGPUActor::Render(vtkRenderer* renderer, vtkMapper* mapper)
               wgpuTexture->Render(renderer);
             }
           }
+        }
+        // The mapper's Slang setup first (its delegate may change what is bound).
+        if (auto* wgpuMapper = vtkWebGPUPolyDataMapper::SafeDownCast(mapper))
+        {
+          wgpuMapper->PrepareSlang(renderer, this);
         }
         const bool slangTexturesChanged = this->UpdateSlangTextures(renderer);
         if (slangTexturesChanged)
@@ -680,7 +687,7 @@ bool vtkWebGPUActor::UpdateSlangTextures(vtkRenderer* renderer)
 {
   // Render reports the problems once the mapper has settled the plan for the frame.
   return this->Internals->Slang.UpdateTextures(
-    renderer, this->GetShaderProperty(), this->GetProperty(), nullptr);
+    renderer, vtkWebGPUSlangInternals::GetSlangProperty(this), this->GetProperty(), nullptr);
 }
 
 namespace
@@ -764,6 +771,7 @@ std::string vtkWebGPUActor::GetSlangParameterSchema()
 //------------------------------------------------------------------------------
 void vtkWebGPUActor::UploadSlangParameters(vtkWebGPUConfiguration* wgpuConfiguration)
 {
-  this->Internals->Slang.Upload(wgpuConfiguration, this->GetShaderProperty(), this);
+  this->Internals->Slang.Upload(
+    wgpuConfiguration, vtkWebGPUSlangInternals::GetSlangProperty(this), this);
 }
 VTK_ABI_NAMESPACE_END
