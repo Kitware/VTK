@@ -12,6 +12,7 @@ endif()
 
 set(classes
   vtkWebGPUActor
+  vtkWebGPUSurfaceLIC
   vtkWebGPUBatchedLabeledDataMapper
   vtkWebGPUBatchedPolyDataMapper
   vtkWebGPUCamera

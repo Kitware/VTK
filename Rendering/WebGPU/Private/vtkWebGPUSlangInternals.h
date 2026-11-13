@@ -89,6 +89,13 @@ public:
   static bool CompileCompute(vtkShaderProperty* property, const std::string& entryPoint,
     std::string& wgsl, std::vector<ComputeBinding>& bindings, std::string& error);
 
+  /// Compile the compute entry point `entryPoint` of `source`, with `modules` to import
+  /// and `searchPaths`, on the shared manager under its lock, and its bindings.
+  static bool CompileComputeSource(const std::string& source, const std::string& entryPoint,
+    const std::vector<std::string>& modules, const std::vector<std::string>& searchPaths,
+    const std::string& label, std::string& wgsl, std::vector<ComputeBinding>& bindings,
+    std::string& error);
+
   static const char* GetSource();
 
   static bool IsSampler(const Parameters::Resource& resource);

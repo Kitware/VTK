@@ -303,6 +303,7 @@ struct VertexOutput
     nointerpolation uint4     ids          : VTK_IDS;
     nointerpolation uint2     group_ids    : VTK_GROUP_IDS;
     nointerpolation uint      instance     : VTK_INSTANCE;
+    float3                    position_MC  : POSITION_MC;
 };
 
 float3 pointPosition(uint point_id)
@@ -552,6 +553,7 @@ VertexOutput vertexMain(uint vertex_id : SV_VertexID, uint instance_id : SV_Inst
     vc.normalModelToView = normal_model_view;
     hookBlock.hooks.vertex(vc);
     float4 vertexMC = vc.positionMC;
+    output.position_MC = vertexMC.xyz / vertexMC.w;
 
 #if defined(VTK_PIPELINE_POINTS_SHAPED)
     float4 vertex_DC     = mul(model_view_projection, vertexMC);
@@ -1028,6 +1030,10 @@ FragmentOutput fragmentMain(VertexOutput vertex, bool is_front_facing : SV_IsFro
     f.primitiveId = vertex.ids.z;
     f.cellId      = vertex.ids.x;
     f.instanceId  = vertex.instance;
+    f.positionMC  = vertex.position_MC;
+    f.modelToClip = mul(scene_transform.projection,
+                        mul(scene_transform.view, actor_buffer[0].transform.world));
+    f.viewport    = scene_transform.viewport.zw;
     f.frontFacing = is_front_facing;
 #ifdef VTK_COMPOSITE_PROPERTIES_BINDING
     CompositeDataProperties composite = composite_properties[0];

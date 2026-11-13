@@ -100,7 +100,8 @@ if (NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
     TestSlangStorageBuffers.cxx,NO_DATA,NO_VALID
     TestSlangInstances.cxx,NO_DATA,NO_VALID
     TestSlangComputedBuffers.cxx,NO_DATA,NO_VALID
-    TestSlangInteractiveUniforms.cxx,NO_DATA,NO_VALID)
+    TestSlangInteractiveUniforms.cxx,NO_DATA,NO_VALID
+    TestWebGPUSurfaceLIC.cxx,NO_DATA,NO_VALID)
 endif ()
 
 vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests

@@ -255,12 +255,23 @@ bool vtkWebGPUSlangInternals::CompileCompute(vtkShaderProperty* property,
   {
     searchPaths.emplace_back(wgpuProperty->GetNthSlangSearchPath(i));
   }
-  std::lock_guard<std::mutex> lock(GetManagerMutex());
-  vtkSlangShaderManager* manager = GetManager();
   // vtk_compute: the dispatch's thread count and a thread's number, for the entry point
   // to import.
-  wgsl = manager->CompileSourceToWGSL(module, { entryPoint }, {}, { vtkComputeThreadsSlang }, {},
-    searchPaths, "SlangCompute-" + entryPoint);
+  return CompileComputeSource(module, entryPoint, { vtkComputeThreadsSlang }, searchPaths,
+    "SlangCompute-" + entryPoint, wgsl, bindings, error);
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUSlangInternals::CompileComputeSource(const std::string& source,
+  const std::string& entryPoint, const std::vector<std::string>& modules,
+  const std::vector<std::string>& searchPaths, const std::string& label, std::string& wgsl,
+  std::vector<ComputeBinding>& bindings, std::string& error)
+{
+  // The manager is shared: its last bindings and diagnostics are read under the same lock
+  // as the compile that left them.
+  std::lock_guard<std::mutex> lock(GetManagerMutex());
+  vtkSlangShaderManager* manager = GetManager();
+  wgsl = manager->CompileSourceToWGSL(source, { entryPoint }, {}, modules, {}, searchPaths, label);
   if (wgsl.empty())
   {
     error = "the Slang compute entry point '" + entryPoint + "' failed to compile:\n" +

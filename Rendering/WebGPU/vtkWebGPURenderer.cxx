@@ -1964,6 +1964,10 @@ void vtkWebGPURenderer::ReleaseGraphicsResources(vtkWindow* w)
   {
     this->BackgroundPass->ReleaseGraphicsResources(w);
   }
+  if (this->SurfaceLIC)
+  {
+    this->SurfaceLIC->ReleaseGraphicsResources(w);
+  }
   // These are owned references. Dropping the pointer does not release them; the
   // wgpu:: wrapper members these replaced did that in their destructor.
   vtkWebGPU::ReleaseAndNull(this->Bundle, wgpuRenderBundleRelease);
