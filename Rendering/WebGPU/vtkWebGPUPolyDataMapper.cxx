@@ -955,6 +955,7 @@ bool vtkWebGPUPolyDataMapper::CacheActorRendererProperties(vtkActor* actor, vtkR
     state.LastShadingFeatures = GetShadingFeatures(actor, renderer);
     state.LastShaderPropertyMTime = GetShaderStateMTime(actor);
     state.LastTriangleFragmentDepth = triangleFragmentDepth;
+    state.LastNumberOfInstances = this->NumberOfInstances;
     this->CachedActorRendererProperties[key] = state;
     return true;
   }
@@ -1003,6 +1004,11 @@ bool vtkWebGPUPolyDataMapper::CacheActorRendererProperties(vtkActor* actor, vtkR
       cacheChanged = true;
     }
     state.LastTriangleFragmentDepth = triangleFragmentDepth;
+    if (state.LastNumberOfInstances != this->NumberOfInstances)
+    {
+      cacheChanged = true;
+    }
+    state.LastNumberOfInstances = this->NumberOfInstances;
     const bool widePoints = displayProperty->GetPointSize() > 1;
     if (state.LastWidePoints != widePoints)
     {
@@ -1118,7 +1124,7 @@ vtkWebGPUPolyDataMapper::DrawCallArgs vtkWebGPUPolyDataMapper::GetDrawCallArgs(
       break;
     case vtkWebGPUCellToPrimitiveConverter::TOPOLOGY_SOURCE_POLYGONS:
       return { /*VertexOffset=*/0, /*vertexCount=*/bgInfo.VertexCount, /*InstanceOffset=*/0,
-        /*instanceCount=*/1 };
+        /*instanceCount=*/static_cast<std::uint32_t>(this->NumberOfInstances) };
     case vtkWebGPUCellToPrimitiveConverter::NUM_TOPOLOGY_SOURCE_TYPES:
     default:
       break;
@@ -5748,14 +5754,18 @@ vtkWebGPUPolyDataMapper::AcquireCellAttributeComputeRenderBuffer(CellDataAttribu
 //------------------------------------------------------------------------------
 void vtkWebGPUPolyDataMapper::ComputeBounds()
 {
-  if (auto* input = this->GetInput())
-  {
-    input->GetCellsBounds(this->Bounds);
-  }
-  else
+  auto* input = this->GetInput();
+  if (!input)
   {
     vtkMath::UninitializeBounds(this->Bounds);
+    return;
   }
+  if (vtkMath::AreBoundsInitialized(this->DrawnBounds))
+  {
+    std::copy(this->DrawnBounds, this->DrawnBounds + 6, this->Bounds);
+    return;
+  }
+  input->GetCellsBounds(this->Bounds);
 }
 
 VTK_ABI_NAMESPACE_END

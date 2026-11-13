@@ -302,6 +302,7 @@ struct VertexOutput
 #endif
     nointerpolation uint4     ids          : VTK_IDS;
     nointerpolation uint2     group_ids    : VTK_GROUP_IDS;
+    nointerpolation uint      instance     : VTK_INSTANCE;
 };
 
 float3 pointPosition(uint point_id)
@@ -542,6 +543,12 @@ VertexOutput vertexMain(uint vertex_id : SV_VertexID, uint instance_id : SV_Inst
     vc.color = glyph.color;
 #endif
     vc.pointId           = point_id;
+#if defined(VTK_GLYPH_INSTANCES) || defined(VTK_TRIANGLES_PIPELINE)
+    // The draw's instance: a glyph's, or the mapper's NumberOfInstances' (the other
+    // pipelines spend instance_id on VTK's own primitives).
+    vc.instanceId = instance_id;
+#endif
+    output.instance      = vc.instanceId;
     vc.normalModelToView = normal_model_view;
     hookBlock.hooks.vertex(vc);
     float4 vertexMC = vc.positionMC;
@@ -1020,6 +1027,7 @@ FragmentOutput fragmentMain(VertexOutput vertex, bool is_front_facing : SV_IsFro
     f.depth       = vertex.position.z;
     f.primitiveId = vertex.ids.z;
     f.cellId      = vertex.ids.x;
+    f.instanceId  = vertex.instance;
     f.frontFacing = is_front_facing;
 #ifdef VTK_COMPOSITE_PROPERTIES_BINDING
     CompositeDataProperties composite = composite_properties[0];

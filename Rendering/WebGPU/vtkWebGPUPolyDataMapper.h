@@ -188,6 +188,31 @@ public:
 
   static const char* GetSlangShaderSource();
 
+  ///@{
+  /**
+   * Draw the input's polygons this many times (default 1), as instances: one draw of
+   * the triangles with this instance count. Slang hooks see the instance as
+   * `VertexContext.instanceId` and `FragmentContext.instanceId` (0 to the count less one)
+   * and place each instance's points themselves (the vertex hook), so the input is a
+   * template: a mesh drawn once per instance, its points in the template's own
+   * coordinates. Only the polygons' triangle pipeline is instanced; vertices, lines and
+   * edges are drawn once. Without a vertex hook every instance lands in the same place.
+   */
+  vtkSetClampMacro(NumberOfInstances, int, 1, VTK_INT_MAX);
+  vtkGetMacro(NumberOfInstances, int);
+  ///@}
+
+  ///@{
+  /**
+   * The bounds of what the mapper draws, when a vertex hook places the points where the
+   * input does not say (instances of a template, or points moved by a shader): GetBounds()
+   * returns these, for the camera and the cullers, and the input's cells are not walked.
+   * Uninitialized (the default): the input's bounds.
+   */
+  vtkSetVector6Macro(DrawnBounds, double);
+  vtkGetVector6Macro(DrawnBounds, double);
+  ///@}
+
 protected:
   vtkWebGPUPolyDataMapper();
   ~vtkWebGPUPolyDataMapper() override;
@@ -198,6 +223,9 @@ protected:
    * simply obtains the bounds from the data-object and returns it.
    */
   void ComputeBounds() override;
+
+  int NumberOfInstances = 1;
+  double DrawnBounds[6] = { 1.0, -1.0, 1.0, -1.0, 1.0, -1.0 };
 
   /**
    * Record draw calls in the render pass encoder. It also sets the bind group, graphics pipeline to
@@ -831,6 +859,8 @@ private:
     vtkMTimeType LastShaderPropertyMTime = 0;
     vtkTypeUInt32 LastTriangleFragmentDepth = 0;
     bool LastIndexedTriangles = false;
+    // A render bundle records the draw's instance count.
+    int LastNumberOfInstances = 1;
     std::size_t LastPipelineGeneration = 0;
     PipelineKeys GraphicsPipelineKeys = {};
     PipelineKeys PointSelectionDepthKeys = {};
