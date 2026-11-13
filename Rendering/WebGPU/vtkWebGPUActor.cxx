@@ -187,7 +187,8 @@ void vtkWebGPUActor::Render(vtkRenderer* renderer, vtkMapper* mapper)
         mapper->Render(renderer, this);
         // The mapper may have replaced the plan the textures were checked against above.
         internals.Slang.ReportTextureProblems(this);
-        this->UploadSlangParameters(wgpuConfiguration);
+        this->UploadSlangParameters(wgpuConfiguration,
+          renderer->GetRenderWindow() ? renderer->GetRenderWindow()->GetDesiredUpdateRate() : 0.0);
         bool updateBuffers = this->CacheActorRenderOptions();
         updateBuffers |= this->CacheActorShadeOptions();
         updateBuffers |= this->CacheActorTransforms();
@@ -769,9 +770,10 @@ std::string vtkWebGPUActor::GetSlangParameterSchema()
 }
 
 //------------------------------------------------------------------------------
-void vtkWebGPUActor::UploadSlangParameters(vtkWebGPUConfiguration* wgpuConfiguration)
+void vtkWebGPUActor::UploadSlangParameters(
+  vtkWebGPUConfiguration* wgpuConfiguration, double desiredUpdateRate)
 {
   this->Internals->Slang.Upload(
-    wgpuConfiguration, vtkWebGPUSlangInternals::GetSlangProperty(this), this);
+    wgpuConfiguration, vtkWebGPUSlangInternals::GetSlangProperty(this), this, desiredUpdateRate);
 }
 VTK_ABI_NAMESPACE_END

@@ -100,11 +100,13 @@ public:
 
   /**
    * Pack the custom uniforms that match the fields of a parameter block. A field set in
-   * both `fragment` and `vertex` takes the fragment value and is added to `duplicated`.
+   * both `fragment` and `vertex` takes the fragment value and is added to `duplicated`;
+   * one set in `overrides` (the property's interactive uniforms, while interacting) takes
+   * that value instead.
    */
   static std::vector<std::uint8_t> Pack(const Parameters& parameters, std::size_t block,
     vtkUniforms* fragment, vtkUniforms* vertex, std::vector<std::string>* mismatched = nullptr,
-    std::vector<std::string>* duplicated = nullptr);
+    std::vector<std::string>* duplicated = nullptr, vtkUniforms* overrides = nullptr);
 
   static std::vector<std::string> Unmatched(const Parameters& parameters, vtkUniforms* uniforms);
 

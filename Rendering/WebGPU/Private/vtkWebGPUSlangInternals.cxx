@@ -497,7 +497,8 @@ int vtkWebGPUSlangInternals::GetDimensions(const Parameters::Resource& resource)
 //------------------------------------------------------------------------------
 std::vector<std::uint8_t> vtkWebGPUSlangInternals::Pack(const Parameters& parameters,
   std::size_t block, vtkUniforms* fragment, vtkUniforms* vertex,
-  std::vector<std::string>* mismatched, std::vector<std::string>* duplicated)
+  std::vector<std::string>* mismatched, std::vector<std::string>* duplicated,
+  vtkUniforms* overrides)
 {
   std::vector<std::uint8_t> data = vtkSlangShaderManager::BlockBytes(parameters, block);
   auto isSet = [](vtkUniforms* uniforms, const char* name)
@@ -508,14 +509,16 @@ std::vector<std::uint8_t> vtkWebGPUSlangInternals::Pack(const Parameters& parame
   for (const auto& field : parameters.Blocks[block].Fields)
   {
     const char* name = field.Name.c_str();
+    const bool inOverrides = isSet(overrides, name);
     const bool inFragment = isSet(fragment, name);
     const bool inVertex = isSet(vertex, name);
-    if (!inFragment && !inVertex)
+    if (!inOverrides && !inFragment && !inVertex)
     {
       continue;
     }
-    // A field has one value for both stages, so the fragment value wins.
-    vtkUniforms* uniforms = inFragment ? fragment : vertex;
+    // An interactive override wins; then, since a field has one value for both stages,
+    // the fragment value.
+    vtkUniforms* uniforms = inOverrides ? overrides : (inFragment ? fragment : vertex);
     if (inFragment && inVertex && duplicated)
     {
       duplicated->push_back(field.Name);

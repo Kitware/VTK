@@ -7,6 +7,7 @@
 #include "vtkObjectFactory.h"
 #include "vtkOverrideAttribute.h"
 #include "vtkTexture.h"
+#include "vtkUniforms.h"
 #include "vtksys/FStream.hxx"
 
 #include <sstream>

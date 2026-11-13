@@ -109,6 +109,7 @@
 #ifndef vtkWebGPUShaderProperty_h
 #define vtkWebGPUShaderProperty_h
 
+#include "vtkNew.h"                   // For vtkNew
 #include "vtkRenderingWebGPUModule.h" // For export macro
 #include "vtkShaderProperty.h"
 #include "vtkSmartPointer.h"  // For vtkSmartPointer
@@ -298,6 +299,27 @@ public:
   VTK_WRAPEXCLUDE VTK_MARSHALEXCLUDE(
     VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED) vtkWebGPUSlangDeviceBuffers* GetSlangDeviceBuffers();
 
+  ///@{
+  /**
+   * Uniforms used, while the render window renders interactively, in place of the
+   * fragment custom uniforms of the same names: a level of detail that the renderer's
+   * own interactor switches, so a client renders it with no round trip to a server (a
+   * ray marcher's longer steps while the camera moves, say).
+   *
+   * A render is interactive when the render window's desired update rate is at least
+   * InteractiveUpdateRate (1 by default): an interactor style raises it to the
+   * interactor's DesiredUpdateRate (15 by default) for the length of an interaction
+   * and lowers it to the StillUpdateRate (0.0001) after.
+   */
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
+  vtkUniforms* GetInteractiveFragmentCustomUniforms()
+  {
+    return this->InteractiveFragmentCustomUniforms;
+  }
+  vtkSetMacro(InteractiveUpdateRate, double);
+  vtkGetMacro(InteractiveUpdateRate, double);
+  ///@}
+
   bool HasSlang();
 
 protected:
@@ -319,6 +341,8 @@ protected:
   };
   std::vector<ComputedBuffer> SlangComputedBuffers;
   std::shared_ptr<vtkWebGPUSlangDeviceBuffers> SlangDeviceBuffers;
+  vtkNew<vtkUniforms> InteractiveFragmentCustomUniforms;
+  double InteractiveUpdateRate = 1.0;
 
 private:
   vtkWebGPUShaderProperty(const vtkWebGPUShaderProperty&) = delete;

@@ -53,6 +53,7 @@ public:
   Parameters Plan;
   std::vector<vtkWebGPU::Buffer> UniformBuffers;
   vtkTimeStamp LastUploaded;
+  bool LastInteractive = false;
   std::string UniformProblems;
   std::vector<Texture> Textures;
   std::string TextureProblems;
@@ -82,8 +83,14 @@ public:
 
   void AppendBindGroupEntries(std::vector<WGPUBindGroupEntry>& entries) const;
 
-  void Upload(
-    vtkWebGPUConfiguration* configuration, vtkShaderProperty* property, vtkObject* reporter);
+  /**
+   * The property's custom uniforms into the blocks, when they changed. A
+   * vtkWebGPUShaderProperty's interactive uniforms take the place of fragment uniforms of
+   * the same names when `desiredUpdateRate` (the render window's) reaches its
+   * InteractiveUpdateRate.
+   */
+  void Upload(vtkWebGPUConfiguration* configuration, vtkShaderProperty* property,
+    vtkObject* reporter, double desiredUpdateRate = 0.0);
 };
 
 VTK_ABI_NAMESPACE_END

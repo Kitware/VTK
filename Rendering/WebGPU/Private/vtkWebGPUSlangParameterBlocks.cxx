@@ -250,8 +250,8 @@ void vtkWebGPUSlangParameterBlocks::AppendBindGroupEntries(
 }
 
 //------------------------------------------------------------------------------
-void vtkWebGPUSlangParameterBlocks::Upload(
-  vtkWebGPUConfiguration* configuration, vtkShaderProperty* property, vtkObject* reporter)
+void vtkWebGPUSlangParameterBlocks::Upload(vtkWebGPUConfiguration* configuration,
+  vtkShaderProperty* property, vtkObject* reporter, double desiredUpdateRate)
 {
   if (this->Plan.Blocks.empty() || !property ||
     this->UniformBuffers.size() != this->Plan.Blocks.size())
@@ -260,16 +260,32 @@ void vtkWebGPUSlangParameterBlocks::Upload(
   }
   vtkUniforms* fragment = property->GetFragmentCustomUniforms();
   vtkUniforms* vertex = property->GetVertexCustomUniforms();
-  if (std::max(fragment->GetMTime(), vertex->GetMTime()) <= this->LastUploaded)
+  vtkUniforms* interactive = nullptr;
+  vtkMTimeType changed = std::max(fragment->GetMTime(), vertex->GetMTime());
+  if (auto* wgpuProperty = vtkWebGPUShaderProperty::SafeDownCast(property))
+  {
+    vtkUniforms* candidate = wgpuProperty->GetInteractiveFragmentCustomUniforms();
+    if (candidate->GetNumberOfUniforms() > 0)
+    {
+      changed = std::max(changed, candidate->GetMTime());
+      if (desiredUpdateRate >= wgpuProperty->GetInteractiveUpdateRate())
+      {
+        interactive = candidate;
+      }
+    }
+  }
+  const bool isInteractive = interactive != nullptr;
+  if (changed <= this->LastUploaded && isInteractive == this->LastInteractive)
   {
     return;
   }
+  this->LastInteractive = isInteractive;
   std::vector<std::string> problems;
   std::vector<std::string> duplicated;
   for (std::size_t i = 0; i < this->Plan.Blocks.size(); ++i)
   {
-    const auto data =
-      vtkWebGPUSlangInternals::Pack(this->Plan, i, fragment, vertex, &problems, &duplicated);
+    const auto data = vtkWebGPUSlangInternals::Pack(
+      this->Plan, i, fragment, vertex, &problems, &duplicated, interactive);
     configuration->WriteBuffer(
       this->UniformBuffers[i].Get(), 0, data.data(), data.size(), "SlangUniformsUpdate");
   }
