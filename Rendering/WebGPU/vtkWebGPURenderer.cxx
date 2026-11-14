@@ -2305,7 +2305,11 @@ void vtkWebGPURenderer::ResolveDeepFramebuffer(
   pipelineDesc.cFragment.targetCount = 2;
   pipelineDesc.cTargets[0].format = this->GetColorTextureFormat();
   pipelineDesc.cTargets[1].format = wgpuRenderWindow->GetPreferredSelectorIdsTextureFormat();
-  pipelineDesc.cTargets[1].writeMask = WGPUColorWriteMask_All;
+  // The nearest translucent fragment's selection ids, unless a surface LIC reads the ids
+  // target: there they would replace what the opaque surfaces' hooks wrote for it (and
+  // selection does not work while it is on).
+  pipelineDesc.cTargets[1].writeMask =
+    this->SurfaceLIC ? WGPUColorWriteMask_None : WGPUColorWriteMask_All;
   auto* blend = pipelineDesc.EnableBlending(0);
   blend->color.srcFactor = WGPUBlendFactor_One;
   blend->color.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha;
