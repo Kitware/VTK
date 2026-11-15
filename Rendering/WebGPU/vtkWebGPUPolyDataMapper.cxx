@@ -4534,6 +4534,7 @@ void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderEdges(GraphicsPipelineType pi
   {
     vtkWebGPURenderPipelineCache::Substitute(fss, "//VTK::Edges::Impl",
       R"(// Representation: VTK_SURFACE with edge visibility turned on.
+  var unlit_edge_weight: f32 = 0.0;
   let representation = getRepresentation(actor.render_options.flags);
   let show_edges = getEdgeVisibility(actor.render_options.flags);
   if (representation == VTK_SURFACE && show_edges)
@@ -4569,20 +4570,31 @@ void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderEdges(GraphicsPipelineType pi
       d = dmin;
     }
     let half_line_width: f32 = 0.5 * line_width;
-    let I: f32 = select(exp2(-2.0 * (d - half_line_width) * (d - half_line_width)), 1.0, d < half_line_width);
-    diffuse_color = mix(diffuse_color, actor.color_options.edge_color, I * actor.render_options.edge_opacity);
-    ambient_color = mix(ambient_color, actor.color_options.edge_color, I * actor.render_options.edge_opacity);
+    let coverage = clamp(half_line_width + 0.5 - d, 0.0, 1.0);
+    let edge_weight = coverage * actor.render_options.edge_opacity;
 
-    let draw_tubes = getRenderLinesAsTubes(actor.render_options.flags);
+    let draw_tubes = getRenderLinesAsTubes(actor.render_options.flags) &&
+      isLightingEnabled(actor.render_options.flags_2) && scene_lights.count > 0u;
     if (draw_tubes)
     {
+      diffuse_color = mix(diffuse_color, actor.color_options.edge_color, edge_weight);
+      ambient_color = mix(ambient_color, actor.color_options.edge_color, edge_weight);
       if (d < 1.1 * half_line_width)
       {
         // extend 10% to hide jagged artifacts on the edge-surface interface.
         normal_VC.z = 1.0 - (d / half_line_width);
       }
     }
+    else
+    {
+      // Ordinary edges use their specified color independently of surface lighting.
+      unlit_edge_weight = edge_weight;
+    }
   })",
+      /*all=*/true);
+    vtkWebGPURenderPipelineCache::Substitute(fss, "//VTK::Edges::Color",
+      R"(output.color = vec4<f32>(
+    mix(output.color.rgb, actor.color_options.edge_color, unlit_edge_weight), output.color.a);)",
       /*all=*/true);
   }
 }
