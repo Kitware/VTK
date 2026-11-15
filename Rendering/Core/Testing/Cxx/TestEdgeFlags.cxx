@@ -7,6 +7,8 @@
 #include "vtkActor.h"
 #include "vtkCamera.h"
 #include "vtkCellArray.h"
+#include "vtkCompositePolyDataMapper.h"
+#include "vtkMultiBlockDataSet.h"
 #include "vtkNew.h"
 #include "vtkPointData.h"
 #include "vtkPoints.h"
@@ -17,10 +19,47 @@
 #include "vtkRenderWindow.h"
 #include "vtkRenderWindowInteractor.h"
 #include "vtkRenderer.h"
+#include "vtkSmartPointer.h"
 #include "vtkUnsignedCharArray.h"
+
+#include <string>
+
+namespace
+{
+// Split the triangles into separate blocks to exercise point offsets in batching.
+// A single polygon remains in one block.
+vtkSmartPointer<vtkCompositePolyDataMapper> MakeCompositeMapper(vtkPolyData* input)
+{
+  vtkNew<vtkMultiBlockDataSet> blocks;
+  const vtkIdType numberOfCells = input->GetNumberOfPolys();
+  for (vtkIdType i = 0; i < numberOfCells; ++i)
+  {
+    vtkNew<vtkPolyData> block;
+    block->SetPoints(input->GetPoints());
+    block->GetPointData()->ShallowCopy(input->GetPointData());
+    vtkNew<vtkCellArray> polygons;
+    vtkIdType size;
+    const vtkIdType* points;
+    input->GetPolys()->GetCellAtId(i, size, points);
+    polygons->InsertNextCell(size, points);
+    block->SetPolys(polygons);
+    blocks->SetBlock(static_cast<unsigned int>(i), block);
+  }
+  vtkNew<vtkCompositePolyDataMapper> mapper;
+  mapper->SetInputDataObject(blocks);
+  return mapper;
+}
+}
 
 int TestEdgeFlags(int argc, char* argv[])
 {
+  bool composite = false;
+  bool surface = false;
+  for (int i = 1; i < argc; ++i)
+  {
+    composite |= std::string(argv[i]) == "--composite";
+    surface |= std::string(argv[i]) == "--surface";
+  }
   vtkNew<vtkPoints> pts;
   pts->SetNumberOfPoints(9);
   // Define 9 points, the 4 first points of the square are repeated
@@ -102,6 +141,19 @@ int TestEdgeFlags(int argc, char* argv[])
   property2->SetRepresentationToWireframe();
   property2->SetLineWidth(2.0);
 
+  if (composite)
+  {
+    actor->SetMapper(MakeCompositeMapper(pd));
+    actor2->SetMapper(MakeCompositeMapper(pd2));
+  }
+  if (surface)
+  {
+    property->SetRepresentationToSurface();
+    property->EdgeVisibilityOn();
+    property2->SetRepresentationToSurface();
+    property2->EdgeVisibilityOn();
+  }
+
   // Render image
   vtkNew<vtkRenderer> renderer;
   renderer->AddActor(actor);
@@ -118,10 +170,24 @@ int TestEdgeFlags(int argc, char* argv[])
   vtkNew<vtkRenderWindowInteractor> iren;
   iren->SetRenderWindow(renWin);
 
+  // Prime the topology cache with all edges hidden, then all edges visible.
+  // Updating only the flag array must refresh the final wireframe or surface mask.
+  edgeflags->FillValue(0);
+  edgeflags->Modified();
+  renWin->Render();
+  edgeflags->FillValue(1);
+  edgeflags->Modified();
+  renWin->Render();
+  for (int i = 0; i < 9; ++i)
+  {
+    edgeflags->SetValue(i, flags[i]);
+  }
+  edgeflags->Modified();
   renWin->Render();
 
   // Compare image
-  int retVal = vtkRegressionTestImage(renWin);
+  // The default tolerance can accept an empty wireframe; keep missing edges detectable.
+  int retVal = vtkRegressionTestImageThreshold(renWin, 0.02);
   if (retVal == vtkRegressionTester::DO_INTERACTOR)
   {
     iren->Start();
