@@ -725,12 +725,10 @@ struct VtkSurface : ISurfaceSource
 #elif defined(VTK_POINTS_PIPELINE) || defined(VTK_LINES_PIPELINE)
         float3 normalVC = normalize(vertex.normal_VC);
 #else
+        // A back face's normal points the other way, as in vtkOpenGLPolyDataMapper.
         float3 normalVC = normalize(vertex.normal_VC);
         if (!f.frontFacing) {
-            if (normalVC.z < 0.f)
-                normalVC = normalize(-vertex.normal_VC);
-        } else if (normalVC.z < 0.f) {
-            normalVC.z = -normalVC.z;
+            normalVC = -normalVC;
         }
 
         if (showsEdges() && hasLitEdges()) {

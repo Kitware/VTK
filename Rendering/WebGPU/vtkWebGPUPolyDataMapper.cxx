@@ -4538,18 +4538,11 @@ void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderNormals(GraphicsPipelineType 
     case GFX_PIPELINE_TRIANGLES:
     case GFX_PIPELINE_TRIANGLES_HOMOGENEOUS_CELL_SIZE:
       vtkWebGPURenderPipelineCache::Substitute(fss, "//VTK::Normals::Impl",
+        // A back face's normal points the other way, as in vtkOpenGLPolyDataMapper.
         R"(var normal_VC: vec3<f32> = normalize(vertex.normal_VC);
   if !is_front_facing
   {
-    if (normal_VC.z < 0.0)
-    {
-      normal_VC = -vertex.normal_VC;
-      normal_VC = normalize(normal_VC);
-    }
-  }
-  else if normal_VC.z < 0.0
-  {
-    normal_VC.z = -normal_VC.z;
+    normal_VC = -normal_VC;
   })",
         /*all=*/true);
       break;
