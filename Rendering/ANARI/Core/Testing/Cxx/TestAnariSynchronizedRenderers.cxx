@@ -57,6 +57,8 @@ int TestAnariSynchronizedRenderers(int argc, char* argv[])
   synchronizedRenderers->SetParallelRendering(true);
   synchronizedRenderers->WriteBackImagesOff();
   synchronizedRenderers->FixBackgroundOff();
+  // Each rank's frame is composited, so 2D overlays must not be drawn per rank.
+  renderWindow->DrawOverlaysOff();
 
   // Barney wants 'mpi' subdevice, helide does not care
   renderWindow->GetAnariDevice()->SetupAnariDeviceFromLibrary("environment", "mpi", false);

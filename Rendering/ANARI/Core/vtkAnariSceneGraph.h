@@ -145,6 +145,14 @@ public:
   virtual const unsigned char* GetBuffer();
 
   /**
+   * Get the last rendered ColorBuffer for in-place modification, e.g. to
+   * draw overlays on top of the finished frame. The buffer is GetSize()
+   * pixels, RGBA8, row 0 at the bottom. Returns nullptr when there is no
+   * buffer yet. Overwritten by the next render.
+   */
+  unsigned char* GetWritableBuffer();
+
+  /**
    * Get the last rendered ZBuffer
    */
   virtual const float* GetZBuffer();

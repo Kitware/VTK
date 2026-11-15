@@ -24,10 +24,12 @@ set(classes
   vtkAnariGlyph3DMapperNode
   vtkAnariGPUInfoList
   vtkAnariLightNode
+  vtkAnariPolyDataMapper2D
   vtkAnariPolyDataMapperNode
   vtkAnariRenderer
   vtkAnariRenderWindow
   vtkAnariSceneGraph
+  vtkAnariTexture
   vtkAnariViewNodeFactory
   vtkAnariFollowerNode
   vtkAnariProfiling
@@ -42,13 +44,16 @@ set(nowrap_classes
 )
 
 set(private_classes
+  Private/vtkAnariOverlayAdapter
   Private/vtkAnariOverlayCanvas
   Private/vtkAnariOverlays
 )
 
 set(class_overrides
   RenderWindow
-  VolumeMapper)
+  VolumeMapper
+  PolyDataMapper2D
+  Texture)
 
 foreach(class_name IN LISTS class_overrides)
   vtk_object_factory_declare(

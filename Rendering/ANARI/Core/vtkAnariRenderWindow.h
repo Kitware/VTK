@@ -9,6 +9,13 @@
  * @warning the class only supports offscreen rendering. This render window can be used
  * with a vtkWindowToImageFilter to convert the rendered scene to an image.
  *
+ * ANARI only renders 3D scenes; it has no notion of 2D overlays. Unlike the
+ * rest of the ANARI module, 2D props (vtkActor2D, vtkTextActor,
+ * vtkScalarBarActor, ...) are therefore not translated to ANARI objects:
+ * after each frame is copied to the CPU they are rasterized into its color
+ * buffer by vtkAnariPolyDataMapper2D, with text rendered through
+ * vtkFreeTypeTools and sampled from vtkAnariTexture. See DrawOverlays.
+ *
  * @note vtkAnariPass is still available for onscreen rendering. It however still requires OpenGL
  * dependency.
  * @sa vtkAnariPass
@@ -20,11 +27,14 @@
 #include "vtkRenderWindow.h"
 #include "vtkRenderingAnariCoreModule.h" // for export macro
 
+#include <memory> // for std::unique_ptr
+
 VTK_ABI_NAMESPACE_BEGIN
 class vtkAnariSceneGraph;
 class vtkAnariDevice;
 class vtkAnariRenderer;
 class vtkAnariViewNodeFactory;
+class vtkAnariOverlayAdapter;
 class vtkOverrideAttribute;
 
 class VTKRENDERINGANARICORE_EXPORT vtkAnariRenderWindow : public vtkRenderWindow
@@ -60,6 +70,19 @@ public:
   vtkGetMacro(UseDebugDevice, bool);
   vtkSetMacro(UseDebugDevice, bool);
   vtkBooleanMacro(UseDebugDevice, bool);
+  ///@}
+
+  ///@{
+  /**
+   * If true, 2D props (text, scalar bars, orientation markers, ...) are drawn
+   * into each rendered frame. Turn this off when frames are composited across
+   * processes, since overlays drawn into every piece would be blended
+   * together.
+   * Default is true.
+   */
+  vtkGetMacro(DrawOverlays, bool);
+  vtkSetMacro(DrawOverlays, bool);
+  vtkBooleanMacro(DrawOverlays, bool);
   ///@}
 
   /**
@@ -105,6 +128,12 @@ protected:
   void DoStereoRender() override;
 
 private:
+  friend class vtkAnariPolyDataMapper2D;
+  friend class vtkAnariTexture;
+  // Draws 2D props into the frame; the CPU 2D mapper and texture reach the
+  // frame and the bound texture through it.
+  vtkAnariOverlayAdapter* GetOverlayAdapter() { return this->OverlayAdapter.get(); }
+
   vtkAnariRenderWindow(const vtkAnariRenderWindow&) = delete;
   void operator=(const vtkAnariRenderWindow&) = delete;
 
@@ -143,9 +172,13 @@ private:
 
   vtkNew<vtkAnariDevice> AnariDevice;
   bool UseDebugDevice = false;
+  bool DrawOverlays = true;
   vtkNew<vtkAnariRenderer> AnariRenderer;
 
   vtkNew<vtkAnariViewNodeFactory> AnariFactory;
+
+  // Draws supported 2D overlays into each finished frame.
+  std::unique_ptr<vtkAnariOverlayAdapter> OverlayAdapter;
 };
 
 #define vtkAnariRenderWindow_OVERRIDE_ATTRIBUTES vtkAnariRenderWindow::CreateOverrideAttributes()
