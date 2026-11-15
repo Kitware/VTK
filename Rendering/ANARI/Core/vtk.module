@@ -18,6 +18,7 @@ DEPENDS
   VTK::RenderingVolume
 PRIVATE_DEPENDS
   VTK::CommonSystem
+  VTK::RenderingFreeType
   VTK::IOImage
   VTK::IOXML
 TEST_DEPENDS
