@@ -4570,8 +4570,8 @@ void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderEdges(GraphicsPipelineType pi
     }
     let half_line_width: f32 = 0.5 * line_width;
     let I: f32 = select(exp2(-2.0 * (d - half_line_width) * (d - half_line_width)), 1.0, d < half_line_width);
-    diffuse_color = mix(diffuse_color, actor.color_options.edge_color, I);
-    ambient_color = mix(ambient_color, actor.color_options.edge_color, I);
+    diffuse_color = mix(diffuse_color, actor.color_options.edge_color, I * actor.render_options.edge_opacity);
+    ambient_color = mix(ambient_color, actor.color_options.edge_color, I * actor.render_options.edge_opacity);
 
     let draw_tubes = getRenderLinesAsTubes(actor.render_options.flags);
     if (draw_tubes)
