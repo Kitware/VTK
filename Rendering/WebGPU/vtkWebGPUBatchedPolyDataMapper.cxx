@@ -162,7 +162,14 @@ void vtkWebGPUBatchedPolyDataMapper::RenderPiece(vtkRenderer* renderer, vtkActor
     case vtkWebGPURenderer::RenderStageEnum::SyncDeviceResources:
     {
       const bool translucent = actor->HasTranslucentPolygonalGeometry();
-      if (this->GetMTime() > this->ResourcesSyncTimeStamp ||
+      // Edge flags can change (or be removed) without modifying the mapper. Include
+      // point-data MTime so the converter can refresh its cached topology in that case.
+      const bool pointDataChanged = std::any_of(this->VTKPolyDataToBatchElement.begin(),
+        this->VTKPolyDataToBatchElement.end(),
+        [this](const auto& entry) {
+          return entry.second->PolyData->GetPointData()->GetMTime() > this->ResourcesSyncTimeStamp;
+        });
+      if (this->GetMTime() > this->ResourcesSyncTimeStamp || pointDataChanged ||
         this->SyncedForPointSelection != this->SelectingPoints ||
         this->SyncedForTranslucentGeometry != translucent)
       {
