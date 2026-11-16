@@ -186,6 +186,9 @@ private:
   vtkTimeStamp ResourcesSyncTimeStamp;
   bool SyncedForPointSelection = false;
   bool SyncedForTranslucentGeometry = false;
+  // The representation and vertex visibility that the topology buffers were last updated for.
+  int TopologyRepresentation = -1;
+  bool TopologyVertexVisibility = false;
 
   std::size_t CurrentDrawMeshId = 0; // 0 <= CurrentDrawMeshId < BatchSize
   std::uint32_t MinStorageBufferOffsetAlignment = 0;

@@ -180,6 +180,20 @@ void vtkWebGPUBatchedPolyDataMapper::RenderPiece(vtkRenderer* renderer, vtkActor
         this->SyncedForPointSelection = this->SelectingPoints;
         this->SyncedForTranslucentGeometry = translucent;
       }
+      else
+      {
+        // The buffers are up to date for the actor that synchronized them. This actor may
+        // need the topology of another representation, and other pipelines.
+        auto* displayProperty = actor->GetProperty();
+        if (this->TopologyRepresentation != displayProperty->GetRepresentation() ||
+          this->TopologyVertexVisibility != (displayProperty->GetVertexVisibility() != 0))
+        {
+          auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(renderer->GetRenderWindow());
+          this->UpdateMeshTopologyBuffers(
+            wgpuRenderWindow->GetWGPUConfiguration(), displayProperty);
+        }
+        this->SynchronizeActorPipelines(renderer, actor);
+      }
       break;
     }
     case vtkWebGPURenderer::RenderStageEnum::RecordingCommands:
@@ -446,6 +460,8 @@ void vtkWebGPUBatchedPolyDataMapper::UpdateMeshTopologyBuffers(
   vtkWebGPUConfiguration* wgpuConfiguration, vtkProperty* displayProperty)
 {
   vtkLogScopeFunction(TRACE);
+  this->TopologyRepresentation = displayProperty->GetRepresentation();
+  this->TopologyVertexVisibility = displayProperty->GetVertexVisibility() != 0;
   const auto batchSize = this->VTKPolyDataToBatchElement.size();
   std::vector<vtkPolyData*> meshes;
   meshes.reserve(batchSize);
@@ -1119,6 +1135,7 @@ void vtkWebGPUBatchedPolyDataMapper::ReleaseGraphicsResources(vtkWindow* w)
 {
   this->CompositeDataPropertyStorage = {};
   this->ResourcesSyncTimeStamp = vtkTimeStamp();
+  this->TopologyRepresentation = -1;
   this->MinStorageBufferOffsetAlignment = 0;
   this->Superclass::ReleaseGraphicsResources(w);
 }

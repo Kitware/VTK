@@ -773,7 +773,6 @@ void vtkWebGPUPolyDataMapper::RenderPiece(vtkRenderer* renderer, vtkActor* actor
   // JS getTimeNow() at a cost of about 0.2ms per call, and vtkRenderWindow caps the check to
   // 5 times per second, so asking for it costs a guaranteed ~1ms per second of rendering.
 
-  const auto device = wgpuRenderWindow->GetDevice();
   auto* wgpuConfiguration = wgpuRenderWindow->GetWGPUConfiguration();
   auto* wgpuRenderer = vtkWebGPURenderer::SafeDownCast(renderer);
   auto* displayProperty = actor->GetProperty();
@@ -812,23 +811,7 @@ void vtkWebGPUPolyDataMapper::RenderPiece(vtkRenderer* renderer, vtkActor* actor
       }
       this->UpdateClippingPlanesBuffer(wgpuConfiguration, actor);
       this->UpdateMeshTopologyBuffers(wgpuConfiguration, displayProperty);
-      // setup graphics pipeline
-      if (this->GetNeedToRebuildGraphicsPipelines(actor, renderer))
-      {
-        vtkLog(TRACE, "rebuild graphics pipelines");
-        // Create bind group for the point/cell attribute buffers.
-        vtkWebGPU::ReleaseAndNull(this->MeshAttributeBindGroup, wgpuBindGroupRelease);
-        this->MeshAttributeBindGroup = this->CreateMeshAttributeBindGroup(
-          wgpuConfiguration->GetDevice(), this->GetObjectDescription() + "-MeshAttributeBindGroup");
-        // render bundle must reference new bind groups and/or pipelines
-        wgpuRenderer->InvalidateBundle();
-        this->SetupGraphicsPipelines(device, renderer, actor);
-      }
-      // invalidate render bundle when any of the cached properties of an actor have changed.
-      if (this->CacheActorRendererProperties(actor, renderer))
-      {
-        wgpuRenderer->InvalidateBundle();
-      }
+      this->SynchronizeActorPipelines(renderer, actor);
       break;
     }
     case vtkWebGPURenderer::RenderStageEnum::RecordingCommands:
@@ -851,6 +834,50 @@ void vtkWebGPUPolyDataMapper::RenderPiece(vtkRenderer* renderer, vtkActor* actor
     default:
       break;
   }
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUPolyDataMapper::SynchronizeActorPipelines(vtkRenderer* renderer, vtkActor* actor)
+{
+  auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(renderer->GetRenderWindow());
+  auto* wgpuConfiguration = wgpuRenderWindow->GetWGPUConfiguration();
+  auto* wgpuRenderer = vtkWebGPURenderer::SafeDownCast(renderer);
+  if (this->RebuildGraphicsPipelines ||
+    this->LastNumClipPlanes != this->ClippingPlanesData.PlaneCount)
+  {
+    // Mesh layouts are shared by every actor using this mapper. When one of them
+    // changes, every actor rebuilds its pipelines the next time it synchronizes.
+    ++this->PipelineGeneration;
+    this->LastNumClipPlanes = this->ClippingPlanesData.PlaneCount;
+  }
+  // setup graphics pipeline
+  const bool rebuildPipelines = this->GetNeedToRebuildGraphicsPipelines(actor, renderer);
+  if (rebuildPipelines)
+  {
+    vtkLog(TRACE, "rebuild graphics pipelines");
+    // Create bind group for the point/cell attribute buffers.
+    vtkWebGPU::ReleaseAndNull(this->MeshAttributeBindGroup, wgpuBindGroupRelease);
+    this->MeshAttributeBindGroup = this->CreateMeshAttributeBindGroup(
+      wgpuConfiguration->GetDevice(), this->GetObjectDescription() + "-MeshAttributeBindGroup");
+    // render bundle must reference new bind groups and/or pipelines
+    wgpuRenderer->InvalidateBundle();
+    this->SetupGraphicsPipelines(wgpuRenderWindow->GetDevice(), renderer, actor);
+  }
+  // invalidate render bundle when any of the cached properties of an actor have changed.
+  if (this->CacheActorRendererProperties(actor, renderer))
+  {
+    wgpuRenderer->InvalidateBundle();
+  }
+  auto& state = this->CachedActorRendererProperties[std::make_pair(actor, renderer)];
+  if (rebuildPipelines)
+  {
+    std::copy(std::begin(this->GraphicsPipelineKeys), std::end(this->GraphicsPipelineKeys),
+      state.GraphicsPipelineKeys.begin());
+    std::copy(std::begin(this->PointSelectionDepthKeys), std::end(this->PointSelectionDepthKeys),
+      state.PointSelectionDepthKeys.begin());
+    state.LastPipelineGeneration = this->PipelineGeneration;
+  }
+  state.SyncTime.Modified();
 }
 
 //------------------------------------------------------------------------------
@@ -954,6 +981,23 @@ bool vtkWebGPUPolyDataMapper::CacheActorRendererProperties(vtkActor* actor, vtkR
 }
 
 //------------------------------------------------------------------------------
+const std::string* vtkWebGPUPolyDataMapper::GetActorPipelineKeys(
+  vtkRenderer* renderer, vtkActor* actor, bool pointSelectionDepth) const
+{
+  // Another actor that synchronizes later in the same pass may add pipelines for its own
+  // topology, which leaves the pipelines already built for this actor valid.
+  const auto it = this->CachedActorRendererProperties.find(std::make_pair(actor, renderer));
+  auto* wgpuRenderer = vtkWebGPURenderer::SafeDownCast(renderer);
+  if (it != this->CachedActorRendererProperties.end() && wgpuRenderer &&
+    it->second.SyncTime > wgpuRenderer->DeviceResourcesSyncTime)
+  {
+    return pointSelectionDepth ? it->second.PointSelectionDepthKeys.data()
+                               : it->second.GraphicsPipelineKeys.data();
+  }
+  return pointSelectionDepth ? this->PointSelectionDepthKeys : this->GraphicsPipelineKeys;
+}
+
+//------------------------------------------------------------------------------
 vtkWebGPUPolyDataMapper::DrawCallArgs vtkWebGPUPolyDataMapper::GetDrawCallArgs(
   GraphicsPipelineType pipelineType,
   vtkWebGPUCellToPrimitiveConverter::TopologySourceType topologySourceType)
@@ -1038,7 +1082,7 @@ void vtkWebGPUPolyDataMapper::RecordPointSelectionDepthPass(
     {
       continue;
     }
-    const auto& pipelineKey = this->PointSelectionDepthKeys[pipelineType];
+    const auto& pipelineKey = this->GetActorPipelineKeys(renderer, actor, true)[pipelineType];
     if (pipelineKey.empty())
     {
       continue;
@@ -1088,7 +1132,7 @@ void vtkWebGPUPolyDataMapper::RecordPointSelectionDepthPass(
     {
       continue;
     }
-    const auto& pipelineKey = this->PointSelectionDepthKeys[pipelineType];
+    const auto& pipelineKey = this->GetActorPipelineKeys(renderer, actor, true)[pipelineType];
     if (pipelineKey.empty())
     {
       continue;
@@ -1299,7 +1343,7 @@ void vtkWebGPUPolyDataMapper::RecordDrawCommands(
 
   for (const auto& activePipeline : this->CollectActivePipelines(actor, representation))
   {
-    const auto& pipelineKey = this->GraphicsPipelineKeys[activePipeline.Type];
+    const auto& pipelineKey = this->GetActorPipelineKeys(renderer, actor)[activePipeline.Type];
     const auto pipelineLabel =
       this->GetObjectDescription() + this->GetGraphicsPipelineTypeAsString(activePipeline.Type);
     wgpuRenderPassEncoderSetPipeline(encoder, wgpuPipelineCache->GetRenderPipeline(pipelineKey));
@@ -1343,7 +1387,7 @@ void vtkWebGPUPolyDataMapper::RecordDrawCommands(
 
   for (const auto& activePipeline : this->CollectActivePipelines(actor, representation))
   {
-    const auto& pipelineKey = this->GraphicsPipelineKeys[activePipeline.Type];
+    const auto& pipelineKey = this->GetActorPipelineKeys(renderer, actor)[activePipeline.Type];
     const auto pipelineLabel =
       this->GetObjectDescription() + this->GetGraphicsPipelineTypeAsString(activePipeline.Type);
     wgpuRenderBundleEncoderSetPipeline(encoder, wgpuPipelineCache->GetRenderPipeline(pipelineKey));
@@ -2454,6 +2498,11 @@ void vtkWebGPUPolyDataMapper::SetupGraphicsPipelines(
   auto* wgpuRenderer = vtkWebGPURenderer::SafeDownCast(renderer);
   auto* wgpuPipelineCache = wgpuRenderWindow->GetWGPUPipelineCache();
   const auto vertexBufferLayouts = this->GetVertexBufferLayouts();
+  for (int i = 0; i < GFX_PIPELINE_NB_TYPES; ++i)
+  {
+    this->GraphicsPipelineKeys[i].clear();
+    this->PointSelectionDepthKeys[i].clear();
+  }
 
   vtkWebGPURenderPipelineDescriptorInternals descriptor;
   descriptor.vertex.buffers =
@@ -4979,6 +5028,10 @@ bool vtkWebGPUPolyDataMapper::GetNeedToRebuildGraphicsPipelines(
   const auto key = std::make_pair(actor, renderer);
   auto it = this->CachedActorRendererProperties.find(key);
   if (it == this->CachedActorRendererProperties.end())
+  {
+    return true;
+  }
+  if (it->second.LastPipelineGeneration != this->PipelineGeneration)
   {
     return true;
   }
