@@ -186,8 +186,11 @@ int TestEdgeFlags(int argc, char* argv[])
   renWin->Render();
 
   // Compare image
-  // The default tolerance can accept an empty wireframe; keep missing edges detectable.
-  int retVal = vtkRegressionTestImageThreshold(renWin, 0.02);
+  // WebGPU's default tolerance can accept an empty wireframe. Keep missing edges
+  // detectable there while preserving OpenGL's tolerance for platform line-width differences.
+  const double threshold =
+    renWin->IsA("vtkWebGPURenderWindow") ? 0.02 : vtkRegressionTester::ErrorThreshold;
+  int retVal = vtkRegressionTestImageThreshold(renWin, threshold);
   if (retVal == vtkRegressionTester::DO_INTERACTOR)
   {
     iren->Start();
