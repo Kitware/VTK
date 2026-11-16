@@ -7,10 +7,10 @@
  * A WebGPU render pipeline is created for the format of the color attachment it draws into, and
  * the renderer creates them before it records any command. So the renderer runs its render passes
  * once before that, and this pass then makes it draw its geometry into a 16 bit floating point
- * color texture. Once the renderer has recorded its commands, the pass draws that texture into the
- * color attachment of the render window with the selected operator, in the viewport of the
- * renderer. Unlike the OpenGL implementation, this tone maps everything the renderer draws, not
- * only what the delegate draws.
+ * color texture. Once the renderer has recorded its commands, the pass draws that texture with the
+ * selected operator into the render window, or into the texture of the image processing pass that
+ * contains it, in the viewport of the renderer. Unlike the OpenGL implementation, this tone maps
+ * everything the renderer draws, not only what the delegate draws.
  *
  * @sa
  * vtkToneMappingPass
@@ -22,13 +22,11 @@
 #include "vtkRenderingWebGPUModule.h" // For export macro
 #include "vtkToneMappingPass.h"
 #include "vtkWrappingHints.h" // For VTK_MARSHALAUTO
-#include "vtk_wgpu.h"         // for webgpu C API
 
 #include <memory> // for std::unique_ptr
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkOverrideAttribute;
-class vtkWebGPURenderer;
 
 class VTKRENDERINGWEBGPU_EXPORT VTK_MARSHALAUTO vtkWebGPUToneMappingPass : public vtkToneMappingPass
 {
@@ -48,23 +46,6 @@ public:
    * Release graphics resources and ask components to release their own resources.
    */
   void ReleaseGraphicsResources(vtkWindow* w) override;
-
-  /**
-   * Get the format of the color texture that the renderer draws into.
-   */
-  WGPUTextureFormat GetColorTextureFormat() const;
-
-  /**
-   * Get the color texture that the renderer draws into. It is (re)created at the size of the
-   * render window of the renderer.
-   */
-  WGPUTextureView GetColorTextureView(vtkWebGPURenderer* renderer);
-
-  /**
-   * Tone map the color texture into the color attachment of the render window, in the viewport of
-   * the renderer. The renderer calls this once it has recorded its commands.
-   */
-  void Resolve(vtkWebGPURenderer* renderer);
 
 protected:
   vtkWebGPUToneMappingPass();

@@ -8,6 +8,7 @@
 #include "Private/vtkWebGPUEnvironmentMap.h"
 #include "Private/vtkWebGPUHandle.h"
 #include "Private/vtkWebGPUHelpersPrivate.h"
+#include "Private/vtkWebGPUImageProcessingStage.h"
 #include "Private/vtkWebGPUPipelineLayoutInternals.h"
 #include "Private/vtkWebGPURenderPassDescriptorInternals.h"
 #include "Private/vtkWebGPURenderPipelineDescriptorInternals.h"
@@ -41,7 +42,6 @@
 #include "vtkWebGPUPolyDataMapper2D.h"
 #include "vtkWebGPURenderWindow.h"
 #include "vtkWebGPUTexture.h"
-#include "vtkWebGPUToneMappingPass.h"
 
 #include "vtkCamera.h"
 #include "vtkImageData.h"
@@ -443,9 +443,9 @@ void vtkWebGPURenderer::CreateBuffers()
 //------------------------------------------------------------------------------
 WGPUTextureView vtkWebGPURenderer::GetColorTextureView()
 {
-  if (this->ToneMappingPass)
+  if (!this->ImageProcessingStages.empty())
   {
-    return this->ToneMappingPass->GetColorTextureView(this);
+    return this->ImageProcessingStages.back()->GetColorTextureView(this);
   }
   auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(this->RenderWindow);
   return wgpuRenderWindow ? wgpuRenderWindow->GetOffscreenColorAttachmentView() : nullptr;
@@ -454,9 +454,9 @@ WGPUTextureView vtkWebGPURenderer::GetColorTextureView()
 //------------------------------------------------------------------------------
 WGPUTextureFormat vtkWebGPURenderer::GetColorTextureFormat()
 {
-  if (this->ToneMappingPass)
+  if (!this->ImageProcessingStages.empty())
   {
-    return this->ToneMappingPass->GetColorTextureFormat();
+    return this->ImageProcessingStages.back()->GetColorTextureFormat();
   }
   auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(this->RenderWindow);
   return wgpuRenderWindow ? wgpuRenderWindow->GetOffscreenColorTextureFormat()
@@ -803,10 +803,15 @@ void vtkWebGPURenderer::DeviceRender()
     s.SetFrameBuffer(nullptr);
     this->Pass->Render(&s);
     this->RenderStage = RenderStageEnum::Finished;
-    // The passes drew the geometry into the color texture of the tone mapping pass.
-    if (this->ToneMappingPass)
+    // The passes drew the geometry into the color texture of the last image processing stage.
+    if (!this->ImageProcessingStages.empty())
     {
-      this->ToneMappingPass->Resolve(this);
+      if (auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(this->RenderWindow))
+      {
+        this->ResolveImageProcessingStages(this->ImageProcessingStages,
+          wgpuRenderWindow->GetOffscreenColorAttachmentView(),
+          wgpuRenderWindow->GetOffscreenColorTextureFormat());
+      }
     }
   }
   else
@@ -1021,9 +1026,35 @@ bool vtkWebGPURenderer::PropSupportsReusingRenderBundle(vtkProp* prop) const
 }
 
 //------------------------------------------------------------------------------
+void vtkWebGPURenderer::AddImageProcessingStage(vtkWebGPUImageProcessingStage* stage)
+{
+  this->ImageProcessingStages.push_back(stage);
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPURenderer::ResolveImageProcessingStages(
+  const std::vector<vtkWebGPUImageProcessingStage*>& stages, WGPUTextureView destination,
+  WGPUTextureFormat destinationFormat)
+{
+  // The renderer drew into the last stage, which feeds the one added before it.
+  for (std::size_t i = stages.size(); i-- > 0;)
+  {
+    if (i > 0)
+    {
+      stages[i]->Resolve(
+        this, stages[i - 1]->GetColorTextureView(this), stages[i - 1]->GetColorTextureFormat());
+    }
+    else
+    {
+      stages[i]->Resolve(this, destination, destinationFormat);
+    }
+  }
+}
+
+//------------------------------------------------------------------------------
 void vtkWebGPURenderer::ConfigurePasses()
 {
-  this->ToneMappingPass = nullptr;
+  this->ImageProcessingStages.clear();
   if (this->Pass != nullptr)
   {
     this->RenderStage = RenderStageEnum::ConfiguringPasses;
@@ -2110,9 +2141,14 @@ void vtkWebGPURenderer::EndRecording()
     }
   }
 
-  if (this->ToneMappingPass)
+  if (!this->ImageProcessingStages.empty())
   {
-    this->ToneMappingPass->Resolve(this);
+    if (auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(this->RenderWindow))
+    {
+      this->ResolveImageProcessingStages(this->ImageProcessingStages,
+        wgpuRenderWindow->GetOffscreenColorAttachmentView(),
+        wgpuRenderWindow->GetOffscreenColorTextureFormat());
+    }
   }
 }
 
@@ -2144,10 +2180,10 @@ void vtkWebGPURenderer::PostRasterizationRender()
   }
 
   this->PostRasterizationProps.clear();
-  // The pass may be removed before the next frame configures the render passes again. Keep it
+  // The passes may be removed before the next frame configures the render passes again. Keep them
   // until the end of this one, as an occlusion culler makes the renderer record the frame twice
   // but configure its passes only once.
-  this->ToneMappingPass = nullptr;
+  this->ImageProcessingStages.clear();
   this->RenderStage = RenderStageEnum::AwaitingPreparation; // for next frame.
 }
 

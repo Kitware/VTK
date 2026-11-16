@@ -4,7 +4,7 @@
 #include "Private/vtkWebGPUBindGroupInternals.h"
 #include "Private/vtkWebGPUBindGroupLayoutInternals.h"
 #include "Private/vtkWebGPUHandle.h"
-#include "Private/vtkWebGPUShaderModuleInternals.h"
+#include "Private/vtkWebGPUImageProcessingStage.h"
 #include "vtkObjectFactory.h"
 #include "vtkOverrideAttribute.h"
 #include "vtkRenderState.h"
@@ -12,16 +12,12 @@
 #include "vtkWebGPURenderWindow.h"
 #include "vtkWebGPURenderer.h"
 
-#include <algorithm>
-#include <cstdint>
 #include <string>
 
 VTK_ABI_NAMESPACE_BEGIN
 
 namespace
 {
-constexpr WGPUTextureFormat ColorTextureFormat = WGPUTextureFormat_RGBA16Float;
-
 // Matches the uniforms of the OpenGL implementation: a is the contrast, b the clipping point, c
 // the toe speed and d the shoulder.
 struct ToneMappingParameters
@@ -53,13 +49,6 @@ const acesOutputMat = mat3x3<f32>(1.6047539945, -0.1020831870, -0.0032670420,
 
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var<uniform> parameters: ToneMappingParameters;
-
-@vertex
-fn vertexMain(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32>
-{
-  let uv = vec2<f32>(f32((index << 1u) & 2u), f32(index & 2u));
-  return vec4<f32>(uv * 2.0 - 1.0, 0.0, 1.0);
-}
 
 @fragment
 fn fragmentMain(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32>
@@ -124,28 +113,109 @@ std::string GetOperator(int type, bool useACES)
 }
 }
 
-class vtkWebGPUToneMappingPass::vtkInternals
+class vtkWebGPUToneMappingPass::vtkInternals : public vtkWebGPUImageProcessingStage
 {
 public:
-  std::uint32_t Width = 0;
-  std::uint32_t Height = 0;
-  vtkWebGPU::Texture Texture;
-  vtkWebGPU::TextureView View;
+  vtkInternals(vtkWebGPUToneMappingPass* self)
+    : Self(self)
+  {
+  }
 
+  void Resolve(vtkWebGPURenderer* renderer, WGPUTextureView destination,
+    WGPUTextureFormat destinationFormat) override;
+  void ReleaseGraphicsResources() override;
+
+  vtkWebGPUToneMappingPass* Self;
   int PipelineType = -1;
   bool PipelineUsesACES = false;
   WGPUTextureFormat PipelineFormat = WGPUTextureFormat_Undefined;
   vtkWebGPU::BindGroupLayout Layout;
   vtkWebGPU::RenderPipeline Pipeline;
   vtkWebGPU::Buffer Parameters;
-  vtkWebGPU::BindGroup BindGroup;
 };
+
+//------------------------------------------------------------------------------
+void vtkWebGPUToneMappingPass::vtkInternals::Resolve(
+  vtkWebGPURenderer* renderer, WGPUTextureView destination, WGPUTextureFormat destinationFormat)
+{
+  auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(renderer->GetRenderWindow());
+  WGPUTextureView source = this->GetColorTextureView(renderer);
+  if (!wgpuRenderWindow || !source)
+  {
+    return;
+  }
+  auto* wgpuConfiguration = wgpuRenderWindow->GetWGPUConfiguration();
+  WGPUDevice device = wgpuConfiguration->GetDevice();
+  vtkWebGPUToneMappingPass* self = this->Self;
+
+  if (!this->Layout)
+  {
+    this->Layout = vtkWebGPU::BindGroupLayout::Acquire(
+      vtkWebGPUBindGroupLayoutInternals::MakeBindGroupLayout(device,
+        { { 0, WGPUShaderStage_Fragment, WGPUTextureSampleType_UnfilterableFloat,
+            WGPUTextureViewDimension_2D },
+          { 1, WGPUShaderStage_Fragment, WGPUBufferBindingType_Uniform } },
+        "ToneMappingBindGroupLayout"));
+    this->Parameters =
+      vtkWebGPU::Buffer::Acquire(wgpuConfiguration->CreateBuffer(sizeof(ToneMappingParameters),
+        static_cast<WGPUBufferUsage>(WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst), false,
+        "ToneMappingParameters"));
+  }
+  const bool useACES = self->ToneMappingType == GenericFilmic && self->UseACES;
+  if (!this->Pipeline || this->PipelineType != self->ToneMappingType ||
+    this->PipelineUsesACES != useACES || this->PipelineFormat != destinationFormat)
+  {
+    const std::string shaderSource = std::string(GetFullScreenTriangleSource()) + ShaderStart +
+      GetOperator(self->ToneMappingType, useACES) + ShaderEnd;
+    this->Pipeline = CreatePipeline(
+      device, shaderSource, this->Layout, { destinationFormat }, "ToneMappingPipeline");
+    this->PipelineType = self->ToneMappingType;
+    this->PipelineUsesACES = useACES;
+    this->PipelineFormat = destinationFormat;
+  }
+  if (!this->Pipeline)
+  {
+    return;
+  }
+
+  self->UpdateAnchorCurveGenericFilmic();
+  const ToneMappingParameters parameters = { self->Exposure, self->Contrast, self->ClippingPoint,
+    self->ToeSpeed, self->Shoulder, { 0.0f, 0.0f, 0.0f } };
+  wgpuConfiguration->WriteBuffer(this->Parameters, 0, &parameters, sizeof(parameters));
+  vtkWebGPU::BindGroup bindGroup =
+    vtkWebGPU::BindGroup::Acquire(vtkWebGPUBindGroupInternals::MakeBindGroup(device, this->Layout,
+      { { 0, source }, { 1, this->Parameters.Get(), 0, sizeof(parameters) } },
+      "ToneMappingBindGroup"));
+
+  vtkWebGPU::RenderPassEncoder pass =
+    BeginRenderPass(renderer, { destination }, "vtkWebGPUToneMappingPass::Resolve");
+  if (!pass)
+  {
+    return;
+  }
+  wgpuRenderPassEncoderSetPipeline(pass, this->Pipeline);
+  wgpuRenderPassEncoderSetBindGroup(pass, 0, bindGroup, 0, nullptr);
+  wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
+  wgpuRenderPassEncoderEnd(pass);
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUToneMappingPass::vtkInternals::ReleaseGraphicsResources()
+{
+  this->vtkWebGPUImageProcessingStage::ReleaseGraphicsResources();
+  this->PipelineType = -1;
+  this->PipelineUsesACES = false;
+  this->PipelineFormat = WGPUTextureFormat_Undefined;
+  this->Layout = vtkWebGPU::BindGroupLayout();
+  this->Pipeline = vtkWebGPU::RenderPipeline();
+  this->Parameters = vtkWebGPU::Buffer();
+}
 
 vtkStandardNewMacro(vtkWebGPUToneMappingPass);
 
 //------------------------------------------------------------------------------
 vtkWebGPUToneMappingPass::vtkWebGPUToneMappingPass()
-  : Internals(new vtkInternals())
+  : Internals(new vtkInternals(this))
 {
 }
 
@@ -164,8 +234,6 @@ vtkOverrideAttribute* vtkWebGPUToneMappingPass::CreateOverrideAttributes()
 void vtkWebGPUToneMappingPass::PrintSelf(ostream& os, vtkIndent indent)
 {
   this->Superclass::PrintSelf(os, indent);
-  os << indent << "ColorTextureSize: " << this->Internals->Width << "x" << this->Internals->Height
-     << endl;
 }
 
 //------------------------------------------------------------------------------
@@ -181,161 +249,16 @@ void vtkWebGPUToneMappingPass::Render(const vtkRenderState* s)
   if (wgpuRenderer &&
     wgpuRenderer->GetRenderStage() == vtkWebGPURenderer::RenderStageEnum::ConfiguringPasses)
   {
-    wgpuRenderer->SetToneMappingPass(this);
+    wgpuRenderer->AddImageProcessingStage(this->Internals.get());
   }
   this->DelegatePass->Render(s);
   this->NumberOfRenderedProps = this->DelegatePass->GetNumberOfRenderedProps();
 }
 
 //------------------------------------------------------------------------------
-WGPUTextureFormat vtkWebGPUToneMappingPass::GetColorTextureFormat() const
-{
-  return ColorTextureFormat;
-}
-
-//------------------------------------------------------------------------------
-WGPUTextureView vtkWebGPUToneMappingPass::GetColorTextureView(vtkWebGPURenderer* renderer)
-{
-  auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(renderer->GetRenderWindow());
-  if (!wgpuRenderWindow)
-  {
-    return nullptr;
-  }
-  const int* size = wgpuRenderWindow->GetActualSize();
-  const auto width = static_cast<std::uint32_t>(std::max(1, size[0]));
-  const auto height = static_cast<std::uint32_t>(std::max(1, size[1]));
-  auto& internals = *this->Internals;
-  if (internals.View && width == internals.Width && height == internals.Height)
-  {
-    return internals.View;
-  }
-  auto* wgpuConfiguration = wgpuRenderWindow->GetWGPUConfiguration();
-  internals.BindGroup = vtkWebGPU::BindGroup();
-  internals.Texture = vtkWebGPU::Texture::Acquire(wgpuConfiguration->CreateTexture(
-    { width, height, 1 }, WGPUTextureDimension_2D, ColorTextureFormat,
-    static_cast<WGPUTextureUsage>(
-      WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding),
-    1, "ToneMappingColorTexture"));
-  internals.View = vtkWebGPU::TextureView::Acquire(
-    wgpuConfiguration->CreateView(internals.Texture, WGPUTextureViewDimension_2D,
-      WGPUTextureAspect_All, ColorTextureFormat, 0, 1, "ToneMappingColorTextureView"));
-  internals.Width = width;
-  internals.Height = height;
-  return internals.View;
-}
-
-//------------------------------------------------------------------------------
-void vtkWebGPUToneMappingPass::Resolve(vtkWebGPURenderer* renderer)
-{
-  auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(renderer->GetRenderWindow());
-  auto& internals = *this->Internals;
-  if (!wgpuRenderWindow || !internals.View)
-  {
-    return;
-  }
-  auto* wgpuConfiguration = wgpuRenderWindow->GetWGPUConfiguration();
-  WGPUDevice device = wgpuConfiguration->GetDevice();
-  const WGPUTextureFormat destinationFormat = wgpuRenderWindow->GetOffscreenColorTextureFormat();
-
-  if (!internals.Layout)
-  {
-    internals.Layout = vtkWebGPU::BindGroupLayout::Acquire(
-      vtkWebGPUBindGroupLayoutInternals::MakeBindGroupLayout(device,
-        { { 0, WGPUShaderStage_Fragment, WGPUTextureSampleType_UnfilterableFloat,
-            WGPUTextureViewDimension_2D },
-          { 1, WGPUShaderStage_Fragment, WGPUBufferBindingType_Uniform } },
-        "ToneMappingBindGroupLayout"));
-    internals.Parameters =
-      vtkWebGPU::Buffer::Acquire(wgpuConfiguration->CreateBuffer(sizeof(ToneMappingParameters),
-        static_cast<WGPUBufferUsage>(WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst), false,
-        "ToneMappingParameters"));
-  }
-  const bool useACES = this->ToneMappingType == GenericFilmic && this->UseACES;
-  if (!internals.Pipeline || internals.PipelineType != this->ToneMappingType ||
-    internals.PipelineUsesACES != useACES || internals.PipelineFormat != destinationFormat)
-  {
-    WGPUBindGroupLayout layout = internals.Layout;
-    WGPUPipelineLayoutDescriptor layoutDescriptor = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
-    layoutDescriptor.label = WGPUStringView{ "ToneMappingPipelineLayout", WGPU_STRLEN };
-    layoutDescriptor.bindGroupLayoutCount = 1;
-    layoutDescriptor.bindGroupLayouts = &layout;
-    vtkWebGPU::PipelineLayout pipelineLayout =
-      vtkWebGPU::PipelineLayout::Acquire(wgpuDeviceCreatePipelineLayout(device, &layoutDescriptor));
-    const std::string source =
-      ShaderStart + GetOperator(this->ToneMappingType, useACES) + ShaderEnd;
-    vtkWebGPU::ShaderModule module = vtkWebGPU::ShaderModule::Acquire(
-      vtkWebGPUShaderModuleInternals::CreateFromWGSL(device, source));
-    WGPUColorTargetState target = WGPU_COLOR_TARGET_STATE_INIT;
-    target.format = destinationFormat;
-    WGPUFragmentState fragment = WGPU_FRAGMENT_STATE_INIT;
-    fragment.module = module;
-    fragment.entryPoint = WGPUStringView{ "fragmentMain", WGPU_STRLEN };
-    fragment.targetCount = 1;
-    fragment.targets = &target;
-    WGPURenderPipelineDescriptor descriptor = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
-    descriptor.label = WGPUStringView{ "ToneMappingPipeline", WGPU_STRLEN };
-    descriptor.layout = pipelineLayout;
-    descriptor.vertex.module = module;
-    descriptor.vertex.entryPoint = WGPUStringView{ "vertexMain", WGPU_STRLEN };
-    descriptor.primitive.topology = WGPUPrimitiveTopology_TriangleList;
-    descriptor.fragment = &fragment;
-    internals.Pipeline =
-      vtkWebGPU::RenderPipeline::Acquire(wgpuDeviceCreateRenderPipeline(device, &descriptor));
-    internals.PipelineType = this->ToneMappingType;
-    internals.PipelineUsesACES = useACES;
-    internals.PipelineFormat = destinationFormat;
-  }
-  if (!internals.Pipeline)
-  {
-    return;
-  }
-
-  this->UpdateAnchorCurveGenericFilmic();
-  const ToneMappingParameters parameters = { this->Exposure, this->Contrast, this->ClippingPoint,
-    this->ToeSpeed, this->Shoulder, { 0.0f, 0.0f, 0.0f } };
-  wgpuConfiguration->WriteBuffer(internals.Parameters, 0, &parameters, sizeof(parameters));
-  if (!internals.BindGroup)
-  {
-    internals.BindGroup = vtkWebGPU::BindGroup::Acquire(
-      vtkWebGPUBindGroupInternals::MakeBindGroup(device, internals.Layout,
-        { { 0, internals.View.Get() }, { 1, internals.Parameters.Get(), 0, sizeof(parameters) } },
-        "ToneMappingBindGroup"));
-  }
-
-  WGPURenderPassColorAttachment attachment = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
-  attachment.view = wgpuRenderWindow->GetOffscreenColorAttachmentView();
-  attachment.loadOp = WGPULoadOp_Load;
-  attachment.storeOp = WGPUStoreOp_Store;
-  WGPURenderPassDescriptor passDescriptor = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
-  passDescriptor.label = WGPUStringView{ "vtkWebGPUToneMappingPass::Resolve", WGPU_STRLEN };
-  passDescriptor.colorAttachmentCount = 1;
-  passDescriptor.colorAttachments = &attachment;
-  vtkWebGPU::RenderPassEncoder pass =
-    vtkWebGPU::RenderPassEncoder::Acquire(wgpuRenderWindow->NewRenderPass(passDescriptor));
-
-  int width, height, originX, originY;
-  renderer->GetTiledSizeAndOrigin(&width, &height, &originX, &originY);
-  originY = wgpuRenderWindow->GetActualSize()[1] - originY - height;
-  if (width <= 0 || height <= 0)
-  {
-    wgpuRenderPassEncoderEnd(pass);
-    return;
-  }
-  wgpuRenderPassEncoderSetViewport(pass, static_cast<float>(originX), static_cast<float>(originY),
-    static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f);
-  wgpuRenderPassEncoderSetScissorRect(pass, static_cast<std::uint32_t>(originX),
-    static_cast<std::uint32_t>(originY), static_cast<std::uint32_t>(width),
-    static_cast<std::uint32_t>(height));
-  wgpuRenderPassEncoderSetPipeline(pass, internals.Pipeline);
-  wgpuRenderPassEncoderSetBindGroup(pass, 0, internals.BindGroup, 0, nullptr);
-  wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
-  wgpuRenderPassEncoderEnd(pass);
-}
-
-//------------------------------------------------------------------------------
 void vtkWebGPUToneMappingPass::ReleaseGraphicsResources(vtkWindow* w)
 {
   this->Superclass::ReleaseGraphicsResources(w);
-  *this->Internals = vtkInternals();
+  this->Internals->ReleaseGraphicsResources();
 }
 VTK_ABI_NAMESPACE_END
