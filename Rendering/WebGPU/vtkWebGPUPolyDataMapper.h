@@ -403,6 +403,13 @@ protected:
    */
   static bool IsSelectingPoints(vtkWebGPURenderer* wgpuRenderer);
 
+  /**
+   * Whether the fragment shader needs to replace the rasterized depth. Ordinary
+   * triangles can use fixed-function depth when coincident topology is off.
+   */
+  virtual bool UsesFragmentDepth(
+    GraphicsPipelineType pipelineType, vtkWebGPURenderer* renderer, vtkWebGPUActor* actor);
+
   virtual void ReplaceFragmentShaderOutputDef(GraphicsPipelineType pipelineType,
     vtkWebGPURenderer* renderer, vtkWebGPUActor* actor, std::string& fss);
 
@@ -642,7 +649,8 @@ private:
    * This method checks MTime of the vtkActor's vtkProperty instance against the build timestamp of
    * the graphics pipeline.
    */
-  bool GetNeedToRebuildGraphicsPipelines(vtkActor* actor, vtkRenderer* renderer);
+  bool GetNeedToRebuildGraphicsPipelines(vtkActor* actor, vtkRenderer* renderer,
+    bool hasTranslucentPolygonalGeometry, vtkTypeUInt32 triangleFragmentDepth);
 
   /**
    * This method keeps track of few properties of the actor which when changed,
@@ -654,7 +662,8 @@ private:
    * This method returns true if the cached properties have changed or the properties of the actor
    * are cached for the first time, false otherwise.
    */
-  bool CacheActorRendererProperties(vtkActor* actor, vtkRenderer* renderer);
+  bool CacheActorRendererProperties(vtkActor* actor, vtkRenderer* renderer,
+    bool hasTranslucentPolygonalGeometry, vtkTypeUInt32 triangleFragmentDepth);
 
   /**
    * Builds the graphics pipelines of this actor when they are out of date and records that the
@@ -662,6 +671,12 @@ private:
    * they are.
    */
   void SynchronizeActorPipelines(vtkRenderer* renderer, vtkActor* actor);
+
+  /**
+   * Which triangle pipelines write the fragment depth for this actor: bit 0 is set for
+   * GFX_PIPELINE_TRIANGLES and bit 1 for GFX_PIPELINE_TRIANGLES_HOMOGENEOUS_CELL_SIZE.
+   */
+  vtkTypeUInt32 GetTriangleFragmentDepth(vtkWebGPURenderer* renderer, vtkWebGPUActor* actor);
 
   /**
    * Reset the internal `Has{Point,Cell}Attribute` booleans to `false`.
@@ -777,6 +792,7 @@ private:
     bool LastSelectingPoints = false;
     vtkTypeUInt32 LastShadingFeatures = 0;
     vtkMTimeType LastShaderPropertyMTime = 0;
+    vtkTypeUInt32 LastTriangleFragmentDepth = 0;
     std::size_t LastPipelineGeneration = 0;
     PipelineKeys GraphicsPipelineKeys = {};
     PipelineKeys PointSelectionDepthKeys = {};

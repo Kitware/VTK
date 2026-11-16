@@ -850,8 +850,13 @@ void vtkWebGPUPolyDataMapper::SynchronizeActorPipelines(vtkRenderer* renderer, v
     ++this->PipelineGeneration;
     this->LastNumClipPlanes = this->ClippingPlanesData.PlaneCount;
   }
+  // Both checks below compare these two with the values cached for the actor.
+  const bool translucent = actor->HasTranslucentPolygonalGeometry();
+  const vtkTypeUInt32 triangleFragmentDepth =
+    this->GetTriangleFragmentDepth(wgpuRenderer, vtkWebGPUActor::SafeDownCast(actor));
   // setup graphics pipeline
-  const bool rebuildPipelines = this->GetNeedToRebuildGraphicsPipelines(actor, renderer);
+  const bool rebuildPipelines =
+    this->GetNeedToRebuildGraphicsPipelines(actor, renderer, translucent, triangleFragmentDepth);
   if (rebuildPipelines)
   {
     vtkLog(TRACE, "rebuild graphics pipelines");
@@ -864,7 +869,7 @@ void vtkWebGPUPolyDataMapper::SynchronizeActorPipelines(vtkRenderer* renderer, v
     this->SetupGraphicsPipelines(wgpuRenderWindow->GetDevice(), renderer, actor);
   }
   // invalidate render bundle when any of the cached properties of an actor have changed.
-  if (this->CacheActorRendererProperties(actor, renderer))
+  if (this->CacheActorRendererProperties(actor, renderer, translucent, triangleFragmentDepth))
   {
     wgpuRenderer->InvalidateBundle();
   }
@@ -881,21 +886,34 @@ void vtkWebGPUPolyDataMapper::SynchronizeActorPipelines(vtkRenderer* renderer, v
 }
 
 //------------------------------------------------------------------------------
+vtkTypeUInt32 vtkWebGPUPolyDataMapper::GetTriangleFragmentDepth(
+  vtkWebGPURenderer* wgpuRenderer, vtkWebGPUActor* wgpuActor)
+{
+  vtkTypeUInt32 result = 0;
+  if (this->UsesFragmentDepth(GFX_PIPELINE_TRIANGLES, wgpuRenderer, wgpuActor))
+  {
+    result |= 1u;
+  }
+  if (this->UsesFragmentDepth(
+        GFX_PIPELINE_TRIANGLES_HOMOGENEOUS_CELL_SIZE, wgpuRenderer, wgpuActor))
+  {
+    result |= 2u;
+  }
+  return result;
+}
+
+//------------------------------------------------------------------------------
 vtkMTimeType vtkWebGPUPolyDataMapper::GetShaderStateMTime(vtkActor* actor)
 {
   return vtkWebGPUSlangInternals::GetRequestMTime(actor->GetShaderProperty());
 }
 
-bool vtkWebGPUPolyDataMapper::CacheActorRendererProperties(vtkActor* actor, vtkRenderer* renderer)
+bool vtkWebGPUPolyDataMapper::CacheActorRendererProperties(vtkActor* actor, vtkRenderer* renderer,
+  bool hasTranslucentPolygonalGeometry, vtkTypeUInt32 triangleFragmentDepth)
 {
   const auto key = std::make_pair(actor, renderer);
   auto it = this->CachedActorRendererProperties.find(key);
   auto* displayProperty = actor->GetProperty();
-  bool hasTranslucentPolygonalGeometry = false;
-  if (actor)
-  {
-    hasTranslucentPolygonalGeometry = actor->HasTranslucentPolygonalGeometry();
-  }
   if (it == this->CachedActorRendererProperties.end())
   {
     ActorState state = {};
@@ -910,6 +928,7 @@ bool vtkWebGPUPolyDataMapper::CacheActorRendererProperties(vtkActor* actor, vtkR
     state.LastSelectingPoints = this->SelectingPoints;
     state.LastShadingFeatures = GetShadingFeatures(actor, renderer);
     state.LastShaderPropertyMTime = GetShaderStateMTime(actor);
+    state.LastTriangleFragmentDepth = triangleFragmentDepth;
     this->CachedActorRendererProperties[key] = state;
     return true;
   }
@@ -953,6 +972,11 @@ bool vtkWebGPUPolyDataMapper::CacheActorRendererProperties(vtkActor* actor, vtkR
       cacheChanged = true;
     }
     state.LastSelectingPoints = this->SelectingPoints;
+    if (state.LastTriangleFragmentDepth != triangleFragmentDepth)
+    {
+      cacheChanged = true;
+    }
+    state.LastTriangleFragmentDepth = triangleFragmentDepth;
     const bool widePoints = displayProperty->GetPointSize() > 1;
     if (state.LastWidePoints != widePoints)
     {
@@ -4240,18 +4264,32 @@ bool vtkWebGPUPolyDataMapper::IsSelectingPoints(vtkWebGPURenderer* wgpuRenderer)
 }
 
 //------------------------------------------------------------------------------
-void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderOutputDef(
-  GraphicsPipelineType vtkNotUsed(pipelineType), vtkWebGPURenderer* wgpuRenderer,
-  vtkWebGPUActor* wgpuActor, std::string& fss)
+bool vtkWebGPUPolyDataMapper::UsesFragmentDepth(
+  GraphicsPipelineType pipelineType, vtkWebGPURenderer* wgpuRenderer, vtkWebGPUActor* wgpuActor)
 {
-  // Always include frag_depth in the output so that coincident topology offset can be
-  // applied to all primitive types (points, lines, polygons). Shaped-point pipelines
-  // also use frag_depth for sphere shading. For all other pipelines, frag_depth is
-  // initialized to the rasterized depth and optionally shifted by the coincident
-  // topology offset.
+  // Shaped points change depth for sphere shading, and the point-selection depth
+  // pass applies a bias. Deep-framebuffer shaders also need the fragment depth
+  // when appending their nodes. Keep the existing depth path for these draws.
+  return (pipelineType != GFX_PIPELINE_TRIANGLES &&
+           pipelineType != GFX_PIPELINE_TRIANGLES_HOMOGENEOUS_CELL_SIZE) ||
+    this->BuildingPointSelectionDepthPass ||
+    vtkMapper::GetResolveCoincidentTopology() != VTK_RESOLVE_OFF ||
+    vtkWebGPUPolyDataMapper::UsesDeepFramebuffer(wgpuRenderer, wgpuActor);
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderOutputDef(GraphicsPipelineType pipelineType,
+  vtkWebGPURenderer* wgpuRenderer, vtkWebGPUActor* wgpuActor, std::string& fss)
+{
+  // Avoid exporting an unchanged depth for ordinary triangles. Besides the
+  // unnecessary shader work, a fragment-depth output can restrict early depth tests.
   std::string outputDef = R"(struct FragmentOutput
-{
-  @builtin(frag_depth) frag_depth: f32,
+{)";
+  if (this->UsesFragmentDepth(pipelineType, wgpuRenderer, wgpuActor))
+  {
+    outputDef += "\n  @builtin(frag_depth) frag_depth: f32,";
+  }
+  outputDef += R"(
   @location(0) color: vec4<f32>,
   @location(1) ids: vec4<u32>, // {cell, prop, composite, process}Id
 };)";
@@ -4282,21 +4320,24 @@ const ABUFFER_END: u32 = 0xFFFFFFFFu;)";
 
 //------------------------------------------------------------------------------
 void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderMainStart(GraphicsPipelineType pipelineType,
-  vtkWebGPURenderer* vtkNotUsed(wgpuRenderer), vtkWebGPUActor* vtkNotUsed(wgpuActor),
-  std::string& fss)
+  vtkWebGPURenderer* wgpuRenderer, vtkWebGPUActor* wgpuActor, std::string& fss)
 {
+  const std::string depthInitialization =
+    this->UsesFragmentDepth(pipelineType, wgpuRenderer, wgpuActor)
+    ? "\n  output.frag_depth = vertex.position.z;"
+    : "";
   const std::string basicCode = R"(@fragment
 fn fragmentMain(
   vertex: VertexOutput) -> FragmentOutput {
-  var output: FragmentOutput;
-  output.frag_depth = vertex.position.z;
+  var output: FragmentOutput;)" +
+    depthInitialization + R"(
   var color_options = actor.color_options;)";
   const std::string frontFacingCode = R"(@fragment
 fn fragmentMain(
   @builtin(front_facing) is_front_facing: bool,
   vertex: VertexOutput) -> FragmentOutput {
-  var output: FragmentOutput;
-  output.frag_depth = vertex.position.z;
+  var output: FragmentOutput;)" +
+    depthInitialization + R"(
   var color_options = actor.color_options;)";
 
   switch (pipelineType)
@@ -4850,9 +4891,13 @@ void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderPicking(
 
 //------------------------------------------------------------------------------
 void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderCoincidentOffset(
-  GraphicsPipelineType pipelineType, vtkWebGPURenderer* wgpuRenderer,
-  vtkWebGPUActor* vtkNotUsed(wgpuActor), std::string& fss)
+  GraphicsPipelineType pipelineType, vtkWebGPURenderer* wgpuRenderer, vtkWebGPUActor* wgpuActor,
+  std::string& fss)
 {
+  if (!this->UsesFragmentDepth(pipelineType, wgpuRenderer, wgpuActor))
+  {
+    return;
+  }
   // Select the coincident factor and offset fields from the actor uniform buffer based on the
   // primitive type handled by this pipeline. The formula mirrors the OpenGL2 implementation:
   //   frag_depth += c_factor * depth_slope_scale + c_offset / 65000.0
@@ -5026,8 +5071,8 @@ bool vtkWebGPUPolyDataMapper::IsPipelineForHomogeneousCellSize(GraphicsPipelineT
 }
 
 //------------------------------------------------------------------------------
-bool vtkWebGPUPolyDataMapper::GetNeedToRebuildGraphicsPipelines(
-  vtkActor* actor, vtkRenderer* renderer)
+bool vtkWebGPUPolyDataMapper::GetNeedToRebuildGraphicsPipelines(vtkActor* actor,
+  vtkRenderer* renderer, bool hasTranslucentPolygonalGeometry, vtkTypeUInt32 triangleFragmentDepth)
 {
   if (this->RebuildGraphicsPipelines)
   {
@@ -5078,13 +5123,16 @@ bool vtkWebGPUPolyDataMapper::GetNeedToRebuildGraphicsPipelines(
   {
     return true;
   }
+  if (it->second.LastTriangleFragmentDepth != triangleFragmentDepth)
+  {
+    return true;
+  }
   if (it->second.LastLineJoin != displayProperty->GetLineJoin())
   {
     return true;
   }
   // The fragment shader writes to the deep framebuffer only for translucent actors.
-  if (it->second.LastHasRenderingTranslucentGeometry !=
-    static_cast<bool>(actor->HasTranslucentPolygonalGeometry()))
+  if (it->second.LastHasRenderingTranslucentGeometry != hasTranslucentPolygonalGeometry)
   {
     return true;
   }

@@ -123,6 +123,13 @@ protected:
     bool homogeneousCellSize, bool useEdgeArray) override;
   ///@}
 
+  // The batched resource-sync cache does not track global coincident-topology
+  // changes. Keep depth export available when its actor uniforms change.
+  bool UsesFragmentDepth(GraphicsPipelineType, vtkWebGPURenderer*, vtkWebGPUActor*) override
+  {
+    return true;
+  }
+
   void ReplaceShaderCustomDef(GraphicsPipelineType pipelineType, vtkWebGPURenderer* wgpuRenderer,
     vtkWebGPUActor* wgpuActor, std::string& vss, std::string& fss) override;
   void ReplaceShaderCustomBindings(GraphicsPipelineType pipelineType,
