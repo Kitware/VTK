@@ -4,7 +4,8 @@ vtk_add_test_cxx(vtkConduitCxxTests tests
   TestDataObjectToConduitToDataObject.cxx
   TestConduitSource.cxx
   TestConduitSourceSameAttributeTypes.cxx
-  TestConduitSourceAMRGhosts.cxx)
+  TestConduitSourceAMRGhosts.cxx
+  TestConduitSourcePolyhedronFaces.cxx)
 
 if (TARGET VTK::AcceleratorsVTKmDataModel)
   vtk_add_test_cxx(vtkConduitCxxTests tests
