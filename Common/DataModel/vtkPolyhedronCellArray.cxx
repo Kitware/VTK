@@ -4,12 +4,17 @@
 
 #include "vtkDataArrayAccessor.h"
 #include "vtkIdTypeArray.h"
+#include "vtkMath.h"
 #include "vtkNew.h"
 #include "vtkObjectFactory.h"
+#include "vtkPoints.h"
+#include "vtkSMPTools.h"
 
 #include <algorithm>
+#include <atomic>
 #include <iterator>
 #include <limits>
+#include <utility>
 #include <vector>
 
 VTK_ABI_NAMESPACE_BEGIN
@@ -199,6 +204,174 @@ struct OffsetFaceIdsImpl : public vtkPolyhedronCellArray::DispatchUtilities
       id = static_cast<ValueType>(value < 0 ? value - faceOffset : value + faceOffset);
     }
   }
+};
+
+//----------------------------------------------------------------------------
+// Orients the faces of one polyhedron, see vtkPolyhedronCellArray::OrientFaces(). The faces are
+// added as stored, with whether the cell reads each in reverse.
+class PolyhedronOrienter
+{
+public:
+  void Clear()
+  {
+    this->Offsets.assign(1, 0);
+    this->Points.clear();
+    this->Reversed.clear();
+  }
+
+  void AddFace(vtkIdType numPoints, const vtkIdType* points, bool reversed)
+  {
+    this->Points.insert(this->Points.end(), points, points + numPoints);
+    this->Offsets.push_back(static_cast<vtkIdType>(this->Points.size()));
+    this->Reversed.push_back(reversed);
+  }
+
+  bool IsReversed(int face) const { return this->Reversed[face]; }
+
+  // Returns whether the orientation of a face changed. A cell that is not a closed, orientable
+  // surface is left as it is.
+  bool Orient(vtkPoints* points, bool outward)
+  {
+    const int numFaces = static_cast<int>(this->Reversed.size());
+    if (numFaces == 0)
+    {
+      return false;
+    }
+    this->Edges.clear();
+    for (int face = 0; face < numFaces; ++face)
+    {
+      const vtkIdType start = this->Offsets[face];
+      const vtkIdType size = this->Offsets[face + 1] - start;
+      for (vtkIdType i = 0; i < size; ++i)
+      {
+        const vtkIdType a = this->Points[start + i];
+        const vtkIdType b = this->Points[start + (i + 1) % size];
+        // An edge goes forward when the face, read as the cell reads it, goes from low to high.
+        const bool forward = (a < b) != this->Reversed[face];
+        this->Edges.push_back({ std::min(a, b), std::max(a, b), face, forward });
+      }
+    }
+    std::sort(this->Edges.begin(), this->Edges.end(), [](const Edge& e1, const Edge& e2)
+      { return e1.Low < e2.Low || (e1.Low == e2.Low && e1.High < e2.High); });
+
+    bool consistent = true;
+    if (this->Neighbors.size() < this->Reversed.size())
+    {
+      this->Neighbors.resize(this->Reversed.size());
+    }
+    for (int face = 0; face < numFaces; ++face)
+    {
+      this->Neighbors[face].clear();
+    }
+    for (std::size_t i = 0; i < this->Edges.size(); i += 2)
+    {
+      const Edge& e1 = this->Edges[i];
+      if (i + 1 >= this->Edges.size() || this->Edges[i + 1].Low != e1.Low ||
+        this->Edges[i + 1].High != e1.High ||
+        (i + 2 < this->Edges.size() && this->Edges[i + 2].Low == e1.Low &&
+          this->Edges[i + 2].High == e1.High))
+      {
+        return false;
+      }
+      const Edge& e2 = this->Edges[i + 1];
+      const bool same = e1.Forward == e2.Forward;
+      consistent &= !same;
+      this->Neighbors[e1.Face].emplace_back(e2.Face, same);
+      this->Neighbors[e2.Face].emplace_back(e1.Face, same);
+    }
+
+    bool changed = false;
+    if (!consistent)
+    {
+      // Flip faces so that neighbors traverse their common edge in opposite directions.
+      this->Flip.assign(numFaces, -1);
+      this->Flip[0] = 0;
+      this->Queue.assign(1, 0);
+      for (std::size_t q = 0; q < this->Queue.size(); ++q)
+      {
+        const int face = this->Queue[q];
+        for (const auto& neighbor : this->Neighbors[face])
+        {
+          const int flip = this->Flip[face] ^ static_cast<int>(neighbor.second);
+          if (this->Flip[neighbor.first] < 0)
+          {
+            this->Flip[neighbor.first] = flip;
+            this->Queue.push_back(neighbor.first);
+          }
+          else if (this->Flip[neighbor.first] != flip)
+          {
+            return false;
+          }
+        }
+      }
+      if (static_cast<int>(this->Queue.size()) != numFaces)
+      {
+        return false;
+      }
+      for (int face = 0; face < numFaces; ++face)
+      {
+        if (this->Flip[face])
+        {
+          this->Reversed[face] = !this->Reversed[face];
+          changed = true;
+        }
+      }
+    }
+
+    if ((this->Volume(points) < 0.0) == outward)
+    {
+      this->Reversed.flip();
+      changed = true;
+    }
+    return changed;
+  }
+
+private:
+  struct Edge
+  {
+    vtkIdType Low;
+    vtkIdType High;
+    int Face;
+    bool Forward;
+  };
+
+  // Six times the volume enclosed by the faces, read as the cell reads them.
+  double Volume(vtkPoints* points) const
+  {
+    double origin[3];
+    points->GetPoint(this->Points[0], origin);
+    double volume = 0.0;
+    for (std::size_t face = 0; face < this->Reversed.size(); ++face)
+    {
+      const vtkIdType start = this->Offsets[face];
+      const vtkIdType size = this->Offsets[face + 1] - start;
+      auto point = [&](vtkIdType i, double p[3])
+      {
+        points->GetPoint(this->Points[start + (this->Reversed[face] ? size - 1 - i : i)], p);
+        for (int c = 0; c < 3; ++c)
+        {
+          p[c] -= origin[c];
+        }
+      };
+      double p0[3], p1[3], p2[3];
+      point(0, p0);
+      for (vtkIdType i = 1; i + 1 < size; ++i)
+      {
+        point(i, p1);
+        point(i + 1, p2);
+        volume += vtkMath::Determinant3x3(p0, p1, p2);
+      }
+    }
+    return volume;
+  }
+
+  std::vector<vtkIdType> Offsets;
+  std::vector<vtkIdType> Points;
+  std::vector<bool> Reversed;
+  std::vector<Edge> Edges;
+  std::vector<std::vector<std::pair<int, bool>>> Neighbors;
+  std::vector<int> Flip;
+  std::vector<int> Queue;
 };
 
 //----------------------------------------------------------------------------
@@ -533,6 +706,60 @@ bool vtkPolyhedronCellArray::Validate() const
     }
   }
   return true;
+}
+
+//----------------------------------------------------------------------------
+vtkIdType vtkPolyhedronCellArray::OrientFaces(vtkPoints* points, bool outward)
+{
+  if (!points)
+  {
+    return 0;
+  }
+  std::atomic<vtkIdType> changed(0);
+  vtkSMPTools::For(0, this->GetNumberOfCells(),
+    [&](vtkIdType begin, vtkIdType end)
+    {
+      PolyhedronOrienter orienter;
+      vtkNew<vtkIdList> tempIds;
+      std::vector<vtkIdType> faceIds;
+      vtkIdType localChanged = 0;
+      for (vtkIdType cellId = begin; cellId < end; ++cellId)
+      {
+        const int numFaces = this->GetCellNumberOfFaces(cellId);
+        if (numFaces == 0)
+        {
+          continue;
+        }
+        orienter.Clear();
+        faceIds.resize(numFaces);
+        for (int face = 0; face < numFaces; ++face)
+        {
+          const vtkIdType signedId = this->GetSignedFaceId(cellId, face);
+          faceIds[face] = DecodeFaceId(signedId);
+          vtkIdType numPoints;
+          const vtkIdType* facePoints;
+          this->Faces->GetCellAtId(faceIds[face], numPoints, facePoints, tempIds);
+          orienter.AddFace(numPoints, facePoints, IsReversedFaceId(signedId));
+        }
+        if (!orienter.Orient(points, outward))
+        {
+          continue;
+        }
+        for (int face = 0; face < numFaces; ++face)
+        {
+          faceIds[face] = EncodeFaceId(faceIds[face], orienter.IsReversed(face));
+        }
+        this->FaceLocations->ReplaceCellAtId(cellId, numFaces, faceIds.data());
+        ++localChanged;
+      }
+      changed += localChanged;
+    });
+  if (changed > 0)
+  {
+    this->FaceLocations->Modified();
+    this->Modified();
+  }
+  return changed;
 }
 
 //----------------------------------------------------------------------------

@@ -136,6 +136,7 @@
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkIdTypeArray;
+class vtkPoints;
 
 class VTKCOMMONDATAMODEL_EXPORT VTK_MARSHALMANUAL vtkPolyhedronCellArray : public vtkObject
 {
@@ -490,6 +491,20 @@ public:
    * cells. Returns true if valid, otherwise prints the first error.
    */
   bool Validate() const;
+
+  /**
+   * Orient the faces of every polyhedron outward, or inward if `outward` is
+   * false, by changing which faces it lists in reverse: afterwards every edge of
+   * the polyhedron is traversed once in each direction, and its faces enclose a
+   * volume of the requested sign. The stored faces are not changed. Use it when
+   * the winding of the stored faces does not tell which cell they point out of,
+   * or for files that do not orient them as their format requires. A
+   * polyhedron whose faces are not a closed, orientable surface (an open or
+   * non-manifold one, or one with a hanging node whose split edge does not pair
+   * up) is left as it is, so its faces keep the orientation the caller gave
+   * them. Returns the number of polyhedra changed.
+   */
+  vtkIdType OrientFaces(vtkPoints* points, bool outward = true);
 
   /**
    * Append the cells of `source` into this, as vtkCellArray::Append(): the
