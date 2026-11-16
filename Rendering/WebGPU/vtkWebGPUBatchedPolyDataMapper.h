@@ -124,6 +124,12 @@ protected:
     bool homogeneousCellSize, bool useEdgeArray) override;
   ///@}
 
+  // Composite blocks use their own per-draw cell offsets and picking shader.
+  bool UsesIndexedTriangles(GraphicsPipelineType, vtkWebGPURenderer*, vtkWebGPUActor*) override
+  {
+    return false;
+  }
+
   // The batched resource-sync cache does not track global coincident-topology
   // changes. Keep depth export available when its actor uniforms change.
   bool UsesFragmentDepth(GraphicsPipelineType, vtkWebGPURenderer*, vtkWebGPUActor*) override

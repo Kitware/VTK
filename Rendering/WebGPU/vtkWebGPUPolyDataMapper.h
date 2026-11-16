@@ -435,6 +435,13 @@ protected:
   virtual bool UsesFragmentDepth(
     GraphicsPipelineType pipelineType, vtkWebGPURenderer* renderer, vtkWebGPUActor* actor);
 
+  /**
+   * Use indexed triangles only when point attributes completely determine each vertex.
+   * Per-cell IDs are then generated from the fragment primitive index.
+   */
+  virtual bool UsesIndexedTriangles(
+    GraphicsPipelineType pipelineType, vtkWebGPURenderer* renderer, vtkWebGPUActor* actor);
+
   virtual void ReplaceFragmentShaderOutputDef(GraphicsPipelineType pipelineType,
     vtkWebGPURenderer* renderer, vtkWebGPUActor* actor, std::string& fss);
 
@@ -823,6 +830,7 @@ private:
     vtkTypeUInt32 LastShadingFeatures = 0;
     vtkMTimeType LastShaderPropertyMTime = 0;
     vtkTypeUInt32 LastTriangleFragmentDepth = 0;
+    bool LastIndexedTriangles = false;
     std::size_t LastPipelineGeneration = 0;
     PipelineKeys GraphicsPipelineKeys = {};
     PipelineKeys PointSelectionDepthKeys = {};
@@ -857,6 +865,19 @@ private:
   void OnClippingActorDeleted() { this->ClippingActorDeleted = true; }
   void ReleaseClippingPlanes(bool destroyBuffers = true);
   void ReleaseClippingPlanesBindGroups();
+
+  /**
+   * The state of an actor that synchronized this mapper in the current render pass, else null.
+   */
+  const ActorState* GetCurrentActorState(vtkRenderer* renderer, vtkActor* actor) const;
+
+  /**
+   * Whether the triangle pipeline among GetActorPipelineKeys() was built for indexed draws.
+   */
+  bool GetActorIndexedTriangles(vtkRenderer* renderer, vtkActor* actor) const;
+
+  // Whether the triangle pipeline among GraphicsPipelineKeys was built for indexed draws.
+  bool IndexedTriangles = false;
 };
 #define vtkWebGPUPolyDataMapper_OVERRIDE_ATTRIBUTES                                                \
   vtkWebGPUPolyDataMapper::CreateOverrideAttributes()

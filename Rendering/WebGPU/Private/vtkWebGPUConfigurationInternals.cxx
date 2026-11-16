@@ -143,5 +143,9 @@ void vtkWebGPUConfigurationInternals::PopulateRequiredFeatures(WGPUAdapter adapt
   {
     RequiredFeatures.push_back(WGPUFeatureName_Float32Filterable);
   }
+  if (wgpuAdapterHasFeature(adapter, WGPUFeatureName_PrimitiveIndex))
+  {
+    RequiredFeatures.push_back(WGPUFeatureName_PrimitiveIndex);
+  }
 }
 VTK_ABI_NAMESPACE_END
