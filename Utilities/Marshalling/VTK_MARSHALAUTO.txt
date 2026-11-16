@@ -618,6 +618,7 @@ Rendering/Core/vtkGraphMapper.h
 Rendering/Core/vtkGraphToGlyphs.h
 Rendering/Core/vtkHardwarePicker.h
 Rendering/Core/vtkHardwareWindow.h
+Rendering/Core/vtkHexagonalBokehBlurPass.h
 Rendering/Core/vtkImageActor.h
 Rendering/Core/vtkImageMapper.h
 Rendering/Core/vtkImageMapper3D.h
@@ -734,7 +735,6 @@ Rendering/OpenGL2/vtkEquirectangularToCubeMapTexture.h
 Rendering/OpenGL2/vtkFastLabeledDataMapper.h
 Rendering/OpenGL2/vtkFramebufferPass.h
 Rendering/OpenGL2/vtkGaussianBlurPass.h
-Rendering/OpenGL2/vtkHexagonalBokehBlurPass.h
 Rendering/OpenGL2/vtkHiddenLineRemovalPass.h
 Rendering/OpenGL2/vtkOpenGLActor.h
 Rendering/OpenGL2/vtkOpenGLBatchedLabeledDataMapper.h
@@ -746,6 +746,7 @@ Rendering/OpenGL2/vtkOpenGLES30PolyDataMapper2D.h
 Rendering/OpenGL2/vtkOpenGLFluidMapper.h
 Rendering/OpenGL2/vtkOpenGLFXAAPass.h
 Rendering/OpenGL2/vtkOpenGLGlyph3DMapper.h
+Rendering/OpenGL2/vtkOpenGLHexagonalBokehBlurPass.h
 Rendering/OpenGL2/vtkOpenGLImageMapper.h
 Rendering/OpenGL2/vtkOpenGLImageProcessingPass.h
 Rendering/OpenGL2/vtkOpenGLImageSliceMapper.h

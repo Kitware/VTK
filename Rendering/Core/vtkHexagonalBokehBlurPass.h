@@ -10,37 +10,34 @@
  * https://colinbarrebrisebois.com/2017/04/18/hexagonal-bokeh-blur-revisited-part-1-basic-3-pass-version/
  *
  * This blur is useful for "out of focus blur" look, for example for blurring a skybox.
+ *
+ * The rendering backends provide the implementation through the object factory.
+ *
+ * @sa
+ * vtkImageProcessingPass
  */
 
 #ifndef vtkHexagonalBokehBlurPass_h
 #define vtkHexagonalBokehBlurPass_h
 
-#include "vtkOpenGLImageProcessingPass.h"
-#include "vtkOpenGLQuadHelper.h"
-#include "vtkSmartPointer.h"
-
-class vtkTextureObject;
-class vtkOpenGLFrameBuffer;
+#include "vtkImageProcessingPass.h"
+#include "vtkRenderingCoreModule.h" // For export macro
+#include "vtkWrappingHints.h"       // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
 
-class VTKRENDERINGOPENGL2_EXPORT VTK_MARSHALAUTO vtkHexagonalBokehBlurPass
-  : public vtkOpenGLImageProcessingPass
+class VTKRENDERINGCORE_EXPORT VTK_MARSHALAUTO vtkHexagonalBokehBlurPass
+  : public vtkImageProcessingPass
 {
 public:
   static vtkHexagonalBokehBlurPass* New();
-  vtkTypeMacro(vtkHexagonalBokehBlurPass, vtkOpenGLImageProcessingPass);
+  vtkTypeMacro(vtkHexagonalBokehBlurPass, vtkImageProcessingPass);
   void PrintSelf(ostream& os, vtkIndent indent) override;
 
   /**
    * Entry point of the rendering execution for this render pass.
    */
-  void Render(const vtkRenderState* s) override;
-
-  /**
-   * Release graphics resources held by the render pass.
-   */
-  void ReleaseGraphicsResources(vtkWindow* w) override;
+  void Render(const vtkRenderState*) override {}
 
   ///@{
   /**
@@ -57,39 +54,11 @@ protected:
   vtkHexagonalBokehBlurPass() = default;
   ~vtkHexagonalBokehBlurPass() override = default;
 
+  float CircleOfConfusionRadius = 20.0f;
+
 private:
   vtkHexagonalBokehBlurPass(const vtkHexagonalBokehBlurPass&) = delete;
   void operator=(const vtkHexagonalBokehBlurPass&) = delete;
-
-  /**
-   * Setup graphics resources needed in this pass.
-   */
-  void InitializeGraphicsResources(vtkOpenGLRenderWindow* renderWindow, int width, int height);
-
-  /**
-   * Render delegate pass.
-   */
-  void RenderDelegate(const vtkRenderState* s, int width, int height);
-
-  /**
-   * First pass: blur vertically and diagonally the input to produce two outputs.
-   */
-  void RenderDirectionalBlur(vtkOpenGLRenderWindow* renWin, int width, int height, float coc);
-
-  /**
-   * Second pass: Combine and blur the two inputs to get the final result.
-   */
-  void RenderRhomboidBlur(vtkOpenGLRenderWindow* renWin, int width, int height, float coc);
-
-  float CircleOfConfusionRadius = 20.0f;
-
-  vtkSmartPointer<vtkOpenGLFramebufferObject> FrameBufferObject;
-  vtkSmartPointer<vtkTextureObject> VerticalBlurTexture;
-  vtkSmartPointer<vtkTextureObject> DiagonalBlurTexture;
-  vtkSmartPointer<vtkTextureObject> BackgroundTexture;
-
-  std::unique_ptr<vtkOpenGLQuadHelper> BlurQuadHelper = nullptr;
-  std::unique_ptr<vtkOpenGLQuadHelper> RhomboidQuadHelper = nullptr;
 };
 
 VTK_ABI_NAMESPACE_END

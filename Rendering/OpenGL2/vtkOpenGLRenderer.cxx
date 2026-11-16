@@ -13,7 +13,6 @@
 #include "vtkFloatArray.h"
 #include "vtkFramebufferPass.h"
 #include "vtkHardwareSelector.h"
-#include "vtkHexagonalBokehBlurPass.h"
 #include "vtkHiddenLineRemovalPass.h"
 #include "vtkImageData.h"
 #include "vtkLight.h"
@@ -25,6 +24,7 @@
 #include "vtkOpenGLError.h"
 #include "vtkOpenGLFXAAFilter.h"
 #include "vtkOpenGLFramebufferObject.h"
+#include "vtkOpenGLHexagonalBokehBlurPass.h"
 #include "vtkOpenGLQuadHelper.h"
 #include "vtkOpenGLRenderUtilities.h"
 #include "vtkOpenGLRenderWindow.h"
@@ -175,7 +175,7 @@ gl_FragData[0].xyz += vec3(noise);
   vtkNew<vtkCameraPass> backgroundCameraPass;
   backgroundCameraPass->SetDelegatePass(backgroundOpaquePass);
 
-  this->BackgroundPass = vtkSmartPointer<vtkHexagonalBokehBlurPass>::New();
+  this->BackgroundPass = vtkSmartPointer<vtkOpenGLHexagonalBokehBlurPass>::New();
   this->BackgroundPass->SetCircleOfConfusionRadius(this->GetSkyboxBlurRadius());
   this->BackgroundPass->SetDelegatePass(backgroundCameraPass);
 }
