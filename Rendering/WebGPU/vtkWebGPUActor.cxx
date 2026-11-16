@@ -413,10 +413,43 @@ bool vtkWebGPUActor::CacheActorRenderOptions()
 {
   auto& internals = (*this->Internals);
   auto* displayProperty = this->GetProperty();
-  if (displayProperty->GetMTime() > internals.RenderOptionsLastUpdated ||
-    this->GetMTime() > internals.RenderOptionsLastUpdated)
+  auto& ro = internals.CachedActorInfo.RenderOpts;
+
+  // Global coincident-topology settings have no actor/property MTime. Compare the
+  // effective GPU values too, so toggling the mode or changing its parameters
+  // updates existing actors without requiring the application to modify them.
+  vtkTypeFloat32 polygonFactor = 0, polygonOffset = 0;
+  vtkTypeFloat32 lineFactor = 0, lineOffset = 0, pointOffset = 0;
+  const int resolveMode = vtkMapper::GetResolveCoincidentTopology();
+  if (auto* vtkmap = vtkMapper::SafeDownCast(this->GetMapper()))
   {
-    auto& ro = internals.CachedActorInfo.RenderOpts;
+    if (resolveMode == VTK_RESOLVE_POLYGON_OFFSET)
+    {
+      double pgFactor = 0.0, pgUnits = 0.0;
+      double lnFactor = 0.0, lnUnits = 0.0;
+      double ptUnits = 0.0;
+      vtkmap->GetCoincidentTopologyPolygonOffsetParameters(pgFactor, pgUnits);
+      vtkmap->GetCoincidentTopologyLineOffsetParameters(lnFactor, lnUnits);
+      vtkmap->GetCoincidentTopologyPointOffsetParameter(ptUnits);
+      polygonFactor = static_cast<vtkTypeFloat32>(pgFactor);
+      polygonOffset = static_cast<vtkTypeFloat32>(pgUnits);
+      lineFactor = static_cast<vtkTypeFloat32>(lnFactor);
+      lineOffset = static_cast<vtkTypeFloat32>(lnUnits);
+      pointOffset = static_cast<vtkTypeFloat32>(ptUnits);
+    }
+    else if (resolveMode == VTK_RESOLVE_SHIFT_ZBUFFER)
+    {
+      // Shift-zbuffer mode applies only to the surface pipeline.
+      polygonOffset =
+        static_cast<vtkTypeFloat32>(vtkMapper::GetResolveCoincidentTopologyZShift() * 4.0);
+    }
+  }
+  if (displayProperty->GetMTime() > internals.RenderOptionsLastUpdated ||
+    this->GetMTime() > internals.RenderOptionsLastUpdated ||
+    ro.CoinPolygonFactor != polygonFactor || ro.CoinPolygonOffset != polygonOffset ||
+    ro.CoinLineFactor != lineFactor || ro.CoinLineOffset != lineOffset ||
+    ro.CoinPointOffset != pointOffset)
+  {
     ro.PointSize = displayProperty->GetPointSize();
     ro.LineWidth = displayProperty->GetLineWidth();
     ro.EdgeWidth = displayProperty->GetEdgeWidth();
@@ -432,36 +465,11 @@ bool vtkWebGPUActor::CacheActorRenderOptions()
     ro.Flags2 = (displayProperty->GetLighting() ? 1u : 0u) |
       (this->GetBackfaceProperty() ? 2u : 0u) |
       (displayProperty->GetShowTexturesOnBackface() ? 4u : 0u);
-    // Coincident topology parameters. Reset to zero first in case topology resolution is off.
-    ro.CoinPolygonFactor = 0;
-    ro.CoinPolygonOffset = 0;
-    ro.CoinLineFactor = 0;
-    ro.CoinLineOffset = 0;
-    ro.CoinPointOffset = 0;
-    const int resolveMode = vtkMapper::GetResolveCoincidentTopology();
-    if (auto* vtkmap = vtkMapper::SafeDownCast(this->GetMapper()))
-    {
-      if (resolveMode == VTK_RESOLVE_POLYGON_OFFSET)
-      {
-        double pgFactor = 0.0, pgUnits = 0.0;
-        double lnFactor = 0.0, lnUnits = 0.0;
-        double ptUnits = 0.0;
-        vtkmap->GetCoincidentTopologyPolygonOffsetParameters(pgFactor, pgUnits);
-        vtkmap->GetCoincidentTopologyLineOffsetParameters(lnFactor, lnUnits);
-        vtkmap->GetCoincidentTopologyPointOffsetParameter(ptUnits);
-        ro.CoinPolygonFactor = static_cast<vtkTypeFloat32>(pgFactor);
-        ro.CoinPolygonOffset = static_cast<vtkTypeFloat32>(pgUnits);
-        ro.CoinLineFactor = static_cast<vtkTypeFloat32>(lnFactor);
-        ro.CoinLineOffset = static_cast<vtkTypeFloat32>(lnUnits);
-        ro.CoinPointOffset = static_cast<vtkTypeFloat32>(ptUnits);
-      }
-      else if (resolveMode == VTK_RESOLVE_SHIFT_ZBUFFER)
-      {
-        // For shift-zbuffer mode, apply z-shift only to polygon (surface) pipeline.
-        const double zShift = vtkMapper::GetResolveCoincidentTopologyZShift();
-        ro.CoinPolygonOffset = static_cast<vtkTypeFloat32>(zShift * 4.0);
-      }
-    }
+    ro.CoinPolygonFactor = polygonFactor;
+    ro.CoinPolygonOffset = polygonOffset;
+    ro.CoinLineFactor = lineFactor;
+    ro.CoinLineOffset = lineOffset;
+    ro.CoinPointOffset = pointOffset;
     internals.RenderOptionsLastUpdated.Modified();
     return true;
   }
