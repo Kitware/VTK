@@ -174,6 +174,7 @@ set(cxx_tests
   TestTexturedBackground.cxx
   TestTexturedCylinder.cxx
   TestTextureInterpolateScalars.cxx
+  TestTextureModifiedInput.cxx,NO_DATA,NO_VALID
   TestTextureRGBA.cxx
   TestTextureRGBADepthPeeling.cxx
   TestTextureSize.cxx,NO_VALID
