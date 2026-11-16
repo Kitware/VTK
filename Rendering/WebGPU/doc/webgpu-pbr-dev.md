@@ -74,13 +74,26 @@ the compile time choices into a key, and the pipelines are rebuilt when the key 
 - Every compute and render pass of the environment generation has a label, visible in GPU capture
   tools such as RenderDoc or the Xcode frame debugger.
 
-## High dynamic range
+## High dynamic range and image processing passes
 
-`vtkWebGPUToneMappingPass` makes its renderer draw into a RGBA16Float texture and resolves it into
-the color attachment of the render window with one of the operators of `vtkToneMappingPass`. The
-shaders keep writing gamma encoded colors, which the resolve linearizes before tone mapping, so the
-same shader serves both cases. Because a pipeline is created for one color format, the renderer runs
-its render passes without props before it synchronizes the device resources, which is when the tone
-mapping pass redirects it, and it releases the graphics resources of its props when the format
-changes. Pipelines that draw the geometry of a renderer must take their color format from
-`vtkWebGPURenderer::GetColorTextureFormat()`.
+`vtkWebGPUToneMappingPass` and `vtkWebGPUHexagonalBokehBlurPass` make their renderer draw into a
+RGBA16Float texture, and process it once the renderer has recorded its commands. Because a pipeline
+is created for one color format, the renderer runs its render passes without props before it
+synchronizes the device resources. Each of these passes then adds its
+`vtkWebGPUImageProcessingStage` to the renderer. The renderer draws into the texture of the last
+stage, and each stage resolves into the texture of the stage added before it, the first one into the
+render window, inside the viewport of the renderer. The renderer releases the graphics resources of
+its props when its color format changes. Pipelines that draw the geometry of a renderer must take
+their color format from `vtkWebGPURenderer::GetColorTextureFormat()`.
+
+The tone mapping pass applies one of the operators of `vtkToneMappingPass`. The shaders keep writing
+gamma encoded colors, which the resolve linearizes before tone mapping, so the same shader serves
+both cases.
+
+With `SetSkyboxBlurEnabled(true)`, the renderer gives its skybox its own
+`vtkWebGPUHexagonalBokehBlurPass`, as the OpenGL renderer does. It draws the skybox into the texture
+of that pass in a render pass of its own, resolves the blur into the color texture of the geometry,
+and draws the geometry over it, keeping the color but clearing the depth. That render pass has its
+own depth texture, as the OpenGL pass draws the skybox without depth: the depth of the window can
+hold the geometry of the layers below, which must not hide the skybox. The skybox rebuilds its
+pipeline when the format it draws into changes, as it does when the blur is turned on or off.
