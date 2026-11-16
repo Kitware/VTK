@@ -57,6 +57,7 @@ vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   TestFastCellToGraphicsPrimitiveConversion.cxx,NO_DATA,NO_VALID
   TestHardwareWindowOwnership.cxx,NO_DATA,NO_VALID
   TestRenderBundleReuse.cxx,NO_DATA,NO_VALID
+  TestIndexedTriangles.cxx,NO_DATA,NO_VALID
   TestConditionalFragmentDepth.cxx,NO_DATA,NO_VALID
   TestLowPowerRenderWindow.cxx,NO_DATA,NO_SERDES
   TestPBRDebugView.cxx,NO_DATA,NO_VALID
