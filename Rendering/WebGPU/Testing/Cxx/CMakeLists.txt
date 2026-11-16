@@ -21,6 +21,7 @@ vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   TestComputeHTGVolume.cxx,NO_DATA,NO_SERDES
   TestComputeOcclusionCulling.cxx,NO_DATA,NO_VALID
   TestComputeOcclusionCullingResize.cxx,NO_DATA,NO_VALID
+  TestComputeOcclusionCullingSkyboxBlur.cxx,NO_DATA,NO_VALID
   TestComputeOcclusionCullingToneMapping.cxx,NO_DATA,NO_VALID
   TestComputeModifyPointColors.cxx,NO_DATA,NO_SERDES
   TestComputeModifyCellColors.cxx,NO_DATA,NO_SERDES
@@ -76,6 +77,7 @@ vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
 vtk_test_cxx_executable(vtkRenderingWebGPUCxxTests tests)
 
 set_property(TEST
+  VTK::RenderingWebGPUCxx-TestComputeOcclusionCullingSkyboxBlur
   VTK::RenderingWebGPUCxx-TestDeepFramebufferImageBasedLighting
   VTK::RenderingWebGPUCxx-TestDeepFramebufferOpaqueOcclusion
   VTK::RenderingWebGPUCxx-TestEdgeFlagsTriangleStrips

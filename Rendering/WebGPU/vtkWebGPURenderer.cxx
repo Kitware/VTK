@@ -24,6 +24,7 @@
 #include "vtkLightCollection.h"
 #include "vtkNew.h"
 #include "vtkObjectFactory.h"
+#include "vtkOpaquePass.h"
 #include "vtkOverrideAttribute.h"
 #include "vtkRenderPass.h"
 #include "vtkRenderState.h"
@@ -33,10 +34,12 @@
 #include "vtkVolume.h"
 #include "vtkWebGPUActor.h"
 #include "vtkWebGPUCamera.h"
+#include "vtkWebGPUCameraPass.h"
 #include "vtkWebGPUComputePass.h"
 #include "vtkWebGPUComputeRenderBuffer.h"
 #include "vtkWebGPUConfiguration.h"
 #include "vtkWebGPUDeepFramebuffer.h"
+#include "vtkWebGPUHexagonalBokehBlurPass.h"
 #include "vtkWebGPULight.h"
 #include "vtkWebGPUPolyDataMapper.h"
 #include "vtkWebGPUPolyDataMapper2D.h"
@@ -443,9 +446,11 @@ void vtkWebGPURenderer::CreateBuffers()
 //------------------------------------------------------------------------------
 WGPUTextureView vtkWebGPURenderer::GetColorTextureView()
 {
-  if (!this->ImageProcessingStages.empty())
+  const auto& stages =
+    this->DrawingBackground ? this->BackgroundImageProcessingStages : this->ImageProcessingStages;
+  if (!stages.empty())
   {
-    return this->ImageProcessingStages.back()->GetColorTextureView(this);
+    return stages.back()->GetColorTextureView(this);
   }
   auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(this->RenderWindow);
   return wgpuRenderWindow ? wgpuRenderWindow->GetOffscreenColorAttachmentView() : nullptr;
@@ -454,9 +459,11 @@ WGPUTextureView vtkWebGPURenderer::GetColorTextureView()
 //------------------------------------------------------------------------------
 WGPUTextureFormat vtkWebGPURenderer::GetColorTextureFormat()
 {
-  if (!this->ImageProcessingStages.empty())
+  const auto& stages =
+    this->DrawingBackground ? this->BackgroundImageProcessingStages : this->ImageProcessingStages;
+  if (!stages.empty())
   {
-    return this->ImageProcessingStages.back()->GetColorTextureFormat();
+    return stages.back()->GetColorTextureFormat();
   }
   auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(this->RenderWindow);
   return wgpuRenderWindow ? wgpuRenderWindow->GetOffscreenColorTextureFormat()
@@ -797,11 +804,13 @@ void vtkWebGPURenderer::DeviceRender()
   // Geometry pass
   if (this->Pass != nullptr)
   {
+    this->BeginKeepingBackground();
     this->RenderStage = RenderStageEnum::RecordingCommands;
     vtkRenderState s(this);
     s.SetPropArrayAndCount(this->PropArray.data(), static_cast<int>(this->PropArray.size()));
     s.SetFrameBuffer(nullptr);
     this->Pass->Render(&s);
+    this->EndKeepingBackground();
     this->RenderStage = RenderStageEnum::Finished;
     // The passes drew the geometry into the color texture of the last image processing stage.
     if (!this->ImageProcessingStages.empty())
@@ -891,6 +900,8 @@ void vtkWebGPURenderer::RecordRenderCommands()
 {
   if (auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(this->RenderWindow))
   {
+    // This comes before the load operations are chosen, which must keep the blurred background.
+    this->BeginKeepingBackground();
     vtkWebGPURenderPassDescriptorInternals renderPassDescriptor(
       { this->GetColorTextureView(), wgpuRenderWindow->GetHardwareSelectorAttachmentView() },
       wgpuRenderWindow->GetDepthStencilView(),
@@ -939,6 +950,7 @@ void vtkWebGPURenderer::RecordRenderCommands()
     }
     // 2. Now render all opaque and translucent props.
     this->UpdateGeometry();
+    this->EndKeepingBackground();
     this->EndRecording();
   }
   else
@@ -965,6 +977,104 @@ bool vtkWebGPURenderer::CanClearWithLoadOperations()
   this->GetTiledSizeAndOrigin(&width, &height, &originX, &originY);
   const int* windowSize = this->RenderWindow->GetActualSize();
   return originX == 0 && originY == 0 && width == windowSize[0] && height == windowSize[1];
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPURenderer::RecordBackground()
+{
+  auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(this->RenderWindow);
+  // With an occlusion culler, the first recording of the frame already drew the background.
+  if (!this->BackgroundProp || this->BackgroundImageProcessingStages.empty() ||
+    !this->DrawBackgroundInClearPass || !wgpuRenderWindow)
+  {
+    return false;
+  }
+  // The OpenGL pass draws the background into a framebuffer without depth. The depth of the window
+  // can hold the geometry of the layers below this renderer, which must not hide the background.
+  const int* size = wgpuRenderWindow->GetActualSize();
+  const auto width = static_cast<std::uint32_t>(std::max(1, size[0]));
+  const auto height = static_cast<std::uint32_t>(std::max(1, size[1]));
+  const WGPUTextureFormat depthFormat = wgpuRenderWindow->GetDepthStencilFormat();
+  if (!this->BackgroundDepthTexture || wgpuTextureGetWidth(this->BackgroundDepthTexture) != width ||
+    wgpuTextureGetHeight(this->BackgroundDepthTexture) != height ||
+    wgpuTextureGetFormat(this->BackgroundDepthTexture) != depthFormat)
+  {
+    vtkWebGPU::ReleaseAndNull(this->BackgroundDepthView, wgpuTextureViewRelease);
+    vtkWebGPU::ReleaseAndNull(this->BackgroundDepthTexture, wgpuTextureRelease);
+    auto* wgpuConfiguration = wgpuRenderWindow->GetWGPUConfiguration();
+    this->BackgroundDepthTexture =
+      wgpuConfiguration->CreateTexture({ width, height, 1 }, WGPUTextureDimension_2D, depthFormat,
+        WGPUTextureUsage_RenderAttachment, 1, "BackgroundDepthTexture");
+    this->BackgroundDepthView =
+      wgpuConfiguration->CreateView(this->BackgroundDepthTexture, WGPUTextureViewDimension_2D,
+        WGPUTextureAspect_All, depthFormat, 0, 1, "BackgroundDepthTextureView");
+  }
+  this->DrawingBackground = true;
+  vtkWebGPURenderPassDescriptorInternals renderPassDescriptor(
+    { this->GetColorTextureView(), wgpuRenderWindow->GetHardwareSelectorAttachmentView() },
+    this->BackgroundDepthView, /*clearColor=*/false, /*clearDepth=*/true, /*clearStencil=*/true);
+  renderPassDescriptor.label = WGPUStringView{ "vtkWebGPURenderer::RecordBackground", WGPU_STRLEN };
+  // The color texture of the stage only holds the background of this renderer.
+  renderPassDescriptor.ColorAttachments[0].loadOp = WGPULoadOp_Clear;
+  vtkWebGPU::ReleaseAndNull(this->WGPURenderEncoder, wgpuRenderPassEncoderRelease);
+  this->WGPURenderEncoder =
+    wgpuRenderWindow->NewRenderPass(static_cast<WGPURenderPassDescriptor&>(renderPassDescriptor));
+  this->RenderStage = RenderStageEnum::RecordingCommands;
+  wgpuRenderPassEncoderSetBindGroup(this->WGPURenderEncoder, 0, this->SceneBindGroup, 0, nullptr);
+  // The camera pass only sets the viewport of a render pass that it begins itself.
+  int vpWidth, vpHeight, vpOriginX, vpOriginY;
+  this->GetTiledSizeAndOrigin(&vpWidth, &vpHeight, &vpOriginX, &vpOriginY);
+  vpOriginY = size[1] - vpOriginY - vpHeight;
+  wgpuRenderPassEncoderSetViewport(this->WGPURenderEncoder, static_cast<float>(vpOriginX),
+    static_cast<float>(vpOriginY), static_cast<float>(vpWidth), static_cast<float>(vpHeight), 0.0f,
+    1.0f);
+  if (vpWidth > 0 && vpHeight > 0)
+  {
+    wgpuRenderPassEncoderSetScissorRect(this->WGPURenderEncoder,
+      static_cast<std::uint32_t>(vpOriginX), static_cast<std::uint32_t>(vpOriginY),
+      static_cast<std::uint32_t>(vpWidth), static_cast<std::uint32_t>(vpHeight));
+  }
+
+  vtkRenderState s(this);
+  s.SetPropArrayAndCount(&this->BackgroundProp, 1);
+  s.SetFrameBuffer(nullptr);
+  this->BackgroundPass->Render(&s);
+
+  wgpuRenderPassEncoderEnd(this->WGPURenderEncoder);
+  vtkWebGPU::ReleaseAndNull(this->WGPURenderEncoder, wgpuRenderPassEncoderRelease);
+  this->DrawingBackground = false;
+
+  // The blurred background goes where the geometry is drawn.
+  this->ResolveImageProcessingStages(this->BackgroundImageProcessingStages,
+    this->GetColorTextureView(), this->GetColorTextureFormat());
+  return true;
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPURenderer::BeginKeepingBackground()
+{
+  this->BackgroundRecorded = this->RecordBackground();
+  if (this->BackgroundRecorded)
+  {
+    // Keep the blurred background, but clear the depth, as the OpenGL renderer does. A preserved
+    // color buffer makes the renderer transparent, so neither the load operations nor Clear()
+    // erase the background.
+    this->PreserveColorBufferBeforeBackground = this->PreserveColorBuffer;
+    this->PreserveDepthBufferBeforeBackground = this->PreserveDepthBuffer;
+    this->PreserveColorBuffer = true;
+    this->PreserveDepthBuffer = false;
+  }
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPURenderer::EndKeepingBackground()
+{
+  if (this->BackgroundRecorded)
+  {
+    this->PreserveColorBuffer = this->PreserveColorBufferBeforeBackground;
+    this->PreserveDepthBuffer = this->PreserveDepthBufferBeforeBackground;
+    this->BackgroundRecorded = false;
+  }
 }
 
 //------------------------------------------------------------------------------
@@ -1028,7 +1138,14 @@ bool vtkWebGPURenderer::PropSupportsReusingRenderBundle(vtkProp* prop) const
 //------------------------------------------------------------------------------
 void vtkWebGPURenderer::AddImageProcessingStage(vtkWebGPUImageProcessingStage* stage)
 {
-  this->ImageProcessingStages.push_back(stage);
+  if (this->DrawingBackground)
+  {
+    this->BackgroundImageProcessingStages.push_back(stage);
+  }
+  else
+  {
+    this->ImageProcessingStages.push_back(stage);
+  }
 }
 
 //------------------------------------------------------------------------------
@@ -1055,13 +1172,30 @@ void vtkWebGPURenderer::ResolveImageProcessingStages(
 void vtkWebGPURenderer::ConfigurePasses()
 {
   this->ImageProcessingStages.clear();
+  this->BackgroundImageProcessingStages.clear();
+  this->RenderStage = RenderStageEnum::ConfiguringPasses;
+  vtkRenderState s(this);
+  s.SetPropArrayAndCount(nullptr, 0);
+  s.SetFrameBuffer(nullptr);
   if (this->Pass != nullptr)
   {
-    this->RenderStage = RenderStageEnum::ConfiguringPasses;
-    vtkRenderState s(this);
-    s.SetPropArrayAndCount(nullptr, 0);
-    s.SetFrameBuffer(nullptr);
     this->Pass->Render(&s);
+  }
+  // vtkRenderer::AllocateTime() sets the background prop when the skybox is blurred.
+  if (this->BackgroundProp)
+  {
+    if (!this->BackgroundPass)
+    {
+      vtkNew<vtkOpaquePass> backgroundOpaquePass;
+      vtkNew<vtkWebGPUCameraPass> backgroundCameraPass;
+      backgroundCameraPass->SetDelegatePass(backgroundOpaquePass);
+      this->BackgroundPass = vtkSmartPointer<vtkWebGPUHexagonalBokehBlurPass>::New();
+      this->BackgroundPass->SetDelegatePass(backgroundCameraPass);
+    }
+    this->BackgroundPass->SetCircleOfConfusionRadius(this->GetSkyboxBlurRadius());
+    this->DrawingBackground = true;
+    this->BackgroundPass->Render(&s);
+    this->DrawingBackground = false;
   }
   const WGPUTextureFormat colorFormat = this->GetColorTextureFormat();
   if (this->LastColorTextureFormat != WGPUTextureFormat_Undefined &&
@@ -1158,7 +1292,17 @@ int vtkWebGPURenderer::UpdateGeometry(vtkFrameBufferObjectBase* /*fbo=nullptr*/)
   // vtkRenderer stores skybox actors as BackgroundProp rather than in PropArray.
   if (this->BackgroundProp)
   {
-    this->BackgroundProp->RenderOpaqueGeometry(this);
+    if (this->BackgroundImageProcessingStages.empty())
+    {
+      this->BackgroundProp->RenderOpaqueGeometry(this);
+    }
+    else if (this->RenderStage == RenderStageEnum::SyncDeviceResources)
+    {
+      // RecordBackground() draws it into the color texture of the background pass.
+      this->DrawingBackground = true;
+      this->BackgroundProp->RenderOpaqueGeometry(this);
+      this->DrawingBackground = false;
+    }
   }
 
   if (this->PropArray.size() == 0)
@@ -1710,6 +1854,10 @@ void vtkWebGPURenderer::ReleaseGraphicsResources(vtkWindow* w)
   {
     this->Pass->ReleaseGraphicsResources(w);
   }
+  if (w && this->BackgroundPass)
+  {
+    this->BackgroundPass->ReleaseGraphicsResources(w);
+  }
   // These are owned references. Dropping the pointer does not release them; the
   // wgpu:: wrapper members these replaced did that in their destructor.
   vtkWebGPU::ReleaseAndNull(this->Bundle, wgpuRenderBundleRelease);
@@ -1731,6 +1879,8 @@ void vtkWebGPURenderer::ReleaseGraphicsResources(vtkWindow* w)
     this->DeepFramebufferResolveBindGroupLayout, wgpuBindGroupLayoutRelease);
   vtkWebGPU::ReleaseAndNull(this->DeepFramebufferDepthView, wgpuTextureViewRelease);
   this->DeepFramebufferDepthTexture = nullptr;
+  vtkWebGPU::ReleaseAndNull(this->BackgroundDepthView, wgpuTextureViewRelease);
+  vtkWebGPU::ReleaseAndNull(this->BackgroundDepthTexture, wgpuTextureRelease);
   this->DeepFramebufferResolveKey.clear();
   for (auto& placeholder : this->DeepFramebufferPlaceholders)
   {
@@ -2184,6 +2334,7 @@ void vtkWebGPURenderer::PostRasterizationRender()
   // until the end of this one, as an occlusion culler makes the renderer record the frame twice
   // but configure its passes only once.
   this->ImageProcessingStages.clear();
+  this->BackgroundImageProcessingStages.clear();
   this->RenderStage = RenderStageEnum::AwaitingPreparation; // for next frame.
 }
 

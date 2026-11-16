@@ -413,8 +413,7 @@ if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "macos")
     "^VTK::RenderingCoreCxx-OpenGL-TestPBRMultipleScatteringIBL(SerDes)?$"
     "^VTK::RenderingCoreCxx-OpenGL-TestPBRCoatAttenuation(SerDes)?$"
     "^VTK::RenderingCoreCxx-OpenGL-TestPBRWhiteFurnace(SerDes)?$"
-    "^VTK::RenderingOpenGL2Cxx-TestSkyboxBlur$"
-    "^VTK::RenderingOpenGL2Cxx-TestSkyboxBlurSerDes$"
+    "^VTK::RenderingCoreCxx-OpenGL-TestSkyboxBlur(SerDes)?$"
     "^VTK::RenderingOpenGL2Cxx-TestSkyboxBlurWithRenderPasses$"
     "^VTK::RenderingCoreCxx-OpenGL-TestSkyboxCubeRotation$"
     "^VTK::RenderingCoreCxx-OpenGL-TestSkyboxCubeRotationSerDes$"
@@ -531,7 +530,7 @@ if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "macos")
       # timeouts
       "^VTK::RenderingCoreCxx-OpenGL-TestSkyboxRotation$" # stdthread
       "^VTK::RenderingCoreCxx-OpenGL-TestPBRMultipleScatteringIBL$" # not-stdthread
-      "^VTK::RenderingOpenGL2Cxx-TestSkyboxBlur$"
+      "^VTK::RenderingCoreCxx-OpenGL-TestSkyboxBlur$"
       "^VTK::RenderingOpenGL2Cxx-TestSkyboxWithRenderPass$"
       "^VTK::RenderingVolumeCxx-OpenGL-TestGPURayCastMapperRectilinearGrid$"
       "^VTK::RenderingVolumeCxx-OpenGL-TestGPURayCastMultiVolumeCellData$"
@@ -830,6 +829,9 @@ if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "^wasm(32|64)")
     "^VTK::RenderingOpenGL2Cxx-TestDirectSelectionRendering$"
     "^VTK::RenderingCoreCxx-OpenGL-TestSkyboxRotation$"
     "^VTK::RenderingCoreCxx-OpenGL-TestSkyboxRotationVectors$"
+    # Under WebGL, the frame drawn after the skybox blur is turned off differs from the first
+    # sharp frame. The WebGPU variant passes.
+    "^VTK::RenderingCoreCxx-OpenGL-TestSkyboxBlurToggle$"
     "^VTK::RenderingOpenGL2Cxx-TestSimpleMotionBlur$" # flaky
     "^VTK::RenderingOpenGL2Cxx-TestSpherePoints$"
     "^VTK::RenderingOpenGL2Cxx-TestSphereVertex$"

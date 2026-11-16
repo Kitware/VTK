@@ -11,3 +11,9 @@ Python imports of `vtkHexagonalBokehBlurPass` must be changed to import from
 `vtkmodules.vtkRenderingCore` instead of `vtkmodules.vtkRenderingOpenGL2`. The class still derives
 from `vtkImageProcessingPass`, which moved to `RenderingCore` as well, and keeps its
 `CircleOfConfusionRadius`.
+
+A renderer with `SetSkyboxBlurEnabled(true)` now blurs its skybox in the WebGPU backend too, with
+`vtkWebGPUHexagonalBokehBlurPass`, as the OpenGL renderer does with
+`vtkOpenGLHexagonalBokehBlurPass`, and honors `SetSkyboxBlurRadius()`. `TestSkyboxBlur` moved to
+`Rendering/Core` and both backends compare against its baseline. A WebGPU renderer with a gradient
+background now keeps its color buffer when `PreserveColorBuffer` is on, as with a flat background.
