@@ -36,6 +36,7 @@ set(classes
   vtkWebGPUGlyph3DMapper
   vtkWebGPUHardwareSelector
   vtkWebGPUHelpers
+  vtkWebGPUHexagonalBokehBlurPass
   vtkWebGPUImageMapper
   vtkWebGPUImageSliceMapper
   vtkWebGPULight
@@ -136,6 +137,7 @@ set(webgpu_overrides
   ContextDevice2D
   # NI: LabeledContourMapper
   HardwareSelector
+  HexagonalBokehBlurPass
   ImageMapper
   ImageSliceMapper
   Glyph3DMapper

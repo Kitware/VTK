@@ -97,6 +97,7 @@ set(cxx_tests
   TestGradientBackgroundWithTiledViewports.cxx,NO_DATA
 # TestHardwarePicker.cxx,NO_DATA
   TestHardwareSelector.cxx,NO_DATA,NO_VALID
+  TestHexagonalBokehBlurPass.cxx,NO_DATA,NO_VALID
   TestHomogeneousTransformOfActor.cxx
   TestImageAndAnnotations.cxx,NO_DATA
   TestInteractorStyleImageProperty.cxx,NO_VALID
