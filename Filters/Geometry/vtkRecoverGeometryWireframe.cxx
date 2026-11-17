@@ -8,6 +8,8 @@
 #include "vtkCellArrayIterator.h"
 #include "vtkCellData.h"
 #include "vtkIdTypeArray.h"
+#include "vtkInformation.h"
+#include "vtkInformationStringKey.h"
 #include "vtkObjectFactory.h"
 #include "vtkPointData.h"
 #include "vtkPolyData.h"
@@ -291,6 +293,28 @@ int vtkRecoverGeometryWireframe::RequestData(vtkInformation* vtkNotUsed(request)
   edgeflagsRange = vtk::DataArrayValueRange<1>(edgeflags);
   vtkSMPTools::Transform(edgeflagsRange.cbegin(), edgeflagsRange.cend(), edgeflagsRange.begin(),
     [](unsigned char value) { return (value == NO_EDGE_FLAG) ? 1 : value; });
+
+  // Preserve adjacency independently of the duplicated point indices. Coordinate
+  // welding would incorrectly join unrelated, coincident surfaces.
+  vtkNew<vtkIdTypeArray> originalPointIds;
+  std::string originalPointIdsName = "vtkGeometryWireframePointIds";
+  while (outputPD->HasArray(originalPointIdsName.c_str()))
+  {
+    originalPointIdsName += "_";
+  }
+  originalPointIds->SetName(originalPointIdsName.c_str());
+  originalPointIds->SetNumberOfValues(output->GetNumberOfPoints());
+  for (vtkIdType i = 0; i < numOriginalPoints; ++i)
+  {
+    originalPointIds->SetValue(i, i);
+    if (duplicatePointMap[i] >= 0)
+    {
+      originalPointIds->SetValue(duplicatePointMap[i], i);
+    }
+  }
+  outputPD->AddArray(originalPointIds);
+  edgeflags->GetInformation()->Set(
+    vtkDataSetAttributes::EDGEFLAG_ORIGINAL_POINT_IDS(), originalPointIds->GetName());
 
   return 1;
 }

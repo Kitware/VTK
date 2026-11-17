@@ -19,6 +19,9 @@
  * @warning As the edge flag mechanism does not allow to specify a single edge
  * from a point the filter might duplicate some points, so topology
  * is not preserved.
+ * The output edge-flag array's
+ * vtkDataSetAttributes::EDGEFLAG_ORIGINAL_POINT_IDS() information identifies a
+ * point array preserving original vertex identity across these duplicates.
  *
  * @sa
  * vtkDataSetSurfaceFilter

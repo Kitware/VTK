@@ -49,11 +49,20 @@
 #include "vtkWrappingHints.h" // For VTK_MARSHALMANUAL
 
 VTK_ABI_NAMESPACE_BEGIN
+class vtkInformationStringKey;
 class vtkLookupTable;
 
 class VTKCOMMONDATAMODEL_EXPORT VTK_MARSHALMANUAL vtkDataSetAttributes : public vtkFieldData
 {
 public:
+  /**
+   * Optional information on a point EDGEFLAG array naming a point vtkIdTypeArray
+   * that preserves vertex identity when points are duplicated to encode directed
+   * edge flags. Equal identifiers refer to the same original point, within this
+   * dataset. Consumers can recover adjacency without welding coincident points.
+   */
+  static vtkInformationStringKey* EDGEFLAG_ORIGINAL_POINT_IDS();
+
   /**
    * Construct object with copying turned on for all data.
    */
