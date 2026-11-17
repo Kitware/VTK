@@ -7,6 +7,10 @@
 #include "vtkCompositePolyDataMapper.h"
 #include "vtkDataSet.h"
 #include "vtkDataSetSurfaceFilter.h"
+#include "vtkIdList.h"
+#include "vtkIdTypeArray.h"
+#include "vtkInformation.h"
+#include "vtkInformationStringKey.h"
 #include "vtkOpenGLRenderer.h"
 #include "vtkPartitionedDataSet.h"
 #include "vtkPointData.h"
@@ -21,6 +25,9 @@
 #include "vtkUnsignedCharArray.h"
 #include "vtkUnstructuredGrid.h"
 #include "vtkXMLUnstructuredGridReader.h"
+
+#include <cstdlib>
+#include <iostream>
 
 // ----------------------------------------------------------------------------
 int TestRecoverGeometryWireframe(int argc, char* argv[])
@@ -39,12 +46,52 @@ int TestRecoverGeometryWireframe(int argc, char* argv[])
   dsSurface->SetNonlinearSubdivisionLevel(2);
   dsSurface->Update();
 
+  // Preserve a caller's array even when its name matches the generated identity array.
+  vtkNew<vtkIdTypeArray> existingIds;
+  existingIds->SetName("vtkGeometryWireframePointIds");
+  existingIds->SetNumberOfValues(dsSurface->GetOutput()->GetNumberOfPoints());
+  existingIds->FillValue(-1);
+  dsSurface->GetOutput()->GetPointData()->AddArray(existingIds);
+
   vtkNew<vtkRecoverGeometryWireframe> recover;
   recover->SetInputData(dsSurface->GetOutput());
   recover->SetCellIdsAttribute("MyOriginalCellIds");
   recover->Update();
 
   vtkPolyData* output = recover->GetOutput();
+  auto* edgeFlags = output->GetPointData()->GetAttribute(vtkDataSetAttributes::EDGEFLAG);
+  if (!edgeFlags)
+  {
+    std::cerr << "Wireframe recovery did not produce edge flags.\n";
+    return EXIT_FAILURE;
+  }
+  const char* identityName =
+    edgeFlags->GetInformation()->Get(vtkDataSetAttributes::EDGEFLAG_ORIGINAL_POINT_IDS());
+  auto* identities = identityName
+    ? vtkIdTypeArray::SafeDownCast(output->GetPointData()->GetArray(identityName))
+    : nullptr;
+  auto* preserved = output->GetPointData()->GetArray(existingIds->GetName());
+  if (!identities || identities->GetNumberOfValues() != output->GetNumberOfPoints() || !preserved ||
+    preserved->GetRange()[0] != -1 || preserved->GetRange()[1] != -1)
+  {
+    std::cerr << "Missing point identity or overwritten input array.\n";
+    return EXIT_FAILURE;
+  }
+  vtkNew<vtkIdList> sourcePoints;
+  vtkNew<vtkIdList> recoveredPoints;
+  for (vtkIdType cell = 0; cell < output->GetNumberOfCells(); ++cell)
+  {
+    dsSurface->GetOutput()->GetCellPoints(cell, sourcePoints);
+    output->GetCellPoints(cell, recoveredPoints);
+    for (vtkIdType corner = 0; corner < sourcePoints->GetNumberOfIds(); ++corner)
+    {
+      if (identities->GetValue(recoveredPoints->GetId(corner)) != sourcePoints->GetId(corner))
+      {
+        std::cerr << "Recovered point identity does not match input connectivity.\n";
+        return EXIT_FAILURE;
+      }
+    }
+  }
   vtkNew<vtkCompositePolyDataMapper> mapper;
   mapper->SetInputDataObject(output);
 

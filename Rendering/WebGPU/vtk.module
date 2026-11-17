@@ -34,6 +34,7 @@ TEST_DEPENDS
   VTK::RenderingFreeType
   VTK::FiltersExtraction
   VTK::FiltersGeneral
+  VTK::FiltersGeometry
   VTK::FiltersSources
   VTK::RenderingUI
   VTK::InteractionStyle

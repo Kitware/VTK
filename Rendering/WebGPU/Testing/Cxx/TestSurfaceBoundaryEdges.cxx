@@ -1,0 +1,258 @@
+// SPDX-FileCopyrightText: Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
+// SPDX-License-Identifier: BSD-3-Clause
+
+#include "vtkActor.h"
+#include "vtkCamera.h"
+#include "vtkCellArray.h"
+#include "vtkCellData.h"
+#include "vtkCompositePolyDataMapper.h"
+#include "vtkDataSetSurfaceFilter.h"
+#include "vtkIdTypeArray.h"
+#include "vtkNew.h"
+#include "vtkPartitionedDataSet.h"
+#include "vtkPlane.h"
+#include "vtkPointData.h"
+#include "vtkPoints.h"
+#include "vtkPolyData.h"
+#include "vtkPolyDataMapper.h"
+#include "vtkProperty.h"
+#include "vtkRecoverGeometryWireframe.h"
+#include "vtkRegressionTestImage.h"
+#include "vtkRenderWindow.h"
+#include "vtkRenderWindowInteractor.h"
+#include "vtkRenderer.h"
+#include "vtkUnstructuredGrid.h"
+#include "vtkWebGPURenderer.h"
+
+#include <array>
+#include <string>
+
+namespace
+{
+vtkSmartPointer<vtkPolyData> MakeSurface(int resolution, bool curved)
+{
+  vtkNew<vtkPoints> points;
+  vtkNew<vtkCellArray> cells;
+  vtkNew<vtkIdTypeArray> owners;
+  owners->SetName("OriginalFaces");
+  // A dense triangulation creates interior triangles touching the boundary at
+  // only one vertex: testing only their own visible edges leaves triangular gaps.
+  for (int y = 0; y <= resolution; ++y)
+  {
+    for (int x = 0; x <= resolution; ++x)
+    {
+      const double u = 2.0 * x / resolution - 1.0;
+      const double v = 2.0 * y / resolution - 1.0;
+      points->InsertNextPoint(u, v, curved ? 0.3 * (1 - u * u) * (1 - v * v) : 0.0);
+    }
+  }
+  for (int y = 0; y < resolution; ++y)
+  {
+    for (int x = 0; x < resolution; ++x)
+    {
+      const vtkIdType a = y * (resolution + 1) + x;
+      const vtkIdType b = a + 1;
+      const vtkIdType c = b + resolution + 1;
+      const vtkIdType d = a + resolution + 1;
+      const vtkIdType first[] = { a, b, c };
+      const vtkIdType second[] = { a, c, d };
+      cells->InsertNextCell(3, first);
+      cells->InsertNextCell(3, second);
+      const vtkIdType owner = (2 * x / resolution) + 2 * (2 * y / resolution);
+      owners->InsertNextValue(owner);
+      owners->InsertNextValue(owner);
+    }
+  }
+  vtkNew<vtkPolyData> mesh;
+  mesh->SetPoints(points);
+  mesh->SetPolys(cells);
+  mesh->GetCellData()->AddArray(owners);
+  vtkNew<vtkRecoverGeometryWireframe> recover;
+  recover->SetInputData(mesh);
+  recover->SetCellIdsAttribute(owners->GetName());
+  recover->Update();
+  return recover->GetOutput();
+}
+
+vtkSmartPointer<vtkPolyData> MakeQuadraticSurface()
+{
+  vtkNew<vtkPoints> points;
+  const double coordinates[][3] = { { -1, -1, 0 }, { 1, -1, 0 }, { 1, 1, 0 }, { -1, 1, 0 },
+    { 0, -1.2, 0.2 }, { 1.2, 0, 0.2 }, { 0, 1.2, 0.2 }, { -1.2, 0, 0.2 }, { 0, 0, 0.5 } };
+  for (const auto& p : coordinates)
+  {
+    points->InsertNextPoint(p);
+  }
+  vtkNew<vtkUnstructuredGrid> grid;
+  grid->SetPoints(points);
+  const vtkIdType ids[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8 };
+  grid->InsertNextCell(VTK_BIQUADRATIC_QUAD, 9, ids);
+  vtkNew<vtkDataSetSurfaceFilter> surface;
+  surface->SetInputData(grid);
+  surface->PassThroughCellIdsOn();
+  surface->SetOriginalCellIdsName("OriginalFaces");
+  surface->SetNonlinearSubdivisionLevel(4);
+  vtkNew<vtkRecoverGeometryWireframe> recover;
+  recover->SetInputConnection(surface->GetOutputPort());
+  recover->SetCellIdsAttribute("OriginalFaces");
+  recover->Update();
+  return recover->GetOutput();
+}
+
+void SetEdges(vtkActor* actor, double width, double opacity)
+{
+  auto* property = actor->GetProperty();
+  property->LightingOff();
+  property->SetColor(0.55, 0.8, 0.85);
+  property->EdgeVisibilityOn();
+  property->SetEdgeColor(0.05, 0.1, 0.2);
+  property->SetUseLineWidthForEdgeThickness(false);
+  property->SetEdgeWidth(width);
+  property->SetEdgeOpacity(opacity);
+}
+}
+
+int TestSurfaceBoundaryEdges(int argc, char* argv[])
+{
+  bool folded = false;
+  for (int i = 1; i < argc; ++i)
+  {
+    folded |= std::string(argv[i]) == "--folded";
+  }
+  if (folded)
+  {
+    vtkNew<vtkRenderWindow> window;
+    window->SetSize(800, 400);
+    window->SetMultiSamples(0);
+    vtkNew<vtkRenderWindowInteractor> interactor;
+    interactor->SetRenderWindow(window);
+    vtkNew<vtkPolyDataMapper> mapper;
+    mapper->SetInputData(MakeQuadraticSurface());
+    mapper->ScalarVisibilityOff();
+    for (int i = 0; i < 2; ++i)
+    {
+      vtkNew<vtkActor> actor;
+      actor->SetMapper(mapper);
+      SetEdges(actor, 16, 1);
+      actor->RotateX(i == 0 ? 80 : -80);
+      // Preserve the far boundary on its own translucent sheet; do not paint
+      // it onto the front sheet or discard it as if the surface were opaque.
+      actor->GetProperty()->SetOpacity(i == 0 ? 1 : 0.5);
+      vtkNew<vtkWebGPURenderer> renderer;
+      renderer->SetViewport(0.5 * i, 0, 0.5 * (i + 1), 1);
+      renderer->SetBackground(0.95, 0.96, 0.98);
+      renderer->SetUseRenderBundles(i == 0);
+      renderer->AddActor(actor);
+      renderer->GetActiveCamera()->ParallelProjectionOn();
+      window->AddRenderer(renderer);
+      renderer->ResetCamera();
+      renderer->GetActiveCamera()->Zoom(1.3);
+    }
+    window->Render();
+    window->Render();
+    const int result = vtkRegressionTestImageThreshold(window, 0.005);
+    if (result == vtkRegressionTester::DO_INTERACTOR)
+    {
+      interactor->Start();
+    }
+    return !result;
+  }
+  vtkNew<vtkRenderWindow> window;
+  window->SetSize(600, 600);
+  window->SetMultiSamples(0);
+  vtkNew<vtkRenderWindowInteractor> interactor;
+  interactor->SetRenderWindow(window);
+  std::array<vtkSmartPointer<vtkWebGPURenderer>, 4> renderers;
+  for (int i = 0; i < 4; ++i)
+  {
+    renderers[i] = vtkSmartPointer<vtkWebGPURenderer>::New();
+    auto* renderer = renderers[i].GetPointer();
+    renderer->SetViewport(0.5 * (i % 2), 0.5 * (i / 2), 0.5 * (i % 2 + 1), 0.5 * (i / 2 + 1));
+    renderer->SetBackground(0.95, 0.96, 0.98);
+    renderer->SetUseRenderBundles(i % 2 == 0);
+    window->AddRenderer(renderer);
+    renderer->GetActiveCamera()->ParallelProjectionOn();
+  }
+
+  vtkNew<vtkPolyDataMapper> sharedMapper;
+  sharedMapper->SetInputData(MakeSurface(64, false));
+  sharedMapper->ScalarVisibilityOff();
+  vtkNew<vtkActor> flat;
+  flat->SetMapper(sharedMapper);
+  SetEdges(flat, 8, 0.5);
+  flat->RotateZ(17);
+  renderers[0]->AddActor(flat);
+
+  // Two actors share geometry, but use different transforms and widths.
+  vtkNew<vtkActor> shared;
+  shared->SetMapper(sharedMapper);
+  SetEdges(shared, 3, 1);
+  shared->SetScale(0.45);
+  shared->SetPosition(0.8, 0.65, 0.1);
+  shared->RotateZ(-23);
+  renderers[0]->AddActor(shared);
+
+  // A separate viewport shares the same mapper and uses perspective projection.
+  vtkNew<vtkActor> perspective;
+  perspective->SetMapper(sharedMapper);
+  SetEdges(perspective, 5, 0.75);
+  perspective->RotateX(52);
+  renderers[1]->AddActor(perspective);
+  renderers[1]->GetActiveCamera()->ParallelProjectionOff();
+
+  // Real higher-order tessellation, including interior triangles with mask zero.
+  vtkNew<vtkPolyDataMapper> quadraticMapper;
+  quadraticMapper->SetInputData(MakeQuadraticSurface());
+  quadraticMapper->ScalarVisibilityOff();
+  vtkNew<vtkActor> quadratic;
+  quadratic->SetMapper(quadraticMapper);
+  SetEdges(quadratic, 12, 0.6);
+  quadratic->RotateX(25);
+  renderers[2]->AddActor(quadratic);
+
+  // Composite ownership and clipping. Dense boundary segments force tile overflow.
+  vtkNew<vtkPartitionedDataSet> partitions;
+  partitions->SetPartition(0, MakeSurface(128, true));
+  partitions->SetPartition(1, MakeQuadraticSurface());
+  vtkNew<vtkCompositePolyDataMapper> compositeMapper;
+  compositeMapper->SetInputDataObject(partitions);
+  compositeMapper->ScalarVisibilityOff();
+  vtkNew<vtkPlane> plane;
+  plane->SetOrigin(-0.7, 0, 0);
+  plane->SetNormal(1, 0.4, 0);
+  compositeMapper->AddClippingPlane(plane);
+  vtkNew<vtkActor> composite;
+  composite->SetMapper(compositeMapper);
+  SetEdges(composite, 7, 0.65);
+  renderers[3]->AddActor(composite);
+
+  for (auto& renderer : renderers)
+  {
+    renderer->ResetCamera();
+    renderer->GetActiveCamera()->Zoom(1.1);
+  }
+  window->Render();
+  // Exercise cache invalidation and bundle reuse before capturing the final frame.
+  flat->RotateZ(8);
+  shared->SetPosition(0.6, 0.65, 0.1);
+  quadratic->GetProperty()->SetEdgeOpacity(0);
+  renderers[1]->GetActiveCamera()->Azimuth(12);
+  window->Render();
+  quadratic->GetProperty()->SetEdgeOpacity(0.6);
+  renderers[2]->GetActiveCamera()->Zoom(1.12);
+  window->SetSize(620, 580);
+  window->Render();
+  // Change only view state after resizing has finished allocating GPU resources.
+  flat->RotateZ(4);
+  renderers[1]->GetActiveCamera()->Azimuth(6);
+  window->Render();
+
+  // Missing wedges cover relatively few pixels; the default 0.05 threshold
+  // accepts the old, visibly discontinuous result (error 0.0326).
+  const int result = vtkRegressionTestImageThreshold(window, 0.01);
+  if (result == vtkRegressionTester::DO_INTERACTOR)
+  {
+    interactor->Start();
+  }
+  return !result;
+}
