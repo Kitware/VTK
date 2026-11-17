@@ -10,6 +10,7 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <vector>
 
@@ -32,8 +33,11 @@ public:
     bool positionsComputedOnGPU);
   void ReleaseGraphicsResources();
   void InvalidateRenderBindGroups();
-  bool IsActive() const { return !this->Segments.empty(); }
-  bool IsValid() const { return this->Valid && this->ResourcesValid; }
+  bool IsActive() const { return this->SegmentCount != 0 && this->Valid && this->ResourcesValid; }
+
+  // Optional internal budget, still subject to the device's storage-buffer limit.
+  // A rejected allocation is retried on the next topology or device generation.
+  void SetMaximumBufferSize(std::uint64_t size) { this->MaximumBufferSize = size; }
 
   // Select an already synchronized view when recording an actor's draw commands.
   void SelectView(vtkRenderer* renderer, vtkActor* actor);
@@ -94,8 +98,9 @@ private:
 
   bool Initialize(vtkWebGPUConfiguration* configuration);
   std::vector<InputState> Inputs;
-  std::vector<Segment> Segments;
+  std::uint32_t SegmentCount = 0;
   std::vector<std::uint32_t> Topology;
+  std::uint64_t MaximumBufferSize = std::numeric_limits<std::uint64_t>::max();
   std::uint64_t Generation = 0;
   vtkMTimeType PointsTime = 0;
   bool Valid = true;

@@ -24,6 +24,7 @@
 #include "vtkUnsignedCharArray.h"
 #include "vtkWebGPUConfiguration.h"
 #include "vtkWebGPURenderWindow.h"
+#include "vtkWebGPURenderer.h"
 
 #include <algorithm>
 #include <cstring>
@@ -118,19 +119,20 @@ bool vtkWebGPUBoundaryEdges::UpdateTopology(const std::vector<vtkPolyData*>& mes
     return false;
   }
   this->Inputs = std::move(inputs);
-  this->Segments.clear();
+  this->SegmentCount = 0;
+  std::vector<Segment> segments;
   this->Topology.clear();
   this->TopologyDirty = true;
   this->Valid = true;
+  this->ResourcesValid = true;
   ++this->Generation;
-  // Keep ordinary triangle meshes on the existing path without allocating a
-  // cell-owner table or any view resources.
+  // Only explicit hidden edges require coverage across cells. Unflagged
+  // polygons retain their analytic path without boundary tables or view buffers.
   const bool needsBoundaries = std::any_of(meshes.begin(), meshes.end(),
     [](vtkPolyData* mesh)
     {
       auto* flags = GetFlags(mesh);
-      return mesh->GetNumberOfPolys() > 0 &&
-        (mesh->GetPolys()->IsHomogeneous() != 3 || (flags && flags->GetRange()[0] == 0));
+      return mesh->GetNumberOfPolys() > 0 && flags && flags->GetRange()[0] == 0;
     });
   if (!needsBoundaries)
   {
@@ -145,7 +147,8 @@ bool vtkWebGPUBoundaryEdges::UpdateTopology(const std::vector<vtkPolyData*>& mes
     if (cellOffset + mesh->GetNumberOfCells() >= std::numeric_limits<std::uint32_t>::max() ||
       pointOffset + mesh->GetNumberOfPoints() >= std::numeric_limits<std::uint32_t>::max())
     {
-      vtkGenericWarningMacro("Boundary geometry exceeds 32-bit indexing limits.");
+      vtkGenericWarningMacro(
+        "Boundary geometry exceeds 32-bit indexing limits; using triangle-local edges.");
       this->Valid = false;
       return true;
     }
@@ -153,8 +156,7 @@ bool vtkWebGPUBoundaryEdges::UpdateTopology(const std::vector<vtkPolyData*>& mes
     auto* flags = GetFlags(mesh);
     auto* originals = GetOriginalPoints(mesh, flags);
     auto* polygons = mesh->GetPolys();
-    if (polygons->GetNumberOfCells() == 0 ||
-      (polygons->IsHomogeneous() == 3 && (!flags || flags->GetRange()[0] > 0)))
+    if (polygons->GetNumberOfCells() == 0 || !flags || flags->GetRange()[0] > 0)
     {
       pointOffset += mesh->GetNumberOfPoints();
       continue;
@@ -183,7 +185,6 @@ bool vtkWebGPUBoundaryEdges::UpdateTopology(const std::vector<vtkPolyData*>& mes
       const vtkIdType* points;
       iterator->GetCurrentCell(count, points);
       const auto cell = iterator->GetCurrentCellId();
-      needsBoundary[cell] = count > 3;
       for (vtkIdType corner = 0; corner < count; ++corner)
       {
         if (!flags || flags->GetValue(points[corner]) != 0)
@@ -231,7 +232,7 @@ bool vtkWebGPUBoundaryEdges::UpdateTopology(const std::vector<vtkPolyData*>& mes
         }
         // Keep both incidences when a visible edge separates triangles in the
         // same patch. Their facing can differ; union coverage blends them once.
-        this->Segments.push_back({ static_cast<std::uint32_t>(pointOffset + a),
+        segments.push_back({ static_cast<std::uint32_t>(pointOffset + a),
           static_cast<std::uint32_t>(pointOffset + b), owner,
           count == 3 ? static_cast<std::uint32_t>(pointOffset + points[(corner + 2) % count])
                      : std::numeric_limits<std::uint32_t>::max() });
@@ -240,13 +241,39 @@ bool vtkWebGPUBoundaryEdges::UpdateTopology(const std::vector<vtkPolyData*>& mes
     pointOffset += mesh->GetNumberOfPoints();
   }
   // Contiguous per-owner ranges provide an exact fallback if a screen tile fills.
-  std::stable_sort(this->Segments.begin(), this->Segments.end(),
+  std::stable_sort(segments.begin(), segments.end(),
     [](const Segment& a, const Segment& b) { return a.Owner < b.Owner; });
+  // Bound the dense-tile fallback's per-fragment search. Larger patches retain
+  // their analytic edges as a whole, rather than silently truncating a stroke.
+  // 256 segments cover a quad boundary through six levels of subdivision.
+  constexpr std::uint32_t maximumOwnerSegments = 256;
+  std::vector<std::uint32_t> ownerSizes(nextOwner, 0);
+  for (const auto& segment : segments)
+  {
+    auto& size = ownerSizes[segment.Owner];
+    size = std::min(size + 1, maximumOwnerSegments + 1);
+  }
+  for (auto& owner : cellOwners)
+  {
+    if (ownerSizes[owner] > maximumOwnerSegments)
+    {
+      owner = 0;
+    }
+  }
+  segments.erase(
+    std::remove_if(segments.begin(), segments.end(), [&ownerSizes](const Segment& segment)
+      { return ownerSizes[segment.Owner] > maximumOwnerSegments; }),
+    segments.end());
+  if (segments.empty())
+  {
+    return true;
+  }
   const std::uint64_t rangesOffset = 4 + cellOwners.size();
   const std::uint64_t segmentsOffset = rangesOffset + 2ull * nextOwner;
-  if (segmentsOffset + 4ull * this->Segments.size() >= std::numeric_limits<std::uint32_t>::max())
+  if (segmentsOffset + 4ull * segments.size() >= std::numeric_limits<std::uint32_t>::max())
   {
-    vtkGenericWarningMacro("Boundary topology exceeds 32-bit indexing limits.");
+    vtkGenericWarningMacro(
+      "Boundary topology exceeds 32-bit indexing limits; using triangle-local edges.");
     this->Valid = false;
     return true;
   }
@@ -255,9 +282,9 @@ bool vtkWebGPUBoundaryEdges::UpdateTopology(const std::vector<vtkPolyData*>& mes
     nextOwner };
   this->Topology.insert(this->Topology.end(), cellOwners.begin(), cellOwners.end());
   this->Topology.resize(segmentsOffset, 0);
-  for (std::size_t i = 0; i < this->Segments.size(); ++i)
+  for (std::size_t i = 0; i < segments.size(); ++i)
   {
-    const auto& segment = this->Segments[i];
+    const auto& segment = segments[i];
     auto* range = &this->Topology[rangesOffset + 2ull * segment.Owner];
     if (range[1] == 0)
     {
@@ -267,6 +294,7 @@ bool vtkWebGPUBoundaryEdges::UpdateTopology(const std::vector<vtkPolyData*>& mes
     this->Topology.insert(
       this->Topology.end(), { segment.Start, segment.End, segment.Owner, segment.ThirdPoint });
   }
+  this->SegmentCount = static_cast<std::uint32_t>(segments.size());
   return true;
 }
 
@@ -322,22 +350,28 @@ bool vtkWebGPUBoundaryEdges::Update(vtkRenderer* renderer, vtkActor* actor, WGPU
   }
   auto* window = vtkWebGPURenderWindow::SafeDownCast(renderer->GetRenderWindow());
   auto* configuration = window->GetWGPUConfiguration();
+  constexpr std::uint32_t capacity = 32;
+  WGPULimits limits = WGPU_LIMITS_INIT;
+  wgpuDeviceGetLimits(configuration->GetDevice(), &limits);
+  const std::uint64_t maximumBufferSize =
+    std::min({ limits.maxBufferSize, limits.maxStorageBufferBindingSize, this->MaximumBufferSize });
+  const std::uint64_t topologyBytes = this->Topology.size() * sizeof(std::uint32_t);
+  const std::uint64_t projectedBytes = 32 + 32ull * this->SegmentCount;
+  if (topologyBytes > maximumBufferSize || projectedBytes > maximumBufferSize ||
+    4ull * (capacity + 1) > maximumBufferSize)
+  {
+    vtkGenericWarningMacro(
+      "Boundary edge buffers exceed the storage-buffer limit; using triangle-local edges.");
+    this->ReleaseGraphicsResources();
+    this->ResourcesValid = false;
+    return true;
+  }
   if (!this->Initialize(configuration))
   {
+    vtkGenericWarningMacro("Cannot initialize boundary projection; using triangle-local edges.");
+    this->ReleaseGraphicsResources();
     this->ResourcesValid = false;
-    return false;
-  }
-  WGPULimits limits = WGPU_LIMITS_INIT;
-  wgpuDeviceGetLimits(this->Device, &limits);
-  const std::uint64_t maximumBufferSize =
-    std::min(limits.maxBufferSize, limits.maxStorageBufferBindingSize);
-  const std::uint64_t topologyBytes = this->Topology.size() * sizeof(std::uint32_t);
-  const std::uint64_t projectedBytes = 32 + 32ull * this->Segments.size();
-  if (topologyBytes > maximumBufferSize || projectedBytes > maximumBufferSize)
-  {
-    vtkGenericWarningMacro("Boundary edge buffers exceed this device's storage-buffer limit.");
-    this->ResourcesValid = false;
-    return false;
+    return true;
   }
   if (this->TopologyDirty || !this->TopologyBuffer)
   {
@@ -396,11 +430,10 @@ bool vtkWebGPUBoundaryEdges::Update(vtkRenderer* renderer, vtkActor* actor, WGPU
   {
     std::copy_n(clippingPlanes[i], 4, parameters.ClippingPlanes[i]);
   }
-  parameters.Counts[0] = static_cast<std::uint32_t>(this->Segments.size());
+  parameters.Counts[0] = static_cast<std::uint32_t>(this->SegmentCount);
   parameters.Counts[1] = this->Topology[0];
   parameters.Counts[2] = this->Topology[1];
   parameters.Counts[3] = this->Topology[2];
-  constexpr std::uint32_t capacity = 32;
   std::uint32_t tileSize = 16;
   std::uint64_t tileBytes;
   do
@@ -476,7 +509,7 @@ bool vtkWebGPUBoundaryEdges::Update(vtkRenderer* renderer, vtkActor* actor, WGPU
   wgpuComputePassEncoderSetPipeline(pass, this->ClearPipeline);
   dispatch(static_cast<std::uint64_t>(parameters.Grid[0]) * parameters.Grid[1]);
   wgpuComputePassEncoderSetPipeline(pass, this->ProjectPipeline);
-  dispatch(this->Segments.size());
+  dispatch(this->SegmentCount);
   wgpuComputePassEncoderEnd(pass);
   view.LastParameters = parameters;
   view.LastPointsTime = this->PointsTime;
@@ -496,6 +529,13 @@ void vtkWebGPUBoundaryEdges::ReleaseGraphicsResources()
 {
   this->ResourcesValid = true;
   this->CurrentView = nullptr;
+  for (auto& item : this->Views)
+  {
+    if (auto* renderer = vtkWebGPURenderer::SafeDownCast(item.second.Renderer))
+    {
+      renderer->InvalidateBundle();
+    }
+  }
   this->Views.clear();
   this->TopologyBuffer = nullptr;
   this->ComputeLayout = nullptr;

@@ -814,21 +814,11 @@ void vtkWebGPUPolyDataMapper::RenderPiece(vtkRenderer* renderer, vtkActor* actor
       this->UpdateClippingPlanesBuffer(wgpuConfiguration, actor);
       this->UpdateMeshTopologyBuffers(wgpuConfiguration, displayProperty);
       this->UpdateBoundaryEdges(renderer, actor);
-      if (this->BoundaryEdges && !this->BoundaryEdges->IsValid())
-      {
-        vtkErrorMacro(
-          "Unable to render continuous surface edges with the available GPU resources.");
-        return;
-      }
       this->SynchronizeActorPipelines(renderer, actor);
       break;
     }
     case vtkWebGPURenderer::RenderStageEnum::RecordingCommands:
     {
-      if (this->BoundaryEdges && !this->BoundaryEdges->IsValid())
-      {
-        return;
-      }
       if (!vtkWebGPUPolyDataMapper::ShouldRecordDrawCommands(
             wgpuRenderer, vtkWebGPUActor::SafeDownCast(actor)))
       {
@@ -1372,10 +1362,6 @@ void vtkWebGPUPolyDataMapper::RecordDrawCommands(
 {
   vtkLogScopeFunction(TRACE);
   WGPURenderPassEncoder encoder(passEncoder);
-  if (this->BoundaryEdges && !this->BoundaryEdges->IsValid())
-  {
-    return;
-  }
   wgpuRenderPassEncoderSetBindGroup(encoder, 2, this->GetMeshAttributeBindGroup(renderer, actor),
     this->MeshAttributeDynamicOffsets.size(), this->MeshAttributeDynamicOffsets.data());
   this->SetVertexBuffers(passEncoder);
@@ -1426,10 +1412,6 @@ void vtkWebGPUPolyDataMapper::RecordDrawCommands(
   vtkRenderer* renderer, vtkActor* actor, const WGPURenderBundleEncoder& bundleEncoder)
 {
   vtkLog(TRACE, "record draw commands to bundle");
-  if (this->BoundaryEdges && !this->BoundaryEdges->IsValid())
-  {
-    return;
-  }
   WGPURenderBundleEncoder encoder(bundleEncoder);
   wgpuRenderBundleEncoderSetBindGroup(encoder, 2, this->GetMeshAttributeBindGroup(renderer, actor),
     this->MeshAttributeDynamicOffsets.size(), this->MeshAttributeDynamicOffsets.data());
@@ -3403,7 +3385,7 @@ std::vector<vtkPolyData*> vtkWebGPUPolyDataMapper::GetBoundaryEdgeInputs()
 
 bool vtkWebGPUPolyDataMapper::HasBoundaryEdges() const
 {
-  return this->BoundaryEdges && this->BoundaryEdges->IsActive() && this->BoundaryEdges->IsValid();
+  return this->BoundaryEdges && this->BoundaryEdges->IsActive();
 }
 
 bool vtkWebGPUPolyDataMapper::UpdateBoundaryEdges(vtkRenderer* renderer, vtkActor* actor)

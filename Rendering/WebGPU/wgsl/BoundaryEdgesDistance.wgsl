@@ -25,8 +25,8 @@ fn boundary_distance(p: vec2f, owner: u32, front: bool) -> f32 {
   let count = boundary_tiles[tile];
   var distance = 3.4e38;
   if (count > grid.w) {
-    // Never truncate a stroke when a dense tile overflows. Search this patch's
-    // complete range; unrelated cells do not contribute to its coverage.
+    // Never truncate a stroke when a dense tile overflows. Topology selection
+    // bounds each complete range to 256 segments; larger patches stay analytic.
     let range = boundary_topology[1] + 2u * owner;
     let first = boundary_topology[range];
     let size = boundary_topology[range + 1u];
