@@ -2,14 +2,19 @@
 
 WebGPU now renders continuous polygon boundaries across hidden tessellation
 edges. This removes the small gaps that can make recovered higher-order cell
-edges look dashed. Ordinary triangles retain their existing rendering path.
+edges look dashed. Triangles and polygons without explicitly hidden edges retain
+their existing rendering path and do not allocate boundary projection buffers.
 
 The polygonal and composite mappers cache boundary topology and project it into
 screen tiles when geometry, camera, actor, clipping, or edge width changes.
 Fragments combine nearby segments before applying edge opacity, including at
 joins. Front- and back-facing boundaries remain separate when a curved cell
 folds in projection. Dense tiles search the complete cell boundary instead of
-dropping segments.
+dropping segments. This search is limited to patches with at most 256 boundary
+segments, enough for a quad through six levels of subdivision. Larger patches
+retain their existing triangle-local edges. If boundary buffers exceed device
+limits, the mapper warns once and falls back to triangle-local edges while
+continuing to render the surface.
 
 `vtkRecoverGeometryWireframe` now preserves original point identity through
 `vtkDataSetAttributes::EDGEFLAG_ORIGINAL_POINT_IDS()` information on its edge-flag
