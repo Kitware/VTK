@@ -5,7 +5,6 @@
 #include "FXAA.h"
 #include "Private/vtkWebGPUBindGroupInternals.h"
 #include "Private/vtkWebGPUHandle.h"
-#include "Private/vtkWebGPUHelpersPrivate.h"
 #include "Private/vtkWebGPUShaderModuleInternals.h"
 #include "vtkFXAAOptions.h"
 #include "vtkNew.h"
@@ -70,13 +69,13 @@ struct vtkWebGPUFXAAFilter::Internals
     target.format = format;
     WGPUFragmentState fragment = WGPU_FRAGMENT_STATE_INIT;
     fragment.module = module;
-    fragment.entryPoint = vtkWebGPUMakeStringView("fragmentMain");
+    fragment.entryPoint = WGPUStringView{ "fragmentMain", WGPU_STRLEN };
     fragment.targetCount = 1;
     fragment.targets = &target;
     WGPURenderPipelineDescriptor descriptor = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
-    descriptor.label = vtkWebGPUMakeStringView("FXAA");
+    descriptor.label = WGPUStringView{ "FXAA", WGPU_STRLEN };
     descriptor.vertex.module = module;
-    descriptor.vertex.entryPoint = vtkWebGPUMakeStringView("vertexMain");
+    descriptor.vertex.entryPoint = WGPUStringView{ "vertexMain", WGPU_STRLEN };
     descriptor.fragment = &fragment;
     this->Pipeline =
       vtkWebGPU::RenderPipeline::Acquire(wgpuDeviceCreateRenderPipeline(device, &descriptor));
@@ -87,12 +86,12 @@ struct vtkWebGPUFXAAFilter::Internals
     this->Layout =
       vtkWebGPU::BindGroupLayout::Acquire(wgpuRenderPipelineGetBindGroupLayout(this->Pipeline, 0));
     WGPUBufferDescriptor buffer = WGPU_BUFFER_DESCRIPTOR_INIT;
-    buffer.label = vtkWebGPUMakeStringView("FXAA options");
+    buffer.label = WGPUStringView{ "FXAA options", WGPU_STRLEN };
     buffer.size = sizeof(Parameters);
     buffer.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
     this->Uniform = vtkWebGPU::Buffer::Acquire(wgpuDeviceCreateBuffer(device, &buffer));
     WGPUSamplerDescriptor sampler = WGPU_SAMPLER_DESCRIPTOR_INIT;
-    sampler.label = vtkWebGPUMakeStringView("FXAA linear sampler");
+    sampler.label = WGPUStringView{ "FXAA linear sampler", WGPU_STRLEN };
     sampler.addressModeU = WGPUAddressMode_ClampToEdge;
     sampler.addressModeV = WGPUAddressMode_ClampToEdge;
     sampler.addressModeW = WGPUAddressMode_ClampToEdge;
@@ -114,7 +113,7 @@ struct vtkWebGPUFXAAFilter::Internals
       return false;
     }
     WGPUTextureDescriptor descriptor = WGPU_TEXTURE_DESCRIPTOR_INIT;
-    descriptor.label = vtkWebGPUMakeStringView("FXAA input");
+    descriptor.label = WGPUStringView{ "FXAA input", WGPU_STRLEN };
     descriptor.size.width = width;
     descriptor.size.height = height;
     descriptor.size.depthOrArrayLayers = 1;
@@ -206,7 +205,7 @@ bool vtkWebGPUFXAAFilter::Execute(
   wgpuQueueWriteBuffer(impl.Queue, impl.Uniform, 0, &parameters, sizeof(parameters));
 
   WGPUCommandEncoderDescriptor descriptor = WGPU_COMMAND_ENCODER_DESCRIPTOR_INIT;
-  descriptor.label = vtkWebGPUMakeStringView("FXAA");
+  descriptor.label = WGPUStringView{ "FXAA", WGPU_STRLEN };
   auto encoder =
     vtkWebGPU::CommandEncoder::Acquire(wgpuDeviceCreateCommandEncoder(device, &descriptor));
   WGPUTexelCopyTextureInfo input = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
@@ -224,7 +223,7 @@ bool vtkWebGPUFXAAFilter::Execute(
   attachment.loadOp = WGPULoadOp_Load;
   attachment.storeOp = WGPUStoreOp_Store;
   WGPURenderPassDescriptor passDescriptor = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
-  passDescriptor.label = vtkWebGPUMakeStringView("FXAA");
+  passDescriptor.label = WGPUStringView{ "FXAA", WGPU_STRLEN };
   passDescriptor.colorAttachmentCount = 1;
   passDescriptor.colorAttachments = &attachment;
   auto pass = vtkWebGPU::RenderPassEncoder::Acquire(
