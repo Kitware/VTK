@@ -179,6 +179,7 @@ set(cxx_tests
   TestTextureModifiedInput.cxx,NO_DATA,NO_VALID
   TestTextureRGBA.cxx
   TestTextureRGBADepthPeeling.cxx
+  TestTextureReplacedInput.cxx,NO_DATA,NO_VALID
   TestTextureSize.cxx,NO_VALID
   TestTextureTransform.cxx,NO_DATA,NO_VALID
   TestTextureWrap.cxx
