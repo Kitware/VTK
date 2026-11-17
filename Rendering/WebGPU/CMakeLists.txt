@@ -212,7 +212,8 @@ set(private_shader_files
   slang/vtkFrustumCullingSlang.slang
   slang/vtkOcclusionCullingCopyDepthTextureSlang.slang
   slang/vtkOcclusionCullingDepthMipmapsSlang.slang
-  slang/vtkOcclusionCullingPropsCullingSlang.slang)
+  slang/vtkOcclusionCullingPropsCullingSlang.slang
+  slang/vtkContextDevice2DSlang.slang)
 
 set(public_shader_files
   Testing/Cxx/TestShaders/TestComputePassShader.wgsl

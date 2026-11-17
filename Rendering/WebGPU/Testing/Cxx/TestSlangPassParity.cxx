@@ -2,12 +2,19 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include "vtkActor.h"
+#include "vtkBrush.h"
 #include "vtkCamera.h"
 #include "vtkCellArray.h"
+#include "vtkContext2D.h"
+#include "vtkContextActor.h"
+#include "vtkContextItem.h"
+#include "vtkContextScene.h"
 #include "vtkCullerCollection.h"
 #include "vtkElevationFilter.h"
 #include "vtkImageData.h"
 #include "vtkNew.h"
+#include "vtkObjectFactory.h"
+#include "vtkPen.h"
 #include "vtkPlaneSource.h"
 #include "vtkPointData.h"
 #include "vtkPointSource.h"
@@ -257,6 +264,54 @@ void OcclusionCulling(vtkRenderer* renderer)
   renderer->ResetCameraClippingRange();
 }
 
+// A filled quad, thin lines and an image: the context device's triangle, line and textured
+// pipelines.
+class ContextShapes : public vtkContextItem
+{
+public:
+  static ContextShapes* New();
+  vtkTypeMacro(ContextShapes, vtkContextItem);
+
+  bool Paint(vtkContext2D* painter) override
+  {
+    painter->GetBrush()->SetColor(220, 90, 40, 255);
+    painter->DrawQuad(10, 10, 70, 20, 60, 70, 15, 55);
+    painter->GetPen()->SetColor(40, 170, 230, 255);
+    painter->GetPen()->SetWidth(1);
+    float lines[8] = { 5, 100, 60, 80, 60, 80, 115, 105 };
+    painter->DrawLines(lines, 4);
+    painter->DrawImage(70, 25, this->Image);
+    return true;
+  }
+
+  vtkSmartPointer<vtkImageData> Image;
+};
+vtkStandardNewMacro(ContextShapes);
+
+void Context2D(vtkRenderer* renderer)
+{
+  auto image = vtkSmartPointer<vtkImageData>::New();
+  image->SetDimensions(16, 16, 1);
+  image->AllocateScalars(VTK_UNSIGNED_CHAR, 4);
+  auto* texels = static_cast<unsigned char*>(image->GetScalarPointer());
+  for (int j = 0; j < 16; ++j)
+  {
+    for (int i = 0; i < 16; ++i)
+    {
+      unsigned char* texel = texels + 4 * (16 * j + i);
+      texel[0] = static_cast<unsigned char>(16 * i);
+      texel[1] = static_cast<unsigned char>(16 * j);
+      texel[2] = 160;
+      texel[3] = 255;
+    }
+  }
+  vtkNew<ContextShapes> shapes;
+  shapes->Image = image;
+  vtkNew<vtkContextActor> actor;
+  actor->GetScene()->AddItem(shapes);
+  renderer->AddActor(actor);
+}
+
 void Gradient(vtkRenderer* renderer, vtkViewport::GradientModes mode, bool dither)
 {
   renderer->GradientBackgroundOn();
@@ -405,6 +460,7 @@ int TestSlangPassParity(int, char*[])
       [](vtkRenderer* renderer) { Textured(renderer, true); } },
     { "present and depth readback", { "ColorCopy", "DepthCopy" }, AddSphere, true },
     { "deep framebuffer resolve", { "DeepFramebufferResolve" }, TranslucentSpheres },
+    { "context 2D", { "ContextDevice2D" }, Context2D },
     { "deep framebuffer resolve around opaque geometry", { "DeepFramebufferResolve" },
       TranslucentSpheresAroundOpaque },
     { "cells to triangles, lines and vertices", { "CellToGraphicsPrimitive" },

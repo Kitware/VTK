@@ -72,11 +72,11 @@ With the global switch (`vtkWebGPUShaderProperty::SetGlobalUseSlang` or
 `VTK_WEBGPU_SLANG=1`), the passes outside the mappers compile from Slang
 programs in `Rendering/WebGPU/slang/` as well: the renderer background (solid
 and gradient), the deep framebuffer resolve, presenting the window, depth
-readback, cell to primitive conversion, and the frustum and occlusion
-cullers. A skybox and the point cloud mapper's depth copies follow their
-prop's request instead. These passes take no customization, render exactly
-like their WGSL, and fall back to it with one error when the Slang compile
-fails.
+readback, cell to primitive conversion, the frustum and occlusion cullers, and
+`vtkWebGPUContextDevice2D` (2D context drawing). A skybox and the point cloud
+mapper's depth copies follow their prop's request instead. These passes take
+no customization, render exactly like their WGSL, and fall back to it with one
+error when the Slang compile fails.
 
 `vtkWebGPUComputePass::SetSlangShaderSource` takes a Slang compute shader
 beside the WGSL one. The pass compiles it through SlangKit with its entry

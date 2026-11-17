@@ -291,6 +291,12 @@ private:
   void UpdatePaintUniforms(const unsigned char color[4]);
 
   /**
+   * @brief Create the triangle, line and textured pipelines from the WGSL or, when the global
+   * Slang switch is on, the Slang shader.
+   */
+  void CreatePipelines();
+
+  /**
    * @brief Create Pipelines and inject constant and primitive
    */
   WGPURenderPipeline CreatePipelineWithConstants(float haveTCoordsVal = 0.0f,

@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
 // SPDX-License-Identifier: BSD-3-Clause
 
-override haveTCoords: f32 = 0.0;
-override haveLines: f32 = 0.0;
+// Set by id, so the Slang build of this shader takes the same constants.
+@id(0) override haveTCoords: f32 = 0.0;
+@id(1) override haveLines: f32 = 0.0;
 
 struct CameraUniforms {
     WCDCMatrix: mat4x4f,
