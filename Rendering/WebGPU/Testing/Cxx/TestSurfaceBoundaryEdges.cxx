@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include "Private/vtkWebGPUBoundaryEdges.h"
 #include "vtkActor.h"
 #include "vtkCamera.h"
 #include "vtkCellArray.h"
@@ -9,6 +10,7 @@
 #include "vtkDataSetSurfaceFilter.h"
 #include "vtkIdTypeArray.h"
 #include "vtkNew.h"
+#include "vtkObjectFactory.h"
 #include "vtkPartitionedDataSet.h"
 #include "vtkPlane.h"
 #include "vtkPointData.h"
@@ -22,6 +24,7 @@
 #include "vtkRenderWindowInteractor.h"
 #include "vtkRenderer.h"
 #include "vtkUnstructuredGrid.h"
+#include "vtkWebGPUPolyDataMapper.h"
 #include "vtkWebGPURenderer.h"
 
 #include <array>
@@ -29,6 +32,21 @@
 
 namespace
 {
+class vtkBoundaryBudgetMapper : public vtkWebGPUPolyDataMapper
+{
+public:
+  static vtkBoundaryBudgetMapper* New();
+  vtkTypeMacro(vtkBoundaryBudgetMapper, vtkWebGPUPolyDataMapper);
+  void LimitBoundaryBuffers(std::uint64_t bytes)
+  {
+    if (this->BoundaryEdges)
+    {
+      this->BoundaryEdges->SetMaximumBufferSize(bytes);
+    }
+  }
+};
+vtkStandardNewMacro(vtkBoundaryBudgetMapper);
+
 vtkSmartPointer<vtkPolyData> MakeSurface(int resolution, bool curved)
 {
   vtkNew<vtkPoints> points;
@@ -115,9 +133,52 @@ void SetEdges(vtkActor* actor, double width, double opacity)
 int TestSurfaceBoundaryEdges(int argc, char* argv[])
 {
   bool folded = false;
+  bool fallback = false;
   for (int i = 1; i < argc; ++i)
   {
     folded |= std::string(argv[i]) == "--folded";
+    fallback |= std::string(argv[i]) == "--fallback";
+  }
+  if (fallback)
+  {
+    vtkNew<vtkRenderWindow> window;
+    window->SetSize(800, 400);
+    window->SetMultiSamples(0);
+    vtkNew<vtkRenderWindowInteractor> interactor;
+    interactor->SetRenderWindow(window);
+    std::array<vtkSmartPointer<vtkBoundaryBudgetMapper>, 2> mappers;
+    for (int i = 0; i < 2; ++i)
+    {
+      mappers[i] = vtkSmartPointer<vtkBoundaryBudgetMapper>::New();
+      // Left: change from continuous coverage to a resource-limit fallback.
+      // Right: a patch exceeds the bounded dense-tile search from the first frame.
+      mappers[i]->SetInputData(MakeSurface(i == 0 ? 32 : 256, false));
+      mappers[i]->ScalarVisibilityOff();
+      vtkNew<vtkActor> actor;
+      actor->SetMapper(mappers[i]);
+      SetEdges(actor, 16, 1);
+      actor->RotateZ(17);
+      vtkNew<vtkWebGPURenderer> renderer;
+      renderer->SetViewport(0.5 * i, 0, 0.5 * (i + 1), 1);
+      renderer->SetBackground(0.95, 0.96, 0.98);
+      renderer->SetUseRenderBundles(i == 0);
+      renderer->AddActor(actor);
+      renderer->GetActiveCamera()->ParallelProjectionOn();
+      window->AddRenderer(renderer);
+      renderer->ResetCamera();
+      renderer->GetActiveCamera()->Zoom(1.2);
+    }
+    window->Render();
+    // Keep ordinary geometry buffers available while rejecting boundary buffers.
+    mappers[0]->LimitBoundaryBuffers(1024);
+    window->Render();
+    window->Render();
+    const int result = vtkRegressionTestImageThreshold(window, 0.005);
+    if (result == vtkRegressionTester::DO_INTERACTOR)
+    {
+      interactor->Start();
+    }
+    return !result;
   }
   if (folded)
   {

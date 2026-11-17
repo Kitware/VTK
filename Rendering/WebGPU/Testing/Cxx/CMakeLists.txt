@@ -4,12 +4,14 @@ endif ()
 list(APPEND VTK::RenderingWebGPU_ARGS
   --vtk-factory-prefer RenderingBackend=WebGPU)
 set(TestSurfaceBoundaryEdgesFolded_ARGS --folded)
+set(TestSurfaceBoundaryEdgesFallback_ARGS --fallback)
 # (vtk/vtk#19322): Add baselines for these unit tests
 vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   TestClippingPlaneRemoval.cxx,NO_DATA,NO_VALID
   TestFXAA.cxx,NO_DATA,NO_VALID
   TestSurfaceBoundaryEdges.cxx,NO_DATA,NO_SERDES
   TestSurfaceBoundaryEdgesFolded,TestSurfaceBoundaryEdges.cxx,NO_DATA,NO_SERDES
+  TestSurfaceBoundaryEdgesFallback,TestSurfaceBoundaryEdges.cxx,NO_DATA,NO_SERDES
   TestComputeDoublePipelineRenderBuffer.cxx,NO_DATA
   TestDeepFramebufferCapacity.cxx,NO_DATA,NO_SERDES
   TestDeepFramebufferTraversalLimit.cxx,NO_DATA,NO_VALID
@@ -100,6 +102,7 @@ set_property(TEST
   VTK::RenderingWebGPUCxx-TestComputeOcclusionCullingSkyboxBlur
   VTK::RenderingWebGPUCxx-TestSurfaceBoundaryEdges
   VTK::RenderingWebGPUCxx-TestSurfaceBoundaryEdgesFolded
+  VTK::RenderingWebGPUCxx-TestSurfaceBoundaryEdgesFallback
   VTK::RenderingWebGPUCxx-TestDeepFramebufferImageBasedLighting
   VTK::RenderingWebGPUCxx-TestDeepFramebufferOpaqueOcclusion
   VTK::RenderingWebGPUCxx-TestEdgeFlagsTriangleStrips
