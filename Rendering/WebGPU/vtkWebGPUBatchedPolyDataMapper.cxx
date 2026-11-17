@@ -181,6 +181,10 @@ void vtkWebGPUBatchedPolyDataMapper::RenderPiece(vtkRenderer* renderer, vtkActor
         this->SyncedForPointSelection = this->SelectingPoints;
         this->SyncedForTranslucentGeometry = translucent;
       }
+      else if (this->UpdateBoundaryEdges(renderer, actor))
+      {
+        this->Superclass::RenderPiece(renderer, actor);
+      }
       else
       {
         // The buffers are up to date for the actor that synchronized them. This actor may
@@ -454,6 +458,20 @@ void vtkWebGPUBatchedPolyDataMapper::UpdateMeshGeometryBuffers(
       "Write composite properties");
     iMesh++;
   }
+}
+
+//------------------------------------------------------------------------------
+std::vector<vtkPolyData*> vtkWebGPUBatchedPolyDataMapper::GetBoundaryEdgeInputs()
+{
+  std::vector<vtkPolyData*> meshes;
+  for (const auto& entry : this->VTKPolyDataToBatchElement)
+  {
+    if (entry.second->Visibility)
+    {
+      meshes.push_back(entry.second->PolyData);
+    }
+  }
+  return meshes;
 }
 
 //------------------------------------------------------------------------------

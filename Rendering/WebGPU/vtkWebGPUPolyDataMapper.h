@@ -14,6 +14,7 @@
 #include "vtk_wgpu.h"                          // for webgpu C API
 
 #include <array>         // for ivar
+#include <memory>        // for ivar
 #include <unordered_set> // for the not set compute render buffers
 #include <utility>       // for std::pair
 #include <vector>        // for ivar
@@ -22,6 +23,7 @@ VTK_ABI_NAMESPACE_BEGIN
 class vtkCellArray;
 class vtkOverrideAttribute;
 class vtkWebGPUActor;
+class vtkWebGPUBoundaryEdges;
 class vtkWebGPURenderWindow;
 class vtkWebGPURenderer;
 class vtkWebGPUComputeRenderBuffer;
@@ -221,6 +223,15 @@ protected:
    * which attributes are available. Scalars should have been mapped if required.
    */
   virtual void DeducePointCellAttributeAvailability();
+
+  // Mesh order must match the shared point and cell buffers.
+  virtual std::vector<vtkPolyData*> GetBoundaryEdgeInputs();
+  bool UpdateBoundaryEdges(vtkRenderer* renderer, vtkActor* actor);
+  bool HasBoundaryEdges() const;
+  WGPUBindGroup GetMeshAttributeBindGroup(vtkRenderer* renderer, vtkActor* actor);
+  void ReplaceShaderBoundaryBindings(
+    GraphicsPipelineType pipelineType, std::string& vss, std::string& fss);
+  std::unique_ptr<vtkWebGPUBoundaryEdges> BoundaryEdges;
 
   /**
    * Allow subclasses to customize the entries in the bind group layout corresponding to

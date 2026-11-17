@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
 // SPDX-License-Identifier: BSD-3-Clause
 #include "vtkWebGPUPolyDataMapper.h"
+#include "BoundaryEdgesDistance.h"
+#include "Private/vtkWebGPUBoundaryEdges.h"
 
 #include "Private/vtkWebGPUHandle.h"
 #include "Private/vtkWebGPUHelpersPrivate.h"
@@ -811,11 +813,22 @@ void vtkWebGPUPolyDataMapper::RenderPiece(vtkRenderer* renderer, vtkActor* actor
       }
       this->UpdateClippingPlanesBuffer(wgpuConfiguration, actor);
       this->UpdateMeshTopologyBuffers(wgpuConfiguration, displayProperty);
+      this->UpdateBoundaryEdges(renderer, actor);
+      if (this->BoundaryEdges && !this->BoundaryEdges->IsValid())
+      {
+        vtkErrorMacro(
+          "Unable to render continuous surface edges with the available GPU resources.");
+        return;
+      }
       this->SynchronizeActorPipelines(renderer, actor);
       break;
     }
     case vtkWebGPURenderer::RenderStageEnum::RecordingCommands:
     {
+      if (this->BoundaryEdges && !this->BoundaryEdges->IsValid())
+      {
+        return;
+      }
       if (!vtkWebGPUPolyDataMapper::ShouldRecordDrawCommands(
             wgpuRenderer, vtkWebGPUActor::SafeDownCast(actor)))
       {
@@ -860,6 +873,10 @@ void vtkWebGPUPolyDataMapper::SynchronizeActorPipelines(vtkRenderer* renderer, v
   if (rebuildPipelines)
   {
     vtkLog(TRACE, "rebuild graphics pipelines");
+    if (this->BoundaryEdges)
+    {
+      this->BoundaryEdges->InvalidateRenderBindGroups();
+    }
     // Create bind group for the point/cell attribute buffers.
     vtkWebGPU::ReleaseAndNull(this->MeshAttributeBindGroup, wgpuBindGroupRelease);
     this->MeshAttributeBindGroup = this->CreateMeshAttributeBindGroup(
@@ -1355,7 +1372,11 @@ void vtkWebGPUPolyDataMapper::RecordDrawCommands(
 {
   vtkLogScopeFunction(TRACE);
   WGPURenderPassEncoder encoder(passEncoder);
-  wgpuRenderPassEncoderSetBindGroup(encoder, 2, this->MeshAttributeBindGroup,
+  if (this->BoundaryEdges && !this->BoundaryEdges->IsValid())
+  {
+    return;
+  }
+  wgpuRenderPassEncoderSetBindGroup(encoder, 2, this->GetMeshAttributeBindGroup(renderer, actor),
     this->MeshAttributeDynamicOffsets.size(), this->MeshAttributeDynamicOffsets.data());
   this->SetVertexBuffers(passEncoder);
 
@@ -1405,8 +1426,12 @@ void vtkWebGPUPolyDataMapper::RecordDrawCommands(
   vtkRenderer* renderer, vtkActor* actor, const WGPURenderBundleEncoder& bundleEncoder)
 {
   vtkLog(TRACE, "record draw commands to bundle");
+  if (this->BoundaryEdges && !this->BoundaryEdges->IsValid())
+  {
+    return;
+  }
   WGPURenderBundleEncoder encoder(bundleEncoder);
-  wgpuRenderBundleEncoderSetBindGroup(encoder, 2, this->MeshAttributeBindGroup,
+  wgpuRenderBundleEncoderSetBindGroup(encoder, 2, this->GetMeshAttributeBindGroup(renderer, actor),
     this->MeshAttributeDynamicOffsets.size(), this->MeshAttributeDynamicOffsets.data());
   this->SetVertexBuffers(bundleEncoder);
 
@@ -1492,6 +1517,15 @@ std::vector<WGPUBindGroupLayoutEntry> vtkWebGPUPolyDataMapper::GetMeshBindGroupL
   {
     addBufferEntry({ bindingId++, WGPUShaderStage_Vertex | WGPUShaderStage_Fragment,
       WGPUBufferBindingType_ReadOnlyStorage });
+  }
+  if (this->HasBoundaryEdges())
+  {
+    addBufferEntry({ bindingId++, WGPUShaderStage_Vertex | WGPUShaderStage_Fragment,
+      WGPUBufferBindingType_ReadOnlyStorage });
+    addBufferEntry(
+      { bindingId++, WGPUShaderStage_Fragment, WGPUBufferBindingType_ReadOnlyStorage });
+    addBufferEntry(
+      { bindingId++, WGPUShaderStage_Fragment, WGPUBufferBindingType_ReadOnlyStorage });
   }
   return entries;
 }
@@ -1591,6 +1625,12 @@ std::vector<WGPUBindGroupEntry> vtkWebGPUPolyDataMapper::GetMeshBindGroupEntries
   if (this->GetNumberOfClippingPlanes() > 0)
   {
     addBufferEntry(bindingId++, this->ClippingPlanesBuffer);
+  }
+  if (this->HasBoundaryEdges())
+  {
+    addBufferEntry(bindingId++, this->BoundaryEdges->GetTopologyBuffer());
+    addBufferEntry(bindingId++, this->BoundaryEdges->GetProjectedBuffer());
+    addBufferEntry(bindingId++, this->BoundaryEdges->GetTileBuffer());
   }
   return entries;
 }
@@ -3005,6 +3045,7 @@ void vtkWebGPUPolyDataMapper::ApplyShaderReplacements(GraphicsPipelineType pipel
   this->ReplaceShaderActorBindings(pipelineType, wgpuRenderer, wgpuActor, vss, fss);
   this->ReplaceShaderMeshAttributeBindings(pipelineType, wgpuRenderer, wgpuActor, vss, fss);
   this->ReplaceShaderClippingPlanesBindings(pipelineType, wgpuRenderer, wgpuActor, vss, fss);
+  this->ReplaceShaderBoundaryBindings(pipelineType, vss, fss);
   this->ReplaceShaderTopologyBindings(pipelineType, wgpuRenderer, wgpuActor, vss, fss);
   this->ReplaceShaderCustomBindings(pipelineType, wgpuRenderer, wgpuActor, vss, fss);
 
@@ -3355,6 +3396,114 @@ void vtkWebGPUPolyDataMapper::ReplaceShaderClippingPlanesBindings(
 }
 
 //------------------------------------------------------------------------------
+std::vector<vtkPolyData*> vtkWebGPUPolyDataMapper::GetBoundaryEdgeInputs()
+{
+  return { this->CurrentInput };
+}
+
+bool vtkWebGPUPolyDataMapper::HasBoundaryEdges() const
+{
+  return this->BoundaryEdges && this->BoundaryEdges->IsActive() && this->BoundaryEdges->IsValid();
+}
+
+bool vtkWebGPUPolyDataMapper::UpdateBoundaryEdges(vtkRenderer* renderer, vtkActor* actor)
+{
+  if (!this->BoundaryEdges)
+  {
+    auto* property = actor->GetProperty();
+    if (!property->GetEdgeVisibility() || property->GetEdgeOpacity() == 0 ||
+      property->GetRepresentation() != VTK_SURFACE)
+    {
+      return false;
+    }
+    this->BoundaryEdges = std::make_unique<vtkWebGPUBoundaryEdges>();
+  }
+  const bool wasActive = this->HasBoundaryEdges();
+  if (this->BoundaryEdges->UpdateTopology(this->GetBoundaryEdgeInputs()) &&
+    !this->BoundaryEdges->IsActive())
+  {
+    this->BoundaryEdges->ReleaseGraphicsResources();
+  }
+  const auto usesPositions = [](const auto& buffer)
+  { return buffer->GetPointBufferAttribute() == POINT_POSITIONS; };
+  const bool positionsComputedOnGPU = std::any_of(this->SetupComputeRenderBuffers.begin(),
+                                        this->SetupComputeRenderBuffers.end(), usesPositions) ||
+    std::any_of(this->NotSetupComputeRenderBuffers.begin(),
+      this->NotSetupComputeRenderBuffers.end(), usesPositions);
+  const bool resourcesChanged = this->BoundaryEdges->Update(renderer, actor,
+    this->PointBuffers[POINT_POSITIONS].Buffer, this->ClippingPlanesData.PlaneEquations,
+    this->GetNumberOfClippingPlanes() > 0 ? this->ClippingPlanesData.PlaneCount : 0,
+    positionsComputedOnGPU);
+  const bool changed = resourcesChanged || wasActive != this->HasBoundaryEdges();
+  // View buffers can change without changing their layout. Only the render
+  // bundle must be rerecorded in that case; reuse the compiled pipelines.
+  this->RebuildGraphicsPipelines |= wasActive != this->HasBoundaryEdges();
+  if (changed)
+  {
+    vtkWebGPURenderer::SafeDownCast(renderer)->InvalidateBundle();
+  }
+  return changed;
+}
+
+WGPUBindGroup vtkWebGPUPolyDataMapper::GetMeshAttributeBindGroup(
+  vtkRenderer* renderer, vtkActor* actor)
+{
+  if (!this->HasBoundaryEdges())
+  {
+    return this->MeshAttributeBindGroup;
+  }
+  this->BoundaryEdges->SelectView(renderer, actor);
+  if (!this->BoundaryEdges->GetRenderBindGroup())
+  {
+    auto* window = vtkWebGPURenderWindow::SafeDownCast(renderer->GetRenderWindow());
+    this->BoundaryEdges->SetRenderBindGroup(
+      this->CreateMeshAttributeBindGroup(window->GetDevice(), "BoundaryMeshAttributes"));
+  }
+  return this->BoundaryEdges->GetRenderBindGroup();
+}
+
+void vtkWebGPUPolyDataMapper::ReplaceShaderBoundaryBindings(
+  GraphicsPipelineType pipelineType, std::string& vss, std::string& fss)
+{
+  if (!this->HasBoundaryEdges())
+  {
+    return;
+  }
+  auto& binding = this->NumberOfBindings[GROUP_MESH];
+  std::ostringstream vertexCode;
+  vertexCode << "@group(" << GROUP_MESH << ") @binding(" << binding++
+             << ") var<storage, read> boundary_topology: array<u32>;\n";
+  std::ostringstream fragmentCode;
+  fragmentCode << vertexCode.str() << R"(
+struct BoundarySegment {
+  endpoints: vec4f,
+  owner: u32,
+  side: u32,
+  padding1: u32,
+  padding2: u32,
+}
+struct BoundaryProjected {
+  viewport: vec4f,
+  grid: vec4u,
+  segments: array<BoundarySegment>,
+}
+)";
+  fragmentCode << "@group(" << GROUP_MESH << ") @binding(" << binding++
+               << ") var<storage, read> boundary_projected: BoundaryProjected;\n";
+  fragmentCode << "@group(" << GROUP_MESH << ") @binding(" << binding++
+               << ") var<storage, read> boundary_tiles: array<u32>;\n";
+  if (pipelineType == GFX_PIPELINE_TRIANGLES ||
+    pipelineType == GFX_PIPELINE_TRIANGLES_HOMOGENEOUS_CELL_SIZE)
+  {
+    fragmentCode << BoundaryEdgesDistance;
+  }
+  vtkWebGPURenderPipelineCache::Substitute(
+    vss, "//VTK::BoundaryEdges::Bindings", vertexCode.str(), true);
+  vtkWebGPURenderPipelineCache::Substitute(
+    fss, "//VTK::BoundaryEdges::Bindings", fragmentCode.str(), true);
+}
+
+//------------------------------------------------------------------------------
 void vtkWebGPUPolyDataMapper::ReplaceShaderMeshAttributeBindings(
   GraphicsPipelineType vtkNotUsed(pipelineType), vtkWebGPURenderer* vtkNotUsed(wgpuRenderer),
   vtkWebGPUActor* vtkNotUsed(wgpuActor), std::string& vss, std::string& fss)
@@ -3506,6 +3655,10 @@ void vtkWebGPUPolyDataMapper::ReplaceShaderVertexOutputDef(GraphicsPipelineType 
       break;
     case GFX_PIPELINE_TRIANGLES:
     case GFX_PIPELINE_TRIANGLES_HOMOGENEOUS_CELL_SIZE:
+      if (this->HasBoundaryEdges())
+      {
+        codeStream << "  @location(" << id++ << ") @interpolate(flat) boundary_owner: u32,\n";
+      }
       codeStream << "  @location(" << id++ << ") edge_dists: vec3<f32>,\n";
       codeStream << "  @location(" << id++ << ") @interpolate(flat) hide_edge: f32,\n";
       break;
@@ -4139,10 +4292,15 @@ void vtkWebGPUPolyDataMapper::ReplaceVertexShaderEdges(GraphicsPipelineType pipe
     pipelineType == GFX_PIPELINE_TRIANGLES_HOMOGENEOUS_CELL_SIZE)
   {
     std::stringstream codeStream;
+    if (this->HasBoundaryEdges())
+    {
+      codeStream << "output.boundary_owner = boundary_topology[4u + cell_id];\n";
+      codeStream << "if (output.boundary_owner == 0u) {\n";
+    }
     codeStream << R"(// Representation: VTK_SURFACE + Edge visibility turned on
   let representation = getRepresentation(actor.render_options.flags);
   let show_edges = getEdgeVisibility(actor.render_options.flags);
-  if (representation == VTK_SURFACE && show_edges)
+  if (representation == VTK_SURFACE && show_edges && actor.render_options.edge_opacity > 0.0)
   {
     let i0 = primitive_id * 3u;
     let p0_point_id = connectivity[i0];
@@ -4193,6 +4351,10 @@ void vtkWebGPUPolyDataMapper::ReplaceVertexShaderEdges(GraphicsPipelineType pipe
     }
     output.hide_edge = edge_value;
   })";
+    if (this->HasBoundaryEdges())
+    {
+      codeStream << "\n}\n";
+    }
     vtkWebGPURenderPipelineCache::Substitute(
       vss, "//VTK::Edges::Impl", codeStream.str(), /*all=*/true);
   }
@@ -4719,7 +4881,7 @@ void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderEdges(GraphicsPipelineType pi
   var unlit_edge_weight: f32 = 0.0;
   let representation = getRepresentation(actor.render_options.flags);
   let show_edges = getEdgeVisibility(actor.render_options.flags);
-  if (representation == VTK_SURFACE && show_edges)
+  if (representation == VTK_SURFACE && show_edges && actor.render_options.edge_opacity > 0.0)
   {
     let use_line_width_for_edge_thickness = getUseLineWidthForEdgeThickness(actor.render_options.flags);
     let line_width: f32 = select(actor.render_options.edge_width, actor.render_options.line_width, use_line_width_for_edge_thickness);
@@ -4738,6 +4900,7 @@ void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderEdges(GraphicsPipelineType pi
     //                    (v0,v1); so bit0->dists[2], bit1->dists[0], bit2->dists[1].
     // d is the min distance over the visible (boundary) edges; a large value
     // when no edge is boundary so nothing is drawn.
+    //VTK::BoundaryEdges::Distance
     if vertex.hide_edge < 0.0
     {
       d = min(dists[0], min(dists[1], dists[2]));
@@ -4774,6 +4937,14 @@ void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderEdges(GraphicsPipelineType pi
     }
   })",
       /*all=*/true);
+    if (this->HasBoundaryEdges())
+    {
+      vtkWebGPURenderPipelineCache::Substitute(fss, "//VTK::BoundaryEdges::Distance",
+        "if (vertex.boundary_owner != 0u) {\n"
+        "  d = boundary_distance(vertex.position.xy, vertex.boundary_owner, is_front_facing);\n"
+        "} else ",
+        /*all=*/true);
+    }
     vtkWebGPURenderPipelineCache::Substitute(fss, "//VTK::Edges::Color",
       R"(output.color = vec4<f32>(
     mix(output.color.rgb, actor.color_options.edge_color, unlit_edge_weight), output.color.a);)",
@@ -5245,6 +5416,11 @@ void vtkWebGPUPolyDataMapper::ReleaseTopologyBindGroupInfos()
 //------------------------------------------------------------------------------
 void vtkWebGPUPolyDataMapper::ReleaseGraphicsResources(vtkWindow* w)
 {
+  if (this->BoundaryEdges)
+  {
+    this->BoundaryEdges->ReleaseGraphicsResources();
+  }
+
   this->Superclass::ReleaseGraphicsResources(w);
 
   // Release mesh buffers, bind groups and reset the attribute build timestamps.

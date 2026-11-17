@@ -1,0 +1,527 @@
+// SPDX-FileCopyrightText: Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
+// SPDX-License-Identifier: BSD-3-Clause
+#include "vtkWebGPUBoundaryEdges.h"
+
+#include "BoundaryEdgesProject.h"
+#include "Private/vtkWebGPUBindGroupInternals.h"
+#include "Private/vtkWebGPUBindGroupLayoutInternals.h"
+#include "Private/vtkWebGPUPipelineLayoutInternals.h"
+#include "Private/vtkWebGPUShaderModuleInternals.h"
+#include "vtkActor.h"
+#include "vtkCamera.h"
+#include "vtkCellArray.h"
+#include "vtkCellArrayIterator.h"
+#include "vtkIdTypeArray.h"
+#include "vtkInformation.h"
+#include "vtkInformationStringKey.h"
+#include "vtkMatrix4x4.h"
+#include "vtkNew.h"
+#include "vtkPointData.h"
+#include "vtkPoints.h"
+#include "vtkPolyData.h"
+#include "vtkProperty.h"
+#include "vtkRenderer.h"
+#include "vtkUnsignedCharArray.h"
+#include "vtkWebGPUConfiguration.h"
+#include "vtkWebGPURenderWindow.h"
+
+#include <algorithm>
+#include <cstring>
+#include <limits>
+#include <numeric>
+#include <unordered_map>
+
+VTK_ABI_NAMESPACE_BEGIN
+namespace
+{
+struct Edge
+{
+  vtkIdType A;
+  vtkIdType B;
+  Edge(vtkIdType a, vtkIdType b)
+    : A(std::min(a, b))
+    , B(std::max(a, b))
+  {
+  }
+  bool operator==(const Edge& other) const { return this->A == other.A && this->B == other.B; }
+};
+struct EdgeHash
+{
+  std::size_t operator()(const Edge& edge) const
+  {
+    return std::hash<vtkIdType>{}(edge.A) ^ (std::hash<vtkIdType>{}(edge.B) << 1);
+  }
+};
+
+vtkUnsignedCharArray* GetFlags(vtkPolyData* mesh)
+{
+  auto* flags = vtkUnsignedCharArray::SafeDownCast(
+    mesh->GetPointData()->GetAttribute(vtkDataSetAttributes::EDGEFLAG));
+  return flags && flags->GetNumberOfComponents() == 1 &&
+      flags->GetNumberOfTuples() >= mesh->GetNumberOfPoints()
+    ? flags
+    : nullptr;
+}
+
+vtkIdTypeArray* GetOriginalPoints(vtkPolyData* mesh, vtkUnsignedCharArray* flags)
+{
+  const char* name = flags
+    ? flags->GetInformation()->Get(vtkDataSetAttributes::EDGEFLAG_ORIGINAL_POINT_IDS())
+    : nullptr;
+  auto* ids = name ? vtkIdTypeArray::SafeDownCast(mesh->GetPointData()->GetArray(name)) : nullptr;
+  return ids && ids->GetNumberOfComponents() == 1 &&
+      ids->GetNumberOfTuples() >= mesh->GetNumberOfPoints()
+    ? ids
+    : nullptr;
+}
+
+vtkWebGPU::Buffer MakeBuffer(vtkWebGPUConfiguration* configuration, std::uint64_t size,
+  WGPUBufferUsage usage, const char* label)
+{
+  WGPUBufferDescriptor descriptor = WGPU_BUFFER_DESCRIPTOR_INIT;
+  descriptor.label = { label, WGPU_STRLEN };
+  descriptor.size = std::max<std::uint64_t>(size, 4);
+  descriptor.usage = usage;
+  return vtkWebGPU::Buffer::Acquire(configuration->CreateBuffer(descriptor));
+}
+}
+
+bool vtkWebGPUBoundaryEdges::InputState::operator==(const InputState& other) const
+{
+  return this->Objects == other.Objects && this->Times == other.Times &&
+    this->Points == other.Points && this->Cells == other.Cells &&
+    this->PolygonOffset == other.PolygonOffset;
+}
+
+bool vtkWebGPUBoundaryEdges::UpdateTopology(const std::vector<vtkPolyData*>& meshes)
+{
+  std::vector<InputState> inputs;
+  this->PointsTime = 0;
+  for (auto* mesh : meshes)
+  {
+    auto* flags = GetFlags(mesh);
+    auto* originalPoints = GetOriginalPoints(mesh, flags);
+    // The resolved identity array captures changes to EDGEFLAG_ORIGINAL_POINT_IDS.
+    // Do not watch all array information: GetRange() updates its cached range there.
+    inputs.push_back({ { mesh, mesh->GetPolys(), flags, originalPoints },
+      { mesh->GetPolys()->GetMTime(), flags ? flags->GetMTime() : 0,
+        originalPoints ? originalPoints->GetMTime() : 0 },
+      mesh->GetNumberOfPoints(), mesh->GetNumberOfCells(),
+      mesh->GetNumberOfVerts() + mesh->GetNumberOfLines() });
+    if (mesh->GetPoints())
+    {
+      this->PointsTime = std::max(this->PointsTime, mesh->GetPoints()->GetMTime());
+    }
+  }
+  if (inputs == this->Inputs)
+  {
+    return false;
+  }
+  this->Inputs = std::move(inputs);
+  this->Segments.clear();
+  this->Topology.clear();
+  this->TopologyDirty = true;
+  this->Valid = true;
+  ++this->Generation;
+  // Keep ordinary triangle meshes on the existing path without allocating a
+  // cell-owner table or any view resources.
+  const bool needsBoundaries = std::any_of(meshes.begin(), meshes.end(),
+    [](vtkPolyData* mesh)
+    {
+      auto* flags = GetFlags(mesh);
+      return mesh->GetNumberOfPolys() > 0 &&
+        (mesh->GetPolys()->IsHomogeneous() != 3 || (flags && flags->GetRange()[0] == 0));
+    });
+  if (!needsBoundaries)
+  {
+    return true;
+  }
+  std::vector<std::uint32_t> cellOwners;
+  std::uint32_t nextOwner = 1;
+  std::uint64_t pointOffset = 0;
+  for (auto* mesh : meshes)
+  {
+    const std::size_t cellOffset = cellOwners.size();
+    if (cellOffset + mesh->GetNumberOfCells() >= std::numeric_limits<std::uint32_t>::max() ||
+      pointOffset + mesh->GetNumberOfPoints() >= std::numeric_limits<std::uint32_t>::max())
+    {
+      vtkGenericWarningMacro("Boundary geometry exceeds 32-bit indexing limits.");
+      this->Valid = false;
+      return true;
+    }
+    cellOwners.resize(cellOffset + mesh->GetNumberOfCells(), 0);
+    auto* flags = GetFlags(mesh);
+    auto* originals = GetOriginalPoints(mesh, flags);
+    auto* polygons = mesh->GetPolys();
+    if (polygons->GetNumberOfCells() == 0 ||
+      (polygons->IsHomogeneous() == 3 && (!flags || flags->GetRange()[0] > 0)))
+    {
+      pointOffset += mesh->GetNumberOfPoints();
+      continue;
+    }
+
+    // Hidden shared edges connect the triangles belonging to a surface patch.
+    // Use preserved identity after recovery; never merge by position.
+    const auto numberOfPolygons = polygons->GetNumberOfCells();
+    std::vector<vtkIdType> parent(numberOfPolygons);
+    std::iota(parent.begin(), parent.end(), 0);
+    auto root = [&parent](vtkIdType cell)
+    {
+      while (parent[cell] != cell)
+      {
+        parent[cell] = parent[parent[cell]];
+        cell = parent[cell];
+      }
+      return cell;
+    };
+    std::vector<bool> needsBoundary(numberOfPolygons, false);
+    std::unordered_map<Edge, vtkIdType, EdgeHash> hiddenEdges;
+    auto iterator = vtk::TakeSmartPointer(polygons->NewIterator());
+    for (iterator->GoToFirstCell(); !iterator->IsDoneWithTraversal(); iterator->GoToNextCell())
+    {
+      vtkIdType count;
+      const vtkIdType* points;
+      iterator->GetCurrentCell(count, points);
+      const auto cell = iterator->GetCurrentCellId();
+      needsBoundary[cell] = count > 3;
+      for (vtkIdType corner = 0; corner < count; ++corner)
+      {
+        if (!flags || flags->GetValue(points[corner]) != 0)
+        {
+          continue;
+        }
+        needsBoundary[cell] = true;
+        const vtkIdType a = points[corner];
+        const vtkIdType b = points[(corner + 1) % count];
+        const Edge edge(
+          originals ? originals->GetValue(a) : a, originals ? originals->GetValue(b) : b);
+        const auto inserted = hiddenEdges.emplace(edge, cell);
+        if (!inserted.second)
+        {
+          parent[root(cell)] = root(inserted.first->second);
+        }
+      }
+    }
+    std::unordered_map<vtkIdType, std::uint32_t> owners;
+    const auto polygonOffset = cellOffset + mesh->GetNumberOfVerts() + mesh->GetNumberOfLines();
+    for (iterator->GoToFirstCell(); !iterator->IsDoneWithTraversal(); iterator->GoToNextCell())
+    {
+      const auto cell = iterator->GetCurrentCellId();
+      if (!needsBoundary[cell])
+      {
+        continue;
+      }
+      auto inserted = owners.emplace(root(cell), nextOwner);
+      if (inserted.second)
+      {
+        ++nextOwner;
+      }
+      const auto owner = inserted.first->second;
+      cellOwners[polygonOffset + cell] = owner;
+      vtkIdType count;
+      const vtkIdType* points;
+      iterator->GetCurrentCell(count, points);
+      for (vtkIdType corner = 0; corner < count; ++corner)
+      {
+        const vtkIdType a = points[corner];
+        const vtkIdType b = points[(corner + 1) % count];
+        if ((flags && flags->GetValue(a) == 0) || a == b)
+        {
+          continue;
+        }
+        // Keep both incidences when a visible edge separates triangles in the
+        // same patch. Their facing can differ; union coverage blends them once.
+        this->Segments.push_back({ static_cast<std::uint32_t>(pointOffset + a),
+          static_cast<std::uint32_t>(pointOffset + b), owner,
+          count == 3 ? static_cast<std::uint32_t>(pointOffset + points[(corner + 2) % count])
+                     : std::numeric_limits<std::uint32_t>::max() });
+      }
+    }
+    pointOffset += mesh->GetNumberOfPoints();
+  }
+  // Contiguous per-owner ranges provide an exact fallback if a screen tile fills.
+  std::stable_sort(this->Segments.begin(), this->Segments.end(),
+    [](const Segment& a, const Segment& b) { return a.Owner < b.Owner; });
+  const std::uint64_t rangesOffset = 4 + cellOwners.size();
+  const std::uint64_t segmentsOffset = rangesOffset + 2ull * nextOwner;
+  if (segmentsOffset + 4ull * this->Segments.size() >= std::numeric_limits<std::uint32_t>::max())
+  {
+    vtkGenericWarningMacro("Boundary topology exceeds 32-bit indexing limits.");
+    this->Valid = false;
+    return true;
+  }
+  this->Topology = { static_cast<std::uint32_t>(cellOwners.size()),
+    static_cast<std::uint32_t>(rangesOffset), static_cast<std::uint32_t>(segmentsOffset),
+    nextOwner };
+  this->Topology.insert(this->Topology.end(), cellOwners.begin(), cellOwners.end());
+  this->Topology.resize(segmentsOffset, 0);
+  for (std::size_t i = 0; i < this->Segments.size(); ++i)
+  {
+    const auto& segment = this->Segments[i];
+    auto* range = &this->Topology[rangesOffset + 2ull * segment.Owner];
+    if (range[1] == 0)
+    {
+      range[0] = static_cast<std::uint32_t>(i);
+    }
+    ++range[1];
+    this->Topology.insert(
+      this->Topology.end(), { segment.Start, segment.End, segment.Owner, segment.ThirdPoint });
+  }
+  return true;
+}
+
+bool vtkWebGPUBoundaryEdges::Initialize(vtkWebGPUConfiguration* configuration)
+{
+  if (this->Device.Get() != configuration->GetDevice())
+  {
+    this->ReleaseGraphicsResources();
+    this->Device = vtkWebGPU::Device::Reference(configuration->GetDevice());
+  }
+  if (this->ComputeLayout)
+  {
+    return true;
+  }
+  this->ComputeLayout = vtkWebGPU::BindGroupLayout::Acquire(
+    vtkWebGPUBindGroupLayoutInternals::MakeBindGroupLayout(this->Device,
+      { { 0, WGPUShaderStage_Compute, WGPUBufferBindingType_ReadOnlyStorage },
+        { 1, WGPUShaderStage_Compute, WGPUBufferBindingType_ReadOnlyStorage },
+        { 2, WGPUShaderStage_Compute, WGPUBufferBindingType_Storage },
+        { 3, WGPUShaderStage_Compute, WGPUBufferBindingType_Storage },
+        { 4, WGPUShaderStage_Compute, WGPUBufferBindingType_Uniform } },
+      "BoundaryEdgesLayout"));
+  auto layout =
+    vtkWebGPU::PipelineLayout::Acquire(vtkWebGPUPipelineLayoutInternals::MakePipelineLayout(
+      this->Device, { this->ComputeLayout.Get() }, "BoundaryEdgesPipelineLayout"));
+  auto module = vtkWebGPU::ShaderModule::Acquire(
+    vtkWebGPUShaderModuleInternals::CreateFromWGSL(this->Device, BoundaryEdgesProject));
+  WGPUComputePipelineDescriptor descriptor = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
+  descriptor.layout = layout;
+  descriptor.compute.module = module;
+  descriptor.compute.entryPoint = { "clear_tiles", WGPU_STRLEN };
+  this->ClearPipeline =
+    vtkWebGPU::ComputePipeline::Acquire(wgpuDeviceCreateComputePipeline(this->Device, &descriptor));
+  descriptor.compute.entryPoint = { "project_edges", WGPU_STRLEN };
+  this->ProjectPipeline =
+    vtkWebGPU::ComputePipeline::Acquire(wgpuDeviceCreateComputePipeline(this->Device, &descriptor));
+  return this->ClearPipeline && this->ProjectPipeline;
+}
+
+void vtkWebGPUBoundaryEdges::SelectView(vtkRenderer* renderer, vtkActor* actor)
+{
+  auto found = this->Views.find({ renderer, actor });
+  this->CurrentView = found == this->Views.end() ? nullptr : &found->second;
+}
+
+bool vtkWebGPUBoundaryEdges::Update(vtkRenderer* renderer, vtkActor* actor, WGPUBuffer positions,
+  const float (*clippingPlanes)[4], std::uint32_t numberOfClippingPlanes,
+  bool positionsComputedOnGPU)
+{
+  if (!this->IsActive() || !positions || !this->Valid)
+  {
+    return false;
+  }
+  auto* window = vtkWebGPURenderWindow::SafeDownCast(renderer->GetRenderWindow());
+  auto* configuration = window->GetWGPUConfiguration();
+  if (!this->Initialize(configuration))
+  {
+    this->ResourcesValid = false;
+    return false;
+  }
+  WGPULimits limits = WGPU_LIMITS_INIT;
+  wgpuDeviceGetLimits(this->Device, &limits);
+  const std::uint64_t maximumBufferSize =
+    std::min(limits.maxBufferSize, limits.maxStorageBufferBindingSize);
+  const std::uint64_t topologyBytes = this->Topology.size() * sizeof(std::uint32_t);
+  const std::uint64_t projectedBytes = 32 + 32ull * this->Segments.size();
+  if (topologyBytes > maximumBufferSize || projectedBytes > maximumBufferSize)
+  {
+    vtkGenericWarningMacro("Boundary edge buffers exceed this device's storage-buffer limit.");
+    this->ResourcesValid = false;
+    return false;
+  }
+  if (this->TopologyDirty || !this->TopologyBuffer)
+  {
+    this->TopologyBuffer = MakeBuffer(configuration, topologyBytes,
+      WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst, "BoundaryTopology");
+    configuration->WriteBuffer(
+      this->TopologyBuffer, 0, this->Topology.data(), topologyBytes, "BoundaryTopologyUpload");
+    this->TopologyDirty = false;
+    this->InvalidateRenderBindGroups();
+  }
+  for (auto it = this->Views.begin(); it != this->Views.end();)
+  {
+    if (!it->second.Renderer || !it->second.Actor)
+    {
+      it = this->Views.erase(it);
+    }
+    else
+    {
+      ++it;
+    }
+  }
+  auto& view = this->Views[{ renderer, actor }];
+  view.Renderer = renderer;
+  view.Actor = actor;
+  this->CurrentView = &view;
+  Parameters parameters{};
+  vtkNew<vtkMatrix4x4> model;
+  actor->GetModelToWorldMatrix(model);
+  auto* camera = renderer->GetActiveCamera();
+  auto* cameraView = camera->GetModelViewTransformMatrix();
+  auto* projection = camera->GetProjectionTransformMatrix(renderer->GetTiledAspectRatio(), 0, 1);
+  for (int i = 0; i < 4; ++i)
+  {
+    for (int j = 0; j < 4; ++j)
+    {
+      parameters.Model[4 * i + j] = static_cast<float>(model->GetElement(j, i));
+      parameters.View[4 * i + j] = static_cast<float>(cameraView->GetElement(j, i));
+      parameters.Projection[4 * i + j] = static_cast<float>(projection->GetElement(j, i));
+    }
+  }
+  int width, height, originX, originY;
+  renderer->GetTiledSizeAndOrigin(&width, &height, &originX, &originY);
+  width = std::max(width, 1);
+  height = std::max(height, 1);
+  parameters.Viewport[0] = static_cast<float>(originX);
+  parameters.Viewport[1] = static_cast<float>(window->GetActualSize()[1] - originY - height);
+  parameters.Viewport[2] = static_cast<float>(width);
+  parameters.Viewport[3] = static_cast<float>(height);
+  auto* property = actor->GetProperty();
+  parameters.Radius = 0.5f *
+      static_cast<float>(property->GetUseLineWidthForEdgeThickness() ? property->GetLineWidth()
+                                                                     : property->GetEdgeWidth()) +
+    0.5f;
+  parameters.ClipCount = std::min(numberOfClippingPlanes, 6u);
+  for (std::uint32_t i = 0; i < parameters.ClipCount; ++i)
+  {
+    std::copy_n(clippingPlanes[i], 4, parameters.ClippingPlanes[i]);
+  }
+  parameters.Counts[0] = static_cast<std::uint32_t>(this->Segments.size());
+  parameters.Counts[1] = this->Topology[0];
+  parameters.Counts[2] = this->Topology[1];
+  parameters.Counts[3] = this->Topology[2];
+  constexpr std::uint32_t capacity = 32;
+  std::uint32_t tileSize = 16;
+  std::uint64_t tileBytes;
+  do
+  {
+    parameters.Grid[0] = (width + tileSize - 1) / tileSize;
+    parameters.Grid[1] = (height + tileSize - 1) / tileSize;
+    parameters.Grid[2] = tileSize;
+    parameters.Grid[3] = capacity;
+    tileBytes = 4ull * parameters.Grid[0] * parameters.Grid[1] * (capacity + 1);
+    tileSize *= 2;
+  } while (tileBytes > maximumBufferSize);
+
+  bool resourcesChanged = false;
+  if (view.Generation != this->Generation || !view.Projected)
+  {
+    view.Projected =
+      MakeBuffer(configuration, projectedBytes, WGPUBufferUsage_Storage, "ProjectedBoundaryEdges");
+    view.Generation = this->Generation;
+    resourcesChanged = true;
+  }
+  if (!view.Tiles || view.TileBytes != tileBytes)
+  {
+    view.Tiles = MakeBuffer(configuration, tileBytes, WGPUBufferUsage_Storage, "BoundaryEdgeTiles");
+    view.TileBytes = tileBytes;
+    resourcesChanged = true;
+  }
+  if (!view.Uniforms)
+  {
+    view.Uniforms = MakeBuffer(configuration, sizeof(parameters),
+      WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst, "BoundaryEdgeParameters");
+    resourcesChanged = true;
+  }
+  if (resourcesChanged || view.LastPositions != positions || !view.ComputeBindGroup)
+  {
+    view.ComputeBindGroup = vtkWebGPU::BindGroup::Acquire(
+      vtkWebGPUBindGroupInternals::MakeBindGroup(this->Device, this->ComputeLayout,
+        { { 0, positions }, { 1, this->TopologyBuffer.Get() }, { 2, view.Projected.Get() },
+          { 3, view.Tiles.Get() }, { 4, view.Uniforms.Get() } },
+        "BoundaryEdgesCompute"));
+    view.LastPositions = positions;
+    view.ProjectedValid = false;
+    view.RenderBindGroup = nullptr;
+    resourcesChanged = true;
+  }
+  if (property->GetRepresentation() != VTK_SURFACE || !property->GetEdgeVisibility() ||
+    property->GetEdgeOpacity() == 0)
+  {
+    this->ResourcesValid = true;
+    return resourcesChanged;
+  }
+  this->ResourcesValid = true;
+  if (!positionsComputedOnGPU && view.ProjectedValid && view.LastPointsTime == this->PointsTime &&
+    std::memcmp(&parameters, &view.LastParameters, sizeof(parameters)) == 0)
+  {
+    return resourcesChanged;
+  }
+  configuration->WriteBuffer(
+    view.Uniforms, 0, &parameters, sizeof(parameters), "BoundaryViewUpdate");
+  auto encoder = window->GetCommandEncoder();
+  WGPUComputePassDescriptor passDescriptor = WGPU_COMPUTE_PASS_DESCRIPTOR_INIT;
+  passDescriptor.label = { "BoundaryEdges", WGPU_STRLEN };
+  auto pass = vtkWebGPU::ComputePassEncoder::Acquire(
+    wgpuCommandEncoderBeginComputePass(encoder, &passDescriptor));
+  wgpuComputePassEncoderSetBindGroup(pass, 0, view.ComputeBindGroup, 0, nullptr);
+  const auto dispatch = [&limits, &pass](std::uint64_t count)
+  {
+    const auto groups = (count + 63) / 64;
+    const auto x = std::min<std::uint64_t>(groups, limits.maxComputeWorkgroupsPerDimension);
+    const auto y = (groups + x - 1) / x;
+    wgpuComputePassEncoderDispatchWorkgroups(
+      pass, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y), 1);
+  };
+  wgpuComputePassEncoderSetPipeline(pass, this->ClearPipeline);
+  dispatch(static_cast<std::uint64_t>(parameters.Grid[0]) * parameters.Grid[1]);
+  wgpuComputePassEncoderSetPipeline(pass, this->ProjectPipeline);
+  dispatch(this->Segments.size());
+  wgpuComputePassEncoderEnd(pass);
+  view.LastParameters = parameters;
+  view.LastPointsTime = this->PointsTime;
+  view.ProjectedValid = true;
+  return resourcesChanged;
+}
+
+void vtkWebGPUBoundaryEdges::InvalidateRenderBindGroups()
+{
+  for (auto& item : this->Views)
+  {
+    item.second.RenderBindGroup = nullptr;
+  }
+}
+
+void vtkWebGPUBoundaryEdges::ReleaseGraphicsResources()
+{
+  this->ResourcesValid = true;
+  this->CurrentView = nullptr;
+  this->Views.clear();
+  this->TopologyBuffer = nullptr;
+  this->ComputeLayout = nullptr;
+  this->ClearPipeline = nullptr;
+  this->ProjectPipeline = nullptr;
+  this->Device = nullptr;
+  this->TopologyDirty = true;
+}
+
+WGPUBuffer vtkWebGPUBoundaryEdges::GetProjectedBuffer() const
+{
+  return this->CurrentView ? this->CurrentView->Projected.Get() : nullptr;
+}
+WGPUBuffer vtkWebGPUBoundaryEdges::GetTileBuffer() const
+{
+  return this->CurrentView ? this->CurrentView->Tiles.Get() : nullptr;
+}
+WGPUBindGroup vtkWebGPUBoundaryEdges::GetRenderBindGroup() const
+{
+  return this->CurrentView ? this->CurrentView->RenderBindGroup.Get() : nullptr;
+}
+void vtkWebGPUBoundaryEdges::SetRenderBindGroup(WGPUBindGroup group)
+{
+  if (this->CurrentView)
+  {
+    this->CurrentView->RenderBindGroup = vtkWebGPU::BindGroup::Acquire(group);
+  }
+}
+VTK_ABI_NAMESPACE_END

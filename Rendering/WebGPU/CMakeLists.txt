@@ -62,6 +62,7 @@ set(classes
   vtkWebGPUContextActor)
 
 set(private_headers
+  "Private/vtkWebGPUBoundaryEdges.h"
   "Private/vtkWebGPUActorInternals.h"
   "Private/vtkWebGPUProcDispatch.h"
   "Private/vtkWebGPUBindGroupInternals.h"
@@ -96,6 +97,7 @@ set(private_headers
   "Private/vtkWebGPUContextDevice2DPrivate.h")
 
 set(private_sources
+  "Private/vtkWebGPUBoundaryEdges.cxx"
   "Private/vtkWebGPUProcDispatch.cxx"
   "Private/vtkWebGPUBindGroupInternals.cxx"
   "Private/vtkWebGPUBindGroupLayoutInternals.cxx"
@@ -165,6 +167,8 @@ unset(wgsl_shader_sources)
 unset(private_wgsl_shader_headers)
 unset(public_wgsl_shader_headers)
 set(private_shader_files
+  wgsl/BoundaryEdgesProject.wgsl
+  wgsl/BoundaryEdgesDistance.wgsl
   wgsl/ABufferResolve.wgsl
   wgsl/ActorColorOptions.wgsl
   wgsl/ActorRenderOptions.wgsl

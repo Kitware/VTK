@@ -24,6 +24,8 @@
 
 //VTK::ClippingPlanes::Bindings
 
+//VTK::BoundaryEdges::Bindings
+
 //VTK::Mesh::Bindings
 
 //VTK::Topology::Bindings

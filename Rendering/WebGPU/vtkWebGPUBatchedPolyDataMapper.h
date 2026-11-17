@@ -68,6 +68,7 @@ public:
 protected:
   vtkWebGPUBatchedPolyDataMapper();
   ~vtkWebGPUBatchedPolyDataMapper() override;
+  std::vector<vtkPolyData*> GetBoundaryEdgeInputs() override;
 
   /**
    * Override to detect changes in the polydata batch.

@@ -78,6 +78,8 @@ public:
     VTK_STANDARD_NEW_BODY(vtkWebGPUGlyph3DMapperHelper);
   }
   vtkTypeMacro(vtkWebGPUGlyph3DMapperHelper, vtkWebGPUPolyDataMapper);
+  // Boundary projection currently uses actor transforms, not glyph-instance transforms.
+  std::vector<vtkPolyData*> GetBoundaryEdgeInputs() override { return {}; }
   void PrintSelf(ostream& os, vtkIndent indent) override
   {
     this->Superclass::PrintSelf(os, indent);

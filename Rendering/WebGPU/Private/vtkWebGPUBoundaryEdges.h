@@ -1,0 +1,114 @@
+// SPDX-FileCopyrightText: Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
+// SPDX-License-Identifier: BSD-3-Clause
+#ifndef vtkWebGPUBoundaryEdges_h
+#define vtkWebGPUBoundaryEdges_h
+
+#include "Private/vtkWebGPUHandle.h"
+#include "vtkRenderingWebGPUModule.h"
+#include "vtkType.h"
+#include "vtkWeakPointer.h"
+
+#include <array>
+#include <cstdint>
+#include <map>
+#include <vector>
+
+VTK_ABI_NAMESPACE_BEGIN
+class vtkActor;
+class vtkPolyData;
+class vtkRenderer;
+class vtkWebGPUConfiguration;
+
+/**
+ * Cached cell-boundary topology and per-actor, per-renderer screen-space bins.
+ * Geometry identity is topological; coincident coordinates are never welded.
+ */
+class VTKRENDERINGWEBGPU_NO_EXPORT vtkWebGPUBoundaryEdges
+{
+public:
+  bool UpdateTopology(const std::vector<vtkPolyData*>& meshes);
+  bool Update(vtkRenderer* renderer, vtkActor* actor, WGPUBuffer positions,
+    const float (*clippingPlanes)[4], std::uint32_t numberOfClippingPlanes,
+    bool positionsComputedOnGPU);
+  void ReleaseGraphicsResources();
+  void InvalidateRenderBindGroups();
+  bool IsActive() const { return !this->Segments.empty(); }
+  bool IsValid() const { return this->Valid && this->ResourcesValid; }
+
+  // Select an already synchronized view when recording an actor's draw commands.
+  void SelectView(vtkRenderer* renderer, vtkActor* actor);
+  WGPUBuffer GetTopologyBuffer() const { return this->TopologyBuffer; }
+  WGPUBuffer GetProjectedBuffer() const;
+  WGPUBuffer GetTileBuffer() const;
+  WGPUBindGroup GetRenderBindGroup() const;
+  void SetRenderBindGroup(WGPUBindGroup group);
+
+private:
+  struct Segment
+  {
+    std::uint32_t Start;
+    std::uint32_t End;
+    std::uint32_t Owner;
+    // Third vertex of an incident triangle, or UINT32_MAX for a planar polygon.
+    std::uint32_t ThirdPoint;
+  };
+  struct InputState
+  {
+    std::array<const void*, 4> Objects{};
+    std::array<vtkMTimeType, 3> Times{};
+    vtkIdType Points = 0;
+    vtkIdType Cells = 0;
+    vtkIdType PolygonOffset = 0;
+    bool operator==(const InputState& other) const;
+  };
+  struct Parameters
+  {
+    float Projection[16]{};
+    float View[16]{};
+    float Model[16]{};
+    float Viewport[4]{};
+    std::uint32_t Grid[4]{};
+    std::uint32_t Counts[4]{};
+    std::uint32_t ClipCount = 0;
+    float Radius = 0;
+    std::uint32_t Padding[2]{};
+    float ClippingPlanes[6][4]{};
+  };
+  static_assert(sizeof(Parameters) == 352, "Match BoundaryEdgesProject.wgsl");
+  struct ViewResources
+  {
+    vtkWeakPointer<vtkRenderer> Renderer;
+    vtkWeakPointer<vtkActor> Actor;
+    vtkWebGPU::Buffer Uniforms;
+    vtkWebGPU::Buffer Projected;
+    vtkWebGPU::Buffer Tiles;
+    vtkWebGPU::BindGroup ComputeBindGroup;
+    vtkWebGPU::BindGroup RenderBindGroup;
+    Parameters LastParameters{};
+    WGPUBuffer LastPositions = nullptr;
+    vtkMTimeType LastPointsTime = 0;
+    std::uint64_t Generation = 0;
+    std::uint64_t TileBytes = 0;
+    bool ProjectedValid = false;
+  };
+
+  bool Initialize(vtkWebGPUConfiguration* configuration);
+  std::vector<InputState> Inputs;
+  std::vector<Segment> Segments;
+  std::vector<std::uint32_t> Topology;
+  std::uint64_t Generation = 0;
+  vtkMTimeType PointsTime = 0;
+  bool Valid = true;
+  bool ResourcesValid = true;
+  bool TopologyDirty = false;
+  vtkWebGPU::Device Device;
+  vtkWebGPU::Buffer TopologyBuffer;
+  vtkWebGPU::BindGroupLayout ComputeLayout;
+  vtkWebGPU::ComputePipeline ClearPipeline;
+  vtkWebGPU::ComputePipeline ProjectPipeline;
+  std::map<std::pair<vtkRenderer*, vtkActor*>, ViewResources> Views;
+  ViewResources* CurrentView = nullptr;
+};
+VTK_ABI_NAMESPACE_END
+#endif
+// VTK-HeaderTest-Exclude: vtkWebGPUBoundaryEdges.h
