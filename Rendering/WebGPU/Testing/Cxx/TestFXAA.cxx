@@ -105,7 +105,7 @@ vtkSmartPointer<vtkActor2D> MakeScreenPolygon(
 {
   vtkNew<vtkPoints> points;
   vtkNew<vtkCellArray> cells;
-  cells->InsertNextCell(static_cast<vtkIdType>(vertices.size()));
+  cells->InsertNextCell(static_cast<int>(vertices.size()));
   for (const auto& vertex : vertices)
   {
     cells->InsertCellPoint(points->InsertNextPoint(vertex[0], vertex[1], 0.0));
