@@ -3412,14 +3412,52 @@ bool vtkWebGPUPolyDataMapper::UpdateBoundaryEdges(vtkRenderer* renderer, vtkActo
                                         this->SetupComputeRenderBuffers.end(), usesPositions) ||
     std::any_of(this->NotSetupComputeRenderBuffers.begin(),
       this->NotSetupComputeRenderBuffers.end(), usesPositions);
+
+  std::array<std::uint32_t, 2> storageBufferCounts{};
+  if (this->BoundaryEdges->HasTopology())
+  {
+    // ActorBlock is visible in both stages. The scene has lights and three
+    // deep-framebuffer buffers in the fragment stage; reserve its optional IBL
+    // buffer too, so shared renderers and later IBL changes cannot exceed limits.
+    storageBufferCounts = { 1, 6 };
+    const auto countStorageBuffers = [&storageBufferCounts](const auto& entries)
+    {
+      for (const auto& entry : entries)
+      {
+        if (entry.buffer.type == WGPUBufferBindingType_Storage ||
+          entry.buffer.type == WGPUBufferBindingType_ReadOnlyStorage)
+        {
+          storageBufferCounts[0] += (entry.visibility & WGPUShaderStage_Vertex) != 0 ? 1u : 0u;
+          storageBufferCounts[1] += (entry.visibility & WGPUShaderStage_Fragment) != 0 ? 1u : 0u;
+        }
+      }
+    };
+    // Virtual layouts include subclass bindings (notably composite properties).
+    // Reserve the largest topology layout, including its optional edge array.
+    countStorageBuffers(this->GetMeshBindGroupLayoutEntries());
+    countStorageBuffers(this->GetTopologyBindGroupLayoutEntries(false, true));
+    if (!this->HasBoundaryEdges())
+    {
+      // Count the candidate boundary bindings even while a prior layout is in
+      // fallback, so an unchanged failure does not oscillate between paths.
+      storageBufferCounts[0] += 1;
+      storageBufferCounts[1] += 3;
+    }
+  }
   const bool resourcesChanged = this->BoundaryEdges->Update(renderer, actor,
     this->PointBuffers[POINT_POSITIONS].Buffer, this->ClippingPlanesData.PlaneEquations,
     this->GetNumberOfClippingPlanes() > 0 ? this->ClippingPlanesData.PlaneCount : 0,
-    positionsComputedOnGPU);
+    positionsComputedOnGPU, storageBufferCounts);
   const bool changed = resourcesChanged || wasActive != this->HasBoundaryEdges();
   // View buffers can change without changing their layout. Only the render
   // bundle must be rerecorded in that case; reuse the compiled pipelines.
-  this->RebuildGraphicsPipelines |= wasActive != this->HasBoundaryEdges();
+  if (wasActive != this->HasBoundaryEdges())
+  {
+    this->RebuildGraphicsPipelines = true;
+    // Every actor/renderer variant of a shared mapper needs the new layout,
+    // including opaque/translucent variants synchronized after this actor.
+    this->CachedActorRendererProperties.clear();
+  }
   if (changed)
   {
     vtkWebGPURenderer::SafeDownCast(renderer)->InvalidateBundle();

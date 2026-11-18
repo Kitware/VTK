@@ -30,14 +30,19 @@ public:
   bool UpdateTopology(const std::vector<vtkPolyData*>& meshes);
   bool Update(vtkRenderer* renderer, vtkActor* actor, WGPUBuffer positions,
     const float (*clippingPlanes)[4], std::uint32_t numberOfClippingPlanes,
-    bool positionsComputedOnGPU);
+    bool positionsComputedOnGPU, const std::array<std::uint32_t, 2>& storageBufferCounts);
   void ReleaseGraphicsResources();
   void InvalidateRenderBindGroups();
-  bool IsActive() const { return this->SegmentCount != 0 && this->Valid && this->ResourcesValid; }
+  bool HasTopology() const { return this->SegmentCount != 0 && this->Valid; }
+  bool IsActive() const { return this->HasTopology() && this->ResourcesValid; }
 
   // Optional internal budget, still subject to the device's storage-buffer limit.
-  // A rejected allocation is retried on the next topology or device generation.
+  // A rejected allocation is retried when topology, layout or device changes.
   void SetMaximumBufferSize(std::uint64_t size) { this->MaximumBufferSize = size; }
+  void SetMaximumStorageBuffersPerShaderStage(std::uint32_t count)
+  {
+    this->MaximumStorageBuffersPerShaderStage = count;
+  }
 
   // Select an already synchronized view when recording an actor's draw commands.
   void SelectView(vtkRenderer* renderer, vtkActor* actor);
@@ -101,6 +106,8 @@ private:
   std::uint32_t SegmentCount = 0;
   std::vector<std::uint32_t> Topology;
   std::uint64_t MaximumBufferSize = std::numeric_limits<std::uint64_t>::max();
+  std::uint32_t MaximumStorageBuffersPerShaderStage = std::numeric_limits<std::uint32_t>::max();
+  std::array<std::uint32_t, 2> LastStorageBufferCounts{};
   std::uint64_t Generation = 0;
   vtkMTimeType PointsTime = 0;
   bool Valid = true;

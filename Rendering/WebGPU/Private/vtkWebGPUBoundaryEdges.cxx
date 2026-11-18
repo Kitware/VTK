@@ -342,9 +342,20 @@ void vtkWebGPUBoundaryEdges::SelectView(vtkRenderer* renderer, vtkActor* actor)
 
 bool vtkWebGPUBoundaryEdges::Update(vtkRenderer* renderer, vtkActor* actor, WGPUBuffer positions,
   const float (*clippingPlanes)[4], std::uint32_t numberOfClippingPlanes,
-  bool positionsComputedOnGPU)
+  bool positionsComputedOnGPU, const std::array<std::uint32_t, 2>& storageBufferCounts)
 {
-  if (!this->IsActive() || !positions || !this->Valid)
+  if (!this->HasTopology() || !positions)
+  {
+    return false;
+  }
+  // A changed mapper layout (for example, removing clipping planes) can make
+  // the boundary path available again. Preserve the cached failure otherwise.
+  if (storageBufferCounts != this->LastStorageBufferCounts)
+  {
+    this->ResourcesValid = true;
+    this->LastStorageBufferCounts = storageBufferCounts;
+  }
+  if (!this->ResourcesValid)
   {
     return false;
   }
@@ -353,6 +364,17 @@ bool vtkWebGPUBoundaryEdges::Update(vtkRenderer* renderer, vtkActor* actor, WGPU
   constexpr std::uint32_t capacity = 32;
   WGPULimits limits = WGPU_LIMITS_INIT;
   wgpuDeviceGetLimits(configuration->GetDevice(), &limits);
+  const auto maximumStorageBuffers =
+    std::min(limits.maxStorageBuffersPerShaderStage, this->MaximumStorageBuffersPerShaderStage);
+  if (storageBufferCounts[0] > maximumStorageBuffers ||
+    storageBufferCounts[1] > maximumStorageBuffers)
+  {
+    vtkGenericWarningMacro("Boundary edges exceed the per-stage storage-buffer binding limit; "
+                           "using triangle-local edges.");
+    this->ReleaseGraphicsResources();
+    this->ResourcesValid = false;
+    return true;
+  }
   const std::uint64_t maximumBufferSize =
     std::min({ limits.maxBufferSize, limits.maxStorageBufferBindingSize, this->MaximumBufferSize });
   const std::uint64_t topologyBytes = this->Topology.size() * sizeof(std::uint32_t);
