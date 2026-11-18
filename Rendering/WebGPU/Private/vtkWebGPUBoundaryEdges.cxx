@@ -246,7 +246,7 @@ bool vtkWebGPUBoundaryEdges::UpdateTopology(const std::vector<vtkPolyData*>& mes
   // Bound the dense-tile fallback's per-fragment search. Larger patches retain
   // their analytic edges as a whole, rather than silently truncating a stroke.
   // 256 segments cover a quad boundary through six levels of subdivision.
-  constexpr std::uint32_t maximumOwnerSegments = 256;
+  static constexpr std::uint32_t maximumOwnerSegments = 256;
   std::vector<std::uint32_t> ownerSizes(nextOwner, 0);
   for (const auto& segment : segments)
   {
