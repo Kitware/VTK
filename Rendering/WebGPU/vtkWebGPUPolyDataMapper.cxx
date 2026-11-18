@@ -1346,7 +1346,14 @@ void vtkWebGPUPolyDataMapper::RecordDrawCommands(
     const auto& pipelineKey = this->GetActorPipelineKeys(renderer, actor)[activePipeline.Type];
     const auto pipelineLabel =
       this->GetObjectDescription() + this->GetGraphicsPipelineTypeAsString(activePipeline.Type);
-    wgpuRenderPassEncoderSetPipeline(encoder, wgpuPipelineCache->GetRenderPipeline(pipelineKey));
+    WGPURenderPipeline pipeline = wgpuPipelineCache->GetRenderPipeline(pipelineKey);
+    if (pipeline == nullptr)
+    {
+      // Binding a null pipeline crashes inside the WebGPU implementation.
+      vtkErrorMacro(<< "No render pipeline was built for " << pipelineLabel);
+      continue;
+    }
+    wgpuRenderPassEncoderSetPipeline(encoder, pipeline);
     vtkScopedEncoderDebugGroup(passEncoder, pipelineLabel.c_str());
     for (const auto& bindGroupType : activePipeline.BindGroupTypes)
     {
@@ -1390,7 +1397,14 @@ void vtkWebGPUPolyDataMapper::RecordDrawCommands(
     const auto& pipelineKey = this->GetActorPipelineKeys(renderer, actor)[activePipeline.Type];
     const auto pipelineLabel =
       this->GetObjectDescription() + this->GetGraphicsPipelineTypeAsString(activePipeline.Type);
-    wgpuRenderBundleEncoderSetPipeline(encoder, wgpuPipelineCache->GetRenderPipeline(pipelineKey));
+    WGPURenderPipeline pipeline = wgpuPipelineCache->GetRenderPipeline(pipelineKey);
+    if (pipeline == nullptr)
+    {
+      // Binding a null pipeline crashes inside the WebGPU implementation.
+      vtkErrorMacro(<< "No render pipeline was built for " << pipelineLabel);
+      continue;
+    }
+    wgpuRenderBundleEncoderSetPipeline(encoder, pipeline);
     vtkScopedEncoderDebugGroup(bundleEncoder, pipelineLabel.c_str());
     for (const auto& bindGroupType : activePipeline.BindGroupTypes)
     {
