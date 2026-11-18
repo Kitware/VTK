@@ -16,6 +16,8 @@ vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   TestComputeFrustumCulling.cxx,NO_DATA,NO_VALID
   TestSelectorPropIds.cxx,NO_DATA,NO_VALID
   TestComputeAMR3DVolume.cxx
+  TestSharedCompositeMapperSelection.cxx,NO_DATA,NO_VALID
+  TestSharedMapperPipelines.cxx,NO_DATA,NO_VALID
   TestShaderCompilationMessages.cxx,NO_DATA,NO_VALID,WASM_ALLOW_ERROR_OUTPUT
   TestComputeHTG3DVolumeInterface.cxx
   TestComputeHTGVolume.cxx,NO_DATA,NO_SERDES
