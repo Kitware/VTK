@@ -2351,6 +2351,14 @@ bool vtkWebGPUPolyDataMapper::EnsureInput()
 void vtkWebGPUPolyDataMapper::UpdateClippingPlanesBuffer(
   vtkWebGPUConfiguration* wgpuConfiguration, vtkActor* actor)
 {
+  const auto planeCount =
+    static_cast<vtkTypeUInt32>(std::min(this->GetNumberOfClippingPlanes(), 6));
+  if (this->ClippingPlanesData.PlaneCount != planeCount)
+  {
+    this->ClippingPlanesData.PlaneCount = planeCount;
+    this->RebuildGraphicsPipelines = true;
+    this->CachedActorRendererProperties.clear();
+  }
   if (this->GetNumberOfClippingPlanes() == 0)
   {
     // Release any previously allocated buffer
@@ -2358,6 +2366,7 @@ void vtkWebGPUPolyDataMapper::UpdateClippingPlanesBuffer(
     {
       wgpuBufferDestroy(this->ClippingPlanesBuffer);
       vtkWebGPU::ReleaseAndNull(this->ClippingPlanesBuffer, wgpuBufferRelease);
+      this->ClippingPlanesBuildTimestamp = vtkTimeStamp();
     }
     // The pipelines and bind groups are rebuilt without the planes when the count changes,
     // and a plane that comes back unmodified has to be written to a new buffer.
@@ -2374,7 +2383,6 @@ void vtkWebGPUPolyDataMapper::UpdateClippingPlanesBuffer(
     vtkWarningMacro(<< "Too many clipping planes: " << this->GetNumberOfClippingPlanes()
                     << ", maximum is " << 6);
   }
-  this->ClippingPlanesData.PlaneCount = std::min(this->GetNumberOfClippingPlanes(), 6);
   vtkMTimeType planesMTime = 0;
   for (vtkTypeUInt32 i = 0; i < this->ClippingPlanesData.PlaneCount; i++)
   {
