@@ -185,9 +185,46 @@ public:
    */
   vtkSelection* GetCurrentSelection();
 
+  ///@{
+  /**
+   * The time this representation asks its input for.
+   *
+   * While set, every update requests UPDATE_TIME_STEP from the input, so a
+   * temporal pipeline produces that time.  A view sets this from its own time
+   * (vtkScivisView::SetViewTime()) before updating, which keeps everything it
+   * shows at one time; there is no need to call it directly when the
+   * representation is in a view.  ResetUpdateTime() stops asking; the input
+   * keeps the time it has until it next executes for another reason.
+   *
+   * Changing the time only marks this representation modified when its input
+   * reports time (TIME_STEPS or TIME_RANGE): data that does not change over
+   * time is not re-executed.
+   */
+  void SetUpdateTime(double time);
+  double GetUpdateTime() { return this->UpdateTime; }
+  bool GetUpdateTimeValid() { return this->UpdateTimeValid; }
+  void ResetUpdateTime();
+  ///@}
+
+  /**
+   * Whether the input reports time (TIME_STEPS or TIME_RANGE) as of its last
+   * information pass.
+   */
+  bool HasTemporalInput();
+
 protected:
   vtkScivisDataRepresentation();
   ~vtkScivisDataRepresentation() override;
+
+  ///@{
+  /**
+   * Ask the input for the update time, when one is set.
+   */
+  int RequestUpdateExtent(vtkInformation* request, vtkInformationVector** inputVector,
+    vtkInformationVector* outputVector) override;
+  int RequestUpdateTime(vtkInformation* request, vtkInformationVector** inputVector,
+    vtkInformationVector* outputVector) override;
+  ///@}
 
   /**
    * Turn a selection made in @a view into one expressed over this
@@ -204,6 +241,8 @@ protected:
   vtkNew<vtkPlaneCollection> ClippingPlanes;
   vtkSmartPointer<vtkSelection> CurrentSelection;
   bool Selectable;
+  double UpdateTime = 0.0;
+  bool UpdateTimeValid = false;
 
 private:
   friend class vtkScivisView;

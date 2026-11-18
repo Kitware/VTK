@@ -73,6 +73,8 @@
 #include "vtkViewsScivisModule.h" // For export macro
 #include "vtkWrappingHints.h"     // For VTK_MARSHALAUTO
 
+#include <vector> // For GetTimeSteps()
+
 VTK_ABI_NAMESPACE_BEGIN
 class vtkInteractorObserver;
 class vtkInteractorStyleRubberBand3D;
@@ -412,6 +414,43 @@ public:
    */
   virtual void Update();
 
+  ///@{
+  /**
+   * The time this view shows.
+   *
+   * When the view updates, it hands this time to each of its data
+   * representations (vtkScivisDataRepresentation::SetUpdateTime()), which ask
+   * their inputs for it, so every pipeline in the view is shown at the same
+   * time.  A pipeline whose time steps do not include it gets whatever its
+   * reader or source does with an in-between time, usually the step before.
+   *
+   * Until a time is set the view asks for none and each pipeline produces its
+   * default, usually its first step.  ResetViewTime() stops asking; a pipeline
+   * keeps the time it has until it next executes for another reason.
+   */
+  void SetViewTime(double time);
+  double GetViewTime() { return this->ViewTime; }
+  bool GetViewTimeValid() { return this->ViewTimeValid; }
+  void ResetViewTime();
+  ///@}
+
+  /**
+   * The time steps of the data in this view: the sorted, de-duplicated union of
+   * the TIME_STEPS reported to its data representations, hidden ones included.
+   * Empty when nothing in the view is temporal or reports only a continuous
+   * TIME_RANGE (see GetTimeRange()).  Brings pipeline information up to date,
+   * but does not execute any pipeline.
+   */
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_IS_REDUNDANT)
+  std::vector<double> GetTimeSteps();
+
+  /**
+   * The union of the TIME_RANGEs reported to this view's data representations.
+   * Returns false and leaves @a range untouched when nothing is temporal.
+   */
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_IS_REDUNDANT)
+  bool GetTimeRange(double range[2]);
+
 protected:
   vtkScivisView();
   ~vtkScivisView() override;
@@ -465,6 +504,8 @@ private:
   // rather than on every render.
   double SceneBounds[6];
   bool HasSceneBounds;
+  double ViewTime = 0.0;
+  bool ViewTimeValid = false;
   // The headlight that lights the scene while the light kit is off.  Owning one
   // is what keeps vtkRenderer from inventing its own -- see the constructor.
   vtkNew<vtkLight> DefaultLight;

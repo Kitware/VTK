@@ -10,6 +10,7 @@
 #include "vtkCoordinate.h"
 #include "vtkDataObject.h"
 #include "vtkDoubleArray.h"
+#include "vtkInformation.h"
 #include "vtkInteractorObserver.h"
 #include "vtkInteractorStyleRubberBand2D.h"
 #include "vtkInteractorStyleRubberBand3D.h"
@@ -35,6 +36,7 @@
 #include "vtkScivisWidgets.h"
 #include "vtkSelection.h"
 #include "vtkSelectionNode.h"
+#include "vtkStreamingDemandDrivenPipeline.h"
 
 #include <algorithm>
 #include <cmath>
@@ -602,6 +604,8 @@ void vtkScivisView::PrintSelf(ostream& os, vtkIndent indent)
 {
   this->Superclass::PrintSelf(os, indent);
   os << indent << "FirstRender: " << this->FirstRender << "\n";
+  os << indent << "ViewTime: " << this->ViewTime << (this->ViewTimeValid ? "" : " (not set)")
+     << "\n";
   os << indent << "ScalarBars:\n";
   this->ScalarBars->PrintSelf(os, indent.GetNextIndent());
   os << indent << "OrientationAxesVisibility: " << this->OrientationMarkerWidget->GetEnabled()
@@ -835,8 +839,119 @@ void vtkScivisView::Update()
 {
   for (auto& rep : this->Implementation->Representations)
   {
+    if (auto* dataRep = vtkScivisDataRepresentation::SafeDownCast(rep))
+    {
+      if (this->ViewTimeValid)
+      {
+        dataRep->SetUpdateTime(this->ViewTime);
+      }
+      else
+      {
+        dataRep->ResetUpdateTime();
+      }
+    }
     rep->Update();
   }
+}
+
+//------------------------------------------------------------------------------
+void vtkScivisView::SetViewTime(double time)
+{
+  if (this->ViewTimeValid && this->ViewTime == time)
+  {
+    return;
+  }
+  this->ViewTime = time;
+  this->ViewTimeValid = true;
+  this->Modified();
+}
+
+//------------------------------------------------------------------------------
+void vtkScivisView::ResetViewTime()
+{
+  if (!this->ViewTimeValid)
+  {
+    return;
+  }
+  this->ViewTimeValid = false;
+  this->Modified();
+}
+
+//------------------------------------------------------------------------------
+namespace
+{
+// Calls @a visit with the information of every input of the view's data
+// representations, after bringing pipeline information up to date.
+template <typename Visit>
+void ForEachDataInput(
+  const std::vector<vtkSmartPointer<vtkScivisRepresentation>>& reps, Visit visit)
+{
+  for (const auto& rep : reps)
+  {
+    auto* dataRep = vtkScivisDataRepresentation::SafeDownCast(rep);
+    if (!dataRep || dataRep->GetNumberOfInputPorts() == 0 ||
+      dataRep->GetNumberOfInputConnections(0) == 0)
+    {
+      continue;
+    }
+    dataRep->UpdateInformation();
+    for (int port = 0; port < dataRep->GetNumberOfInputPorts(); ++port)
+    {
+      for (int conn = 0; conn < dataRep->GetNumberOfInputConnections(port); ++conn)
+      {
+        if (vtkInformation* info = dataRep->GetInputInformation(port, conn))
+        {
+          visit(info);
+        }
+      }
+    }
+  }
+}
+}
+
+//------------------------------------------------------------------------------
+std::vector<double> vtkScivisView::GetTimeSteps()
+{
+  using SDDP = vtkStreamingDemandDrivenPipeline;
+  std::vector<double> steps;
+  ForEachDataInput(this->Implementation->Representations,
+    [&](vtkInformation* info)
+    {
+      if (info->Has(SDDP::TIME_STEPS()))
+      {
+        const double* values = info->Get(SDDP::TIME_STEPS());
+        steps.insert(steps.end(), values, values + info->Length(SDDP::TIME_STEPS()));
+      }
+    });
+  std::sort(steps.begin(), steps.end());
+  steps.erase(std::unique(steps.begin(), steps.end()), steps.end());
+  return steps;
+}
+
+//------------------------------------------------------------------------------
+bool vtkScivisView::GetTimeRange(double range[2])
+{
+  using SDDP = vtkStreamingDemandDrivenPipeline;
+  bool found = false;
+  double low = VTK_DOUBLE_MAX;
+  double high = VTK_DOUBLE_MIN;
+  ForEachDataInput(this->Implementation->Representations,
+    [&](vtkInformation* info)
+    {
+      if (info->Has(SDDP::TIME_RANGE()))
+      {
+        const double* r = info->Get(SDDP::TIME_RANGE());
+        low = std::min(low, r[0]);
+        high = std::max(high, r[1]);
+        found = true;
+      }
+    });
+  if (found)
+  {
+    range[0] = low;
+    range[1] = high;
+  }
+  return found;
 }
 
 //------------------------------------------------------------------------------

@@ -7,12 +7,14 @@
 #include "vtkCommand.h"
 #include "vtkDataObject.h"
 #include "vtkInformation.h"
+#include "vtkInformationVector.h"
 #include "vtkObjectFactory.h"
 #include "vtkPlane.h"
 #include "vtkPlaneCollection.h"
 #include "vtkScalarsToColors.h"
 #include "vtkScivisView.h"
 #include "vtkSelection.h"
+#include "vtkStreamingDemandDrivenPipeline.h"
 #include "vtkTrivialProducer.h"
 
 #include <map>
@@ -191,9 +193,102 @@ vtkScivisDataRepresentation::~vtkScivisDataRepresentation()
 }
 
 //------------------------------------------------------------------------------
+bool vtkScivisDataRepresentation::HasTemporalInput()
+{
+  using SDDP = vtkStreamingDemandDrivenPipeline;
+  for (int port = 0; port < this->GetNumberOfInputPorts(); ++port)
+  {
+    for (int conn = 0; conn < this->GetNumberOfInputConnections(port); ++conn)
+    {
+      vtkInformation* info = this->GetInputInformation(port, conn);
+      if (info && (info->Has(SDDP::TIME_STEPS()) || info->Has(SDDP::TIME_RANGE())))
+      {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+//------------------------------------------------------------------------------
+void vtkScivisDataRepresentation::SetUpdateTime(double time)
+{
+  if (this->UpdateTimeValid && this->UpdateTime == time)
+  {
+    return;
+  }
+  this->UpdateTime = time;
+  this->UpdateTimeValid = true;
+  // Without a change in modified time the pipeline would not ask upstream
+  // again, so a temporal input would keep showing the previous time.  Static
+  // data has nothing to re-execute.
+  if (this->HasTemporalInput())
+  {
+    this->Modified();
+  }
+}
+
+//------------------------------------------------------------------------------
+void vtkScivisDataRepresentation::ResetUpdateTime()
+{
+  if (!this->UpdateTimeValid)
+  {
+    return;
+  }
+  this->UpdateTimeValid = false;
+  using SDDP = vtkStreamingDemandDrivenPipeline;
+  for (int port = 0; port < this->GetNumberOfInputPorts(); ++port)
+  {
+    for (int conn = 0; conn < this->GetNumberOfInputConnections(port); ++conn)
+    {
+      if (vtkInformation* info = this->GetInputInformation(port, conn))
+      {
+        info->Remove(SDDP::UPDATE_TIME_STEP());
+      }
+    }
+  }
+  if (this->HasTemporalInput())
+  {
+    this->Modified();
+  }
+}
+
+//------------------------------------------------------------------------------
+int vtkScivisDataRepresentation::RequestUpdateExtent(
+  vtkInformation* request, vtkInformationVector** inputVector, vtkInformationVector* outputVector)
+{
+  if (!this->Superclass::RequestUpdateExtent(request, inputVector, outputVector))
+  {
+    return 0;
+  }
+  return this->RequestUpdateTime(request, inputVector, outputVector);
+}
+
+//------------------------------------------------------------------------------
+int vtkScivisDataRepresentation::RequestUpdateTime(vtkInformation* vtkNotUsed(request),
+  vtkInformationVector** inputVector, vtkInformationVector* vtkNotUsed(outputVector))
+{
+  if (!this->UpdateTimeValid)
+  {
+    return 1;
+  }
+  for (int port = 0; port < this->GetNumberOfInputPorts(); ++port)
+  {
+    for (int conn = 0; conn < inputVector[port]->GetNumberOfInformationObjects(); ++conn)
+    {
+      inputVector[port]->GetInformationObject(conn)->Set(
+        vtkStreamingDemandDrivenPipeline::UPDATE_TIME_STEP(), this->UpdateTime);
+    }
+  }
+  return 1;
+}
+
+//------------------------------------------------------------------------------
 void vtkScivisDataRepresentation::PrintSelf(ostream& os, vtkIndent indent)
 {
   this->Superclass::PrintSelf(os, indent);
+  os << indent << "UpdateTime: " << this->UpdateTime << (this->UpdateTimeValid ? "" : " (not set)")
+     << "\n";
   os << indent << "Selectable: " << this->Selectable << "\n";
   os << indent << "CurrentSelection: " << this->CurrentSelection << "\n";
   os << indent << "NumberOfClippingPlanes: " << this->GetNumberOfClippingPlanes() << "\n";
