@@ -23,11 +23,15 @@
 #include "vtkRenderWindow.h"
 #include "vtkRenderWindowInteractor.h"
 #include "vtkRenderer.h"
+#include "vtkTesting.h"
 #include "vtkUnstructuredGrid.h"
+#include "vtkWebGPUConfiguration.h"
 #include "vtkWebGPUPolyDataMapper.h"
+#include "vtkWebGPURenderWindow.h"
 #include "vtkWebGPURenderer.h"
 
 #include <array>
+#include <iostream>
 #include <string>
 
 namespace
@@ -42,6 +46,13 @@ public:
     if (this->BoundaryEdges)
     {
       this->BoundaryEdges->SetMaximumBufferSize(bytes);
+    }
+  }
+  void LimitStorageBindings(std::uint32_t count)
+  {
+    if (this->BoundaryEdges)
+    {
+      this->BoundaryEdges->SetMaximumStorageBuffersPerShaderStage(count);
     }
   }
 };
@@ -134,14 +145,38 @@ int TestSurfaceBoundaryEdges(int argc, char* argv[])
 {
   bool folded = false;
   bool fallback = false;
+  bool bindings = false;
+  bool bindingRecovery = false;
   for (int i = 1; i < argc; ++i)
   {
     folded |= std::string(argv[i]) == "--folded";
     fallback |= std::string(argv[i]) == "--fallback";
+    bindings |= std::string(argv[i]) == "--bindings";
+    bindingRecovery |= std::string(argv[i]) == "--binding-recovery";
   }
-  if (fallback)
+  vtkNew<vtkWebGPUConfiguration> configuration;
+  if (!configuration->Initialize())
+  {
+    return EXIT_FAILURE;
+  }
+  WGPULimits limits = WGPU_LIMITS_INIT;
+  if (wgpuDeviceGetLimits(configuration->GetDevice(), &limits) != WGPUStatus_Success)
+  {
+    return EXIT_FAILURE;
+  }
+  // Fallback images remain valid on minimum-limit devices. Continuous-coverage
+  // images require the reserved layouts, including room for later IBL changes.
+  const std::uint32_t requiredBindings = (folded || bindingRecovery) ? 9u : 11u;
+  if (!fallback && !bindings && limits.maxStorageBuffersPerShaderStage < requiredBindings)
+  {
+    std::cout << "Continuous boundary image requires " << requiredBindings
+              << " storage buffers per shader stage; use the fallback tests on this device.\n";
+    return VTK_SKIP_RETURN_CODE;
+  }
+  if (fallback || bindings)
   {
     vtkNew<vtkRenderWindow> window;
+    vtkWebGPURenderWindow::SafeDownCast(window)->SetWGPUConfiguration(configuration);
     window->SetSize(800, 400);
     window->SetMultiSamples(0);
     vtkNew<vtkRenderWindowInteractor> interactor;
@@ -169,9 +204,31 @@ int TestSurfaceBoundaryEdges(int argc, char* argv[])
       renderer->GetActiveCamera()->Zoom(1.2);
     }
     window->Render();
-    // Keep ordinary geometry buffers available while rejecting boundary buffers.
-    mappers[0]->LimitBoundaryBuffers(1024);
+    if (bindings)
+    {
+      // Adding a plane exhausts the binding budget without clipping the image.
+      mappers[0]->LimitStorageBindings(9);
+      vtkNew<vtkPlane> plane;
+      plane->SetOrigin(-2, 0, 0);
+      plane->SetNormal(1, 0, 0);
+      mappers[0]->AddClippingPlane(plane);
+    }
+    else
+    {
+      // Keep ordinary geometry buffers available while rejecting boundary buffers.
+      mappers[0]->LimitBoundaryBuffers(1024);
+    }
     window->Render();
+    if (bindings)
+    {
+      // Cache the clipped layout before removing it on a later frame.
+      window->Render();
+      // Stay in fallback while removing the plane: the smaller layout still
+      // cannot fit this budget, but must stop referencing the old plane buffer.
+      mappers[0]->LimitStorageBindings(8);
+      mappers[0]->RemoveAllClippingPlanes();
+      window->Render();
+    }
     window->Render();
     const int result = vtkRegressionTestImageThreshold(window, 0.005);
     if (result == vtkRegressionTester::DO_INTERACTOR)
@@ -180,14 +237,15 @@ int TestSurfaceBoundaryEdges(int argc, char* argv[])
     }
     return !result;
   }
-  if (folded)
+  if (folded || bindingRecovery)
   {
     vtkNew<vtkRenderWindow> window;
+    vtkWebGPURenderWindow::SafeDownCast(window)->SetWGPUConfiguration(configuration);
     window->SetSize(800, 400);
     window->SetMultiSamples(0);
     vtkNew<vtkRenderWindowInteractor> interactor;
     interactor->SetRenderWindow(window);
-    vtkNew<vtkPolyDataMapper> mapper;
+    vtkNew<vtkBoundaryBudgetMapper> mapper;
     mapper->SetInputData(MakeQuadraticSurface());
     mapper->ScalarVisibilityOff();
     for (int i = 0; i < 2; ++i)
@@ -210,6 +268,18 @@ int TestSurfaceBoundaryEdges(int argc, char* argv[])
       renderer->GetActiveCamera()->Zoom(1.3);
     }
     window->Render();
+    if (bindingRecovery)
+    {
+      mapper->LimitStorageBindings(9);
+      vtkNew<vtkPlane> plane;
+      plane->SetOrigin(-2, 0, 0);
+      plane->SetNormal(1, 0, 0);
+      mapper->AddClippingPlane(plane);
+      window->Render();
+      // Both shared views must regain continuous coverage when the layout fits.
+      mapper->RemoveAllClippingPlanes();
+      window->Render();
+    }
     window->Render();
     const int result = vtkRegressionTestImageThreshold(window, 0.005);
     if (result == vtkRegressionTester::DO_INTERACTOR)
@@ -219,6 +289,7 @@ int TestSurfaceBoundaryEdges(int argc, char* argv[])
     return !result;
   }
   vtkNew<vtkRenderWindow> window;
+  vtkWebGPURenderWindow::SafeDownCast(window)->SetWGPUConfiguration(configuration);
   window->SetSize(600, 600);
   window->SetMultiSamples(0);
   vtkNew<vtkRenderWindowInteractor> interactor;
