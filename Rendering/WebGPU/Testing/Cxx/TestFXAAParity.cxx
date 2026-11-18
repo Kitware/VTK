@@ -19,7 +19,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstdint>
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -39,19 +38,10 @@ struct Configuration
   vtkFXAAOptions::DebugOption Debug = vtkFXAAOptions::FXAA_NO_DEBUG;
   bool CopyConfiguration = true;
   bool Release = false;
-  bool Varied = false;
+  bool Resized = false;
 };
 
-std::uint32_t Hash(std::uint32_t value)
-{
-  value ^= value >> 16;
-  value *= 0x7feb352du;
-  value ^= value >> 15;
-  value *= 0x846ca68bu;
-  return value ^ (value >> 16);
-}
-
-std::vector<unsigned char> MakeInput(int width, int height, bool varied)
+std::vector<unsigned char> MakeInput(int width, int height)
 {
   std::vector<unsigned char> image(static_cast<std::size_t>(width) * height * 4);
   for (int y = 0; y < height; ++y)
@@ -59,24 +49,13 @@ std::vector<unsigned char> MakeInput(int width, int height, bool varied)
     for (int x = 0; x < width; ++x)
     {
       auto* pixel = image.data() + 4 * (y * width + x);
-      const bool triangle = x > 5 && y > 5 && 3 * x + 2 * y < width * 2;
-      const bool line = std::abs(2 * x - 3 * y - 7) <= 1;
-      const bool checker = x > width * 2 / 3 && y > height / 2 && ((x / 3 + y / 2) % 2);
-      const bool shape = triangle != (line != checker);
-      pixel[0] = shape ? 227 : 31;
-      pixel[1] = shape ? 193 : 53;
-      pixel[2] = shape ? 101 : 79;
+      // Unequal contrasts avoid edge ties; odd components keep half-texel averages integral.
+      const bool stripeX = x % 16 >= 4 && x % 16 < 8;
+      const bool stripeY = y % 16 >= 6 && y % 16 < 10;
+      pixel[0] = static_cast<unsigned char>(9 + 128 * stripeX + 64 * stripeY);
+      pixel[1] = static_cast<unsigned char>(21 + 112 * stripeX + 72 * stripeY);
+      pixel[2] = static_cast<unsigned char>(35 + 80 * stripeX + 88 * stripeY);
       pixel[3] = static_cast<unsigned char>(32 + (x * 17 + y * 23) % 224);
-      // Use independent color variation for the diagnostic fixtures.
-      if (varied)
-      {
-        const auto seed = static_cast<std::uint32_t>(x + y * width);
-        for (std::uint32_t channel = 0; channel < 3; ++channel)
-        {
-          pixel[channel] +=
-            static_cast<unsigned char>(Hash(seed ^ (0x9e3779b9u * (channel + 1))) % 29);
-        }
-      }
     }
   }
   return image;
@@ -245,13 +224,14 @@ int TestFXAAParity(int, char*[])
     { "short search", 0.125f, 0.0625f, 0.75f, 0.25f, 3 },
     { "long search", 0.125f, 0.0625f, 0.75f, 0.25f, 19 }, { "relative contrast", 1.0f },
     { "hard contrast", 0.125f, 0.7f }, { "no subpixel blending", 0.125f, 0.0625f, 0.0f },
+    { "limited subpixel blending", 0.125f, 0.0625f, 0.1f },
     { "full subpixel blending", 0.125f, 0.0625f, 1.0f },
     { "no subpixel threshold", 0.125f, 0.0625f, 0.75f, 0.0f },
     { "high subpixel threshold", 0.125f, 0.0625f, 0.75f, 0.7f } };
-  Configuration varied;
-  varied.Name = "varied default";
-  varied.Varied = true;
-  configurations.push_back(varied);
+  Configuration resized;
+  resized.Name = "resized default";
+  resized.Resized = true;
+  configurations.push_back(resized);
   for (bool highQuality : { false, true })
   {
     for (int debug = vtkFXAAOptions::FXAA_DEBUG_SUBPIXEL_ALIASING;
@@ -262,6 +242,11 @@ int TestFXAAParity(int, char*[])
         std::string(highQuality ? "VTK debug " : "NVIDIA debug ") + std::to_string(debug);
       configuration.HighQuality = highQuality;
       configuration.Debug = static_cast<vtkFXAAOptions::DebugOption>(debug);
+      if (debug == vtkFXAAOptions::FXAA_DEBUG_SUBPIXEL_ALIASING)
+      {
+        // Avoid the fixture's exact one-quarter subpixel contrast ratio in this diagnostic.
+        configuration.SubpixelThreshold = 0.3f;
+      }
       configurations.push_back(configuration);
     }
   }
@@ -280,14 +265,14 @@ int TestFXAAParity(int, char*[])
   vtkNew<vtkFXAAOptions> options;
   bool success = true;
   int changed = 0;
-  int variedChanged = 0;
+  int resizedChanged = 0;
   std::size_t ignoredTies = 0;
   for (const auto& configuration : configurations)
   {
     const bool debug = configuration.Debug != vtkFXAAOptions::FXAA_NO_DEBUG;
-    const bool variedInput = debug || configuration.Varied;
-    const int fixtureWidth = variedInput ? 128 : 83;
-    const int fixtureHeight = variedInput ? 64 : 61;
+    const bool largeInput = debug || configuration.Resized;
+    const int fixtureWidth = largeInput ? 128 : 83;
+    const int fixtureHeight = largeInput ? 64 : 61;
     // Exact texel steps keep diagnostic colors independent of UV rounding.
     if (width != fixtureWidth || height != fixtureHeight)
     {
@@ -298,7 +283,7 @@ int TestFXAAParity(int, char*[])
       gpuWindow->SetSize(width, height);
       gpuWindow->Render();
     }
-    auto input = MakeInput(width, height, variedInput);
+    auto input = MakeInput(width, height);
     options->SetRelativeContrastThreshold(configuration.Relative);
     options->SetHardContrastThreshold(configuration.Hard);
     options->SetSubpixelBlendLimit(configuration.SubpixelLimit);
@@ -356,7 +341,7 @@ int TestFXAAParity(int, char*[])
     }
     success =
       Compare(reference, actual, input, configuration, width, height, ignoredTies) && success;
-    if (configuration.Name == "default" || configuration.Name == "varied default")
+    if (configuration.Name == "default" || configuration.Name == "resized default")
     {
       int localChanges = 0;
       for (std::size_t i = 0; i < actual.size(); i += 4)
@@ -368,10 +353,10 @@ int TestFXAAParity(int, char*[])
           success = false;
         }
       }
-      (configuration.Varied ? variedChanged : changed) = localChanges;
+      (configuration.Resized ? resizedChanged : changed) = localChanges;
     }
   }
-  if (changed < 20 || variedChanged < 20)
+  if (changed < 20 || resizedChanged < 20)
   {
     std::cerr << "The FXAA parity input did not exercise filtering.\n";
     success = false;
