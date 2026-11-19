@@ -28,14 +28,14 @@ vtkTextOverlayRepresentation::~vtkTextOverlayRepresentation() = default;
 //------------------------------------------------------------------------------
 bool vtkTextOverlayRepresentation::AddToView(vtkScivisView* view)
 {
-  view->GetRenderer()->AddViewProp(this->TextActor);
+  view->GetAnnotationRenderer()->AddViewProp(this->TextActor);
   return true;
 }
 
 //------------------------------------------------------------------------------
 bool vtkTextOverlayRepresentation::RemoveFromView(vtkScivisView* view)
 {
-  view->GetRenderer()->RemoveViewProp(this->TextActor);
+  view->GetAnnotationRenderer()->RemoveViewProp(this->TextActor);
   return true;
 }
 

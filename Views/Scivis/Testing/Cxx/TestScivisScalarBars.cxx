@@ -324,7 +324,7 @@ int TestSharedManager()
 // Whether the renderer is drawing `bar` itself, as opposed to a widget doing it.
 bool DrawnByTheRenderer(vtkScivisView* view, vtkScalarBarActor* bar)
 {
-  vtkPropCollection* props = view->GetRenderer()->GetViewProps();
+  vtkPropCollection* props = view->GetAnnotationRenderer()->GetViewProps();
   props->InitTraversal();
   while (vtkProp* prop = props->GetNextProp())
   {

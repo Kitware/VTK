@@ -118,6 +118,16 @@ vtkScivisView::vtkScivisView()
   this->Renderer = vtkSmartPointer<vtkRenderer>::New();
   this->RenderWindow = vtkSmartPointer<vtkRenderWindow>::New();
   this->RenderWindow->AddRenderer(this->Renderer);
+
+  // 2D annotations go in a layer of their own above the scene, so that they
+  // never end up behind geometry.
+  this->AnnotationRenderer = vtkSmartPointer<vtkRenderer>::New();
+  this->AnnotationRenderer->SetLayer(1);
+  this->AnnotationRenderer->SetInteractive(false);
+  this->AnnotationRenderer->AutomaticLightCreationOff();
+  this->AnnotationRenderer->SetActiveCamera(this->Renderer->GetActiveCamera());
+  this->RenderWindow->SetNumberOfLayers(std::max(2, this->RenderWindow->GetNumberOfLayers()));
+  this->RenderWindow->AddRenderer(this->AnnotationRenderer);
   // Whoever renders the window -- the view, an interactor, or an application
   // streaming frames from it -- gets an up-to-date view.
   this->RenderWindow->AddObserver(vtkCommand::StartEvent, this->Observer);
@@ -644,6 +654,12 @@ vtkRenderer* vtkScivisView::GetRenderer()
 }
 
 //------------------------------------------------------------------------------
+vtkRenderer* vtkScivisView::GetAnnotationRenderer()
+{
+  return this->AnnotationRenderer;
+}
+
+//------------------------------------------------------------------------------
 void vtkScivisView::SetRenderer(vtkRenderer* renderer)
 {
   if (!renderer || renderer == this->Renderer)
@@ -662,6 +678,9 @@ void vtkScivisView::SetRenderer(vtkRenderer* renderer)
   this->RenderWindow->RemoveRenderer(this->Renderer);
   this->RenderWindow->AddRenderer(renderer);
   this->Renderer = renderer;
+  // Annotations stay above the scene and keep following its camera.
+  renderer->SetLayer(0);
+  this->AnnotationRenderer->SetActiveCamera(renderer->GetActiveCamera());
   this->Modified();
 }
 
@@ -705,6 +724,12 @@ void vtkScivisView::SetRenderWindow(vtkRenderWindow* window)
     window->AddRenderer(renderer);
     this->RenderWindow->RemoveRenderer(renderer);
   }
+
+  // The annotation layer needs a layer to be in, and renders of the new window
+  // prepare the view just as renders of the old one did.
+  window->SetNumberOfLayers(std::max(2, window->GetNumberOfLayers()));
+  this->RenderWindow->RemoveObserver(this->Observer);
+  window->AddObserver(vtkCommand::StartEvent, this->Observer);
 
   // So does the interactor style, whichever interactor is carrying it.
   vtkSmartPointer<vtkInteractorObserver> style =

@@ -71,16 +71,16 @@ int TestAddAndRemove()
   vtkNew<vtkTextOverlayRepresentation> text;
   text->SetText("Title");
 
-  const int propsBefore = view->GetRenderer()->GetViewProps()->GetNumberOfItems();
+  const int propsBefore = view->GetAnnotationRenderer()->GetViewProps()->GetNumberOfItems();
   view->AddRepresentation(text);
   CHECK(view->GetNumberOfRepresentations() == 1, "the text was not added");
-  CHECK(view->GetRenderer()->GetViewProps()->GetNumberOfItems() == propsBefore + 1,
+  CHECK(view->GetAnnotationRenderer()->GetViewProps()->GetNumberOfItems() == propsBefore + 1,
     "the text actor did not reach the renderer");
   CHECK(view->IsRepresentationPresent(text), "the view does not report the text as present");
 
   view->RemoveRepresentation(text);
   CHECK(view->GetNumberOfRepresentations() == 0, "the text was not removed");
-  CHECK(view->GetRenderer()->GetViewProps()->GetNumberOfItems() == propsBefore,
+  CHECK(view->GetAnnotationRenderer()->GetViewProps()->GetNumberOfItems() == propsBefore,
     "the text actor was left in the renderer");
 
   return EXIT_SUCCESS;

@@ -26,3 +26,12 @@ Rendering a `vtkScivisView`'s window directly (an interactor, or an
 application streaming frames from the window) now brings the view up to date
 first, as `vtkScivisView::Render()` does: pipelines execute and the scalar
 bars follow what is colored. The view observes its window's `StartEvent`.
+
+## ViewsScivis: annotation layer
+
+`vtkScivisView::GetAnnotationRenderer()` is a renderer in a layer above the
+scene, covering the same viewport and sharing its camera, that draws 2D
+annotations: text overlays and scalar bars. It is not interactive, so picking
+and selection reach the scene underneath. A window given with
+`SetRenderWindow()` now also gets the annotation layer and prepares the view on
+direct renders.

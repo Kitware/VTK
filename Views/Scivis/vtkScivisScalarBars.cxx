@@ -331,7 +331,7 @@ void vtkScivisScalarBars::Update()
     return;
   }
   auto& bars = this->Implementation->Bars;
-  vtkRenderer* renderer = this->View->GetRenderer();
+  vtkRenderer* renderer = this->View->GetAnnotationRenderer();
   vtkLookupTableManager* manager = this->View->GetLookupTableManager();
 
   if (!this->AutoVisibility)
@@ -483,7 +483,7 @@ void vtkScivisScalarBars::Update()
 //------------------------------------------------------------------------------
 void vtkScivisScalarBars::UpdateWidgets()
 {
-  vtkRenderer* renderer = this->View->GetRenderer();
+  vtkRenderer* renderer = this->View->GetAnnotationRenderer();
   vtkRenderWindowInteractor* interactor = this->View->GetInteractor();
 
   for (auto& pair : this->Implementation->Bars)

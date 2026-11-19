@@ -137,6 +137,18 @@ public:
    */
   vtkRenderer* GetRenderer();
   void SetRenderer(vtkRenderer* renderer);
+  ///@}
+
+  /**
+   * The renderer 2D annotations are drawn in: text overlays and scalar bars.
+   * It is a layer above GetRenderer() covering the same viewport and sharing
+   * its camera, and it is not interactive, so picking and selection reach the
+   * scene underneath.
+   */
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_IS_INTERNAL)
+  vtkRenderer* GetAnnotationRenderer();
+
+  ///@{
   vtkRenderWindow* GetRenderWindow();
   void SetRenderWindow(vtkRenderWindow* window);
   vtkRenderWindowInteractor* GetInteractor();
@@ -483,6 +495,7 @@ protected:
   ///@}
 
   vtkSmartPointer<vtkRenderer> Renderer;
+  vtkSmartPointer<vtkRenderer> AnnotationRenderer;
   vtkSmartPointer<vtkRenderWindow> RenderWindow;
 
 private:
