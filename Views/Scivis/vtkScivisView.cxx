@@ -118,6 +118,9 @@ vtkScivisView::vtkScivisView()
   this->Renderer = vtkSmartPointer<vtkRenderer>::New();
   this->RenderWindow = vtkSmartPointer<vtkRenderWindow>::New();
   this->RenderWindow->AddRenderer(this->Renderer);
+  // Whoever renders the window -- the view, an interactor, or an application
+  // streaming frames from it -- gets an up-to-date view.
+  this->RenderWindow->AddObserver(vtkCommand::StartEvent, this->Observer);
 
   // An interactor is created with the window rather than on demand, so that a
   // view can be configured before anything is drawn.
@@ -172,6 +175,7 @@ vtkScivisView::vtkScivisView()
 vtkScivisView::~vtkScivisView()
 {
   this->RemoveAllRepresentations();
+  this->RenderWindow->RemoveObserver(this->Observer);
   this->Observer->SetTarget(nullptr);
   this->Observer->Delete();
 
@@ -447,6 +451,15 @@ int vtkScivisView::GetInteractionMode()
 void vtkScivisView::ProcessEvents(
   vtkObject* caller, unsigned long eventId, void* vtkNotUsed(callData))
 {
+  if (caller == this->RenderWindow && eventId == vtkCommand::StartEvent)
+  {
+    // The window is being rendered directly rather than through Render().
+    if (!this->Preparing)
+    {
+      this->PrepareForRendering();
+    }
+    return;
+  }
   vtkRenderWindowInteractor* interactor = this->GetInteractor();
   if (interactor && caller == interactor->GetInteractorStyle() &&
     eventId == vtkCommand::SelectionChangedEvent)
@@ -596,7 +609,9 @@ void vtkScivisView::Render()
     this->FirstRender = false;
   }
   this->PrepareForRendering();
+  this->Preparing = true; // prepared just now: the window's StartEvent need not
   this->RenderWindow->Render();
+  this->Preparing = false;
 }
 
 //------------------------------------------------------------------------------
@@ -1014,6 +1029,9 @@ bool vtkScivisView::GetSceneBounds(double bounds[6])
 //------------------------------------------------------------------------------
 void vtkScivisView::PrepareForRendering()
 {
+  // Render() prepares and then renders the window, whose StartEvent would
+  // prepare again; preparing once per frame is enough.
+  this->Preparing = true;
   this->Update();
 
   // Bounds are worth reporting only once the representations are up to date,
@@ -1032,6 +1050,7 @@ void vtkScivisView::PrepareForRendering()
   }
 
   this->ScalarBars->Update();
+  this->Preparing = false;
 }
 
 //------------------------------------------------------------------------------

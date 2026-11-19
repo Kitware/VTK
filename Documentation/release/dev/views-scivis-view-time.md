@@ -19,3 +19,10 @@ view.ResetViewTime()         # stop asking for a time
   `UPDATE_TIME_STEP` from the input; a representation used on its own can be
   given a time directly. `HasTemporalInput()` tells whether the input reports
   `TIME_STEPS` or `TIME_RANGE`.
+
+## ViewsScivis: direct window renders are prepared
+
+Rendering a `vtkScivisView`'s window directly (an interactor, or an
+application streaming frames from the window) now brings the view up to date
+first, as `vtkScivisView::Render()` does: pipelines execute and the scalar
+bars follow what is colored. The view observes its window's `StartEvent`.

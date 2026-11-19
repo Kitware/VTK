@@ -456,7 +456,9 @@ protected:
   ~vtkScivisView() override;
 
   /**
-   * Called before every render, once the representations are up to date.
+   * Brings the representations up to date and lays out what is drawn across
+   * them (scalar bars, scene bounds).  Called before every render, including
+   * renders of the window that do not go through Render().
    */
   virtual void PrepareForRendering();
 
@@ -519,6 +521,7 @@ private:
   vtkSmartPointer<vtkInteractorObserver> CustomStyle;
   bool UseLightKitFlag;
   bool FirstRender;
+  bool Preparing = false;
   int InteractionMode;
 };
 
