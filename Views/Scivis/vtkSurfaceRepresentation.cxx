@@ -8,6 +8,7 @@
 #include "vtkAlgorithmOutput.h"
 #include "vtkBlockProperties.h"
 #include "vtkCellData.h"
+#include "vtkCommand.h"
 #include "vtkCompositeDataDisplayAttributes.h"
 #include "vtkCompositeDataIterator.h"
 #include "vtkCompositeDataSet.h"
@@ -182,6 +183,9 @@ vtkSurfaceRepresentation::vtkSurfaceRepresentation()
   this->Blocks->SetRepresentation(this);
 
   this->Actor->SetMapper(this->Mapper);
+  // A mapper delegate follows the coloring the representation sets on this one.
+  this->Mapper->AddObserver(
+    vtkCommand::ModifiedEvent, this, &vtkSurfaceRepresentation::SyncMapperDelegate);
 
   // The clipping planes belong to the contract, which owns the collection; the
   // mapper follows it from here on, including the selection's mapper so that a
@@ -218,9 +222,17 @@ int vtkSurfaceRepresentation::RequestData(vtkInformation* vtkNotUsed(request),
   vtkAlgorithmOutput* inputPort = this->GetInternalOutputPort();
   if (inputPort)
   {
-    this->GeometryFilter->SetInputConnection(inputPort);
-    this->GeometryFilter->Update();
-    this->Mapper->SetInputDataObject(this->GeometryFilter->GetOutputDataObject(0));
+    vtkAlgorithm* geometry = this->GeometryDelegate
+      ? this->GeometryDelegate.GetPointer()
+      : static_cast<vtkAlgorithm*>(this->GeometryFilter.GetPointer());
+    geometry->SetInputConnection(inputPort);
+    geometry->Update();
+    vtkDataObject* surface = geometry->GetOutputDataObject(0);
+    this->Mapper->SetInputDataObject(surface);
+    if (this->MapperDelegate)
+    {
+      this->MapperDelegate->SetInputDataObject(surface);
+    }
   }
   return 1;
 }
@@ -255,6 +267,14 @@ vtkMTimeType vtkSurfaceRepresentation::GetMTime()
   vtkMTimeType mTime = this->Superclass::GetMTime();
   mTime = std::max(mTime, this->GeometryFilter->GetMTime());
   mTime = std::max(mTime, this->Mapper->GetMTime());
+  if (this->GeometryDelegate)
+  {
+    mTime = std::max(mTime, this->GeometryDelegate->GetMTime());
+  }
+  if (this->MapperDelegate)
+  {
+    mTime = std::max(mTime, this->MapperDelegate->GetMTime());
+  }
   // vtkActor::GetMTime() already accounts for the property.
   mTime = std::max(mTime, this->Actor->GetMTime());
   mTime = std::max(mTime, this->SelectionExtractor->GetMTime());
@@ -616,7 +636,8 @@ vtkSelection* vtkSurfaceRepresentation::ConvertSelection(
   // For composite output, build parallel leaf maps so we can translate
   // COMPOSITE_INDEX values from the GF output tree to the input tree
   // (they differ because the GF may wrap the output in an extra level).
-  vtkDataObject* gfOutput = this->GeometryFilter->GetOutputDataObject(0);
+  // The surface drawn: the geometry filter's, or the geometry delegate's.
+  vtkDataObject* gfOutput = this->Mapper->GetInputDataObject(0, 0);
   vtkPolyData* singleSurface = vtkPolyData::SafeDownCast(gfOutput);
   vtkDataObjectTree* compositeOutput = vtkDataObjectTree::SafeDownCast(gfOutput);
 
@@ -967,7 +988,18 @@ bool vtkSurfaceRepresentation::GetDataRange(
   double found[2] = { VTK_DOUBLE_MAX, VTK_DOUBLE_MIN };
   if (!AccumulateRange(this->GetInputDataObject(0, 0), arrayName, fieldAssoc, component, found))
   {
-    return false;
+    // An input the built-in stages do not take (a geometry delegate's: a Python
+    // data object, say) may hold its arrays only where it is drawn: the surface.
+    if (!this->GeometryDelegate)
+    {
+      return false;
+    }
+    this->Update();
+    if (!AccumulateRange(
+          this->Mapper->GetInputDataObject(0, 0), arrayName, fieldAssoc, component, found))
+    {
+      return false;
+    }
   }
 
   range[0] = found[0];
@@ -1004,6 +1036,70 @@ vtkProperty* vtkSurfaceRepresentation::GetProperty()
 vtkGeometryFilterDispatcher* vtkSurfaceRepresentation::GetGeometryFilter()
 {
   return this->GeometryFilter;
+}
+
+//------------------------------------------------------------------------------
+void vtkSurfaceRepresentation::SetGeometryDelegate(vtkAlgorithm* algorithm)
+{
+  if (this->GeometryDelegate == algorithm)
+  {
+    return;
+  }
+  this->GeometryDelegate = algorithm;
+  this->Modified();
+}
+
+//------------------------------------------------------------------------------
+vtkAlgorithm* vtkSurfaceRepresentation::GetGeometryDelegate()
+{
+  return this->GeometryDelegate;
+}
+
+//------------------------------------------------------------------------------
+void vtkSurfaceRepresentation::SetMapperDelegate(vtkMapper* mapper)
+{
+  if (this->MapperDelegate == mapper)
+  {
+    return;
+  }
+  this->MapperDelegate = mapper;
+  if (mapper)
+  {
+    mapper->SetInputDataObject(this->Mapper->GetInputDataObject(0, 0));
+    this->SyncMapperDelegate();
+  }
+  this->Actor->SetMapper(mapper ? mapper : static_cast<vtkMapper*>(this->Mapper.GetPointer()));
+  this->Modified();
+}
+
+//------------------------------------------------------------------------------
+vtkMapper* vtkSurfaceRepresentation::GetMapperDelegate()
+{
+  return this->MapperDelegate;
+}
+
+//------------------------------------------------------------------------------
+void vtkSurfaceRepresentation::SyncMapperDelegate()
+{
+  vtkMapper* to = this->MapperDelegate;
+  if (!to)
+  {
+    return;
+  }
+  vtkMapper* from = this->Mapper;
+  to->SetScalarVisibility(from->GetScalarVisibility());
+  to->SetScalarMode(from->GetScalarMode());
+  to->SetArrayAccessMode(from->GetArrayAccessMode());
+  to->SetArrayName(from->GetArrayName());
+  to->SetArrayId(from->GetArrayId());
+  to->SetArrayComponent(from->GetArrayComponent());
+  to->SetLookupTable(from->GetLookupTable());
+  to->SetUseLookupTableScalarRange(from->GetUseLookupTableScalarRange());
+  to->SetScalarRange(from->GetScalarRange());
+  to->SetColorMode(from->GetColorMode());
+  to->SetInterpolateScalarsBeforeMapping(from->GetInterpolateScalarsBeforeMapping());
+  to->SetFieldDataTupleId(from->GetFieldDataTupleId());
+  to->SetClippingPlanes(from->GetClippingPlanes());
 }
 
 //------------------------------------------------------------------------------
@@ -1082,6 +1178,8 @@ void vtkSurfaceRepresentation::PrintSelf(ostream& os, vtkIndent indent)
   os << indent << "RepresentationValue: " << this->RepresentationValue << " ("
      << this->GetRepresentationAsString() << ")\n";
   os << indent << "FieldDataTupleId: " << this->Mapper->GetFieldDataTupleId() << "\n";
+  os << indent << "GeometryDelegate: " << this->GeometryDelegate.GetPointer() << "\n";
+  os << indent << "MapperDelegate: " << this->MapperDelegate.GetPointer() << "\n";
   os << indent << "SelectionRepresentationValue: " << this->SelectionRepresentationValue << "\n";
   os << indent << "UserSetSelectionRepresentation: " << this->UserSetSelectionRepresentation
      << "\n";
