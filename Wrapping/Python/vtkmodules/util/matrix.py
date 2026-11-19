@@ -13,12 +13,29 @@ Adds natural indexing, arithmetic, and comparison operators::
     m[1:3, 1:3]        # 2x2 numpy submatrix
     len(m)             # 4
     result = m @ other  # matrix multiply
-    inv = ~m            # invert
+    m @ [1, 2, 3, 1]    # array([...]): matrix times a vector, as in numpy
+    inv = ~m            # invert, as numpy.linalg.inv()
+    m.T                 # transposed copy
+    copy.copy(m)        # copy
+
+``@`` with a list, a tuple or a numpy array works as numpy's ``matmul`` on
+the matrix's values and returns a numpy array.
 """
+
+import copy
 
 import numpy as np
 
 from vtkmodules.vtkCommonMath import vtkMatrix3x3, vtkMatrix4x4
+
+
+def _matmul(a, b):
+    """numpy's matmul of a and b, or NotImplemented if numpy can't multiply
+    them (non-numeric values)."""
+    try:
+        return np.matmul(a, b)
+    except TypeError:
+        return NotImplemented
 
 
 class _MatrixMixin:
@@ -238,15 +255,47 @@ class _MatrixMixin:
         return not result
 
     def __matmul__(self, other):
-        if not isinstance(other, type(self).__mro__[2]):
+        if isinstance(other, type(self).__mro__[2]):
+            result = type(self)()
+            self._multiply(self, other, result)
+            return result
+        # numpy arrays (and their subclasses, such as masked arrays) do the
+        # product themselves, through their own operator.
+        if not isinstance(other, (list, tuple)):
             return NotImplemented
-        result = type(self)()
-        self._multiply(self, other, result)
-        return result
+        return _matmul(np.asarray(self), other)
+
+    def __rmatmul__(self, other):
+        if not isinstance(other, (list, tuple)):
+            return NotImplemented
+        return _matmul(other, np.asarray(self))
 
     def __invert__(self):
+        # numpy.linalg.inv() raises LinAlgError for a singular matrix, where
+        # Invert() returns an identity matrix. Like Invert(), it still inverts
+        # a nearly singular matrix, into very large values:
+        # numpy.linalg.cond() tells how close to singular a matrix is.
+        return type(self)(np.linalg.inv(np.asarray(self)))
+
+    @property
+    def T(self):
+        """The transpose, as a new matrix."""
         result = type(self)()
-        self.Invert(self, result)
+        self.Transpose(self, result)
+        return result
+
+    def __copy__(self):
+        result = type(self)()
+        result.DeepCopy(self)
+        result.__dict__.update(self.__dict__)
+        return result
+
+    def __deepcopy__(self, memo):
+        result = type(self)()
+        memo[id(self)] = result
+        result.DeepCopy(self)
+        for key, value in self.__dict__.items():
+            setattr(result, key, copy.deepcopy(value, memo))
         return result
 
     def __repr__(self):
