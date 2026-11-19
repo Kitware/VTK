@@ -167,9 +167,7 @@ def sum(array, axis=None, controller=None):
         def op(self):
             return algs.sum
 
-        def mpi_op(self):
-            from mpi4py import MPI
-            return MPI.SUM
+        reduce_op = 'sum'
 
         def serial_composite(self, array, axis):
             res = None
@@ -209,9 +207,7 @@ def max(array, axis=None, controller=None):
         def op(self):
             return algs.max
 
-        def mpi_op(self):
-            from mpi4py import MPI
-            return MPI.MAX
+        reduce_op = 'max'
 
         def serial_composite(self, array, axis):
             res = _apply_func2(algs.max, array, (axis,))
@@ -219,12 +215,12 @@ def max(array, axis=None, controller=None):
             for a in res:
                 if a is not dsa.NoneArray:
                     clean_list.append(a)
-            if clean_list is []:
+            if not clean_list:
                 return None
             return algs.max(clean_list, axis=0).astype(numpy.float64)
 
         def default(self):
-            return numpy.finfo(numpy.float64).min
+            return -numpy.inf
 
     return global_func(MaxImpl(), array, axis, controller)
 
@@ -249,9 +245,7 @@ def min(array, axis=None, controller=None):
         def op(self):
             return algs.min
 
-        def mpi_op(self):
-            from mpi4py import MPI
-            return MPI.MIN
+        reduce_op = 'min'
 
         def serial_composite(self, array, axis):
             res = _apply_func2(algs.min, array, (axis,))
@@ -259,12 +253,12 @@ def min(array, axis=None, controller=None):
             for a in res:
                 if a is not dsa.NoneArray:
                     clean_list.append(a)
-            if clean_list is []:
+            if not clean_list:
                 return None
             return algs.min(clean_list, axis=0).astype(numpy.float64)
 
         def default(self):
-            return numpy.finfo(numpy.float64).max
+            return numpy.inf
 
     return global_func(MinImpl(), array, axis, controller)
 
@@ -282,9 +276,7 @@ def all(array, axis=None, controller=None):
         def op(self):
             return algs.all
 
-        def mpi_op(self):
-            from mpi4py import MPI
-            return MPI.LAND
+        reduce_op = 'and'
 
         def serial_composite(self, array, axis):
             res = _apply_func2(algs.all, array, (axis,))
@@ -292,12 +284,12 @@ def all(array, axis=None, controller=None):
             for a in res:
                 if a is not dsa.NoneArray:
                     clean_list.append(a)
-            if clean_list is []:
+            if not clean_list:
                 return None
             return algs.all(clean_list, axis=0)
 
-        def default(self, max_comps):
-            return numpy.ones(max_comps, dtype=bool)
+        def default(self):
+            return True
 
     return global_func(AllImpl(), array, axis, controller)
 

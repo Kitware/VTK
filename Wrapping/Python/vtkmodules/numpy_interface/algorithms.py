@@ -16,14 +16,11 @@ from . import dataset_adapter as dsa
 from . import internal_algorithms as algs
 from . import numpy_algorithms as npalgs
 from vtkmodules.util.misc import deprecated
-try:
-    from ..vtkParallelCore import vtkMultiProcessController
-    from ..vtkParallelMPI4Py import vtkMPI4PyCommunicator
-except ImportError:
-    vtkMultiProcessController = None
-    vtkMPI4PyCommunicator = None
+from ..util.functions import _allreduce, _mpi_controller
 
 def _lookup_mpi_type(ntype):
+    """Return the mpi4py datatype for a numpy type. Not used by this module
+    any more; kept for scripts that call it."""
     from mpi4py import MPI
     if ntype == bool:
         typecode = 'b'
@@ -35,8 +32,7 @@ def _lookup_mpi_type(ntype):
         # handle mpi4py 2.0.0
         return MPI._typedict[typecode]
 
-def _reduce_dims(array, comm):
-    from mpi4py import MPI
+def _reduce_dims(array, controller):
     dims = numpy.array([0, 0], dtype=numpy.int32)
     if array is not dsa.NoneArray:
         shp = numpy.shape(array)
@@ -46,9 +42,7 @@ def _reduce_dims(array, comm):
             dims = numpy.array([shp[0], 0], dtype=numpy.int32)
         else:
             dims = numpy.array(shp, dtype=numpy.int32)
-    max_dims = numpy.array(dims, dtype=numpy.int32)
-    mpitype = _lookup_mpi_type(numpy.int32)
-    comm.Allreduce([dims, mpitype], [max_dims, mpitype], MPI.MAX)
+    max_dims = _allreduce(controller, dims, 'max')
 
     if max_dims[1] == 0:
         max_dims = numpy.array((max_dims[0],))
@@ -75,16 +69,12 @@ def global_func(impl, array, axis, controller) -> Union[numpy.ndarray, dsa.VTKNo
             res = res.astype(numpy.float64)
 
     if axis is None or axis == 0:
-        if controller is None and vtkMultiProcessController is not None:
-            controller = vtkMultiProcessController.GetGlobalController()
-        if controller and controller.IsA("vtkMPIController") and controller.GetNumberOfProcesses() > 1:
-            try:
-                from mpi4py import MPI
-            except ImportError:
-                raise RuntimeError('MPI4Py is required to perform multi-rank operations')
-            comm = vtkMPI4PyCommunicator.ConvertToPython(controller.GetCommunicator())
-
-            max_dims, size = _reduce_dims(res, comm)
+        controller = _mpi_controller(controller)
+        if controller is not None and controller.GetNumberOfProcesses() > 1:
+            if res is None:
+                # serial_composite() found no blocks with data on this rank.
+                res = dsa.NoneArray
+            max_dims, size = _reduce_dims(res, controller)
 
             # All NoneArrays
             if size == 0:
@@ -94,12 +84,12 @@ def global_func(impl, array, axis, controller) -> Union[numpy.ndarray, dsa.VTKNo
                 if numpy.isscalar(max_dims):
                     # Weird trick to make the array look like a scalar
                     max_dims = ()
-                res = numpy.empty(max_dims)
-                res.fill(impl.default())
+                # Filled with the identity of the reduction, so the
+                # result has its dtype (bool for all()).
+                res = numpy.full(max_dims, impl.default(),
+                                 dtype=numpy.result_type(impl.default()))
 
-            res_recv = numpy.array(res)
-            mpi_type = _lookup_mpi_type(res.dtype)
-            comm.Allreduce([res, mpi_type], [res_recv, mpi_type], impl.mpi_op())
+            res_recv = _allreduce(controller, res, impl.reduce_op)
             if array is dsa.NoneArray:
                 return dsa.NoneArray
             res = res_recv
@@ -220,11 +210,8 @@ def _global_per_block(impl, array, axis=None, controller=None):
         ds.SetBlock(0, dataset.VTKObject)
         dataset = ds
     results = npalgs._apply_func2(impl.op2(), array, (axis,))
-    if controller is None and vtkMultiProcessController is not None:
-        controller = vtkMultiProcessController.GetGlobalController()
-    if controller and controller.IsA("vtkMPIController"):
-        from mpi4py import MPI
-        comm = vtkMPI4PyCommunicator.ConvertToPython(controller.GetCommunicator())
+    controller = _mpi_controller(controller)
+    if controller is not None:
 
         # First determine the number of components to use
         # for reduction
@@ -233,7 +220,7 @@ def _global_per_block(impl, array, axis=None, controller=None):
             if res is not dsa.NoneArray:
                 break
 
-        max_dims, size = _reduce_dims(res, comm)
+        max_dims, size = _reduce_dims(res, controller)
 
         # All NoneArrays
         if size == 0:
@@ -255,15 +242,12 @@ def _global_per_block(impl, array, axis=None, controller=None):
                 if it.GetCurrentDataObject() is not None:
                     ids.append(_id)
                 it.GoToNextItem()
-        max_id = numpy.array(0, dtype=numpy.int32)
-        mpitype = _lookup_mpi_type(numpy.int32)
-        comm.Allreduce([lmax_id, mpitype], [max_id, mpitype], MPI.MAX)
+        max_id = _allreduce(controller, lmax_id, 'max')
 
         has_ids = numpy.zeros(max_id+1, dtype=numpy.int32)
         for _id in ids:
             has_ids[_id] = 1
-        id_count = numpy.array(has_ids)
-        comm.Allreduce([has_ids, mpitype], [id_count, mpitype], MPI.SUM)
+        id_count = _allreduce(controller, has_ids, 'sum')
 
         if numpy.all(id_count <= 1):
             return dsa.VTKCompositeDataArray(results, dataset=dataset)
@@ -310,9 +294,7 @@ def _global_per_block(impl, array, axis=None, controller=None):
                     lresults[loc*size:(loc+1)*size] = _res.flatten()
 
         # Now do the MPI reduction.
-        rresults = numpy.array(lresults)
-        mpitype = _lookup_mpi_type(numpy.double)
-        comm.Allreduce([lresults, mpitype], [rresults, mpitype], impl.mpi_op())
+        rresults = _allreduce(controller, lresults, impl.reduce_op)
 
         if array is dsa.NoneArray:
             return dsa.NoneArray
@@ -358,9 +340,7 @@ def sum_per_block(array, axis=None, controller=None):
         def op2(self):
             return algs.sum
 
-        def mpi_op(self):
-            from mpi4py import MPI
-            return MPI.SUM
+        reduce_op = 'sum'
 
         def default(self):
             return numpy.float64(0)
@@ -386,9 +366,7 @@ def count_per_block(array, axis=None, controller=None):
         def op2(self):
             return _local_array_count
 
-        def mpi_op(self):
-            from mpi4py import MPI
-            return MPI.SUM
+        reduce_op = 'sum'
 
         def default(self):
             return numpy.float64(0)
@@ -442,12 +420,10 @@ def max_per_block(array, axis=None, controller=None):
         def op2(self):
             return algs.max
 
-        def mpi_op(self):
-            from mpi4py import MPI
-            return MPI.MAX
+        reduce_op = 'max'
 
         def default(self):
-            return numpy.finfo(numpy.float64).min
+            return -numpy.inf
 
     return _global_per_block(MaxPerBlockImpl(), array, axis, controller)
 
@@ -475,12 +451,10 @@ def min_per_block(array, axis=None, controller=None):
         def op2(self):
             return algs.min
 
-        def mpi_op(self):
-            from mpi4py import MPI
-            return MPI.MIN
+        reduce_op = 'min'
 
         def default(self):
-            return numpy.finfo(numpy.float64).max
+            return numpy.inf
 
     return _global_per_block(MinPerBlockImpl(), array, axis, controller)
 
@@ -514,17 +488,9 @@ def array_count(array, axis, controller) -> Union[numpy.int64, numpy.ndarray]:
     else:
         size = numpy.int64(numpy.shape(array)[0])
 
-    if controller is None and vtkMultiProcessController is not None:
-        controller = vtkMultiProcessController.GetGlobalController()
-
-    if controller and controller.IsA("vtkMPIController"):
-        from mpi4py import MPI
-        comm = vtkMPI4PyCommunicator.ConvertToPython(controller.GetCommunicator())
-
-        total_size = numpy.array(size, dtype=numpy.int64)
-        mpitype = _lookup_mpi_type(numpy.int64)
-        comm.Allreduce([size, mpitype], [total_size, mpitype], MPI.SUM)
-        size = total_size
+    controller = _mpi_controller(controller)
+    if controller is not None:
+        size = _allreduce(controller, size, 'sum')
 
     return size
 
@@ -643,30 +609,21 @@ def unstructured_from_composite_arrays(points, arrays, controller=None):
         cpts = []
     else:
         cpts = points.Arrays
-    ownership = numpy.zeros(len(cpts), dtype=numpy.int32)
-    rank = 0
 
     # Let's first create a map of array index to composite ids.
-    if dataset is None:
-        ids = []
-    else:
+    ids = []
+    if dataset is not None:
         it = dataset.NewIterator()
         it.UnRegister(None)
-        itr = cpts.__iter__()
-        ids = numpy.empty(len(cpts), dtype=numpy.int32)
-        counter = 0
         while not it.IsDoneWithTraversal():
-            _id = it.GetCurrentFlatIndex()
-            ids[counter] = _id
-            counter += 1
+            ids.append(it.GetCurrentFlatIndex())
             it.GoToNextItem()
 
-    if controller is None and vtkMultiProcessController is not None:
-        controller = vtkMultiProcessController.GetGlobalController()
-    if controller and controller.IsA("vtkMPIController"):
-        from mpi4py import MPI
-        comm = vtkMPI4PyCommunicator.ConvertToPython(controller.GetCommunicator())
-        rank = comm.Get_rank()
+    # Which blocks this rank produces output for.
+    mine = [pt is not dsa.NoneArray for pt in cpts]
+    controller = _mpi_controller(controller)
+    if controller is not None:
+        rank = controller.GetLocalProcessId()
 
         # Determine the max id to use for reduction
         # operations
@@ -681,30 +638,18 @@ def unstructured_from_composite_arrays(points, arrays, controller=None):
                 _id = it.GetCurrentFlatIndex()
                 lmax_id = numpy.max((lmax_id, _id)).astype(numpy.int32)
                 it.GoToNextItem()
-        max_id = numpy.array(0, dtype=numpy.int32)
-        mpitype = _lookup_mpi_type(numpy.int32)
-        comm.Allreduce([lmax_id, mpitype], [max_id, mpitype], MPI.MAX)
+        max_id = _allreduce(controller, lmax_id, 'max')
 
         # Now we figure out which processes have which ids
-        lownership = numpy.empty(max_id, dtype = numpy.int32)
+        lownership = numpy.empty(max_id + 1, dtype = numpy.int32)
         lownership.fill(numpy.iinfo(numpy.int32).max)
-
-        ownership = numpy.empty(max_id, dtype = numpy.int32)
-
-        if dataset is not None:
-            it = dataset.NewIterator()
-            it.UnRegister(None)
-            it.InitTraversal()
-            itr = cpts.__iter__()
-            while not it.IsDoneWithTraversal():
-                _id = it.GetCurrentFlatIndex()
-                if next(itr) is not dsa.NoneArray:
-                    lownership[_id] = rank
-                it.GoToNextItem()
-        mpitype = _lookup_mpi_type(numpy.int32)
+        for _id, pt in zip(ids, cpts):
+            if pt is not dsa.NoneArray:
+                lownership[_id] = rank
         # The process with the lowest id containing a block will
         # produce the output for that block.
-        comm.Allreduce([lownership, mpitype], [ownership, mpitype], MPI.MIN)
+        ownership = _allreduce(controller, lownership, 'min')
+        mine = [ownership[_id] == rank for _id in ids]
 
     # Iterate over blocks to produce points and arrays
     from ..vtkCommonDataModel import vtkUnstructuredGrid
@@ -714,28 +659,37 @@ def unstructured_from_composite_arrays(points, arrays, controller=None):
     da.SetNumberOfComponents(3)
     pts = vtkPoints()
     pts.SetData(da)
-    counter = 0
-    for pt in cpts:
-        if ownership[ids[counter]] == rank:
+    for pt, keep in zip(cpts, mine):
+        if keep:
             pts.InsertNextPoint(tuple(pt))
-        counter += 1
     ugrid.SetPoints(pts)
 
     for ca, name in arrays:
-        if ca is not dsa.NoneArray:
-            da = vtkDoubleArray()
-            ncomps = ca.Arrays[0].flatten().shape[0]
-            da.SetNumberOfComponents(ncomps)
-            counter = 0
-            for a in ca.Arrays:
-                if ownership[ids[counter]] == rank:
-                    a = a.flatten()
-                    for i in range(ncomps):
-                        da.InsertNextValue(a[i])
-                counter += 1
-            if len(a) > 0:
-                da.SetName(name)
-                ugrid.GetPointData().AddArray(da)
+        blocks = [] if ca is dsa.NoneArray else list(ca.Arrays)
+        # The number of components comes from a block that has the
+        # attribute. Every rank adds the array with the same number of
+        # components, even a rank that adds no points.
+        ncomps = 0
+        for a in blocks:
+            if a is not dsa.NoneArray:
+                ncomps = int(numpy.size(a))
+                break
+        if controller is not None:
+            ncomps = int(_allreduce(controller, numpy.int32(ncomps), 'max'))
+        if ncomps == 0:
+            continue
+        da = vtkDoubleArray()
+        da.SetNumberOfComponents(ncomps)
+        da.SetName(name)
+        for i, keep in enumerate(mine):
+            if keep:
+                a = blocks[i] if i < len(blocks) else dsa.NoneArray
+                if a is dsa.NoneArray:
+                    # Keep the attribute aligned with the points.
+                    da.InsertNextTuple([numpy.nan] * ncomps)
+                else:
+                    da.InsertNextTuple([float(v) for v in numpy.ravel(a)])
+        ugrid.GetPointData().AddArray(da)
     return ugrid
 
 @deprecated(version="9.6", message="Use np.flatnonzero() instead of algs.flatnonzero().")
