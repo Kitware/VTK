@@ -323,8 +323,17 @@ def test_from_blocks():
     sel = vtkSelection().from_blocks([0, 2, 5])
     node = sel[0]
     assert node.content_type == "BLOCKS"
+    assert node.field_type == "CELL"
     sl = node.selection_list
     assert sl.GetNumberOfTuples() == 3
+    assert vtkSelection().from_blocks([1], field_type="POINT")[0].field_type == "POINT"
+    assert vtkSelection().from_blocks(4)[0].selection_list.GetValue(0) == 4
+    try:
+        vtkSelection().from_blocks([[1, 0], [2, 1]])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("from_blocks accepted index pairs")
 
 
 def test_from_block_selectors():
@@ -341,6 +350,153 @@ def test_from_block_selectors():
     assert sl.GetValue(0) == "//Block[@name='Mesh']"
     # Check assembly name
     assert node.assembly_name == "Hierarchy"
+    assert node.field_type == "CELL"
+
+
+def _three_blocks():
+    """A multiblock of three 2x2x2-cell images, with a cell array "size"."""
+    from vtkmodules.vtkCommonDataModel import vtkImageData, vtkMultiBlockDataSet
+
+    mb = vtkMultiBlockDataSet()
+    for i in range(3):
+        image = vtkImageData(dimensions=(3, 3, 3), origin=(3.0 * i, 0, 0))
+        image.cell_data["size"] = np.full(image.GetNumberOfCells(), i + 1.0)
+        mb.SetBlock(i, image)
+    return mb
+
+
+def _extract(data, sel):
+    """Return {flat index: number of cells} of what sel extracts from data."""
+    from vtkmodules.vtkFiltersExtraction import vtkExtractSelection
+
+    extract = vtkExtractSelection()
+    extract.SetInputData(0, data)
+    extract.SetInputData(1, sel)
+    extract.Update()
+    it = extract.GetOutput().NewIterator()
+    it.UnRegister(None)
+    result = {}
+    while not it.IsDoneWithTraversal():
+        result[it.GetCurrentFlatIndex()] = it.GetCurrentDataObject().GetNumberOfCells()
+        it.GoToNextItem()
+    return result
+
+
+def test_extract_blocks():
+    """Block selections extract blocks, alone and combined with other selections."""
+    mb = _three_blocks()
+    # Flat index n + 1 is block n.
+    assert _extract(mb, vtkSelection().from_blocks([2])) == {2: 8}
+    assert _extract(mb, vtkSelection().from_blocks([0])) == {1: 8, 2: 8, 3: 8}
+    assert _extract(mb, vtkSelection().from_block_selectors(["/Root/Block1"])) == {2: 8}
+    big = vtkSelection().from_thresholds("size", (1.5, 10))
+    assert _extract(mb, vtkSelection().from_blocks([1, 3]) & big) == {3: 8}
+    assert _extract(mb, vtkSelection().from_blocks([1, 2]) & ~big) == {1: 8}
+    # A column of flat indices.
+    assert _extract(mb, vtkSelection().from_blocks(np.array([[2], [3]]))) == {2: 8, 3: 8}
+
+
+def _collection_with_assembly():
+    """Two partitioned datasets of 8 cells; the second is "OnlyInAssembly" in
+    the collection's assembly, a name the hierarchy doesn't have."""
+    from vtkmodules.vtkCommonDataModel import (
+        vtkDataAssembly,
+        vtkImageData,
+        vtkPartitionedDataSet,
+        vtkPartitionedDataSetCollection,
+    )
+
+    pdc = vtkPartitionedDataSetCollection()
+    for i in range(2):
+        pd = vtkPartitionedDataSet()
+        pd.SetPartition(0, vtkImageData(dimensions=(3, 3, 3), origin=(3.0 * i, 0, 0)))
+        pdc.SetPartitionedDataSet(i, pd)
+    assembly = vtkDataAssembly()
+    parts = assembly.AddNode("Parts")
+    assembly.AddDataSetIndex(assembly.AddNode("OnlyInAssembly", parts), 1)
+    pdc.SetDataAssembly(assembly)
+    return pdc
+
+
+def test_extract_block_selectors_custom_assembly():
+    """A selector that only exists in the dataset's own assembly."""
+    pdc = _collection_with_assembly()
+    sel = vtkSelection().from_block_selectors(["//OnlyInAssembly"], assembly_name="Assembly")
+    assert sum(_extract(pdc, sel).values()) == 8
+
+
+def test_block_selectors_share_a_list():
+    """One selector list for two assemblies: each selection keeps its own."""
+    pdc = _collection_with_assembly()
+    selectors = vtkStringArray()
+    selectors.InsertNextValue("//OnlyInAssembly")
+    in_assembly = vtkSelection().from_block_selectors(selectors, assembly_name="Assembly")
+    in_hierarchy = vtkSelection().from_block_selectors(selectors, assembly_name="Hierarchy")
+    assert selectors.GetName() is None, "the caller's list was renamed"
+    assert in_assembly[0].assembly_name == "Assembly"
+    assert in_hierarchy[0].assembly_name == "Hierarchy"
+    assert sum(_extract(pdc, in_assembly).values()) == 8
+    assert sum(_extract(pdc, in_hierarchy).values()) == 0
+
+
+def test_block_selectors_assembly_name_afterwards():
+    """Setting a node's assembly_name changes what it extracts, not only its name."""
+    pdc = _collection_with_assembly()
+    sel = vtkSelection().from_block_selectors(["//OnlyInAssembly"])
+    assert sel[0].assembly_name is None
+    assert sum(_extract(pdc, sel).values()) == 0
+    shared = sel[0].selection_list
+    sel[0].assembly_name = "Assembly"
+    assert sel[0].assembly_name == "Assembly"
+    assert shared.GetName() is None, "the list was renamed in place"
+    assert sum(_extract(pdc, sel).values()) == 8
+    # New selectors keep the assembly.
+    sel[0].selection_list = ["//Parts"]
+    assert sel[0].assembly_name == "Assembly"
+    assert sum(_extract(pdc, sel).values()) == 8
+
+
+def test_repopulate_replaces_the_expression():
+    """A from_* helper replaces an inverted selection, expression and all."""
+    mb = _three_blocks()
+    sel = ~vtkSelection().from_blocks([2])
+    assert sel.expression
+    sel.from_blocks([2])
+    assert _extract(mb, sel) == {2: 8}
+    sel = ~vtkSelection().from_blocks([2])
+    sel.from_block_selectors(["/Root/Block2"])
+    assert _extract(mb, sel) == {3: 8}
+
+
+def test_bad_field_type_keeps_the_selection():
+    """A refused field type leaves the selection as it was."""
+    mb = _three_blocks()
+    for refill in (
+        lambda sel: sel.from_blocks([3], field_type="CELLS"),
+        lambda sel: sel.from_block_selectors(["/Root/Block2"], field_type="CELLS"),
+    ):
+        sel = vtkSelection().from_blocks([2]) | vtkSelection().from_blocks([3])
+        expression = sel.expression
+        try:
+            refill(sel)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("an unknown field type was accepted")
+        assert len(sel) == 2 and sel.expression == expression
+        assert _extract(mb, sel) == {2: 8, 3: 8}
+
+
+def test_extract_amr_blocks():
+    """An AMR dataset's flat indices count its datasets from 0, without a root."""
+    from vtkmodules.vtkCommonDataModel import vtkImageData, vtkNonOverlappingAMR
+
+    amr = vtkNonOverlappingAMR()
+    amr.Initialize([2])
+    for i in range(2):
+        amr.SetDataSet(0, i, vtkImageData(dimensions=(3, 3, 3), origin=(3.0 * i, 0, 0)))
+    assert sum(_extract(amr, vtkSelection().from_blocks([0])).values()) == 8
+    assert sum(_extract(amr, vtkSelection().from_blocks([0, 1])).values()) == 16
 
 
 def test_selection_node_properties():

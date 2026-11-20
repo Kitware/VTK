@@ -164,6 +164,13 @@ def _to_vtk_array(values, array_type=None, num_components=1, name=None):
     return vtk_arr
 
 
+def _copy_array(array):
+    """A deep copy of a VTK array, of the same class."""
+    copy = array.NewInstance()
+    copy.DeepCopy(array)
+    return copy
+
+
 # ---------------------------------------------------------------------------
 # _SelectionNodeMixin
 # ---------------------------------------------------------------------------
@@ -200,10 +207,19 @@ class _SelectionNodeMixin:
     def selection_list(self, value):
         from vtkmodules.vtkCommonCore import vtkAbstractArray
 
-        if isinstance(value, vtkAbstractArray):
-            self.SetSelectionList(value)
-        else:
-            self.SetSelectionList(_to_vtk_array(value))
+        selectors = self._takes_assembly_from_list()
+        name = self.assembly_name if selectors else None
+        if not isinstance(value, vtkAbstractArray):
+            value = _to_vtk_array(value, array_type="string" if selectors else None)
+        elif name and not value.GetName():
+            value = _copy_array(value)
+        if name and not value.GetName():
+            # Keep the assembly a BLOCK_SELECTORS node was given.
+            value.SetName(name)
+        self.SetSelectionList(value)
+
+    def _takes_assembly_from_list(self):
+        return self.GetContentType() == vtkSelectionNode.BLOCK_SELECTORS
 
     # Qualifier properties
 
@@ -278,13 +294,33 @@ class _SelectionNodeMixin:
 
     @property
     def assembly_name(self):
-        """Data assembly name for BLOCK_SELECTORS selections."""
+        """Data assembly name.
+
+        For a BLOCK_SELECTORS node, the assembly its selectors apply to:
+        ``vtkBlockSelector`` takes it from the name of the selection list, so
+        that is what this reads and sets (on a copy of the list, which may be
+        shared). For other nodes, the ASSEMBLY_NAME qualifier that goes with
+        the SELECTORS qualifier.
+        """
+        if self._takes_assembly_from_list():
+            selection_list = self.GetSelectionList()
+            name = selection_list.GetName() if selection_list is not None else None
+            return name or None
         props = self.GetProperties()
         key = vtkSelectionNode.ASSEMBLY_NAME()
         return props.Get(key) if props.Has(key) else None
 
     @assembly_name.setter
     def assembly_name(self, value):
+        if self._takes_assembly_from_list():
+            from vtkmodules.vtkCommonCore import vtkStringArray
+
+            selection_list = self.GetSelectionList()
+            renamed = (_copy_array(selection_list) if selection_list is not None
+                       else vtkStringArray())
+            renamed.SetName(str(value))
+            self.SetSelectionList(renamed)
+            return
         self.GetProperties().Set(vtkSelectionNode.ASSEMBLY_NAME(), str(value))
 
     def __repr__(self):
@@ -363,12 +399,10 @@ class _SelectionMixin:
         if content_type is not None:
             self._build_node(content_type, field_type, selection_list, qualifiers)
 
-    def _build_node(self, content_type, field_type=None, selection_list=None,
-                    qualifiers=None):
-        """Create, configure, and append a vtkSelectionNode to this selection.
-
-        Returns the assigned node name.
-        """
+    @staticmethod
+    def _make_node(content_type, field_type=None, selection_list=None,
+                   qualifiers=None):
+        """Create and configure a vtkSelectionNode; raises on a bad argument."""
         # Configure the node through its own pythonic API so the resolution and
         # array-conversion logic lives only in the node property setters.
         node = vtkSelectionNode()
@@ -379,6 +413,31 @@ class _SelectionMixin:
             node.selection_list = selection_list
         if qualifiers:
             _set_qualifiers(node, qualifiers)
+        return node
+
+    def _build_node(self, content_type, field_type=None, selection_list=None,
+                    qualifiers=None):
+        """Create, configure, and append a vtkSelectionNode to this selection.
+
+        Returns the assigned node name.
+        """
+        node = self._make_node(content_type, field_type, selection_list, qualifiers)
+        name = self.AddNode(node)
+        self._expr_label = name
+        return name
+
+    def _replace_with_node(self, content_type, field_type=None, selection_list=None,
+                           qualifiers=None):
+        """Make this selection one new node, for the from_* helpers.
+
+        The node is built first, so a bad argument leaves the selection as it
+        was; then the old nodes go together with the expression that named
+        them (an inverted selection's ``!(A)`` would otherwise invert the new
+        node too).
+        """
+        node = self._make_node(content_type, field_type, selection_list, qualifiers)
+        self.RemoveAllNodes()
+        self.SetExpression("")
         name = self.AddNode(node)
         self._expr_label = name
         return name
@@ -553,8 +612,7 @@ class _SelectionMixin:
         vtk_arr = _to_vtk_array(arr, num_components=2)
         vtk_arr.SetName(array_name)
 
-        self.RemoveAllNodes()
-        self._build_node("THRESHOLDS", field_type, vtk_arr, qualifiers)
+        self._replace_with_node("THRESHOLDS", field_type, vtk_arr, qualifiers)
         return self
 
     def from_values(self, array_name, values, field_type="CELL",
@@ -578,8 +636,7 @@ class _SelectionMixin:
         vtk_arr.SetName(array_name)
 
         qualifiers["component_number"] = component
-        self.RemoveAllNodes()
-        self._build_node("VALUES", field_type, vtk_arr, qualifiers)
+        self._replace_with_node("VALUES", field_type, vtk_arr, qualifiers)
         return self
 
     def from_locations(self, points, field_type="POINT", epsilon=None,
@@ -604,8 +661,7 @@ class _SelectionMixin:
 
         if epsilon is not None:
             qualifiers["epsilon"] = epsilon
-        self.RemoveAllNodes()
-        self._build_node("LOCATIONS", field_type, vtk_arr, qualifiers)
+        self._replace_with_node("LOCATIONS", field_type, vtk_arr, qualifiers)
         return self
 
     def from_frustum(self, corners, field_type="CELL", **qualifiers):
@@ -628,30 +684,49 @@ class _SelectionMixin:
             raise ValueError("Frustum requires exactly 32 values (8 corners x 4 components), got %d" % len(arr))
         vtk_arr = _to_vtk_array(arr)
 
-        self.RemoveAllNodes()
-        self._build_node("FRUSTUM", field_type, vtk_arr, qualifiers)
+        self._replace_with_node("FRUSTUM", field_type, vtk_arr, qualifiers)
         return self
 
-    def from_blocks(self, block_indices, **qualifiers):
+    def from_blocks(self, block_indices, field_type="CELL", **qualifiers):
         """Select blocks in a composite dataset by flat index.
+
+        The flat (composite) index is the one the dataset's iterator reports.
+        In a multiblock dataset or a partitioned dataset collection, it counts
+        every node of the tree in depth-first order, with 0 for the root, so
+        in a multiblock dataset of datasets, block ``n`` has flat index
+        ``n + 1``, and selecting a non-leaf node selects everything under it.
+        AMR datasets are the exception: their iterator numbers only the
+        datasets, from 0, so 0 is the first dataset rather than the root.
 
         Parameters
         ----------
-        block_indices : array-like
-            List or array of block indices.
+        block_indices : int or 1-D array-like
+            Flat indices (a single column of them works too).
+        field_type : str or int
+            Which elements of the selected blocks to select (default
+            ``"CELL"``, as in ``vtkSelectionSource``). It must match the
+            field type of any selection this one is combined with.
         **qualifiers
             Optional qualifiers.
         """
         import numpy as np
 
         arr = np.ascontiguousarray(block_indices, dtype=np.int64)
+        if arr.ndim == 0 or (arr.ndim == 2 and arr.shape[1] == 1):
+            arr = arr.reshape(-1)
+        elif arr.ndim != 1:
+            # vtkSelectionNode allows (level, index) pairs, but the filters
+            # that extract block selections only read flat indices.
+            raise ValueError(
+                "block_indices must be a 1-D list of flat indices, got shape %s"
+                % (arr.shape,))
         vtk_arr = _to_vtk_array(arr)
 
-        self.RemoveAllNodes()
-        self._build_node("BLOCKS", None, vtk_arr, qualifiers)
+        self._replace_with_node("BLOCKS", field_type, vtk_arr, qualifiers)
         return self
 
-    def from_block_selectors(self, selectors, assembly_name=None, **qualifiers):
+    def from_block_selectors(self, selectors, assembly_name=None, field_type="CELL",
+                             **qualifiers):
         """Select blocks using selector expressions.
 
         Parameters
@@ -659,16 +734,27 @@ class _SelectionMixin:
         selectors : list of str
             Selector expression strings.
         assembly_name : str, optional
-            Name of the data assembly to apply selectors to.
+            Name of the data assembly to apply selectors to, such as
+            ``"Hierarchy"`` (the default) or ``"Assembly"``.
+        field_type : str or int
+            Which elements of the selected blocks to select (default
+            ``"CELL"``, as in ``vtkSelectionSource``). It must match the
+            field type of any selection this one is combined with.
         **qualifiers
             Optional qualifiers.
         """
-        vtk_arr = _to_vtk_array(selectors, array_type="string")
+        from vtkmodules.vtkCommonCore import vtkAbstractArray
 
-        self.RemoveAllNodes()
-        self._build_node("BLOCK_SELECTORS", None, vtk_arr, qualifiers)
+        vtk_arr = _to_vtk_array(selectors, array_type="string")
         if assembly_name is not None:
-            self.GetNode(0).assembly_name = assembly_name
+            # vtkBlockSelector takes the assembly from the name of the
+            # selection list. Name a copy of a list that was passed in, which
+            # another selection may use.
+            if isinstance(selectors, vtkAbstractArray):
+                vtk_arr = _copy_array(vtk_arr)
+            vtk_arr.SetName(assembly_name)
+
+        self._replace_with_node("BLOCK_SELECTORS", field_type, vtk_arr, qualifiers)
         return self
 
     # -- repr --
