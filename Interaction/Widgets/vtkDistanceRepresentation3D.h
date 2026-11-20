@@ -142,7 +142,7 @@ public:
    * Method to satisfy superclasses' API.
    */
   void BuildRepresentation() override;
-  double* GetBounds() override;
+  double* GetBounds() VTK_SIZEHINT(6) override;
   ///@}
 
   ///@{

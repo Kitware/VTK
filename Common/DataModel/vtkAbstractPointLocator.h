@@ -143,7 +143,7 @@ public:
   /**
    * Provide an accessor to the bounds. Valid after the locator is built.
    */
-  virtual double* GetBounds() { return this->Bounds; }
+  virtual double* GetBounds() VTK_SIZEHINT(6) { return this->Bounds; }
   virtual void GetBounds(double*);
   ///@}
 

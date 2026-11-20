@@ -281,7 +281,7 @@ public:
   /**
    * Returns the prop bounds.
    */
-  double* GetBounds() override;
+  double* GetBounds() VTK_SIZEHINT(6) override;
   using Superclass::GetBounds;
   ///@}
 

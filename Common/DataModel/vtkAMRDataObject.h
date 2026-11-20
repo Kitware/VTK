@@ -120,7 +120,7 @@ public:
    * Get the (min/max) bounds of the AMR domain.
    */
   void GetBounds(double bounds[6]);
-  virtual const double* GetBounds();
+  virtual const double* GetBounds() VTK_SIZEHINT(6);
   void GetMin(double min[3]);
   void GetMax(double max[3]);
   ///@}

@@ -74,7 +74,7 @@ public:
    * Get the bounds of this prop. This simply returns the bounds of the
    * reslice cursor object.
    */
-  double* GetBounds() override;
+  double* GetBounds() VTK_SIZEHINT(6) override;
 
   ///@{
   /**

@@ -136,7 +136,7 @@ public:
    * Provide the necessary methods to satisfy the rendering API.
    */
   void ShallowCopy(vtkProp* prop) override;
-  double* GetBounds() override;
+  double* GetBounds() VTK_SIZEHINT(6) override;
   void GetActors(vtkPropCollection* pc) override;
   void ReleaseGraphicsResources(vtkWindow*) override;
   int RenderOverlay(vtkViewport*) override;

@@ -52,7 +52,7 @@ public:
    *  \brief API Superclass
    *  \sa vtkAbstractVolumeMapper
    */
-  double* GetBounds() override;
+  double* GetBounds() VTK_SIZEHINT(6) override;
   using vtkAbstractVolumeMapper::GetBounds;
 
   void SelectScalarArray(int arrayNum) override;

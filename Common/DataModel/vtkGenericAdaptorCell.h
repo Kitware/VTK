@@ -417,7 +417,7 @@ public:
    * \post result_exists: result!=0
    * \post valid_size: sizeof(result)>=6
    */
-  virtual double* GetBounds();
+  virtual double* GetBounds() VTK_SIZEHINT(6);
 
   /**
    * Return the bounding box diagonal squared of the current cell.

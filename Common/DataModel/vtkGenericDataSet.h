@@ -181,7 +181,7 @@ public:
    * The return value is VOLATILE.
    * \post result_exists: result!=0
    */
-  virtual double* GetBounds();
+  virtual double* GetBounds() VTK_SIZEHINT(6);
 
   /**
    * Return the geometry bounding box in global coordinates in

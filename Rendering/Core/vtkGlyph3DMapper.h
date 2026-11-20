@@ -222,7 +222,7 @@ public:
   /**
    * Redefined to take into account the bounds of the scaled glyphs.
    */
-  double* GetBounds() override;
+  double* GetBounds() VTK_SIZEHINT(6) override;
 
   /**
    * Same as superclass. Appear again to stop warnings about hidden method.

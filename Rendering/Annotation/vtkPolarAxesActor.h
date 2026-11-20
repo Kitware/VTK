@@ -794,7 +794,7 @@ public:
    * Default: (-1, 1, -1, 1, -1, 1).
    */
   vtkSetVector6Macro(Bounds, double);
-  double* GetBounds() override;
+  double* GetBounds() VTK_SIZEHINT(6) override;
   void GetBounds(
     double& xmin, double& xmax, double& ymin, double& ymax, double& zmin, double& zmax);
   void GetBounds(double bounds[6]);

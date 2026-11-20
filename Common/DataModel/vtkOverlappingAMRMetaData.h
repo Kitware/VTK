@@ -60,7 +60,7 @@ public:
   /**
    * Returns the bounds of the entire domain as a 6 sized array
    */
-  [[nodiscard]] const double* GetBounds();
+  [[nodiscard]] const double* GetBounds() VTK_SIZEHINT(6);
 
   /**
    * Returns the bounding box of a given box

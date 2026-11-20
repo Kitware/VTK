@@ -113,7 +113,7 @@ public:
    * If AMRMetaData is set and superclass bounds are empty,
    * return AMRMetaData::GetBounds, return superclass bounds otherwise.
    */
-  const double* GetBounds() override;
+  const double* GetBounds() VTK_SIZEHINT(6) override;
 
   /**
    * Returns the bounding information of a data set, SetDataSet should have been called
