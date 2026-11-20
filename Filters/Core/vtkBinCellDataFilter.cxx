@@ -407,6 +407,12 @@ void vtkBinCellDataFilter::CreateDefaultLocator()
 }
 
 //------------------------------------------------------------------------------
+vtkMTimeType vtkBinCellDataFilter::GetMTime()
+{
+  return std::max(this->Superclass::GetMTime(), this->BinValues->GetMTime());
+}
+
+//------------------------------------------------------------------------------
 void vtkBinCellDataFilter::PrintSelf(ostream& os, vtkIndent indent)
 {
   vtkDataObject* source = this->GetSource();

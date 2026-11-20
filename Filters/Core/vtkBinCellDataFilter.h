@@ -61,6 +61,12 @@ public:
   void GenerateValues(int numBins, double rangeStart, double rangeEnd);
   ///@}
 
+  /**
+   * Include the bin values' modified time: changing the bins changes the
+   * output.
+   */
+  vtkMTimeType GetMTime() override;
+
   ///@{
   /**
    * Specify the data set whose cells will be counted.
