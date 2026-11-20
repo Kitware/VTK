@@ -33,3 +33,5 @@ vtk_add_test_python(
   NetCDFReaderXArray,NetCDFReader.py
   NetCDFCFUnstructuredXArray,NetCDFCFUnstructured.py
   )
+
+vtk_add_test_python(TestXArrayTimeSteps.py NO_DATA NO_VALID NO_OUTPUT)
