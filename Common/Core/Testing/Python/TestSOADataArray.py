@@ -227,6 +227,53 @@ def test_empty_keeps_components():
           f"np.sum(empty, axis=0) is {np.sum(soa, axis=0)!r}")
 
 
+def test_components_follow_size():
+    """The components have one value per tuple, not one per value the
+    buffers have room for, and follow the number of tuples."""
+    soa = numpy_to_vtk_soa([np.arange(5.0), np.arange(5.0) * 10])
+    soa.ReserveTuples(100)     # reallocates, with room for more tuples
+    check([len(c) for c in soa.components] == [5, 5],
+          f"component lengths after ReserveTuples: {[len(c) for c in soa.components]}")
+    check(np.asarray(soa).shape == (5, 2),
+          f"asarray shape after ReserveTuples: {np.asarray(soa).shape}")
+    soa.InsertNextTuple2(5.0, 50.0)   # fits: no reallocation
+    check(np.asarray(soa).shape == (6, 2),
+          f"asarray shape after an insert: {np.asarray(soa).shape}")
+    check(np.array_equal(np.sum(soa, axis=0), [15.0, 150.0]),
+          f"sum after an insert: {np.sum(soa, axis=0)}")
+    soa.SetNumberOfTuples(3)
+    check(np.array_equal(np.sum(soa, axis=0), [3.0, 30.0]),
+          f"sum after shrinking: {np.sum(soa, axis=0)}")
+
+
+def test_refresh_keeps_dtype_and_warning():
+    """Following the number of tuples keeps the views' dtype and the
+    reallocation warning."""
+    mask = numpy_to_vtk_soa([np.arange(4.0)]) > 1
+    mask.SetNumberOfTuples(3)
+    check(mask.dtype == np.bool_, f"mask dtype after shrinking is {mask.dtype}")
+    check(np.array_equal(np.arange(3)[mask], [2]),
+          f"np.arange(3)[mask] after shrinking is {np.arange(3)[mask]}")
+    soa = vtkSOADataArrayTemplate['float64']()
+    soa.ReserveTuples(10)
+    soa.SetNumberOfTuples(3)
+    def keep():
+        view = np.asarray(soa)
+        soa.InsertNextTuple1(3.0)   # fits: the views are only refreshed
+        soa.sum()
+        return view
+    check(reallocation_warned(soa, keep),
+          "no warning for a view made before the views were refreshed")
+    soa = vtkSOADataArrayTemplate['float64']()
+    soa.SetNumberOfComponents(2)
+    soa.SetNumberOfTuples(3)
+    np.asarray(soa)
+    soa.SetNumberOfTuples(0)
+    a = np.asarray(soa)
+    check(a.shape == (0, 2) and a.dtype == np.float64,
+          f"array shrunk to 0 tuples is {a.shape} {a.dtype}")
+
+
 # -------------------------------------------------------------------
 # Test arithmetic: scalar ops, SOA+SOA, SOA+numpy
 # -------------------------------------------------------------------
@@ -642,6 +689,8 @@ test_materialisation_copies()
 test_reallocation_warning()
 test_views_are_separate()
 test_empty_keeps_components()
+test_components_follow_size()
+test_refresh_keeps_dtype_and_warning()
 test_arithmetic_scalar()
 test_arithmetic_soa_soa()
 test_arithmetic_soa_numpy()

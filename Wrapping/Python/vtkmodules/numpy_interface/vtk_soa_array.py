@@ -216,6 +216,22 @@ class VTKSOAArray(VTKDataArrayMixin):
     # ---- lazy component initialization --------------------------------------
     @property
     def _component_arrays(self):
+        cache = self._components_cache
+        # The number of tuples or components can change without a
+        # reallocation (e.g. InsertNextTuple into reserved space), which
+        # gives no BufferChangedEvent, so check that the views still fit.
+        if cache is not _UNINITIALIZED and (
+                len(cache) != self.GetNumberOfComponents()
+                or (cache and len(cache[0]) != self.GetNumberOfTuples())):
+            self._retire_views()
+            self._init_components()
+            # Keep the dtype of the old views: a mask from a comparison is a
+            # bool view of int8 storage.
+            new = self._components_cache
+            if (new is not _UNINITIALIZED and cache and new
+                    and new[0].dtype != cache[0].dtype
+                    and new[0].itemsize == cache[0].itemsize):
+                self._components_cache = [c.view(cache[0].dtype) for c in new]
         if self._components_cache is _UNINITIALIZED:
             self._init_components()
         if self._components_cache is _UNINITIALIZED:
