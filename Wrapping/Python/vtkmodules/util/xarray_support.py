@@ -195,11 +195,16 @@ class vtkXArrayCFReader(VTKPythonAlgorithmBase):
         oi = outInfo.GetInformationObject(0)
         self._reader.UpdateInformation()
         roi = self._reader.GetOutputInformation(0)
+        self._timesteps = None
         if roi.Has(vtkStreamingDemandDrivenPipeline.TIME_STEPS()):
             self._timesteps = roi.Get(vtkStreamingDemandDrivenPipeline.TIME_STEPS())
             oi.Set(vtkStreamingDemandDrivenPipeline.TIME_STEPS(), self._timesteps, len(self._timesteps))
             oi.Set(vtkStreamingDemandDrivenPipeline.TIME_RANGE(), [self._timesteps[0], self._timesteps[-1]], 2)
             self._timesteps = np.asarray(self._timesteps)
+        else:
+            # A dataset read before may have had times.
+            oi.Remove(vtkStreamingDemandDrivenPipeline.TIME_STEPS())
+            oi.Remove(vtkStreamingDemandDrivenPipeline.TIME_RANGE())
         if roi.Has(vtkStreamingDemandDrivenPipeline.WHOLE_EXTENT()):
             ext = roi.Get(vtkStreamingDemandDrivenPipeline.WHOLE_EXTENT())
             self._log.debug("Whole extent: {}".format(ext))
@@ -213,13 +218,19 @@ class vtkXArrayCFReader(VTKPythonAlgorithmBase):
     def RequestUpdateExtent(self, request, inInfo, outInfo):
         self._log.debug(f"UpdateExtent ======================================================================")
         oi = outInfo.GetInformationObject(0)
-        if oi.Has(vtkStreamingDemandDrivenPipeline.UPDATE_TIME_STEP()):
+        if self._timesteps is None or len(self._timesteps) == 0:
+            timeindex = None
+        elif oi.Has(vtkStreamingDemandDrivenPipeline.UPDATE_TIME_STEP()):
             utime = oi.Get(vtkStreamingDemandDrivenPipeline.UPDATE_TIME_STEP())
-            timeindex = (np.abs(self._timesteps - utime)).argmin()
-            if timeindex != self._timeindex:
-                self._log.debug(f"Time index = {timeindex}")
-                self._timeindex = timeindex
-                self.Modified()
+            timeindex = int(np.abs(self._timesteps - utime).argmin())
+        else:
+            # No time requested: read the first step, as vtkNetCDFCFReader
+            # does, rather than hand it every step.
+            timeindex = 0
+        if timeindex != self._timeindex:
+            self._log.debug(f"Time index = {timeindex}")
+            self._timeindex = timeindex
+            self.Modified()
         if oi.Has(vtkStreamingDemandDrivenPipeline.UPDATE_EXTENT()):
             ext = [0, 0, 0, 0, 0, 0]
             oi.Get(vtkStreamingDemandDrivenPipeline.UPDATE_EXTENT(), ext)
@@ -232,15 +243,28 @@ class vtkXArrayCFReader(VTKPythonAlgorithmBase):
 
     def RequestData(self, request, inInfo, outInfo):
         self._log.debug(f"Data ======================================================================")
-        if self._timeindex:
+        if self._timeindex is not None:
+            # Select one time step, so that only it is loaded
             dsxr = self._dsxr.isel({self.GetTimeDimensionName() : self._timeindex})
         else:
-            # no time, so no aditional selection is needed
+            # no time, so no additional selection is needed
             dsxr = self._dsxr
         accessor = self._reader.GetAccessor()
         self._set_data_vars(accessor, dsxr)
+        roi = self._reader.GetOutputInformation(0)
+        if self._timeindex is not None:
+            # The arrays hold only the selected step, but vtkNetCDFCFReader
+            # offsets its reads by the index of the time it is asked for.
+            roi.Set(vtkStreamingDemandDrivenPipeline.UPDATE_TIME_STEP(), self._timesteps[0])
+        # The arrays changed even if the time asked of the reader didn't.
+        self._reader.Modified()
         self._reader.Update()
         # self._reader's data is already set for this's data so no ShallowCopy is needed
+        if self._timeindex is not None:
+            # The reader stamped its output with the time it was asked for.
+            output = self.GetOutputDataObject(0)
+            output.GetInformation().Set(
+                vtkDataObject.DATA_TIME_STEP(), self._timesteps[self._timeindex])
         return 1
 
     @staticmethod
