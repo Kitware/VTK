@@ -52,6 +52,43 @@ def _block_values(block):
     return block
 
 
+def _same_blocks(a, b):
+    """Whether two partitioned arrays split their tuples the same way."""
+    return (len(a.arrays) == len(b.arrays)
+            and [_block_len(x) for x in a.arrays] == [_block_len(x) for x in b.arrays])
+
+
+def _per_block_results(a, b):
+    """Whether two partitioned arrays have as many blocks but not as many
+    tuples. Lining them up by tuple has no meaning then: they are per-block
+    results (a block of sum_per_block() holds the sums of one block, one of
+    count_per_block() its count), which pair block by block."""
+    return (len(a.arrays) == len(b.arrays)
+            and _builtin_sum(_block_len(x) for x in a.arrays)
+            != _builtin_sum(_block_len(x) for x in b.arrays))
+
+
+def _as_operand(value):
+    """Turn sequences such as lists and ranges into arrays; leave arrays,
+    VTK arrays and scalars as they are."""
+    if (value is NoneArray or numpy.isscalar(value)
+            or getattr(value, "shape", None) is not None):
+        return value
+    try:
+        array = numpy.asarray(value)
+    except (TypeError, ValueError):
+        return value
+    return array if array.ndim > 0 and array.dtype != object else value
+
+
+def _with_mask_support(block, value):
+    """A VTK block's operators convert a masked operand to a plain array, which
+    drops its mask; give them the block as a numpy array instead."""
+    if isinstance(value, numpy.ma.MaskedArray) and not isinstance(block, numpy.ndarray):
+        return numpy.asarray(block)
+    return block
+
+
 def _is_block_index(index):
     """Whether index is per-block indices, one partitioned array per
     dimension, as numpy.nonzero() returns them."""
@@ -108,6 +145,29 @@ def _operand_dtype(operand):
         return operand
     dtype = getattr(operand, "dtype", None)
     return dtype if dtype is not None else numpy.asarray(operand).dtype
+
+
+# The numpy ufunc for each Python operator the partitioned array implements.
+_OPERATOR_UFUNCS = {
+    operator.add: numpy.add,
+    operator.sub: numpy.subtract,
+    operator.mul: numpy.multiply,
+    operator.truediv: numpy.true_divide,
+    operator.floordiv: numpy.floor_divide,
+    operator.mod: numpy.remainder,
+    operator.pow: numpy.power,
+    operator.lshift: numpy.left_shift,
+    operator.rshift: numpy.right_shift,
+    operator.and_: numpy.bitwise_and,
+    operator.xor: numpy.bitwise_xor,
+    operator.or_: numpy.bitwise_or,
+    operator.lt: numpy.less,
+    operator.le: numpy.less_equal,
+    operator.eq: numpy.equal,
+    operator.ne: numpy.not_equal,
+    operator.ge: numpy.greater_equal,
+    operator.gt: numpy.greater,
+}
 
 # Save builtins before they are shadowed by the override functions below.
 _builtin_min = min
@@ -530,47 +590,98 @@ class VTKPartitionedArray(object):
         return slice(local_first, local_last, step)
 
 
-    def _binop(self, other, op):
+    def _binop(self, other, op, reverse=False):
         """Used to implement numpy-style numerical operations such as __add__,
-        __mul__, etc."""
-        res = []
-        if type(other) == VTKPartitionedArray:
-            for a1, a2 in zip(self._arrays, other.arrays):
-                if a1 is not NoneArray and a2 is not NoneArray:
-                    l = reshape_append_ones(a1, a2)
-                    res.append(op(l[0],l[1]))
-                else:
+        __mul__, etc. ``reverse`` is for the reflected operators, where the
+        other operand comes first.
+
+        The result is what one VTK array holding all the tuples would give:
+        an operand of a different number of dimensions whose length is the
+        number of tuples goes with the tuples, and anything else broadcasts
+        as in numpy. The decision uses the shapes of the whole arrays, never
+        of a block, so it doesn't depend on how the tuples are split.
+        """
+        def apply(a, b):
+            return op(b, a) if reverse else op(a, b)
+
+        def finish(res):
+            return VTKPartitionedArray(
+                res, dataset=self.dataset, association=self.association)
+
+        if (isinstance(other, VTKPartitionedArray) and not _same_blocks(self, other)
+                and not _per_block_results(self, other)):
+            # Partitioned differently: line its tuples up with these blocks.
+            other = numpy.asanyarray(other)
+        if isinstance(other, VTKPartitionedArray):
+            res = []
+            for a, b in zip(self._arrays, other.arrays):
+                if a is NoneArray or b is NoneArray:
                     res.append(NoneArray)
-        else:
-            for a in self._arrays:
-                if a is not NoneArray:
-                    l = reshape_append_ones(a, other)
+                else:
+                    l = reshape_append_ones(b, a) if reverse else reshape_append_ones(a, b)
                     res.append(op(l[0], l[1]))
-                else:
-                    res.append(NoneArray)
-        return VTKPartitionedArray(
-            res, dataset=self.dataset, association=self.association)
+            return finish(res)
+
+        other = _as_operand(other)
+        # Read the shape without converting the operand, which could be an
+        # implicit VTK array.
+        oshape = getattr(other, "shape", None)
+        if oshape is None or len(oshape) == 0:
+            # A scalar.
+            return finish([NoneArray if a is NoneArray else apply(a, other)
+                           for a in self._arrays])
+        oshape = tuple(oshape)
+        sizes = [_block_len(a) for a in self._arrays]
+        total = _builtin_sum(sizes)
+        sshape = self.shape
+
+        # One VTK array pairs a 1-D operand as long as the other's first
+        # dimension with its tuples, by giving it trailing dimensions.
+        if len(sshape) == 1 and len(oshape) > 1 and oshape[0] == total:
+            self_extra, other_extra = len(oshape) - 1, 0
+        elif len(oshape) == 1 and len(sshape) > 1 and oshape[0] == total:
+            self_extra, other_extra = 0, len(sshape) - 1
+        else:
+            self_extra = other_extra = 0
+        aligned_self = sshape + (1,) * self_extra
+        aligned_other = oshape + (1,) * other_extra
+        result_shape = numpy.broadcast_shapes(aligned_self, aligned_other)
+        ndim = len(result_shape)
+
+        if len(aligned_self) != ndim or result_shape[0] != total:
+            # The tuples aren't the result's first axis, so the result can't
+            # be split into the blocks: compute it on the whole arrays.
+            whole = numpy.asanyarray(self).reshape(aligned_self)
+            value = numpy.asanyarray(other).reshape(aligned_other)
+            return apply(whole, value)
+
+        cut = len(aligned_other) == ndim and aligned_other[0] == total and total > 1
+        offsets = numpy.cumsum([0] + sizes)
+        res = []
+        for k, a in enumerate(self._arrays):
+            if a is NoneArray:
+                res.append(NoneArray)
+                continue
+            if cut and len(sizes) > 1:
+                b = other[offsets[k]:offsets[k + 1]]
+            else:
+                b = other
+            # Give both the result's number of dimensions, so that the block's
+            # operator broadcasts as numpy does.
+            if other_extra:
+                b = b.reshape(tuple(b.shape) + (1,) * other_extra)
+            if len(b.shape) < ndim:
+                b = b.reshape((1,) * (ndim - len(b.shape)) + tuple(b.shape))
+            if self_extra:
+                a = numpy.asanyarray(_block_values(a))
+                a = a.reshape(a.shape + (1,) * self_extra)
+            res.append(apply(_with_mask_support(a, b), b))
+        return finish(res)
 
     def _rbinop(self, other, op):
-        """Used to implement numpy-style numerical operations such as __add__,
-        __mul__, etc."""
-        res = []
-        if type(other) == VTKPartitionedArray:
-            for a1, a2 in zip(self._arrays, other.arrays):
-                if a1 is not NoneArray and a2 is not NoneArray:
-                    l = reshape_append_ones(a2,a1)
-                    res.append(op(l[0],l[1]))
-                else:
-                    res.append(NoneArray)
-        else:
-            for a in self._arrays:
-                if a is not NoneArray:
-                    l = reshape_append_ones(other, a)
-                    res.append(op(l[0], l[1]))
-                else:
-                    res.append(NoneArray)
-        return VTKPartitionedArray(
-            res, dataset=self.dataset, association = self.association)
+        """Used to implement numpy-style numerical operations such as __radd__,
+        __rmul__, etc."""
+        return self._binop(other, op, reverse=True)
 
     # Arithmetic (forward + reverse)
     def __add__(self, other):       return self._binop(other, operator.add)
@@ -865,30 +976,67 @@ class VTKPartitionedArray(object):
             # the blocks; forwarding it as-is would corrupt the result.
             return NotImplemented
 
+        def whole(input_):
+            return numpy.asanyarray(input_) if isinstance(input_, type(self)) else input_
+
+        if ufunc.signature is not None:
+            # Generalized ufuncs, such as matmul, combine values across the
+            # arrays: use the whole arrays.
+            return ufunc(*(whole(i) for i in inputs),
+                         **{k: whole(v) for k, v in kwargs.items()})
+
         num_chunks = len(self.arrays)
-        partition_sizes = [sub.shape[0] for sub in self.arrays]
+        partition_sizes = [_block_len(sub) for sub in self.arrays]
         total_size = _builtin_sum(partition_sizes) if partition_sizes else 0
-        global_indices = numpy.cumsum(partition_sizes)[:-1]
+        offsets = numpy.cumsum([0] + partition_sizes)
+        inputs = tuple(_as_operand(i) for i in inputs)
+
+        # numpy broadcasts the whole arrays. Working block by block gives its
+        # result only when the tuples are the result's first axis.
+        def whole_shape(input_):
+            if isinstance(input_, type(self)):
+                return input_.shape
+            shp = getattr(input_, "shape", None)
+            return tuple(shp) if shp is not None else numpy.shape(input_)
+
+        # Per-block results pair block by block, with any other operand
+        # going whole to every block.
+        per_block = _builtin_any(isinstance(i, type(self)) and _per_block_results(self, i)
+                                 for i in inputs)
+        result_shape = None
+        if not per_block:
+            result_shape = numpy.broadcast_shapes(*(whole_shape(i) for i in inputs))
+            if not result_shape or result_shape[0] != total_size or _builtin_any(
+                    isinstance(i, type(self)) and i.ndim != len(result_shape) for i in inputs):
+                return ufunc(*(whole(i) for i in inputs),
+                             **{k: whole(v) for k, v in kwargs.items()})
 
         # Split inputs arguments to each chunk
         # Basically, this returns a 2D array where the first dimension represents each chunk of the
         # composite array and the second dimension represents the data associated for each chunk
         def process_input(input_):
             if isinstance(input_, type(self)):
-                if len(input_.arrays) != num_chunks:
-                    raise ValueError("Composite operands must have the same number of subarrays")
-                return input_.arrays
-            elif numpy.isscalar(input_):
+                if _same_blocks(self, input_) or _per_block_results(self, input_):
+                    return input_.arrays
+                # Partitioned differently: line its tuples up with the blocks.
+                input_ = numpy.asanyarray(input_)
+            if numpy.isscalar(input_):
                 return [input_] * num_chunks
-            elif isinstance(input_, numpy.ndarray):
-                if input_.ndim >= 1 and input_.shape[0] == total_size:
-                    return list(numpy.split(input_, global_indices, axis=0))
-                else:
-                    return [input_] * num_chunks
-            else:
-                return [input_] * num_chunks
+            shp = whole_shape(input_)
+            # Cut an array at the block boundaries only where numpy pairs it
+            # with the tuples; any other array goes whole to every block.
+            if (result_shape is not None and num_chunks > 1
+                    and len(shp) == len(result_shape) and shp[0] == total_size):
+                if isinstance(input_, (list, tuple)):
+                    input_ = numpy.asarray(input_)
+                return [input_[offsets[k]:offsets[k + 1]] for k in range(num_chunks)]
+            return [input_] * num_chunks
 
         splitted_inputs = [process_input(input_) for input_ in inputs]
+        # A where= mask with one entry per tuple is cut like the inputs.
+        where = kwargs.get('where', True)
+        splitted_where = (None if numpy.isscalar(where)
+                          else process_input(_as_operand(where)))
 
         results = []
         for i in range(num_chunks):
@@ -897,7 +1045,12 @@ class VTKPartitionedArray(object):
             if arg0 is NoneArray or (args and args[0] is NoneArray):
                 results.append(NoneArray)
                 continue
-            result = ufunc(arg0, *args, **kwargs)
+            block_kwargs = kwargs
+            if splitted_where is not None:
+                block_kwargs = dict(kwargs, where=splitted_where[i])
+            arg0 = _with_mask_support(arg0, next(
+                (a for a in args if isinstance(a, numpy.ma.MaskedArray)), None))
+            result = ufunc(arg0, *args, **block_kwargs)
             results.append(result)
 
         return self.__class__(results, dataset=self.dataset, association=self.association)
