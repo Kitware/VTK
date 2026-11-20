@@ -19,6 +19,87 @@ from math import ceil
 from .utils import ArrayAssociation, NoneArray, reshape_append_ones
 from ._vtk_array_mixin import make_override_registry
 
+
+# A block can be a scalar, such as the per-block results of
+# functions.max_per_block(). It counts as one element.
+def _block_shape(block):
+    """The shape of a block. Uses the block's own shape when it has one:
+    numpy.shape() would make implicit VTK arrays compute all their values."""
+    shp = getattr(block, "shape", None)
+    if shp is None:
+        shp = numpy.shape(block)
+    return tuple(shp)
+
+
+def _block_dtype(block):
+    """The dtype of a block, which can be a Python number."""
+    dtype = getattr(block, "dtype", None)
+    return dtype if dtype is not None else numpy.result_type(block)
+
+
+def _block_len(block):
+    """Number of tuples in a block: 0 for NoneArray, 1 for a scalar."""
+    if block is NoneArray:
+        return 0
+    shp = _block_shape(block)
+    return shp[0] if shp else 1
+
+
+def _block_values(block):
+    """A block as something that can be indexed along its first axis."""
+    if _block_shape(block) == ():
+        return numpy.atleast_1d(block)
+    return block
+
+
+def _is_block_index(index):
+    """Whether index is per-block indices, one partitioned array per
+    dimension, as numpy.nonzero() returns them."""
+    return (isinstance(index, tuple) and len(index) > 0
+            and _builtin_all(isinstance(i, VTKPartitionedArray) for i in index))
+
+
+def _broadcast_value(value, shape):
+    """numpy.broadcast_to(), keeping the mask of a masked array."""
+    if isinstance(value, numpy.ma.MaskedArray):
+        return numpy.ma.MaskedArray(
+            numpy.broadcast_to(value.data, shape),
+            mask=numpy.broadcast_to(numpy.ma.getmaskarray(value), shape))
+    return numpy.broadcast_to(value, shape)
+
+
+def _write_block(array, bi, value):
+    """array[bi] = value for a block and a tuple of index arrays. The setter
+    of SOA arrays takes rows and one component, so write those one by one."""
+    from .vtk_soa_array import VTKSOAArray
+    if not isinstance(array, VTKSOAArray):
+        array[bi[0] if len(bi) == 1 else bi] = value
+        return
+    value = numpy.asarray(value)
+    nc = array.GetNumberOfComponents()
+    if len(bi) == 2:
+        rows, cols = bi[0], numpy.asarray(bi[1]) % nc
+        for c in range(nc):
+            selected = cols == c
+            array[rows[selected], c] = value[selected]
+    elif nc == 1:
+        array[bi[0], 0] = value
+    else:
+        for c in range(nc):
+            array[bi[0], c] = value[..., c]
+
+
+def _operand_dtype(operand):
+    """The dtype numpy would see for an operand of where(), or the operand
+    itself for a Python number, which numpy treats as weakly typed."""
+    if isinstance(operand, VTKPartitionedArray):
+        dtypes = [_block_dtype(a) for a in operand.arrays if a is not NoneArray]
+        return numpy.result_type(*dtypes) if dtypes else None
+    if isinstance(operand, (bool, int, float, complex)):
+        return operand
+    dtype = getattr(operand, "dtype", None)
+    return dtype if dtype is not None else numpy.asarray(operand).dtype
+
 # Save builtins before they are shadowed by the override functions below.
 _builtin_min = min
 _builtin_max = max
@@ -154,7 +235,7 @@ class VTKPartitionedArray(object):
     def __setitem__(self, index, value) -> None:
         """Setter overwritten to defer indexing to underlying VTKArrays.
         For the most part, this will behave like Numpy."""
-        partition_sizes = [len(a) if a is not NoneArray else 0 for a in self._arrays]
+        partition_sizes = [_block_len(a) for a in self._arrays]
         offsets = numpy.cumsum([0] + partition_sizes)
         total_size = offsets[-1]
 
@@ -162,6 +243,8 @@ class VTKPartitionedArray(object):
             for array, idx in zip(self._arrays, index._arrays):
                 if array is not NoneArray:
                     array[idx] = value
+        elif _is_block_index(index):
+            self._set_block_index(index, value)
         elif isinstance(index, (numpy.ndarray, list)):
             index = numpy.asarray(index)
             if index.dtype == bool and index.shape == self.shape:
@@ -203,20 +286,74 @@ class VTKPartitionedArray(object):
           else:
               raise TypeError(f"Unsupported index type: {type(index)}")
 
+    def _set_block_index(self, index, value):
+        """Assign through per-block indices, as numpy.nonzero() returns them.
+        The value broadcasts against the whole selection, as in numpy. If a
+        block can't be written, the blocks written before it are restored."""
+        block_indices = [tuple(i._arrays[k] for i in index)
+                         for k in range(len(self._arrays))]
+        counts = [0 if array is NoneArray or _builtin_any(i is NoneArray for i in bi)
+                  else _block_len(bi[0])
+                  for array, bi in zip(self._arrays, block_indices)]
+        reference = next((a for a in self._arrays if a is not NoneArray), None)
+        trailing = () if reference is None else _block_shape(reference)[len(index):]
+        shape = (_builtin_sum(counts),) + trailing
+        # Copy the value, which can be a view of a block written below.
+        value = numpy.array(numpy.asarray(value) if isinstance(value, VTKPartitionedArray)
+                            else value, subok=True)
+        # As in numpy, the value can have extra leading dimensions of length 1.
+        while value.ndim > len(shape) and value.shape[0] == 1:
+            value = value[0]
+        value = _broadcast_value(value, shape)
+        value_offsets = numpy.cumsum([0] + counts)
+
+        undo = []
+        try:
+            for k, (array, bi) in enumerate(zip(self._arrays, block_indices)):
+                if counts[k] == 0:
+                    continue
+                v = value[value_offsets[k]:value_offsets[k + 1]]
+                if _block_shape(array) == ():
+                    # A scalar block can't be written in place; replace it.
+                    block = numpy.atleast_1d(numpy.asarray(array)).copy()
+                    block[bi] = v
+                    self._arrays[k] = block[0]
+                    undo.append(lambda k=k, old=array: self._arrays.__setitem__(k, old))
+                else:
+                    old = _block_values(array)[bi]
+                    _write_block(array, bi, v)
+                    undo.append(lambda a=array, bi=bi, old=old: _write_block(a, bi, old))
+        except BaseException:
+            for restore in reversed(undo):
+                restore()
+            raise
+
     def __getitem__(self, index) -> Union[List, "VTKPartitionedArray", numpy.ndarray]:
         """Getter overwritten to refer indexing to underlying VTKArrays.
         For the most part, this will behave like Numpy."""
+        if _is_block_index(index):
+            # Per-block indices, one partitioned array per dimension, as
+            # numpy.nonzero() returns them.
+            res = []
+            for k, array in enumerate(self._arrays):
+                block_index = tuple(i._arrays[k] for i in index)
+                if array is NoneArray or _builtin_any(i is NoneArray for i in block_index):
+                    res.append(NoneArray)
+                else:
+                    res.append(_block_values(array)[block_index])
+            return VTKPartitionedArray(res, dataset=self.dataset)
+
         empty = True
         for a in self._arrays:
             if a is not NoneArray:
                 empty = False
-                dtype = a.dtype
-                output_shape = a.shape[1:]
+                dtype = _block_dtype(a)
+                output_shape = _block_shape(a)[1:]
                 break
         if len(self._arrays) == 0 or empty:
             raise IndexError("Index out of bounds")
 
-        partition_sizes = [len(a) if a is not NoneArray else 0 for a in self._arrays]
+        partition_sizes = [_block_len(a) for a in self._arrays]
         offsets = numpy.cumsum([0] + partition_sizes)
         total_size = offsets[-1]
 
@@ -241,7 +378,7 @@ class VTKPartitionedArray(object):
                         continue
                     idx_mask = numpy.logical_and(index >= offsets[i], index < offsets[i+1])
                     whr = numpy.nonzero(idx_mask)
-                    res[whr] = array[index[whr]-offsets[i]]
+                    res[whr] = _block_values(array)[index[whr]-offsets[i]]
                 return res
             else:
                 raise IndexError("Only 1D Numpy or list indexing is supported for now")
@@ -254,7 +391,7 @@ class VTKPartitionedArray(object):
 
         if isinstance(global_index, int):
             chunk_idx, local_idx = self._global_to_local_id(global_index, total_size, offsets)
-            result = self._arrays[chunk_idx][local_idx]
+            result = _block_values(self._arrays[chunk_idx])[local_idx]
             if remaining_indices:
                 result = result[tuple(remaining_indices)]
             return result
@@ -269,7 +406,7 @@ class VTKPartitionedArray(object):
                     continue
                 local_slice = self._slice_intersection(global_index, offset, size, total_size)
                 if local_slice is not None:
-                    part = array[local_slice]
+                    part = _block_values(array)[local_slice]
                     if remaining_indices:
                         # Slice all dimensions of the array except the first one
                         part = part[(slice(0, None, None),) + remaining_indices]
@@ -447,6 +584,10 @@ class VTKPartitionedArray(object):
     def __str__(self):
         return self.arrays.__str__()
 
+    def nonzero(self):
+        """Per-block indices of the non-zero elements; see numpy.nonzero()."""
+        return numpy.nonzero(self)
+
     def astype(self, dtype):
         """Implements numpy array's as array method."""
         res = []
@@ -467,7 +608,7 @@ class VTKPartitionedArray(object):
         """Return the dtype of the first non-NoneArray block."""
         for a in self.arrays:
             if a is not NoneArray:
-                return a.dtype
+                return _block_dtype(a)
         return None
 
     @property
@@ -633,7 +774,8 @@ class VTKPartitionedArray(object):
         """Convert the composite array into a single NumPy array."""
         if copy is False:
             raise RuntimeError("VTKPartitionedArray must create a copy to be converted into a Numpy array.")
-        blocks = [numpy.asarray(a) for a in self.arrays if a is not NoneArray]
+        blocks = [numpy.atleast_1d(numpy.asarray(a)) for a in self.arrays
+                  if a is not NoneArray]
         if not blocks:
             # No block holds data. Report an empty array rather than letting
             # numpy.concatenate() raise on an empty sequence.
@@ -826,10 +968,11 @@ def shape(array):
         shp = None
         for a in array.arrays:
             if a is not NoneArray:
+                # A scalar block counts as one element.
+                tmp = _block_shape(a) or (1,)
                 if shp is None:
-                    shp = list(a.shape)
+                    shp = list(tmp)
                 else:
-                    tmp = a.shape
                     if (len(shp) != len(tmp)):
                         raise ValueError("Expected arrays of same shape")
                     shp[0] += tmp[0]
@@ -978,36 +1121,112 @@ def empty_like(array, dtype=None):
     return _like_VTKPartitionedArray(array, "empty", dtype)
 
 @_override_numpy(numpy.nonzero)
-def nonzero(array, *args):
+def nonzero(array):
     """Return the indices of the non-zero elements of the input array.
-    Indices are local to each chunk."""
-    from ..util.functions import apply_ufunc
-    return apply_ufunc(numpy.nonzero, array, args)
+
+    Like numpy, returns a tuple with one array of indices per dimension.
+    Each is a VTKPartitionedArray whose blocks hold the indices local to the
+    corresponding block of *array*, so ``array[nonzero(array)]`` selects
+    block by block.
+    """
+    if not isinstance(array, VTKPartitionedArray):
+        return numpy.nonzero(array)
+
+    def values(block):
+        # Keep ndarray subclasses: a masked array's nonzero() leaves out
+        # its masked values. A scalar block is one element.
+        if isinstance(block, numpy.ndarray):
+            return numpy.atleast_1d(block)
+        return numpy.asarray(_block_values(block))
+
+    per_block = [None if a is NoneArray else numpy.nonzero(values(a))
+                 for a in array.arrays]
+    ndim = next((len(r) for r in per_block if r is not None), 1)
+    if _builtin_all(r is None for r in per_block):
+        # No block holds data: empty integer indices, as numpy gives.
+        empty = numpy.empty(0, dtype=numpy.intp)
+        return (VTKPartitionedArray([empty] * _builtin_max(1, len(per_block)),
+                                    dataset=array.dataset),)
+    return tuple(
+        VTKPartitionedArray(
+            [NoneArray if r is None else r[d] for r in per_block],
+            dataset=array.dataset)
+        for d in range(ndim))
 
 @_override_numpy(numpy.where)
-def where(array, *args):
-    """Returns the location (indices) of an array where the given
-    expression is true. Indices are local to each chunk.
-    For scalars, it returns a single array of indices.
-    For vectors and matrices, it returns two arrays: first with tuple indices,
-    second with component indices. The output of this method can be used to
-    extract the values from the array also by using it as the index of the [] operator.
+def where(condition, *args):
+    """``where(condition)`` is ``nonzero(condition)``: per dimension, a
+    VTKPartitionedArray of indices local to each block.
+
+    ``where(condition, x, y)`` chooses from *x* and *y* block by block and
+    returns a VTKPartitionedArray. *x* and *y* can be partitioned arrays
+    with the same blocks, arrays with one entry per tuple of *condition*,
+    or anything that broadcasts, such as scalars.
 
     For example:
 
-    >>> algs.where(algs.array([1,2,3]) == 2)
-    (array([1]),)
-
-    >>> algs.where(algs.array([[1,2,3], [2,1,1]]) == 2)
-    (array([0, 1]), array([1, 0]))
-
-    >>> a = array([[1,2,3], [2,1,1]])
-    >>> indices = algs.where(a > 2)
-    >>> a[indices]
-    array([3])
+    >>> a = mb.point_data["a"]          # two blocks
+    >>> numpy.where(a > 12)             # (VTKPartitionedArray of indices,)
+    >>> a[numpy.where(a > 12)]          # the values above 12, block by block
+    >>> numpy.where(a > 12, a, 0)       # a with the values <= 12 set to 0
     """
-    from ..util.functions import apply_ufunc
-    return apply_ufunc(numpy.where, array, args)
+    if not args:
+        return nonzero(condition)
+    if len(args) != 2:
+        raise TypeError("where() takes 1 or 3 arguments")
+    operands = (condition,) + args
+    reference = next(v for v in operands if isinstance(v, VTKPartitionedArray))
+    sizes = [_block_len(a) for a in reference.arrays]
+    total = _builtin_sum(sizes)
+    # numpy's result shape for the whole arrays. Working block by block
+    # gives it only when the blocks' tuples are the result's first axis.
+    result_shape = numpy.broadcast_shapes(*(numpy.shape(v) for v in operands))
+    ndim = len(result_shape)
+
+    def same_blocks(v):
+        return (len(v.arrays) == len(sizes)
+                and [_block_len(a) for a in v.arrays] == sizes)
+
+    blockwise = ndim > 0 and result_shape[0] == total and _builtin_all(
+        v.ndim == ndim for v in operands if isinstance(v, VTKPartitionedArray))
+    if not blockwise:
+        # For example a 1-D condition choosing columns of a 2-D array.
+        return numpy.where(*(numpy.asarray(v) if isinstance(v, VTKPartitionedArray) else v
+                             for v in operands))
+
+    # Choose numpy's result dtype for the whole x and y, so that one block
+    # doesn't narrow a value that another block's dtype would hold.
+    dtypes = [d for d in map(_operand_dtype, args) if d is not None]
+    dtype = numpy.result_type(*dtypes) if dtypes else None
+
+    def cast(v):
+        if dtype is None or getattr(v, "dtype", dtype) == dtype:
+            return v
+        return numpy.asarray(v).astype(dtype)
+
+    pieces = []
+    for v in operands:
+        if isinstance(v, VTKPartitionedArray) and same_blocks(v):
+            pieces.append(v.arrays)
+            continue
+        if isinstance(v, VTKPartitionedArray):
+            # Partitioned differently: line its tuples up with the blocks.
+            v = numpy.asarray(v)
+        if numpy.ndim(v) == ndim and numpy.shape(v)[0] == total and total > 1:
+            v = numpy.asarray(v)
+            offsets = numpy.cumsum([0] + sizes)
+            pieces.append([v[offsets[k]:offsets[k + 1]] for k in range(len(sizes))])
+        else:
+            # Broadcasts the same way for every tuple, such as a scalar.
+            pieces.append([v] * len(sizes))
+    res = []
+    for c, x, y in zip(*pieces):
+        if _builtin_any(v is NoneArray for v in (c, x, y)):
+            res.append(NoneArray)
+        else:
+            res.append(numpy.where(c, cast(x), cast(y)))
+    return VTKPartitionedArray(
+        res, dataset=reference.dataset, association=reference.association)
 
 @_override_numpy(numpy.isin)
 def isin(array, *args):

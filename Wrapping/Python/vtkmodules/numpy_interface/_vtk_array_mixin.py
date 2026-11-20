@@ -157,6 +157,9 @@ class VTKDataArrayMixin:
     def cumprod(self, axis=None, **kwargs):
         return numpy.cumprod(self, axis=axis, **kwargs)
 
+    def nonzero(self):
+        return numpy.nonzero(self)
+
     # ---- shape / layout methods (materialize via __array__) -----------------
     def reshape(self, *args, **kwargs):
         return self.__array__().reshape(*args, **kwargs)
