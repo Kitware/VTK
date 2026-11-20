@@ -43,6 +43,8 @@
 
 #include "vtkContourValues.h" // Needed for inline methods
 
+#include <vector> // For std::vector
+
 #define VTK_SORT_BY_VALUE 0
 #define VTK_SORT_BY_CELL 1
 
@@ -120,6 +122,18 @@ public:
   {
     this->ContourValues->GenerateValues(numContours, rangeStart, rangeEnd);
   }
+
+  ///@{
+  /**
+   * All of the contour values at once, as a list.  Setting the values the filter
+   * already has does not modify it.
+   */
+  void SetContourValues(const std::vector<double>& values)
+  {
+    this->ContourValues->SetContourValues(values);
+  }
+  std::vector<double> GetContourValues() { return this->ContourValues->GetContourValues(); }
+  ///@}
 
   /**
    * Override GetMTime because we delegate to vtkContourValues and refer to

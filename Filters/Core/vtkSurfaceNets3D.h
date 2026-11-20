@@ -316,6 +316,15 @@ public:
 
   ///@{
   /**
+   * All of the labels at once, as a list.  Setting the values the filter
+   * already has does not modify it.
+   */
+  void SetLabelValues(const std::vector<double>& values) { this->Labels->SetContourValues(values); }
+  std::vector<double> GetLabelValues() { return this->Labels->GetContourValues(); }
+  ///@}
+
+  ///@{
+  /**
    * This value specifies the label value to use when referencing the
    * background region outside of any of the specified regions. (This value is
    * used when producing cell scalars.) By default this value is zero. Be

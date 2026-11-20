@@ -90,6 +90,18 @@ public:
   void GenerateValues(int, double, double);
   ///@}
 
+  ///@{
+  /**
+   * All of the contour values at once, as a list.  Setting the values the filter
+   * already has does not modify it.
+   */
+  void SetContourValues(const std::vector<double>& values)
+  {
+    this->ContourValues->SetContourValues(values);
+  }
+  std::vector<double> GetContourValues() { return this->ContourValues->GetContourValues(); }
+  ///@}
+
   enum CellStrategy3D
   {
     USE_VOXELS,

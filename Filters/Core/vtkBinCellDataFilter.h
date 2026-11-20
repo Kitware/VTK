@@ -25,6 +25,8 @@
 
 #include "vtkContourValues.h" // Needed for inline methods
 
+#include <vector> // For std::vector
+
 VTK_ABI_NAMESPACE_BEGIN
 class vtkAbstractCellLocator;
 
@@ -59,6 +61,18 @@ public:
   vtkIdType GetNumberOfBins();
   void GenerateValues(int numBins, double range[2]);
   void GenerateValues(int numBins, double rangeStart, double rangeEnd);
+  ///@}
+
+  ///@{
+  /**
+   * All of the bin values at once, as a list.  Setting the values the filter
+   * already has does not modify it.
+   */
+  void SetBinValues(const std::vector<double>& values)
+  {
+    this->BinValues->SetContourValues(values);
+  }
+  std::vector<double> GetBinValues() { return this->BinValues->GetContourValues(); }
   ///@}
 
   /**

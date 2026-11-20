@@ -37,6 +37,8 @@
 #include "vtkFiltersGenericModule.h" // For export macro
 #include "vtkPolyDataAlgorithm.h"
 
+#include <vector> // For std::vector
+
 VTK_ABI_NAMESPACE_BEGIN
 class vtkContourValues;
 
@@ -104,6 +106,15 @@ public:
    * range. Contour values will include min/max range values.
    */
   void GenerateValues(int numContours, double rangeStart, double rangeEnd);
+
+  ///@{
+  /**
+   * All of the contour values at once, as a list.  Setting the values the filter
+   * already has does not modify it.
+   */
+  void SetContourValues(const std::vector<double>& values);
+  std::vector<double> GetContourValues();
+  ///@}
 
   /**
    * Override GetMTime because we delegate to vtkContourValues and refer to
