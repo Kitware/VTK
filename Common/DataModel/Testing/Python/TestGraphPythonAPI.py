@@ -477,6 +477,215 @@ class TestGraphPythonAPI(Testing.vtkTest):
         self.assertEqual(G.nodes[0]["pos"], (1.0, 2.0))
         self.assertEqual(G.nodes[1]["pos"], (3.0, 4.0))
 
+    def test_from_networkx_string_attributes(self):
+        """String attributes become vtkStringArrays and survive a round trip."""
+        self._skip_without_networkx()
+        import networkx as nx
+
+        G = nx.path_graph(3)
+        nx.set_node_attributes(G, {0: "a", 1: "b", 2: "c"}, "name")
+        nx.set_edge_attributes(G, {(0, 1): "x", (1, 2): "y"}, "kind")
+
+        g = vtkMutableUndirectedGraph()
+        g.from_networkx(G)
+        names = g.vertex_data.GetAbstractArray("name")
+        self.assertEqual(names.GetClassName(), "vtkStringArray")
+        self.assertEqual([names.GetValue(i) for i in range(3)], ["a", "b", "c"])
+
+        H = g.to_networkx()
+        self.assertEqual(dict(H.nodes(data="name")), {0: "a", 1: "b", 2: "c"})
+        self.assertEqual(H.edges[0, 1]["kind"], "x")
+        self.assertEqual(H.edges[1, 2]["kind"], "y")
+
+    def test_from_networkx_karate_club(self):
+        """The karate club graph (a string node attribute) round-trips."""
+        self._skip_without_networkx()
+        import networkx as nx
+
+        G = nx.karate_club_graph()
+        g = vtkMutableUndirectedGraph()
+        g.from_networkx(G)
+        self.assertEqual(len(g), G.number_of_nodes())
+        self.assertEqual(g.GetNumberOfEdges(), G.number_of_edges())
+
+        H = g.to_networkx()
+        self.assertEqual(dict(H.nodes(data=True)), dict(G.nodes(data=True)))
+        self.assertEqual(sorted(map(sorted, H.edges())), sorted(map(sorted, G.edges())))
+        for u, v in G.edges():
+            self.assertEqual(H.edges[u, v], G.edges[u, v])
+
+    def test_from_networkx_isolated_nodes(self):
+        """Nodes without edges are kept."""
+        self._skip_without_networkx()
+        import networkx as nx
+
+        G = nx.Graph()
+        G.add_nodes_from(range(5), weight=1.0)
+        G.add_edges_from([(0, 1), (1, 2)])
+
+        g = vtkMutableUndirectedGraph()
+        g.from_networkx(G)
+        self.assertEqual(len(g), 5)
+        self.assertEqual(g.GetNumberOfEdges(), 2)
+        self.assertEqual(g.vertex_data.GetArray("weight").GetNumberOfTuples(), 5)
+
+    def test_from_networkx_partial_attributes(self):
+        """Attributes that only some nodes or edges have are kept."""
+        self._skip_without_networkx()
+        import networkx as nx
+
+        G = nx.Graph()
+        G.add_node(0)
+        G.add_node(1, weight=2.0)
+        G.add_node(2, weight=3.0, label="c")
+        G.add_edge(0, 1, kind="a")
+        G.add_edge(1, 2)
+
+        g = vtkMutableUndirectedGraph()
+        g.from_networkx(G)
+        weight = g.vertex_data.GetArray("weight")
+        self.assertTrue(np.isnan(weight.GetValue(0)))
+        self.assertEqual([weight.GetValue(1), weight.GetValue(2)], [2.0, 3.0])
+        label = g.vertex_data.GetAbstractArray("label")
+        self.assertEqual([label.GetValue(i) for i in range(3)], ["", "", "c"])
+        kind = g.edge_data.GetAbstractArray("kind")
+        self.assertEqual(sorted(kind.GetValue(i) for i in range(2)), ["", "a"])
+
+    def test_from_networkx_bool_and_tuple_attributes(self):
+        """Booleans become signed char; tuples come back as tuples of floats."""
+        self._skip_without_networkx()
+        import networkx as nx
+
+        G = nx.path_graph(3)
+        nx.set_node_attributes(G, {0: True, 1: False, 2: True}, "flag")
+        nx.set_node_attributes(G, {i: (float(i), 2.0 * i) for i in range(3)}, "pos")
+
+        g = vtkMutableUndirectedGraph()
+        g.from_networkx(G)
+        self.assertEqual(g.vertex_data.GetArray("flag").GetDataTypeAsString(), "signed char")
+
+        H = g.to_networkx()
+        self.assertEqual(dict(H.nodes(data="flag")), {0: 1, 1: 0, 2: 1})
+        self.assertEqual(H.nodes[2]["pos"], (2.0, 4.0))
+        self.assertIs(type(H.nodes[2]["pos"][0]), float)
+
+    def test_from_networkx_unsupported_attribute(self):
+        """Attributes that aren't numbers or strings are skipped with a warning."""
+        self._skip_without_networkx()
+        import warnings
+        import networkx as nx
+
+        G = nx.path_graph(2)
+        nx.set_node_attributes(G, {0: {"a": 1}, 1: {"b": 2}}, "meta")
+        nx.set_node_attributes(G, {0: 1.0, 1: 2.0}, "weight")
+
+        g = vtkMutableUndirectedGraph()
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            g.from_networkx(G)
+        self.assertTrue(any("'meta'" in str(w.message) for w in caught))
+        self.assertIsNone(g.vertex_data.GetAbstractArray("meta"))
+        self.assertIsNotNone(g.vertex_data.GetArray("weight"))
+        self.assertEqual(len(g), 2)
+
+    def test_from_networkx_failed_attribute_keeps_graph(self):
+        """Attributes that can't be converted are skipped before the graph
+        changes, so the graph gets every other attribute."""
+        self._skip_without_networkx()
+        import warnings
+        import networkx as nx
+
+        G = nx.path_graph(2)
+        nx.set_node_attributes(G, [[1, 2]], "nested")
+        nx.set_node_attributes(G, (), "empty")
+        nx.set_node_attributes(G, np.float16(1.5), "half")
+        nx.set_node_attributes(G, 7.0, 3)
+        g = vtkMutableUndirectedGraph()
+        g.AddVertex()
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            g.from_networkx(G)
+        skipped = " ".join(str(w.message) for w in caught)
+        self.assertIn("'nested'", skipped)
+        self.assertIn("'empty'", skipped)
+        self.assertEqual(len(g), 2)
+        vd = g.vertex_data
+        self.assertEqual(vd.GetArray("half").GetValue(1), 1.5)
+        self.assertEqual(vd.GetArray("3").GetValue(0), 7.0)
+        self.assertIsNone(vd.GetAbstractArray("nested"))
+        self.assertIsNone(vd.GetAbstractArray("empty"))
+
+    def test_from_networkx_missing_big_integers(self):
+        """An integer attribute missing on some nodes is skipped when NaN for
+        the missing ones would change the others."""
+        self._skip_without_networkx()
+        import warnings
+        import networkx as nx
+
+        G = nx.path_graph(3)
+        G.nodes[0]["id"] = 2**53 + 1
+        G.nodes[0]["small"] = 5
+        g = vtkMutableUndirectedGraph()
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            g.from_networkx(G)
+        self.assertTrue(any("'id'" in str(w.message) for w in caught))
+        self.assertIsNone(g.vertex_data.GetAbstractArray("id"))
+        small = g.vertex_data.GetArray("small")
+        self.assertEqual(small.GetValue(0), 5.0)
+        self.assertTrue(np.isnan(small.GetValue(1)))
+
+    def test_from_networkx_multigraph(self):
+        """Parallel edges of a multigraph each keep their attributes."""
+        self._skip_without_networkx()
+        import networkx as nx
+
+        G = nx.MultiGraph()
+        G.add_edge(0, 1, weight=4.0)
+        G.add_edge(0, 1, weight=5.0)
+        G.add_edge(1, 2, weight=6.0)
+        g = vtkMutableUndirectedGraph()
+        g.from_networkx(G)
+        self.assertEqual(g.GetNumberOfEdges(), 3)
+        weight = g.edge_data.GetArray("weight")
+        self.assertEqual(sorted(weight.GetValue(i) for i in range(3)), [4.0, 5.0, 6.0])
+
+    def test_to_networkx_string_tuples(self):
+        """A multi-component string array gives a tuple per vertex."""
+        self._skip_without_networkx()
+        from vtkmodules.vtkCommonCore import vtkStringArray
+
+        g = vtkMutableUndirectedGraph()
+        g.AddVertex()
+        g.AddVertex()
+        labels = vtkStringArray()
+        labels.SetName("labels")
+        labels.SetNumberOfComponents(2)
+        for value in "abcd":
+            labels.InsertNextValue(value)
+        g.GetVertexData().AddArray(labels)
+        H = g.to_networkx()
+        self.assertEqual(dict(H.nodes(data="labels")), {0: ("a", "b"), 1: ("c", "d")})
+
+    def test_to_networkx_short_array(self):
+        """An array with fewer tuples than vertices is skipped with a warning."""
+        self._skip_without_networkx()
+        import warnings
+        from vtkmodules.vtkCommonCore import vtkDoubleArray
+
+        g = vtkMutableUndirectedGraph()
+        g.AddVertex()
+        g.AddVertex()
+        short = vtkDoubleArray()
+        short.SetName("short")
+        short.InsertNextValue(1.0)
+        g.GetVertexData().AddArray(short)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            H = g.to_networkx()
+        self.assertTrue(any("'short'" in str(w.message) for w in caught))
+        self.assertEqual(dict(H.nodes(data=True)), {0: {}, 1: {}})
+
 
 if __name__ == "__main__":
     Testing.main([(TestGraphPythonAPI, "test")])
