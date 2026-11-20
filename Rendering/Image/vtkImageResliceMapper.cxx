@@ -28,7 +28,7 @@
 #define VTK_RESLICE_MAPPER_VOXEL_TOL 7.62939453125e-06
 
 VTK_ABI_NAMESPACE_BEGIN
-vtkStandardNewMacro(vtkImageResliceMapper);
+vtkObjectFactoryNewMacro(vtkImageResliceMapper);
 
 vtkCxxSetObjectMacro(vtkImageResliceMapper, ImageReslice, vtkImageResliceToColors);
 

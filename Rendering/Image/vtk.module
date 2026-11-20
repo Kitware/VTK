@@ -2,6 +2,7 @@ NAME
   VTK::RenderingImage
 LIBRARY_NAME
   vtkRenderingImage
+IMPLEMENTABLE
 KIT
   VTK::Rendering
 GROUPS

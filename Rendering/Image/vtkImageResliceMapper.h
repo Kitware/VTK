@@ -7,6 +7,11 @@
  * vtkImageResliceMapper will cut a 3D image with an arbitrary slice plane
  * and draw the results on the screen.  The slice can be set to automatically
  * follow the camera, so that the camera controls the slicing.
+ *
+ * This class reslices the image on the CPU with vtkImageResliceToColors and
+ * draws the result with a vtkImageSliceMapper.  New() goes through the object
+ * factory, so a rendering backend may provide a subclass that slices the image
+ * on the GPU instead.
  * @par Thanks:
  * Thanks to David Gobbi at the Seaman Family MR Centre and Dept. of Clinical
  * Neurosciences, Foothills Medical Centre, Calgary, for providing this class.
