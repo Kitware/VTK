@@ -13,6 +13,25 @@ import numpy
 
 from ..util import numpy_support
 
+# Given when a VTK array reallocates while numpy views of its old memory
+# are still in use.
+STALE_VIEW_WARNING = (
+    "The underlying VTK array has reallocated its buffer. "
+    "Any numpy view previously obtained from this array is "
+    "now stale and points to invalid memory. Please "
+    "retrieve a fresh view from the array.")
+
+
+def root_array(array):
+    """The ndarray at the end of array's chain of bases.
+
+    numpy points every view of array at it (or at array itself), so it
+    stays alive as long as any of them is in use.
+    """
+    while isinstance(array.base, numpy.ndarray):
+        array = array.base
+    return array
+
 
 class VTKDataArrayMixin:
     """Shared base for VTK data array Python mixins (AOS, SOA).
