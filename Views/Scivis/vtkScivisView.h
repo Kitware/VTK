@@ -292,7 +292,6 @@ public:
    * view->GetScalarBars()->GetActor("Temperature", assoc)->SetTitle("T (K)");
    * @endcode
    */
-  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_IS_INTERNAL)
   vtkScivisScalarBars* GetScalarBars();
 
   /**
