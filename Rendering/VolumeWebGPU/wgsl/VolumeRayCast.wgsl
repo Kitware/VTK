@@ -171,8 +171,8 @@ const POOL_FLOAT: u32 = 1u;
 const POOL_BYTE_RGBA: u32 = 2u;
 const POOL_FLOAT_RGBA: u32 = 3u;
 
-// One entry per brick of every volume. Bricks that are resident name the pool slot they sit in;
-// the rest are stepped over until they arrive.
+// One entry per brick of every volume. Bricks that are resident say where in the pool's grid of
+// slots they sit, ten bits an axis; the rest are stepped over until they arrive.
 struct Page {
   slot: u32,
   flags: u32,
@@ -290,8 +290,7 @@ fn pageAt(volume_index: u32, brick: vec3<i32>) -> Page {
 
 // Where in the pool the first voxel of a slot's apron sits.
 fn slotOrigin(slot: u32) -> vec3<i32> {
-  let grid = vec3<u32>(globals.pool_slot_grid);
-  let cell = vec3<u32>(slot % grid.x, (slot / grid.x) % grid.y, slot / (grid.x * grid.y));
+  let cell = vec3<u32>(slot & 1023u, (slot >> 10u) & 1023u, slot >> 20u);
   return vec3<i32>(cell) * i32(globals.pool_slot_size);
 }
 

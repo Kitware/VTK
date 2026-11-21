@@ -205,6 +205,7 @@ static_assert(sizeof(VolumeParams) == 512, "VolumeParams must match the WGSL lay
 // Must match Page in VolumeRayCast.wgsl.
 struct PageEntry
 {
+  /// Where the slot is in the pool's grid, ten bits an axis.
   std::uint32_t Slot;
   std::uint32_t Flags;
 };
@@ -1212,6 +1213,15 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateResidency(
   }
 
   std::vector<PageEntry> table(total, PageEntry{ vtkWebGPUVolumeBrickPool::InvalidSlot, 0 });
+  // The shader is told where a slot is rather than which one it is, so that it does not divide
+  // by the pool's grid at every sample to find out. The pool is at most 2048 voxels a side and a
+  // slot at least six, so ten bits an axis are enough.
+  const std::uint32_t* slotGrid = this->Pool.GetSlotGrid();
+  const auto placeOf = [slotGrid](std::uint32_t slot)
+  {
+    return (slot % slotGrid[0]) | (((slot / slotGrid[0]) % slotGrid[1]) << 10) |
+      ((slot / (slotGrid[0] * slotGrid[1])) << 20);
+  };
 
   vtkCamera* camera = renderer->GetActiveCamera();
   double eye[3];
@@ -1322,7 +1332,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateResidency(
     const std::uint32_t slot = this->Pool.Lookup(key);
     if (slot != vtkWebGPUVolumeBrickPool::InvalidSlot)
     {
-      table[candidate.Page].Slot = slot;
+      table[candidate.Page].Slot = placeOf(slot);
       table[candidate.Page].Flags |= PageResident;
     }
   }
@@ -1395,7 +1405,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateResidency(
         this->Pool.Upload(vtkWebGPUVolumeBrickPool::Kind::Mask, slot, maskBrick.data());
       }
     }
-    table[candidate.Page].Slot = slot;
+    table[candidate.Page].Slot = placeOf(slot);
     table[candidate.Page].Flags |= PageResident;
     --allowance;
     // Its cells were measured just now and are classified next frame, which changes the picture.
