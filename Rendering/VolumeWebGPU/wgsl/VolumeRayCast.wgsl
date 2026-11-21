@@ -313,14 +313,18 @@ fn samplePool(kind: u32, uv: vec3<f32>) -> vec4<f32> {
 // The eight texels the filter reaches always land in one slot: a brick's apron carries its
 // neighbours' voxels. One page lookup serves the interpolation, so a brick boundary is not a seam.
 fn sampleVector(volume_index: u32, tex_coord: vec3<f32>) -> vec4<f32> {
-  let params = &volumes[volume_index];
   let voxel = voxelOf(volume_index, tex_coord);
-
-  let brick = vec3<i32>(floor(voxel / params.brick_size));
+  let brick = vec3<i32>(floor(voxel / volumes[volume_index].brick_size));
   let page = pageAt(volume_index, brick);
   if ((page.flags & PAGE_RESIDENT) == 0u) {
     return vec4<f32>(0.0);
   }
+  return sampleBrick(volume_index, voxel, brick, page);
+}
+
+// The same, for a caller that has already found the resident page a voxel falls in.
+fn sampleBrick(volume_index: u32, voxel: vec3<f32>, brick: vec3<i32>, page: Page) -> vec4<f32> {
+  let params = &volumes[volume_index];
 
   // The apron takes up the first voxel of the slot, so the brick itself starts one in, and a
   // texel is sampled at its middle.
@@ -528,10 +532,9 @@ fn pageOf(volume_index: u32, tex_coord: vec3<f32>) -> Page {
   return pageAt(volume_index, vec3<i32>(floor(voxel / params.brick_size)));
 }
 
-// What the transfer functions make of the acceleration cell the given point falls in.
-fn cellAt(volume_index: u32, tex_coord: vec3<f32>) -> vec2<f32> {
+// What the transfer functions make of the acceleration cell the given voxel falls in.
+fn cellAt(volume_index: u32, voxel: vec3<f32>) -> vec2<f32> {
   let params = &volumes[volume_index];
-  let voxel = voxelOf(volume_index, tex_coord);
   let cell = clamp(floor(voxel / params.cell_size), vec3<f32>(0.0),
                    params.cell_dims - vec3<f32>(1.0));
   return cells[params.cell_offset +
@@ -958,6 +961,12 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
     t += hash(frag_coord.xy) * globals.jitter_scale;
   }
 
+  // The page each volume has the current point in, found once a step and used by both loops
+  // below. A volume the point is outside of is left without one.
+  var voxel_of = array<vec3<f32>, MAX_VOLUMES>();
+  var brick_of = array<vec3<i32>, MAX_VOLUMES>();
+  var page_of = array<Page, MAX_VOLUMES>();
+
   var steps = 0u;
   while (t < t_last && steps < globals.max_steps) {
     steps++;
@@ -970,6 +979,7 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
     var any_active = false;
 
     for (var i = 0u; i < VOLUME_COUNT; i++) {
+      page_of[i].flags = 0u;
       if (t < t_near_of[i]) {
         skip_to = min(skip_to, t_near_of[i]);
         continue;
@@ -982,7 +992,12 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
       let params = &volumes[i];
       let tex_coord = origin_of[i] + t * direction_of[i];
 
-      let page = pageOf(i, tex_coord);
+      let voxel = voxelOf(i, tex_coord);
+      let brick = vec3<i32>(floor(voxel / params.brick_size));
+      let page = pageAt(i, brick);
+      voxel_of[i] = voxel;
+      brick_of[i] = brick;
+      page_of[i] = page;
       if ((page.flags & PAGE_RESIDENT) == 0u) {
         // The brick has not been brought in. Step over it rather than reading whatever the pool
         // happens to hold; it will be there once the mapper has had a chance to fetch it.
@@ -991,7 +1006,7 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
         continue;
       }
       if (adaptive) {
-        let cell = cellAt(i, tex_coord);
+        let cell = cellAt(i, voxel);
         if (skip_empty && cell.x <= globals.empty_threshold) {
           skip_to = min(skip_to,
             t + blockExit(i, origin_of[i], direction_of[i], t, params.cell_size));
@@ -1027,19 +1042,16 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
     var step_coord = vec3<f32>(0.0);
 
     for (var i = 0u; i < VOLUME_COUNT; i++) {
-      if (t < t_near_of[i] || t >= t_far_of[i]) {
+      if ((page_of[i].flags & PAGE_RESIDENT) == 0u) {
         continue;
       }
 
       let params = &volumes[i];
       let tex_coord = origin_of[i] + t * direction_of[i];
-      if ((pageOf(i, tex_coord).flags & PAGE_RESIDENT) == 0u) {
-        continue;
-      }
       if (cropped(i, tex_coord) || masked(i, tex_coord)) {
         continue;
       }
-      let values = sampleVector(i, tex_coord);
+      let values = sampleBrick(i, voxel_of[i], brick_of[i], page_of[i]);
       let primary = params.primary_component;
       let scalar = values[primary];
       let normalized = normalizeComponent(i, primary, scalar);
