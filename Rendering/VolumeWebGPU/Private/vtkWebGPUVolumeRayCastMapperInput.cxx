@@ -42,9 +42,30 @@ void ExtractBrick(const T* source, int components, int channels, const int dimen
       const vtkIdType row =
         (static_cast<vtkIdType>(sz) * blockDimensions[1] + sy) * blockDimensions[0];
       D* out = destination + (static_cast<vtkIdType>(z) * slotSize + y) * slotSize * channels;
+      // The columns that are not clamped to a face of the volume are a run of the source row.
+      // For a scalar volume that run is converted as one, many voxels at a time; only the
+      // clamped columns either side of it, and volumes with more to a voxel, go one by one.
+      const int firstColumn = brick[0] * brickSize - 1;
+      int runBegin = 0;
+      int runEnd = 0;
+      if (components == 1 && channels == 1)
+      {
+        runBegin = std::clamp(-firstColumn, 0, slotSize);
+        runEnd = std::clamp(dimensions[0] - firstColumn, runBegin, slotSize);
+        const T* run = source + row + (firstColumn - blockOrigin[0]);
+        for (int x = runBegin; x < runEnd; ++x)
+        {
+          out[x] = static_cast<D>(run[x]);
+        }
+      }
       for (int x = 0; x < slotSize; ++x)
       {
-        const int sx = pick(brick[0] * brickSize + x - 1, dimensions[0] - 1) - blockOrigin[0];
+        if (x == runBegin && runEnd > runBegin)
+        {
+          x = runEnd - 1;
+          continue;
+        }
+        const int sx = pick(firstColumn + x, dimensions[0] - 1) - blockOrigin[0];
         const vtkIdType tuple = (row + sx) * components;
         for (int c = 0; c < copied; ++c)
         {
