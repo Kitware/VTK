@@ -159,11 +159,16 @@ struct VolumeParams {
   mask_blend_factor: f32,
   // The prop this volume belongs to, as hardware selection numbers them.
   prop_id: u32,
-  padding1: u32,
+  // Where the scalar extremes of this volume's acceleration cells start, for the component the
+  // intensity modes read, or NO_RANGES when nothing is known of them.
+  range_offset: u32,
   padding2: u32,
   padding3: u32,
   clip_planes: array<vec4<f32>, MAX_CLIP_PLANES>,
 }
+
+// VolumeParams.range_offset
+const NO_RANGES: u32 = 0xffffffffu;
 
 // VolumeParams.pool_kind
 const POOL_BYTE: u32 = 0u;
@@ -201,6 +206,9 @@ struct Page {
 // Per acceleration cell: x is the largest opacity the transfer functions map it to, y how much it
 // varies, in [0,1]. Cells are finer than pool bricks: emptiness is a finer question than residency.
 @group(0) @binding(10) var<storage, read> cells: array<vec2<f32>>;
+// Per acceleration cell: the least and the greatest scalar in it. A cell nobody has read yet has
+// the first above the second.
+@group(0) @binding(16) var<storage, read> cell_ranges: array<vec2<f32>>;
 
 // What the pass draws, fixed when the pipeline is built so that the compiler can leave out what
 // the scene does not use. Deciding these per sample from the uniforms costs several times the
@@ -584,14 +592,37 @@ fn pageOf(volume_index: u32, tex_coord: vec3<f32>) -> Page {
   return pageAt(volume_index, vec3<i32>(floor(voxel / params.brick_size)));
 }
 
-// What the transfer functions make of the acceleration cell the given voxel falls in.
-fn cellAt(volume_index: u32, voxel: vec3<f32>) -> vec2<f32> {
+// Which of its volume's acceleration cells the given voxel falls in.
+fn cellIndexOf(volume_index: u32, voxel: vec3<f32>) -> u32 {
   let params = &volumes[volume_index];
   let cell = clamp(floor(voxel / params.cell_size), vec3<f32>(0.0),
                    params.cell_dims - vec3<f32>(1.0));
-  return cells[params.cell_offset +
-    u32(cell.z * params.cell_dims.y * params.cell_dims.x +
-        cell.y * params.cell_dims.x + cell.x)];
+  return u32(cell.z * params.cell_dims.y * params.cell_dims.x +
+             cell.y * params.cell_dims.x + cell.x);
+}
+
+// What the transfer functions make of the acceleration cell the given voxel falls in.
+fn cellAt(volume_index: u32, voxel: vec3<f32>) -> vec2<f32> {
+  return cells[volumes[volume_index].cell_offset + cellIndexOf(volume_index, voxel)];
+}
+
+// Whether the cell the given voxel falls in holds a scalar beyond \a value, the greatest a
+// maximum intensity projection has met so far or the least a minimum one has. A sample is never
+// outside the extremes of the voxels it is interpolated from, so a cell that does not can be
+// stepped over without changing what the ray finds.
+fn cellCanMove(volume_index: u32, voxel: vec3<f32>, value: f32) -> bool {
+  let params = &volumes[volume_index];
+  if (params.range_offset == NO_RANGES) {
+    return true;
+  }
+  let range = cell_ranges[params.range_offset + cellIndexOf(volume_index, voxel)];
+  if (range.x > range.y) {
+    return true;
+  }
+  if (BLEND_MODE == BLEND_MAXIMUM_INTENSITY) {
+    return normalizeComponent(volume_index, params.primary_component, range.y) > value;
+  }
+  return normalizeComponent(volume_index, params.primary_component, range.x) < value;
 }
 
 // Distance, along the ray, from the current point to where it leaves the block of \a size voxels
@@ -998,6 +1029,9 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
 
   let adaptive = passHas(FLAG_ADAPTIVE);
   let skip_empty = adaptive && passHas(FLAG_SKIP_EMPTY);
+  // The same permission, for the two projections that keep one scalar of the whole ray.
+  let skip_settled = !adaptive && passHas(FLAG_SKIP_EMPTY) && !passHas(FLAG_PER_VOLUME_BLEND) &&
+    (BLEND_MODE == BLEND_MAXIMUM_INTENSITY || BLEND_MODE == BLEND_MINIMUM_INTENSITY);
   let compositing = BLEND_MODE == BLEND_COMPOSITE;
   let isosurface = BLEND_MODE == BLEND_ISOSURFACE;
 
@@ -1029,6 +1063,9 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
     // could be advanced to if none of them has anything to contribute here.
     var step = FAR_AWAY;
     var skip_to = FAR_AWAY;
+    // The step of a volume that is stepped over where its samples are meant to stay evenly
+    // spaced, so that the ray lands where it would have had it taken every step on the way.
+    var pace = FAR_AWAY;
     var occupied = false;
     var any_active = false;
 
@@ -1069,6 +1106,11 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
         occupied = true;
         step = min(step, params.base_step *
           mix(globals.max_step_factor, globals.min_step_factor, cell.y));
+      } else if (skip_settled && !cellCanMove(i, voxel, state.value)) {
+        skip_to = min(skip_to,
+          t + blockExit(i, origin_of[i], direction_of[i], t, params.cell_size));
+        pace = min(pace, params.base_step);
+        continue;
       } else {
         occupied = true;
         step = min(step, params.base_step);
@@ -1080,6 +1122,12 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
     if (!occupied) {
       if (!any_active && skip_to >= FAR_AWAY) {
         break;
+      }
+      if (pace < FAR_AWAY && skip_to < FAR_AWAY) {
+        // Nothing here that matters. Take as many whole steps as it is to where something might.
+        pace = max(pace, coarsest);
+        t += pace * max(1.0, ceil((skip_to - t) / pace));
+        continue;
       }
       // Nothing here. Jump to wherever something starts, but never stand still.
       t = max(skip_to, t + max(1.0e-6, abs(t) * 1.0e-5));

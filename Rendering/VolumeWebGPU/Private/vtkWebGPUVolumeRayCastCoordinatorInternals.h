@@ -136,6 +136,10 @@ private:
   /// Where the pages and the acceleration cells of each contribution start in the shared tables.
   std::vector<std::uint32_t> PageOffsets;
   std::vector<std::uint32_t> CellOffsets;
+  /// Where the scalar extremes of each contribution's cells start, and how many opacity
+  /// functions it has a set of them for: none when nothing is known of its cells.
+  std::vector<std::uint32_t> CellRangeOffsets;
+  std::vector<int> CellFunctions;
   /// How many bricks each contribution is cut into, at the pool's brick size.
   std::vector<std::array<int, 3>> PageDimensions;
   /// Texture space to world space for each contribution, kept from the uniform update so that
