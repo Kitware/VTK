@@ -56,8 +56,15 @@ vtkIOSSCellGridReader::vtkIOSSCellGridReader()
 {
   vtkFiltersCellGrid::RegisterCellsAndResponders();
 
+  // Keep the database properties vtkIOSSReader's constructor set (the
+  // defaults its field grouping accessors read) on the new internals.
+  const Ioss::PropertyManager properties(this->Internals->DatabaseProperties);
   delete this->Internals;
   this->Internals = new vtkIOSSCellGridReaderInternal(this);
+  for (const auto& name : properties.describe())
+  {
+    this->Internals->DatabaseProperties.add(properties.get(name));
+  }
 }
 
 vtkIOSSCellGridReader::~vtkIOSSCellGridReader() = default;
