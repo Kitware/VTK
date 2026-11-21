@@ -245,7 +245,7 @@ fn vertexMain(@builtin(vertex_index) vertex_id: u32) -> @builtin(position) vec4<
 // Where a texture coordinate lands, in samples. Point samples sit on the volume edges so the
 // texture runs centre to centre; cell samples sit half a cell in and the outer half cell repeats.
 fn voxelOf(volume_index: u32, tex_coord: vec3<f32>) -> vec3<f32> {
-  let params = volumes[volume_index];
+  let params = &volumes[volume_index];
   let clamped = clamp(tex_coord, vec3<f32>(0.0), vec3<f32>(1.0));
   if ((params.flags & VOLUME_FLAG_CELL_DATA) != 0u) {
     return clamp(clamped * params.dims - vec3<f32>(0.5), vec3<f32>(0.0),
@@ -255,7 +255,7 @@ fn voxelOf(volume_index: u32, tex_coord: vec3<f32>) -> vec3<f32> {
 }
 
 fn pageAt(volume_index: u32, brick: vec3<i32>) -> Page {
-  let params = volumes[volume_index];
+  let params = &volumes[volume_index];
   let dims = vec3<i32>(params.page_dims);
   let clamped = clamp(brick, vec3<i32>(0), dims - vec3<i32>(1));
   return pages[params.page_offset +
@@ -287,7 +287,7 @@ fn samplePool(kind: u32, uv: vec3<f32>) -> vec4<f32> {
 // The eight texels the filter reaches always land in one slot: a brick's apron carries its
 // neighbours' voxels. One page lookup serves the interpolation, so a brick boundary is not a seam.
 fn sampleVector(volume_index: u32, tex_coord: vec3<f32>) -> vec4<f32> {
-  let params = volumes[volume_index];
+  let params = &volumes[volume_index];
   let voxel = voxelOf(volume_index, tex_coord);
 
   let brick = vec3<i32>(floor(voxel / params.brick_size));
@@ -314,7 +314,7 @@ fn sampleVector(volume_index: u32, tex_coord: vec3<f32>) -> vec4<f32> {
 // Whether a sample reads voxels it may not. A binary mask cuts exactly where it says, so only the
 // nearest voxel counts; ghosted and blanked voxels take anything interpolating through them too.
 fn masked(volume_index: u32, tex_coord: vec3<f32>) -> bool {
-  let params = volumes[volume_index];
+  let params = &volumes[volume_index];
   if ((params.flags & VOLUME_FLAG_MASKED) == 0u) {
     return false;
   }
@@ -348,7 +348,7 @@ fn masked(volume_index: u32, tex_coord: vec3<f32>) -> bool {
 // The label a voxel carries, in the second channel of the mask pool. A label is a name rather
 // than a quantity, so only the nearest voxel is asked.
 fn labelAt(volume_index: u32, tex_coord: vec3<f32>) -> u32 {
-  let params = volumes[volume_index];
+  let params = &volumes[volume_index];
   let voxel = voxelOf(volume_index, tex_coord);
   let brick = vec3<i32>(floor(voxel / params.brick_size));
   let page = pageAt(volume_index, brick);
@@ -376,7 +376,7 @@ fn sampleScalar(volume_index: u32, tex_coord: vec3<f32>) -> f32 {
 // Which of the twenty seven cropping regions a point falls in, numbered the way
 // vtkVolumeMapper numbers them, or zero when the volume is not cropped.
 fn croppingRegion(volume_index: u32, tex_coord: vec3<f32>) -> u32 {
-  let params = volumes[volume_index];
+  let params = &volumes[volume_index];
   var region = 1;
   var scale = 1;
   for (var axis = 0; axis < 3; axis++) {
@@ -397,7 +397,7 @@ fn croppingRegion(volume_index: u32, tex_coord: vec3<f32>) -> u32 {
 
 // Whether a point is in a region the mapper was told to leave out.
 fn cropped(volume_index: u32, tex_coord: vec3<f32>) -> bool {
-  let params = volumes[volume_index];
+  let params = &volumes[volume_index];
   if ((params.flags & VOLUME_FLAG_CROPPING) == 0u) {
     return false;
   }
@@ -412,7 +412,7 @@ fn transferLayer(volume_index: u32, component: u32) -> i32 {
 
 // A component's value put into the [0,1] its own transfer functions were tabulated over.
 fn normalizeComponent(volume_index: u32, component: u32, value: f32) -> f32 {
-  let params = volumes[volume_index];
+  let params = &volumes[volume_index];
   return clamp(
     (value - params.scalar_range_min[component]) * params.scalar_range_scale[component], 0.0, 1.0);
 }
@@ -443,7 +443,7 @@ fn correctOpacity(opacity: f32, step: f32, unit_distance: f32) -> f32 {
 // has no gradient opacity, so it can always be multiplied in.
 fn gradientOpacityOf(volume_index: u32, component: u32, gradient: vec3<f32>,
                      spacing: vec3<f32>) -> f32 {
-  let params = volumes[volume_index];
+  let params = &volumes[volume_index];
   if ((params.flags & VOLUME_FLAG_GRADIENT_OPACITY) == 0u) {
     return 1.0;
   }
@@ -468,7 +468,7 @@ fn sampleOpacity(volume_index: u32, tex_coord: vec3<f32>) -> f32 {
 // Central differences of opacity rather than of the scalar, as
 // vtkVolumeMapper::ComputeNormalFromOpacity asks: surfaces follow what the transfer function shows.
 fn computeOpacityGradient(volume_index: u32, tex_coord: vec3<f32>) -> vec3<f32> {
-  let params = volumes[volume_index];
+  let params = &volumes[volume_index];
   let step = 1.0 / select(max(params.dims - vec3<f32>(1.0), vec3<f32>(1.0)), params.dims,
     (params.flags & VOLUME_FLAG_CELL_DATA) != 0u);
   let xp = sampleOpacity(volume_index, tex_coord + vec3<f32>(step.x, 0.0, 0.0));
@@ -483,7 +483,7 @@ fn computeOpacityGradient(volume_index: u32, tex_coord: vec3<f32>) -> vec3<f32> 
 // Central differences, returned in texture space. Divide component wise by twice the spacing to
 // get the gradient with respect to world distance.
 fn computeGradient(volume_index: u32, tex_coord: vec3<f32>) -> vec3<f32> {
-  let params = volumes[volume_index];
+  let params = &volumes[volume_index];
   let step = 1.0 / select(max(params.dims - vec3<f32>(1.0), vec3<f32>(1.0)), params.dims,
     (params.flags & VOLUME_FLAG_CELL_DATA) != 0u);
   let xp = sampleScalar(volume_index, tex_coord + vec3<f32>(step.x, 0.0, 0.0));
@@ -497,14 +497,14 @@ fn computeGradient(volume_index: u32, tex_coord: vec3<f32>) -> vec3<f32> {
 
 // The page the given point falls in.
 fn pageOf(volume_index: u32, tex_coord: vec3<f32>) -> Page {
-  let params = volumes[volume_index];
+  let params = &volumes[volume_index];
   let voxel = voxelOf(volume_index, tex_coord);
   return pageAt(volume_index, vec3<i32>(floor(voxel / params.brick_size)));
 }
 
 // What the transfer functions make of the acceleration cell the given point falls in.
 fn cellAt(volume_index: u32, tex_coord: vec3<f32>) -> vec2<f32> {
-  let params = volumes[volume_index];
+  let params = &volumes[volume_index];
   let voxel = voxelOf(volume_index, tex_coord);
   let cell = clamp(floor(voxel / params.cell_size), vec3<f32>(0.0),
                    params.cell_dims - vec3<f32>(1.0));
@@ -517,7 +517,7 @@ fn cellAt(volume_index: u32, tex_coord: vec3<f32>) -> vec2<f32> {
 // a side that it is in. Used for both the pool's bricks and the finer acceleration cells.
 fn blockExit(volume_index: u32, origin: vec3<f32>, direction: vec3<f32>, t: f32,
              size: f32) -> f32 {
-  let params = volumes[volume_index];
+  let params = &volumes[volume_index];
   let extent = select(max(params.dims - vec3<f32>(1.0), vec3<f32>(1.0)), params.dims,
     (params.flags & VOLUME_FLAG_CELL_DATA) != 0u);
   let voxel = (origin + t * direction) * extent;
@@ -542,7 +542,7 @@ fn blockExit(volume_index: u32, origin: vec3<f32>, direction: vec3<f32>, t: f32,
 // points from the light. Two sided lighting, on by default, lets a surface be lit either way.
 fn shade(volume_index: u32, color: vec3<f32>, tex_coord: vec3<f32>,
          gradient: vec3<f32>) -> vec3<f32> {
-  let params = volumes[volume_index];
+  let params = &volumes[volume_index];
   let magnitude = length(gradient);
   if (magnitude < 1.0e-6) {
     // No direction to shade along. The ambient term still applies, as it does in OpenGL, where
@@ -702,7 +702,7 @@ fn findIsoInterval(value: f32) -> i32 {
 
 // Colour of one volume at a normalized scalar, shaded if the property asks for it.
 fn classify(volume_index: u32, normalized: f32, tex_coord: vec3<f32>) -> vec4<f32> {
-  let params = volumes[volume_index];
+  let params = &volumes[volume_index];
   let component = params.primary_component;
   let value = clamp(normalized, 0.0, 1.0);
   let opacity = opacityOf(volume_index, component, value);
@@ -764,7 +764,7 @@ fn selectionIds(volume_index: u32, tex_coord: vec3<f32>, hit: bool) -> vec4<u32>
   if (!hit) {
     return vec4<u32>(0u);
   }
-  let params = volumes[volume_index];
+  let params = &volumes[volume_index];
   let dims = max(params.dims, vec3<f32>(1.0));
   let voxel = vec3<u32>(clamp(voxelOf(volume_index, tex_coord), vec3<f32>(0.0),
     dims - vec3<f32>(1.0)));
@@ -814,7 +814,7 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
   var t_last = 0.0;
 
   for (var i = 0u; i < globals.num_volumes; i++) {
-    let params = volumes[i];
+    let params = &volumes[i];
     let origin = (params.inv_volume_matrix * vec4<f32>(near_point, 1.0)).xyz;
     let direction = (params.inv_volume_matrix * vec4<f32>(ray_direction, 0.0)).xyz;
     origin_of[i] = origin;
@@ -876,7 +876,7 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
           cropped(chosen, tex_coord) || masked(chosen, tex_coord)) {
         continue;
       }
-      let params = volumes[chosen];
+      let params = &volumes[chosen];
       let scalar = sampleScalar(chosen, tex_coord);
       let normalized = normalizeComponent(chosen, params.primary_component, scalar);
       let sample = classify(chosen, normalized, tex_coord);
@@ -953,7 +953,7 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
       }
       any_active = true;
 
-      let params = volumes[i];
+      let params = &volumes[i];
       let tex_coord = origin_of[i] + t * direction_of[i];
 
       let page = pageOf(i, tex_coord);
@@ -1005,7 +1005,7 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
         continue;
       }
 
-      let params = volumes[i];
+      let params = &volumes[i];
       let tex_coord = origin_of[i] + t * direction_of[i];
       if ((pageOf(i, tex_coord).flags & PAGE_RESIDENT) == 0u) {
         continue;
