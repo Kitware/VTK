@@ -519,6 +519,39 @@ public:
    */
   vtkInformation* GetInputArrayInformation(int idx);
 
+  ///@{
+  /**
+   * Input arrays by role.  A filter that reads arrays from its input declares
+   * a role for each one it reads -- a short name such as "scalars" or
+   * "orientation", with a description -- and the arrays can then be chosen by
+   * role rather than by the index and port SetInputArrayToProcess() takes.
+   * The two are views of the same settings: SetInputArray() is
+   * SetInputArrayToProcess() at the role's index and port.
+   *
+   * - SetInputArray() selects an array by name.  The association is one of the
+   *   vtkDataObject::FIELD_ASSOCIATION_* values; the default,
+   *   FIELD_ASSOCIATION_POINTS_THEN_CELLS, looks in the point data and then in
+   *   the cell data, so a name is usually enough.  A null name is
+   *   ResetInputArray().
+   * - ResetInputArray() goes back to the role's default, usually an active
+   *   attribute of the input (its scalars, vectors, ...), or none.
+   * - GetInputArrayName() is the name selected, or null while the default
+   *   applies; GetInputArrayAssociation() the association it was selected
+   *   with, or -1.
+   *
+   * An unknown role is an error that lists the roles this filter has.  In
+   * Python the roles form one mapping, ``algorithm.input_arrays``.
+   */
+  int GetNumberOfInputArrayRoles();
+  const char* GetInputArrayRole(int i);
+  const char* GetInputArrayRoleDescription(const char* role);
+  void SetInputArray(const char* role, const char* arrayName);
+  void SetInputArray(const char* role, const char* arrayName, int association);
+  void ResetInputArray(const char* role);
+  const char* GetInputArrayName(const char* role);
+  int GetInputArrayAssociation(const char* role);
+  ///@}
+
   // from here down are convenience methods that really are executive methods
 
   /**
@@ -896,6 +929,19 @@ protected:
 
   // Arbitrary extra information associated with this algorithm
   vtkInformation* Information;
+
+  /**
+   * Declare input array @a idx as the role @a role, described by
+   * @a description (one line, for documentation and user interfaces), read
+   * from input port @a port.  Its default is the active attribute
+   * @a defaultAttributeType (a vtkDataSetAttributes::AttributeTypes value)
+   * with association @a defaultAssociation (a
+   * vtkDataObject::FIELD_ASSOCIATION_* value, points by default), set here as
+   * SetInputArrayToProcess() would; -1 declares a role with no default.
+   * Called from constructors, in place of setting the default directly.
+   */
+  void DeclareInputArray(int idx, const char* role, const char* description,
+    int defaultAttributeType = -1, int port = 0, int defaultAssociation = 0);
 
   /**
    * Checks to see if an upstream filter has been aborted. If an abort

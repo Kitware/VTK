@@ -142,7 +142,7 @@ static int vtkWrapPython_IsWrappable(
 
 /* print out all properties in the getset table. */
 void vtkWrapPython_GenerateProperties(FILE* fp, const char* classname, ClassInfo* classInfo,
-  const HierarchyInfo* hinfo, ClassProperties* properties)
+  const HierarchyInfo* hinfo, ClassProperties* properties, int is_vtkobject)
 {
   int i, j;
   int propCount = 0;
@@ -315,6 +315,13 @@ void vtkWrapPython_GenerateProperties(FILE* fp, const char* classname, ClassInfo
 
   /* start the PyGetSetDef for this class */
   fprintf(fp, "static PyGetSetDef Py%s_GetSets[] = {\n", classname);
+
+  /* input arrays by role, a mapping implemented in Python: on vtkAlgorithm,
+   * so that every algorithm type inherits it */
+  if (is_vtkobject && strcmp(classname, "vtkAlgorithm") == 0)
+  {
+    fprintf(fp, "  PyVTKObject_InputArraysGetSet,\n");
+  }
 
   for (j = 0; j < propCount; ++j)
   {

@@ -33,6 +33,7 @@
 #include "vtkTrivialProducer.h"
 
 #include <set>
+#include <string>
 #include <vector>
 #include <vtksys/SystemTools.hxx>
 
@@ -119,6 +120,30 @@ public:
   // Proxy object instances for use in establishing connections from
   // the output ports to other algorithms.
   std::vector<vtkSmartPointer<vtkAlgorithmOutput>> Outputs;
+
+  // The input array roles this algorithm declared, in declaration order.
+  struct InputArrayRole
+  {
+    int Index;
+    std::string Name;
+    std::string Description;
+    int Port;
+    int DefaultAttributeType;
+    int DefaultAssociation;
+  };
+  std::vector<InputArrayRole> InputArrayRoles;
+
+  const InputArrayRole* FindRole(const char* role) const
+  {
+    for (const auto& r : this->InputArrayRoles)
+    {
+      if (role && r.Name == role)
+      {
+        return &r;
+      }
+    }
+    return nullptr;
+  }
 };
 
 //------------------------------------------------------------------------------
@@ -419,6 +444,169 @@ vtkInformation* vtkAlgorithm::GetInputArrayInformation(int idx)
     inArrayInfo->Delete();
   }
   return inArrayInfo;
+}
+
+//------------------------------------------------------------------------------
+void vtkAlgorithm::DeclareInputArray(int idx, const char* role, const char* description,
+  int defaultAttributeType, int port, int defaultAssociation)
+{
+  if (!role || !role[0])
+  {
+    vtkErrorMacro("An input array role needs a name.");
+    return;
+  }
+  auto& roles = this->AlgorithmInternal->InputArrayRoles;
+  vtkAlgorithmInternals::InputArrayRole declared{ idx, role, description ? description : "", port,
+    defaultAttributeType, defaultAssociation };
+  bool replaced = false;
+  for (auto& r : roles)
+  {
+    // A subclass may redeclare a role, or an index, its superclass declared.
+    if (r.Name == role || r.Index == idx)
+    {
+      r = declared;
+      replaced = true;
+      break;
+    }
+  }
+  if (!replaced)
+  {
+    roles.push_back(declared);
+  }
+  if (defaultAttributeType >= 0)
+  {
+    this->SetInputArrayToProcess(idx, port, 0, defaultAssociation, defaultAttributeType);
+  }
+}
+
+//------------------------------------------------------------------------------
+int vtkAlgorithm::GetNumberOfInputArrayRoles()
+{
+  return static_cast<int>(this->AlgorithmInternal->InputArrayRoles.size());
+}
+
+//------------------------------------------------------------------------------
+const char* vtkAlgorithm::GetInputArrayRole(int i)
+{
+  const auto& roles = this->AlgorithmInternal->InputArrayRoles;
+  if (i < 0 || i >= static_cast<int>(roles.size()))
+  {
+    return nullptr;
+  }
+  return roles[i].Name.c_str();
+}
+
+namespace
+{
+// The error for a role an algorithm does not have: name the ones it has.
+std::string UnknownRoleMessage(const char* role,
+  const std::vector<vtkAlgorithmInternals::InputArrayRole>& roles, const char* className)
+{
+  std::string message =
+    std::string(className) + " has no input array role '" + (role ? role : "(null)") + "'";
+  if (roles.empty())
+  {
+    return message + "; it declares none (use SetInputArrayToProcess()).";
+  }
+  message += "; its roles are:";
+  for (const auto& r : roles)
+  {
+    message += "\n  " + r.Name + (r.Description.empty() ? "" : ": " + r.Description);
+  }
+  return message;
+}
+}
+
+//------------------------------------------------------------------------------
+const char* vtkAlgorithm::GetInputArrayRoleDescription(const char* role)
+{
+  const auto* found = this->AlgorithmInternal->FindRole(role);
+  if (!found)
+  {
+    vtkErrorMacro(<< UnknownRoleMessage(
+                    role, this->AlgorithmInternal->InputArrayRoles, this->GetClassName()));
+    return nullptr;
+  }
+  return found->Description.c_str();
+}
+
+//------------------------------------------------------------------------------
+void vtkAlgorithm::SetInputArray(const char* role, const char* arrayName)
+{
+  this->SetInputArray(role, arrayName, vtkDataObject::FIELD_ASSOCIATION_POINTS_THEN_CELLS);
+}
+
+//------------------------------------------------------------------------------
+void vtkAlgorithm::SetInputArray(const char* role, const char* arrayName, int association)
+{
+  const auto* found = this->AlgorithmInternal->FindRole(role);
+  if (!found)
+  {
+    vtkErrorMacro(<< UnknownRoleMessage(
+                    role, this->AlgorithmInternal->InputArrayRoles, this->GetClassName()));
+    return;
+  }
+  if (!arrayName)
+  {
+    this->ResetInputArray(role);
+    return;
+  }
+  this->SetInputArrayToProcess(found->Index, found->Port, 0, association, arrayName);
+}
+
+//------------------------------------------------------------------------------
+void vtkAlgorithm::ResetInputArray(const char* role)
+{
+  const auto* found = this->AlgorithmInternal->FindRole(role);
+  if (!found)
+  {
+    vtkErrorMacro(<< UnknownRoleMessage(
+                    role, this->AlgorithmInternal->InputArrayRoles, this->GetClassName()));
+    return;
+  }
+  if (found->DefaultAttributeType >= 0)
+  {
+    this->SetInputArrayToProcess(
+      found->Index, found->Port, 0, found->DefaultAssociation, found->DefaultAttributeType);
+    return;
+  }
+  // No default: forget the selection.
+  vtkInformation* info = this->GetInputArrayInformation(found->Index);
+  if (info->GetNumberOfKeys() > 0)
+  {
+    info->Clear();
+    this->Modified();
+  }
+}
+
+//------------------------------------------------------------------------------
+const char* vtkAlgorithm::GetInputArrayName(const char* role)
+{
+  const auto* found = this->AlgorithmInternal->FindRole(role);
+  if (!found)
+  {
+    vtkErrorMacro(<< UnknownRoleMessage(
+                    role, this->AlgorithmInternal->InputArrayRoles, this->GetClassName()));
+    return nullptr;
+  }
+  vtkInformation* info = this->GetInputArrayInformation(found->Index);
+  return info->Has(vtkDataObject::FIELD_NAME()) ? info->Get(vtkDataObject::FIELD_NAME()) : nullptr;
+}
+
+//------------------------------------------------------------------------------
+int vtkAlgorithm::GetInputArrayAssociation(const char* role)
+{
+  const auto* found = this->AlgorithmInternal->FindRole(role);
+  if (!found)
+  {
+    vtkErrorMacro(<< UnknownRoleMessage(
+                    role, this->AlgorithmInternal->InputArrayRoles, this->GetClassName()));
+    return -1;
+  }
+  vtkInformation* info = this->GetInputArrayInformation(found->Index);
+  return info->Has(vtkDataObject::FIELD_NAME()) && info->Has(vtkDataObject::FIELD_ASSOCIATION())
+    ? info->Get(vtkDataObject::FIELD_ASSOCIATION())
+    : -1;
 }
 
 //------------------------------------------------------------------------------

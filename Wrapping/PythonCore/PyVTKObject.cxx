@@ -833,6 +833,62 @@ PyGetSetDef PyVTKObject_GetSet[] = { { "__dict__", PyVTKObject_GetDict, nullptr,
   { nullptr, nullptr, nullptr, nullptr, nullptr } };
 
 //------------------------------------------------------------------------------
+// vtkAlgorithm's input_arrays: a mapping from input array role to array,
+// implemented in Python (vtkmodules.util.execution_model.InputArrays).  The
+// wrapper puts this entry in vtkAlgorithm's own table, so every algorithm
+// type inherits it.
+
+static PyObject* PyVTKObject_InputArraysClass()
+{
+  PyObject* module = PyImport_ImportModule("vtkmodules.util.execution_model");
+  if (!module)
+  {
+    return nullptr;
+  }
+  PyObject* cls = PyObject_GetAttrString(module, "InputArrays");
+  Py_DECREF(module);
+  return cls;
+}
+
+static PyObject* PyVTKObject_GetInputArrays(PyObject* op, void*)
+{
+  PyObject* cls = PyVTKObject_InputArraysClass();
+  if (!cls)
+  {
+    return nullptr;
+  }
+  PyObject* mapping = PyObject_CallFunctionObjArgs(cls, op, nullptr);
+  Py_DECREF(cls);
+  return mapping;
+}
+
+static int PyVTKObject_SetInputArrays(PyObject* op, PyObject* value, void*)
+{
+  PyObject* mapping = PyVTKObject_GetInputArrays(op, nullptr);
+  if (!mapping)
+  {
+    return -1;
+  }
+  // Deleting the attribute resets every role; assigning sets the roles given
+  // and resets the rest.
+  PyObject* result = value ? PyObject_CallMethod(mapping, "assign", "O", value)
+                           : PyObject_CallMethod(mapping, "clear", nullptr);
+  Py_DECREF(mapping);
+  if (!result)
+  {
+    return -1;
+  }
+  Py_DECREF(result);
+  return 0;
+}
+
+PyGetSetDef PyVTKObject_InputArraysGetSet = { "input_arrays", PyVTKObject_GetInputArrays,
+  PyVTKObject_SetInputArrays,
+  "Input arrays by role, as a mapping: algorithm.input_arrays[\"orientation\"] = "
+  "\"velocity\".  See vtkmodules.util.execution_model.InputArrays.\n",
+  nullptr };
+
+//------------------------------------------------------------------------------
 // The following methods and struct define the "buffer" protocol
 // for PyVTKObject, so that python can read from a vtkDataArray or vtkBuffer.
 // This is particularly useful for NumPy.

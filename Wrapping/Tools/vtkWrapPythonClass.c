@@ -577,7 +577,7 @@ int vtkWrapPython_WrapOneClass(FILE* fp, const char* module, const char* classna
   int hasNumberProtocol = vtkWrapPython_GenerateNumberProtocolDefintions(fp, data);
 
   /* now output all the property getters and setters */
-  vtkWrapPython_GenerateProperties(fp, classname, data, hinfo, properties);
+  vtkWrapPython_GenerateProperties(fp, classname, data, hinfo, properties, is_vtkobject);
 
   /* Free properties */
   vtkParseProperties_Free(properties);
