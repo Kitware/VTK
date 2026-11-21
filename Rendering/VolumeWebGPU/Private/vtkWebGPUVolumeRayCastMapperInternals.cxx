@@ -141,6 +141,12 @@ public:
     }
     this->Minimum.resize(this->Levels * TableSize);
     this->Maximum.resize(this->Levels * TableSize);
+    // Which level answers a query of each length, so that a query does not count its way there.
+    this->LevelOf.assign(TableSize + 1, 0);
+    for (int length = 2; length <= TableSize; ++length)
+    {
+      this->LevelOf[length] = this->LevelOf[length / 2] + 1;
+    }
     for (int i = 0; i < TableSize; ++i)
     {
       this->Minimum[i] = values[i];
@@ -164,11 +170,7 @@ public:
   {
     first = std::clamp(first, 0, TableSize - 1);
     last = std::clamp(last, first, TableSize - 1);
-    int level = 0;
-    while ((1 << (level + 1)) <= (last - first + 1))
-    {
-      ++level;
-    }
+    const int level = this->LevelOf[last - first + 1];
     const int offset = level * TableSize;
     const int second = last - (1 << level) + 1;
     low = std::min(this->Minimum[offset + first], this->Minimum[offset + second]);
@@ -177,6 +179,7 @@ public:
 
 private:
   int Levels = 1;
+  std::vector<int> LevelOf;
   std::vector<float> Minimum;
   std::vector<float> Maximum;
 };
@@ -1039,18 +1042,11 @@ void vtkWebGPUVolumeRayCastMapper::vtkInternals::UpdateCellClassification(Input&
   }
 
   const std::size_t cells = input.CellMinimum[0].size();
-  std::vector<std::size_t> every;
   if (whole)
   {
     input.CellClassification.assign(cells * 2, 0.0f);
-    every.resize(cells);
-    for (std::size_t cell = 0; cell < cells; ++cell)
-    {
-      every[cell] = cell;
-    }
   }
-  const std::vector<std::size_t>& chosen = whole ? every : input.PendingCells;
-  for (std::size_t cell : chosen)
+  for (std::size_t cell : input.PendingCells)
   {
     input.CellClassification[cell * 2] = 0.0f;
     input.CellClassification[cell * 2 + 1] = 0.0f;
@@ -1074,14 +1070,16 @@ void vtkWebGPUVolumeRayCastMapper::vtkInternals::UpdateCellClassification(Input&
     const double origin = input.ScalarRange[table][0];
     const double scale = 1.0 / (input.ScalarRange[table][1] - origin);
 
-    for (std::size_t cell : chosen)
+    // Every cell of the volume while a transfer function is being edited, so this runs each
+    // frame of that edit.
+    const auto classify = [&](std::size_t cell)
     {
       // Not read yet: it could hold anything, so it is treated as holding everything.
       if (input.CellMinimum[measured][cell] > input.CellMaximum[measured][cell])
       {
         input.CellClassification[cell * 2] = 1.0f;
         input.CellClassification[cell * 2 + 1] = 1.0f;
-        continue;
+        return;
       }
       const double low = std::clamp((input.CellMinimum[measured][cell] - origin) * scale, 0.0, 1.0);
       const double high =
@@ -1089,8 +1087,14 @@ void vtkWebGPUVolumeRayCastMapper::vtkInternals::UpdateCellClassification(Input&
 
       float opacityLow = 0.0f;
       float opacityHigh = 0.0f;
-      range.Query(static_cast<int>(std::floor(low * (TableSize - 1))),
-        static_cast<int>(std::ceil(high * (TableSize - 1))), opacityLow, opacityHigh);
+      // Neither is negative, so truncating rounds down, and rounding up is one more unless
+      // nothing was cut off.
+      const double firstEntry = low * (TableSize - 1);
+      const double lastEntry = high * (TableSize - 1);
+      const int first = static_cast<int>(firstEntry);
+      int last = static_cast<int>(lastEntry);
+      last += last < lastEntry ? 1 : 0;
+      range.Query(first, last, opacityLow, opacityHigh);
 
       // How much the cell varies. Amplified so a cell only counts as featureless when it is
       // almost flat, because coarse steps through a slowly changing region are what bands.
@@ -1103,6 +1107,20 @@ void vtkWebGPUVolumeRayCastMapper::vtkInternals::UpdateCellClassification(Input&
         std::max(input.CellClassification[cell * 2], opacityHigh);
       input.CellClassification[cell * 2 + 1] =
         std::max(input.CellClassification[cell * 2 + 1], detail);
+    };
+    if (whole)
+    {
+      for (std::size_t cell = 0; cell < cells; ++cell)
+      {
+        classify(cell);
+      }
+    }
+    else
+    {
+      for (std::size_t cell : input.PendingCells)
+      {
+        classify(cell);
+      }
     }
   }
 
