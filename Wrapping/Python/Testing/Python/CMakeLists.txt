@@ -10,6 +10,7 @@ endforeach ()
 set(python_tests
   TestAOSBracketNotation.py
   TestAlgorithmNumberProtocol.py
+  TestArgumentErrorMessage.py
   TestComposite.py
   TestConstructorArgs.py
   TestConstructorKwargs.py
