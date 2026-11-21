@@ -74,8 +74,9 @@ vtkTableBasedClipDataSet::vtkTableBasedClipDataSet(vtkImplicitFunction* cf)
   this->GetExecutive()->SetOutputData(1, output2);
 
   // process active point scalars by default
-  this->SetInputArrayToProcess(
-    0, 0, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS, vtkDataSetAttributes::SCALARS);
+  this->DeclareInputArray(0, "scalars",
+    "The scalars clipped at Value when there is no clip function", vtkDataSetAttributes::SCALARS, 0,
+    vtkDataObject::FIELD_ASSOCIATION_POINTS);
 }
 
 //------------------------------------------------------------------------------

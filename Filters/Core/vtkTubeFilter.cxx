@@ -42,12 +42,14 @@ vtkTubeFilter::vtkTubeFilter()
   this->OutputPointsPrecision = vtkAlgorithm::DEFAULT_PRECISION;
 
   // by default process active point scalars
-  this->SetInputArrayToProcess(
-    0, 0, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS, vtkDataSetAttributes::SCALARS);
+  this->DeclareInputArray(0, "scalars",
+    "The scalars that vary the radius (VaryRadiusToVaryRadiusByScalar and ByAbsoluteScalar)",
+    vtkDataSetAttributes::SCALARS, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS);
 
   // by default process active point vectors
-  this->SetInputArrayToProcess(
-    1, 0, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS, vtkDataSetAttributes::VECTORS);
+  this->DeclareInputArray(1, "vectors",
+    "The vectors that vary the radius (VaryRadiusToVaryRadiusByVector and ByVectorNorm)",
+    vtkDataSetAttributes::VECTORS, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS);
 }
 
 namespace

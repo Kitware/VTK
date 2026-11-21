@@ -33,8 +33,8 @@ vtkThreshold::vtkThreshold()
   this->UpperThreshold = std::numeric_limits<double>::infinity();
 
   // by default process active point scalars
-  this->SetInputArrayToProcess(
-    0, 0, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS_THEN_CELLS, vtkDataSetAttributes::SCALARS);
+  this->DeclareInputArray(0, "scalars", "The scalars compared against the threshold range",
+    vtkDataSetAttributes::SCALARS, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS_THEN_CELLS);
 }
 
 vtkThreshold::~vtkThreshold() = default;

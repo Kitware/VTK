@@ -95,8 +95,8 @@ vtkStreamTracer::vtkStreamTracer()
   this->SetNumberOfInputPorts(2);
 
   // by default process active point vectors
-  this->SetInputArrayToProcess(
-    0, 0, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS, vtkDataSetAttributes::VECTORS);
+  this->DeclareInputArray(0, "vectors", "The vector field the streamlines follow",
+    vtkDataSetAttributes::VECTORS, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS);
 
   this->HasMatchingPointAttributes = true;
 

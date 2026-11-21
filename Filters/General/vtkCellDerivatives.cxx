@@ -29,12 +29,13 @@ vtkCellDerivatives::vtkCellDerivatives()
   this->TensorMode = VTK_TENSOR_MODE_COMPUTE_GRADIENT;
 
   // by default process active point scalars
-  this->SetInputArrayToProcess(
-    0, 0, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS, vtkDataSetAttributes::SCALARS);
+  this->DeclareInputArray(0, "scalars", "The scalars whose gradient is computed",
+    vtkDataSetAttributes::SCALARS, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS);
 
   // by default process active point vectors
-  this->SetInputArrayToProcess(
-    1, 0, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS, vtkDataSetAttributes::VECTORS);
+  this->DeclareInputArray(1, "vectors",
+    "The vectors whose derivatives (tensor, vorticity) are computed", vtkDataSetAttributes::VECTORS,
+    0, vtkDataObject::FIELD_ASSOCIATION_POINTS);
 }
 
 // Support for algorithm dispatch and threading

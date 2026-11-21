@@ -215,6 +215,8 @@ VTK_ABI_NAMESPACE_BEGIN
 //------------------------------------------------------------------------------
 vtkGradientFilter::vtkGradientFilter()
 {
+  this->DeclareInputArray(
+    0, "scalars", "The array whose gradient is computed, of any number of components (no default)");
   this->ResultArrayName = nullptr;
   this->DivergenceArrayName = nullptr;
   this->VorticityArrayName = nullptr;
