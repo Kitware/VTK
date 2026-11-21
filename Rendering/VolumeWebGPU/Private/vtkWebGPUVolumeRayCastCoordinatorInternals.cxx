@@ -897,6 +897,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::ReleaseDeviceResources()
   this->BindGroupLayout = nullptr;
   this->BindGroup = nullptr;
   this->Pipeline = nullptr;
+  this->Pipelines.clear();
   this->PipelineColorFormat = WGPUTextureFormat_Undefined;
   this->DeviceIdentity = nullptr;
 }
@@ -1719,6 +1720,20 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateUniforms(
 
   SetLights(renderer, this->Self, globals);
 
+  // The flags that follow the camera or the rest of the scene stay decisions the shader makes, so
+  // that moving into a volume or adding a surface does not compile another pipeline.
+  this->Specialization.VolumeCount = globals.NumberOfVolumes;
+  this->Specialization.BlendMode = globals.BlendMode;
+  this->Specialization.PassFeatures = globals.Flags | FlagFullScreen | FlagHasDepth;
+  this->Specialization.VolumeFeatures = 0;
+  this->Specialization.ComponentLimit = 1;
+  for (std::size_t index = 0; index < this->Contributions.size(); ++index)
+  {
+    this->Specialization.VolumeFeatures |= parameters[index].Flags;
+    this->Specialization.ComponentLimit =
+      std::max(this->Specialization.ComponentLimit, parameters[index].NumberOfComponents);
+  }
+
   if (this->GlobalUniformBuffer == nullptr)
   {
     this->GlobalUniformBuffer =
@@ -1892,9 +1907,14 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::EnsurePipeline(vtkWebGPURe
   // The pass draws into the renderer's offscreen attachment, not into the surface; the two
   // formats differ and a pipeline built for the wrong one invalidates the command buffer.
   const WGPUTextureFormat colorFormat = window->GetOffscreenColorTextureFormat();
-  if (this->Pipeline != nullptr && this->PipelineColorFormat == colorFormat &&
-    this->PipelineRenderToImage == this->RenderToImage)
+  PipelineKey key = this->Specialization;
+  key.ColorFormat = colorFormat;
+  key.RenderToImage = this->RenderToImage;
+  this->PipelineColorFormat = colorFormat;
+  const auto found = this->Pipelines.find(key);
+  if (found != this->Pipelines.end())
   {
+    this->Pipeline = found->second;
     return;
   }
 
@@ -1953,6 +1973,20 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::EnsurePipeline(vtkWebGPURe
   fragment.targetCount = 2;
   fragment.targets = targets;
 
+  const auto constant = [](const char* name, std::uint32_t value)
+  {
+    WGPUConstantEntry entry = WGPU_CONSTANT_ENTRY_INIT;
+    entry.key = WGPUStringView{ name, WGPU_STRLEN };
+    entry.value = static_cast<double>(value);
+    return entry;
+  };
+  const std::array<WGPUConstantEntry, 5> constants = { constant("VOLUME_COUNT", key.VolumeCount),
+    constant("BLEND_MODE", key.BlendMode), constant("PASS_FEATURES", key.PassFeatures),
+    constant("VOLUME_FEATURES", key.VolumeFeatures),
+    constant("COMPONENT_LIMIT", key.ComponentLimit) };
+  fragment.constantCount = constants.size();
+  fragment.constants = constants.data();
+
   WGPUPipelineLayoutDescriptor layoutDescriptor = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
   layoutDescriptor.label = WGPUStringView{ "VolumeRayCastPipelineLayout", WGPU_STRLEN };
   layoutDescriptor.bindGroupLayoutCount = 1;
@@ -1978,8 +2012,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::EnsurePipeline(vtkWebGPURe
 
   this->Pipeline =
     vtkWebGPU::RenderPipeline::Acquire(wgpuDeviceCreateRenderPipeline(device, &descriptor));
-  this->PipelineColorFormat = colorFormat;
-  this->PipelineRenderToImage = this->RenderToImage;
+  this->Pipelines[key] = this->Pipeline;
 }
 
 //------------------------------------------------------------------------------

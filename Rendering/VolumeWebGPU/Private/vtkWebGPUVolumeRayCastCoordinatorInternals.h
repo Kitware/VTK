@@ -23,6 +23,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <tuple>
 #include <vector>
 
 VTK_ABI_NAMESPACE_BEGIN
@@ -178,9 +179,35 @@ private:
 
   vtkWebGPU::BindGroupLayout BindGroupLayout;
   vtkWebGPU::BindGroup BindGroup;
+  /// What a pipeline is built for. The shader takes what the scene uses as constants, so that it
+  /// does not decide per sample what cannot change within a frame, and each combination gets a
+  /// pipeline of its own.
+  struct PipelineKey
+  {
+    WGPUTextureFormat ColorFormat = WGPUTextureFormat_Undefined;
+    bool RenderToImage = false;
+    std::uint32_t VolumeCount = 0;
+    std::uint32_t BlendMode = 0;
+    /// The flags of the pass and of its volumes that the shader may find set.
+    std::uint32_t PassFeatures = 0;
+    std::uint32_t VolumeFeatures = 0;
+    std::uint32_t ComponentLimit = 1;
+
+    bool operator<(const PipelineKey& other) const
+    {
+      return std::tie(this->ColorFormat, this->RenderToImage, this->VolumeCount, this->BlendMode,
+               this->PassFeatures, this->VolumeFeatures, this->ComponentLimit) <
+        std::tie(other.ColorFormat, other.RenderToImage, other.VolumeCount, other.BlendMode,
+          other.PassFeatures, other.VolumeFeatures, other.ComponentLimit);
+    }
+  };
+  /// What this frame needs of its pipeline, worked out with the uniforms.
+  PipelineKey Specialization;
+  /// Kept once built, so that going back to a combination does not compile it again.
+  std::map<PipelineKey, vtkWebGPU::RenderPipeline> Pipelines;
+  /// The one this frame draws with.
   vtkWebGPU::RenderPipeline Pipeline;
   WGPUTextureFormat PipelineColorFormat = WGPUTextureFormat_Undefined;
-  bool PipelineRenderToImage = false;
 
   bool DepthAvailable = false;
   /// Renderer viewport in framebuffer pixels: origin x, origin y, width, height.

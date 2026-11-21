@@ -202,6 +202,32 @@ struct Page {
 // varies, in [0,1]. Cells are finer than pool bricks: emptiness is a finer question than residency.
 @group(0) @binding(10) var<storage, read> cells: array<vec2<f32>>;
 
+// What the pass draws, fixed when the pipeline is built so that the compiler can leave out what
+// the scene does not use. Deciding these per sample from the uniforms costs several times the
+// march itself.
+// How many volumes the pass draws.
+override VOLUME_COUNT: u32 = 1u;
+// GlobalUniforms.blend_mode
+override BLEND_MODE: u32 = 0u;
+// Every GlobalUniforms.flags bit the pass may set.
+override PASS_FEATURES: u32 = 0xffffffffu;
+// Every VolumeParams.flags bit any volume sets.
+override VOLUME_FEATURES: u32 = 0xffffffffu;
+// The most components any volume has.
+override COMPONENT_LIMIT: u32 = 4u;
+
+fn passHas(feature: u32) -> bool {
+  return (globals.flags & PASS_FEATURES & feature) != 0u;
+}
+
+fn volumeHas(flags: u32, feature: u32) -> bool {
+  return (flags & VOLUME_FEATURES & feature) != 0u;
+}
+
+fn componentCount(components: u32) -> u32 {
+  return select(components, 1u, COMPONENT_LIMIT == 1u);
+}
+
 //------------------------------------------------------------------------------
 // Vertex stage
 //------------------------------------------------------------------------------
@@ -247,7 +273,7 @@ fn vertexMain(@builtin(vertex_index) vertex_id: u32) -> @builtin(position) vec4<
 fn voxelOf(volume_index: u32, tex_coord: vec3<f32>) -> vec3<f32> {
   let params = &volumes[volume_index];
   let clamped = clamp(tex_coord, vec3<f32>(0.0), vec3<f32>(1.0));
-  if ((params.flags & VOLUME_FLAG_CELL_DATA) != 0u) {
+  if (volumeHas(params.flags, VOLUME_FLAG_CELL_DATA)) {
     return clamp(clamped * params.dims - vec3<f32>(0.5), vec3<f32>(0.0),
                  max(params.dims - vec3<f32>(1.0), vec3<f32>(0.0)));
   }
@@ -300,7 +326,7 @@ fn sampleVector(volume_index: u32, tex_coord: vec3<f32>) -> vec4<f32> {
   // texel is sampled at its middle.
   let origin = vec3<f32>(slotOrigin(page.slot) + vec3<i32>(1));
   var local = voxel - vec3<f32>(brick) * params.brick_size;
-  if ((params.flags & VOLUME_FLAG_NEAREST) != 0u) {
+  if (volumeHas(params.flags, VOLUME_FLAG_NEAREST)) {
     // Land on a texel centre: the filter still runs, with all weight on one texel. A local
     // coordinate of the brick size lands on the apron, which holds the true nearest neighbour.
     local = round(local);
@@ -315,7 +341,7 @@ fn sampleVector(volume_index: u32, tex_coord: vec3<f32>) -> vec4<f32> {
 // nearest voxel counts; ghosted and blanked voxels take anything interpolating through them too.
 fn masked(volume_index: u32, tex_coord: vec3<f32>) -> bool {
   let params = &volumes[volume_index];
-  if ((params.flags & VOLUME_FLAG_MASKED) == 0u) {
+  if (!volumeHas(params.flags, VOLUME_FLAG_MASKED)) {
     return false;
   }
   let voxel = voxelOf(volume_index, tex_coord);
@@ -328,7 +354,7 @@ fn masked(volume_index: u32, tex_coord: vec3<f32>) -> bool {
   let origin = slotOrigin(page.slot) + vec3<i32>(1);
   let local = voxel - vec3<f32>(brick) * params.brick_size;
 
-  if ((params.flags & VOLUME_FLAG_MASK_HIDES_NEIGHBOURS) == 0u) {
+  if (!volumeHas(params.flags, VOLUME_FLAG_MASK_HIDES_NEIGHBOURS)) {
     let nearest = origin + vec3<i32>(round(local));
     return textureLoad(pool_mask, nearest, 0).r > 0.0;
   }
@@ -398,7 +424,7 @@ fn croppingRegion(volume_index: u32, tex_coord: vec3<f32>) -> u32 {
 // Whether a point is in a region the mapper was told to leave out.
 fn cropped(volume_index: u32, tex_coord: vec3<f32>) -> bool {
   let params = &volumes[volume_index];
-  if ((params.flags & VOLUME_FLAG_CROPPING) == 0u) {
+  if (!volumeHas(params.flags, VOLUME_FLAG_CROPPING)) {
     return false;
   }
   let region = croppingRegion(volume_index, tex_coord);
@@ -444,7 +470,7 @@ fn correctOpacity(opacity: f32, step: f32, unit_distance: f32) -> f32 {
 fn gradientOpacityOf(volume_index: u32, component: u32, gradient: vec3<f32>,
                      spacing: vec3<f32>) -> f32 {
   let params = &volumes[volume_index];
-  if ((params.flags & VOLUME_FLAG_GRADIENT_OPACITY) == 0u) {
+  if (!volumeHas(params.flags, VOLUME_FLAG_GRADIENT_OPACITY)) {
     return 1.0;
   }
   // vtkVolumeShaderComposer measures the gradient against the aspect of the voxel rather than
@@ -470,7 +496,7 @@ fn sampleOpacity(volume_index: u32, tex_coord: vec3<f32>) -> f32 {
 fn computeOpacityGradient(volume_index: u32, tex_coord: vec3<f32>) -> vec3<f32> {
   let params = &volumes[volume_index];
   let step = 1.0 / select(max(params.dims - vec3<f32>(1.0), vec3<f32>(1.0)), params.dims,
-    (params.flags & VOLUME_FLAG_CELL_DATA) != 0u);
+    volumeHas(params.flags, VOLUME_FLAG_CELL_DATA));
   let xp = sampleOpacity(volume_index, tex_coord + vec3<f32>(step.x, 0.0, 0.0));
   let xm = sampleOpacity(volume_index, tex_coord - vec3<f32>(step.x, 0.0, 0.0));
   let yp = sampleOpacity(volume_index, tex_coord + vec3<f32>(0.0, step.y, 0.0));
@@ -485,7 +511,7 @@ fn computeOpacityGradient(volume_index: u32, tex_coord: vec3<f32>) -> vec3<f32> 
 fn computeGradient(volume_index: u32, tex_coord: vec3<f32>) -> vec3<f32> {
   let params = &volumes[volume_index];
   let step = 1.0 / select(max(params.dims - vec3<f32>(1.0), vec3<f32>(1.0)), params.dims,
-    (params.flags & VOLUME_FLAG_CELL_DATA) != 0u);
+    volumeHas(params.flags, VOLUME_FLAG_CELL_DATA));
   let xp = sampleScalar(volume_index, tex_coord + vec3<f32>(step.x, 0.0, 0.0));
   let xm = sampleScalar(volume_index, tex_coord - vec3<f32>(step.x, 0.0, 0.0));
   let yp = sampleScalar(volume_index, tex_coord + vec3<f32>(0.0, step.y, 0.0));
@@ -519,7 +545,7 @@ fn blockExit(volume_index: u32, origin: vec3<f32>, direction: vec3<f32>, t: f32,
              size: f32) -> f32 {
   let params = &volumes[volume_index];
   let extent = select(max(params.dims - vec3<f32>(1.0), vec3<f32>(1.0)), params.dims,
-    (params.flags & VOLUME_FLAG_CELL_DATA) != 0u);
+    volumeHas(params.flags, VOLUME_FLAG_CELL_DATA));
   let voxel = (origin + t * direction) * extent;
   let block = floor(voxel / size);
 
@@ -550,7 +576,7 @@ fn shade(volume_index: u32, color: vec3<f32>, tex_coord: vec3<f32>,
     return params.ambient * color;
   }
 
-  let two_sided = (globals.flags & FLAG_TWO_SIDED_LIGHTING) != 0u;
+  let two_sided = passHas(FLAG_TWO_SIDED_LIGHTING);
   // computeGradient steps one voxel at a time, so it returns a difference per voxel. Scaling by
   // the voxel count restores the space the inverse transpose expects, for anisotropic volumes.
   let extent = max(params.dims - vec3<f32>(1.0), vec3<f32>(1.0));
@@ -562,7 +588,7 @@ fn shade(volume_index: u32, color: vec3<f32>, tex_coord: vec3<f32>,
 
   var lit: vec3<f32>;
 
-  if ((globals.flags & FLAG_DEFAULT_LIGHTING) != 0u) {
+  if (passHas(FLAG_DEFAULT_LIGHTING)) {
     // One head light at full intensity. The light's own ambient colour is left out and the
     // ambient term is tinted with the voxel colour instead.
     let light = globals.lights[0];
@@ -707,9 +733,9 @@ fn classify(volume_index: u32, normalized: f32, tex_coord: vec3<f32>) -> vec4<f3
   let value = clamp(normalized, 0.0, 1.0);
   let opacity = opacityOf(volume_index, component, value);
   var color = colorOf(volume_index, component, value);
-  if ((params.flags & VOLUME_FLAG_SHADE) != 0u && opacity > 0.0) {
+  if (volumeHas(params.flags, VOLUME_FLAG_SHADE) && opacity > 0.0) {
     var gradient = computeGradient(volume_index, tex_coord);
-    if ((params.flags & VOLUME_FLAG_NORMAL_FROM_OPACITY) != 0u) {
+    if (volumeHas(params.flags, VOLUME_FLAG_NORMAL_FROM_OPACITY)) {
       gradient = computeOpacityGradient(volume_index, tex_coord);
     }
     color = shade(volume_index, color, tex_coord, gradient);
@@ -795,7 +821,7 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
 
   // Stop at the opaque geometry that was rasterized before this pass.
   var t_limit = distance(near_point, far_point);
-  if ((globals.flags & FLAG_HAS_DEPTH) != 0u) {
+  if (passHas(FLAG_HAS_DEPTH)) {
     let depth = textureLoad(opaque_depth, vec2<i32>(frag_coord.xy), 0);
     if (depth < 1.0) {
       t_limit = min(t_limit, dot(unproject(ndc, depth) - near_point, ray_direction));
@@ -813,7 +839,7 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
   var t_first = FAR_AWAY;
   var t_last = 0.0;
 
-  for (var i = 0u; i < globals.num_volumes; i++) {
+  for (var i = 0u; i < VOLUME_COUNT; i++) {
     let params = &volumes[i];
     let origin = (params.inv_volume_matrix * vec4<f32>(near_point, 1.0)).xyz;
     let direction = (params.inv_volume_matrix * vec4<f32>(ray_direction, 0.0)).xyz;
@@ -842,15 +868,15 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
 
   // A slice is not a march. Each volume contributes the single sample where the ray meets its
   // slice plane, and the samples are composited from the nearest one back.
-  if (globals.blend_mode == BLEND_SLICE) {
+  if (BLEND_MODE == BLEND_SLICE) {
     var taken = array<u32, MAX_VOLUMES>();
     var slice_color = vec3<f32>(0.0);
     var slice_alpha = 0.0;
 
-    for (var pass_index = 0u; pass_index < globals.num_volumes; pass_index++) {
+    for (var pass_index = 0u; pass_index < VOLUME_COUNT; pass_index++) {
       var nearest = FAR_AWAY;
-      var chosen = globals.num_volumes;
-      for (var i = 0u; i < globals.num_volumes; i++) {
+      var chosen = VOLUME_COUNT;
+      for (var i = 0u; i < VOLUME_COUNT; i++) {
         if (taken[i] != 0u) {
           continue;
         }
@@ -866,7 +892,7 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
         nearest = hit;
         chosen = i;
       }
-      if (chosen >= globals.num_volumes) {
+      if (chosen >= VOLUME_COUNT) {
         break;
       }
       taken[chosen] = 1u;
@@ -909,14 +935,14 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
   var state: RayState;
   state.color = vec3<f32>(0.0);
   state.alpha = 0.0;
-  state.value = select(-FAR_AWAY, FAR_AWAY, globals.blend_mode == BLEND_MINIMUM_INTENSITY);
+  state.value = select(-FAR_AWAY, FAR_AWAY, BLEND_MODE == BLEND_MINIMUM_INTENSITY);
   state.value_volume = 0u;
   state.count = 0.0;
 
-  let adaptive = (globals.flags & FLAG_ADAPTIVE) != 0u;
-  let skip_empty = adaptive && (globals.flags & FLAG_SKIP_EMPTY) != 0u;
-  let compositing = globals.blend_mode == BLEND_COMPOSITE;
-  let isosurface = globals.blend_mode == BLEND_ISOSURFACE;
+  let adaptive = passHas(FLAG_ADAPTIVE);
+  let skip_empty = adaptive && passHas(FLAG_SKIP_EMPTY);
+  let compositing = BLEND_MODE == BLEND_COMPOSITE;
+  let isosurface = BLEND_MODE == BLEND_ISOSURFACE;
 
   // Which interval between iso values each volume was last seen in, so that a crossing can be
   // recognised when it happens.
@@ -928,7 +954,7 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
   let coarsest = (t_last - t_first) / f32(max(globals.max_steps, 2u) - 1u);
 
   var t = t_first;
-  if ((globals.flags & FLAG_JITTER) != 0u) {
+  if (passHas(FLAG_JITTER)) {
     t += hash(frag_coord.xy) * globals.jitter_scale;
   }
 
@@ -943,7 +969,7 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
     var occupied = false;
     var any_active = false;
 
-    for (var i = 0u; i < globals.num_volumes; i++) {
+    for (var i = 0u; i < VOLUME_COUNT; i++) {
       if (t < t_near_of[i]) {
         skip_to = min(skip_to, t_near_of[i]);
         continue;
@@ -1000,7 +1026,7 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
     var step_volume = 0u;
     var step_coord = vec3<f32>(0.0);
 
-    for (var i = 0u; i < globals.num_volumes; i++) {
+    for (var i = 0u; i < VOLUME_COUNT; i++) {
       if (t < t_near_of[i] || t >= t_far_of[i]) {
         continue;
       }
@@ -1051,8 +1077,8 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
 
       if (!compositing) {
         // Determine which blend mode to use for this volume
-        let per_volume_blend = (globals.flags & FLAG_PER_VOLUME_BLEND) != 0u;
-        let volume_blend_mode = select(globals.blend_mode, params.blend_mode, per_volume_blend);
+        let per_volume_blend = passHas(FLAG_PER_VOLUME_BLEND);
+        let volume_blend_mode = select(BLEND_MODE, params.blend_mode, per_volume_blend);
 
         // The intensity modes work on the scalar rather than on a composited color.
         if (volume_blend_mode == BLEND_MAXIMUM_INTENSITY) {
@@ -1068,10 +1094,10 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
           if (state.count == 0.0) { state.value = 0.0; }
           // Independent components each contribute through their own transfer functions,
           // weighed against one another. Summing per sample needs no state.
-          if ((params.flags & VOLUME_FLAG_INDEPENDENT_COMPONENTS) != 0u &&
-              params.num_components > 1u) {
+          if (volumeHas(params.flags, VOLUME_FLAG_INDEPENDENT_COMPONENTS) &&
+              componentCount(params.num_components) > 1u) {
             var sum = 0.0;
-            for (var c = 0u; c < params.num_components; c++) {
+            for (var c = 0u; c < componentCount(params.num_components); c++) {
               let value = normalizeComponent(i, c, values[c]);
               sum += opacityOf(i, c, value) * value * params.component_weights[c];
             }
@@ -1088,11 +1114,11 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
       // also the one that carries the surfaces worth shading.
       var gradient = vec3<f32>(0.0);
       var shading_gradient = vec3<f32>(0.0);
-      let wants_gradient = (params.flags & (VOLUME_FLAG_SHADE | VOLUME_FLAG_GRADIENT_OPACITY)) != 0u;
+      let wants_gradient = volumeHas(params.flags, VOLUME_FLAG_SHADE | VOLUME_FLAG_GRADIENT_OPACITY);
       if (wants_gradient) {
         gradient = computeGradient(i, tex_coord);
         shading_gradient = gradient;
-        if ((params.flags & VOLUME_FLAG_NORMAL_FROM_OPACITY) != 0u) {
+        if (volumeHas(params.flags, VOLUME_FLAG_NORMAL_FROM_OPACITY)) {
           shading_gradient = computeOpacityGradient(i, tex_coord);
         }
       }
@@ -1100,11 +1126,11 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
       var color = vec3<f32>(0.0);
       var opacity = 0.0;
 
-      if ((params.flags & VOLUME_FLAG_TRANSFER_2D) != 0u) {
+      if (volumeHas(params.flags, VOLUME_FLAG_TRANSFER_2D)) {
         // One function gives colour and opacity together. Its second axis is the gradient
         // magnitude unless the mapper named an array to use instead.
         var y = 0.0;
-        if ((params.flags & VOLUME_FLAG_TRANSFER_2D_Y_AXIS_ARRAY) != 0u) {
+        if (volumeHas(params.flags, VOLUME_FLAG_TRANSFER_2D_Y_AXIS_ARRAY)) {
           y = normalizeComponent(i, 1u, values[1]);
         } else {
           let average = (params.spacing.x + params.spacing.y + params.spacing.z) / 3.0;
@@ -1117,13 +1143,13 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
         let sample = transfer2DAt(i, primary, normalized, y);
         color = sample.rgb;
         opacity = sample.a;
-      } else if ((params.flags & VOLUME_FLAG_INDEPENDENT_COMPONENTS) == 0u) {
+      } else if (!volumeHas(params.flags, VOLUME_FLAG_INDEPENDENT_COMPONENTS)) {
         // Dependent components describe one colour: the last carries opacity, the rest are
         // colour channels. Two means the first is a scalar to colour, four means the first
         // three are the colour. Each component's tables cover its own data range.
-        let last = params.num_components - 1u;
+        let last = componentCount(params.num_components) - 1u;
         opacity = opacityOf(i, last, normalizeComponent(i, last, values[last]));
-        if (params.num_components == 2u) {
+        if (componentCount(params.num_components) == 2u) {
           color = colorOf(i, 0u, normalizeComponent(i, 0u, values[0]));
         } else {
           color = vec3<f32>(normalizeComponent(i, 0u, values[0]),
@@ -1136,7 +1162,7 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
           opacity = correctOpacity(opacity, step, params.opacity_unit_distance) *
             gradientOpacityOf(i, last, gradient, params.spacing);
         }
-      } else if (params.num_components == 1u) {
+      } else if (componentCount(params.num_components) == 1u) {
         opacity = opacityOf(i, 0u, normalized);
         color = colorOf(i, 0u, normalized);
         if (opacity > 0.0) {
@@ -1149,7 +1175,7 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
         var weighted = vec3<f32>(0.0);
         var total = 0.0;
         var alphas = vec4<f32>(0.0);
-        for (var c = 0u; c < params.num_components; c++) {
+        for (var c = 0u; c < componentCount(params.num_components); c++) {
           let value = normalizeComponent(i, c, values[c]);
           var component_opacity = opacityOf(i, c, value);
           if (component_opacity > 0.0) {
@@ -1161,7 +1187,7 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
           total += component_opacity * params.component_weights[c];
         }
         if (total > 0.0) {
-          for (var c = 0u; c < params.num_components; c++) {
+          for (var c = 0u; c < componentCount(params.num_components); c++) {
             if (params.component_weights[c] <= 0.0) {
               continue;
             }
@@ -1177,7 +1203,7 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
 
       // A label map names transfer functions per label; mask_blend_factor says how far to go
       // towards them. Label zero is the unlabelled one and keeps the volume's own.
-      if ((params.flags & VOLUME_FLAG_LABEL_MAP) != 0u) {
+      if (volumeHas(params.flags, VOLUME_FLAG_LABEL_MAP)) {
         let label = labelAt(i, tex_coord);
         if (label > 0u) {
           let labelled = labelTransferAt(i, label, normalized);
@@ -1197,7 +1223,7 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
       opacity = clamp(opacity, 0.0, 1.0);
 
       var sample_color = color;
-      if ((params.flags & VOLUME_FLAG_SHADE) != 0u) {
+      if (volumeHas(params.flags, VOLUME_FLAG_SHADE)) {
         sample_color = shade(i, color, tex_coord, shading_gradient);
       }
 
@@ -1238,8 +1264,8 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
   }
 
   if (!compositing && !isosurface) {
-    if (globals.blend_mode == BLEND_MAXIMUM_INTENSITY ||
-        globals.blend_mode == BLEND_MINIMUM_INTENSITY) {
+    if (BLEND_MODE == BLEND_MAXIMUM_INTENSITY ||
+        BLEND_MODE == BLEND_MINIMUM_INTENSITY) {
       if (state.value <= -FAR_AWAY || state.value >= FAR_AWAY) {
         discard;
       }
@@ -1259,7 +1285,7 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
       if (state.count == 0.0) {
         discard;
       }
-      if (globals.blend_mode == BLEND_AVERAGE_INTENSITY) {
+      if (BLEND_MODE == BLEND_AVERAGE_INTENSITY) {
         state.value /= state.count;
       }
       state.color = vec3<f32>(clamp(state.value, 0.0, 1.0));
@@ -1273,7 +1299,7 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
   // A ray that showed nothing reports the far plane, unless the volume asked for the depth of the
   // face where the ray leaves it instead. That has to be settled before the fragment is thrown
   // away, or the depth it was asked for would never be written.
-  if (!seen_any && (globals.flags & FLAG_CLAMP_DEPTH_TO_BACKFACE) != 0u && t_last > 0.0) {
+  if (!seen_any && passHas(FLAG_CLAMP_DEPTH_TO_BACKFACE) && t_last > 0.0) {
     seen_t = t_last;
     seen_any = true;
   }
