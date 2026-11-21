@@ -324,6 +324,13 @@ fn sampleVector(volume_index: u32, tex_coord: vec3<f32>) -> vec4<f32> {
 // The same, for a caller that has already found the resident page a voxel falls in.
 fn sampleBrick(volume_index: u32, voxel: vec3<f32>, brick: vec3<i32>, page: Page) -> vec4<f32> {
   let params = &volumes[volume_index];
+  let uv = poolCoordinate(volume_index, voxel, brick, page);
+  return samplePool(params.pool_kind, uv) * params.value_scale + params.value_bias;
+}
+
+// Where in the pool a voxel of a resident brick is read from.
+fn poolCoordinate(volume_index: u32, voxel: vec3<f32>, brick: vec3<i32>, page: Page) -> vec3<f32> {
+  let params = &volumes[volume_index];
 
   // The apron takes up the first voxel of the slot, so the brick itself starts one in, and a
   // texel is sampled at its middle.
@@ -335,9 +342,7 @@ fn sampleBrick(volume_index: u32, voxel: vec3<f32>, brick: vec3<i32>, page: Page
     local = round(local);
   }
   let pool_size = globals.pool_slot_grid * globals.pool_slot_size;
-  let uv = (origin + local + vec3<f32>(0.5)) / pool_size;
-
-  return samplePool(params.pool_kind, uv) * params.value_scale + params.value_bias;
+  return (origin + local + vec3<f32>(0.5)) / pool_size;
 }
 
 // A sample beside one whose page is known. A voxel away is usually still within reach of the same
@@ -538,6 +543,29 @@ fn scalarBeside(volume_index: u32, tex_coord: vec3<f32>, brick: vec3<i32>, page:
 fn computeGradient(volume_index: u32, tex_coord: vec3<f32>, brick: vec3<i32>,
                    page: Page) -> vec3<f32> {
   let params = &volumes[volume_index];
+
+  // Away from the faces of the brick and of the volume, the six neighbours are one texel either
+  // side of the point in the slot it is read from, and nothing has to be worked out per sample.
+  let voxel = voxelOf(volume_index, tex_coord);
+  let local = voxel - vec3<f32>(brick) * params.brick_size;
+  if ((page.flags & PAGE_RESIDENT) != 0u && all(local >= vec3<f32>(0.0)) &&
+      all(local < vec3<f32>(params.brick_size - 1.0)) && all(voxel >= vec3<f32>(1.0)) &&
+      all(voxel <= params.dims - vec3<f32>(2.0))) {
+    let uv = poolCoordinate(volume_index, voxel, brick, page);
+    let texel = 1.0 / (globals.pool_slot_grid * globals.pool_slot_size);
+    let kind = params.pool_kind;
+    let component = params.primary_component;
+    let dx = vec3<f32>(texel.x, 0.0, 0.0);
+    let dy = vec3<f32>(0.0, texel.y, 0.0);
+    let dz = vec3<f32>(0.0, 0.0, texel.z);
+    // A difference, so the bias that turns a stored value into a data value cancels.
+    return vec3<f32>(
+      samplePool(kind, uv + dx)[component] - samplePool(kind, uv - dx)[component],
+      samplePool(kind, uv + dy)[component] - samplePool(kind, uv - dy)[component],
+      samplePool(kind, uv + dz)[component] - samplePool(kind, uv - dz)[component]) *
+      params.value_scale[component];
+  }
+
   let step = 1.0 / select(max(params.dims - vec3<f32>(1.0), vec3<f32>(1.0)), params.dims,
     volumeHas(params.flags, VOLUME_FLAG_CELL_DATA));
   let xp = scalarBeside(volume_index, tex_coord + vec3<f32>(step.x, 0.0, 0.0), brick, page);
