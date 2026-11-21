@@ -216,6 +216,9 @@ struct PageEntry
 static_assert(sizeof(PageEntry) == 8, "PageEntry must match the WGSL layout");
 
 constexpr std::uint32_t PageResident = 1u;
+// PipelineKey::PoolKind of a pass whose volumes are not all in one pool. Shared with
+// VolumeRayCast.wgsl.
+constexpr std::uint32_t PoolPerVolume = 4u;
 // VolumeParams::RangeOffset of a volume whose cells nothing is known of.
 constexpr std::uint32_t NoRanges = 0xffffffffu;
 
@@ -2111,6 +2114,10 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateUniforms(
   for (std::size_t index = 0; index < this->Contributions.size(); ++index)
   {
     this->Specialization.VolumeFeatures |= parameters[index].Flags;
+    this->Specialization.PoolKind =
+      (index == 0 || this->Specialization.PoolKind == parameters[index].PoolKind)
+      ? parameters[index].PoolKind
+      : PoolPerVolume;
     this->Specialization.ComponentLimit =
       std::max(this->Specialization.ComponentLimit, parameters[index].NumberOfComponents);
   }
@@ -2370,10 +2377,10 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::EnsurePipeline(vtkWebGPURe
     entry.value = static_cast<double>(value);
     return entry;
   };
-  const std::array<WGPUConstantEntry, 5> constants = { constant("VOLUME_COUNT", key.VolumeCount),
+  const std::array<WGPUConstantEntry, 6> constants = { constant("VOLUME_COUNT", key.VolumeCount),
     constant("BLEND_MODE", key.BlendMode), constant("PASS_FEATURES", key.PassFeatures),
     constant("VOLUME_FEATURES", key.VolumeFeatures),
-    constant("COMPONENT_LIMIT", key.ComponentLimit) };
+    constant("COMPONENT_LIMIT", key.ComponentLimit), constant("POOL_KIND", key.PoolKind) };
   fragment.constantCount = constants.size();
   fragment.constants = constants.data();
 

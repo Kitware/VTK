@@ -177,6 +177,8 @@ const POOL_BYTE: u32 = 0u;
 const POOL_FLOAT: u32 = 1u;
 const POOL_BYTE_RGBA: u32 = 2u;
 const POOL_FLOAT_RGBA: u32 = 3u;
+// POOL_KIND of a pass whose volumes do not agree on one.
+const POOL_PER_VOLUME: u32 = 4u;
 
 // One entry per brick of every volume. Bricks that are resident say where in the pool's grid of
 // slots they sit, ten bits an axis; the rest are stepped over until they arrive.
@@ -225,6 +227,9 @@ override PASS_FEATURES: u32 = 0xffffffffu;
 override VOLUME_FEATURES: u32 = 0xffffffffu;
 // The most components any volume has.
 override COMPONENT_LIMIT: u32 = 4u;
+// The pool every volume of the pass keeps its bricks in, when they all keep them in the same
+// one, which saves choosing between the pools at every sample.
+override POOL_KIND: u32 = 4u;
 
 fn passHas(feature: u32) -> bool {
   return (globals.flags & PASS_FEATURES & feature) != 0u;
@@ -307,7 +312,7 @@ fn slotOrigin(slot: u32) -> vec3<i32> {
 // One filtered fetch from whichever pool the volume's bricks live in. VTK requires
 // Float32Filterable, so every pool format filters in hardware.
 fn samplePool(kind: u32, uv: vec3<f32>) -> vec4<f32> {
-  switch kind {
+  switch select(kind, POOL_KIND, POOL_KIND != POOL_PER_VOLUME) {
     case 0u: {
       return vec4<f32>(textureSampleLevel(pool_byte, transfer_function_sampler, uv, 0.0).r, 0.0, 0.0, 0.0);
     }

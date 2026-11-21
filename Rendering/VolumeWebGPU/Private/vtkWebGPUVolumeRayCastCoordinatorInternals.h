@@ -225,13 +225,15 @@ private:
     std::uint32_t PassFeatures = 0;
     std::uint32_t VolumeFeatures = 0;
     std::uint32_t ComponentLimit = 1;
+    /// The pool all of the volumes are in, or PoolPerVolume when they are in several.
+    std::uint32_t PoolKind = 0;
 
     bool operator<(const PipelineKey& other) const
     {
       return std::tie(this->ColorFormat, this->RenderToImage, this->VolumeCount, this->BlendMode,
-               this->PassFeatures, this->VolumeFeatures, this->ComponentLimit) <
+               this->PassFeatures, this->VolumeFeatures, this->ComponentLimit, this->PoolKind) <
         std::tie(other.ColorFormat, other.RenderToImage, other.VolumeCount, other.BlendMode,
-          other.PassFeatures, other.VolumeFeatures, other.ComponentLimit);
+          other.PassFeatures, other.VolumeFeatures, other.ComponentLimit, other.PoolKind);
     }
   };
   /// What this frame needs of its pipeline, worked out with the uniforms.
