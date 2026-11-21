@@ -1077,11 +1077,11 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
   state.count = 0.0;
 
   let adaptive = passHas(FLAG_ADAPTIVE);
-  let skip_empty = adaptive && passHas(FLAG_SKIP_EMPTY);
+  let compositing = BLEND_MODE == BLEND_COMPOSITE;
+  let skip_empty = compositing && passHas(FLAG_SKIP_EMPTY);
   // The same permission, for the two projections that keep one scalar of the whole ray.
   let skip_settled = !adaptive && passHas(FLAG_SKIP_EMPTY) && !passHas(FLAG_PER_VOLUME_BLEND) &&
     (BLEND_MODE == BLEND_MAXIMUM_INTENSITY || BLEND_MODE == BLEND_MINIMUM_INTENSITY);
-  let compositing = BLEND_MODE == BLEND_COMPOSITE;
   let isosurface = BLEND_MODE == BLEND_ISOSURFACE;
 
   // Which interval between iso values each volume was last seen in, so that a crossing can be
@@ -1161,16 +1161,20 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
           t + blockExit(i, origin_of[i], direction_of[i], t, params.brick_size));
         continue;
       }
-      if (adaptive) {
+      if (adaptive || skip_empty) {
         let cell = cellAt(i, voxel);
         if (skip_empty && cell.x <= globals.empty_threshold) {
           skip_to = min(skip_to,
             t + blockExit(i, origin_of[i], direction_of[i], t, params.cell_size));
+          if (!adaptive) {
+            // Asked for one sample distance, so the samples stay where they were going to be.
+            pace = min(pace, params.base_step);
+          }
           continue;
         }
         occupied = true;
-        step = min(step, params.base_step *
-          mix(globals.max_step_factor, globals.min_step_factor, cell.y));
+        step = min(step, params.base_step * select(1.0,
+          mix(globals.max_step_factor, globals.min_step_factor, cell.y), adaptive));
       } else if (skip_settled && !cellCanMove(i, voxel, state.value, bound)) {
         skip_to = min(skip_to,
           t + blockExit(i, origin_of[i], direction_of[i], t, params.cell_size));

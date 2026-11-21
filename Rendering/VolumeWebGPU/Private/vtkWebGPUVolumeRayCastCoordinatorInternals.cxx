@@ -2069,9 +2069,16 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateUniforms(
   if (adaptiveSampling)
   {
     globals.Flags |= FlagAdaptive;
-    if (primary->GetEmptySpaceSkipping())
+  }
+  // What shows nothing can be stepped over at any sample distance. At one that was asked for,
+  // the samples that remain are the ones that would have been taken anyway, and only what shows
+  // nothing at all is left out, so that the picture is the one the distance was asked to give.
+  if (primaryBlendMode == vtkVolumeMapper::COMPOSITE_BLEND && primary->GetEmptySpaceSkipping())
+  {
+    globals.Flags |= FlagSkipEmpty;
+    if (!adaptiveSampling)
     {
-      globals.Flags |= FlagSkipEmpty;
+      globals.EmptyThreshold = 0.0f;
     }
   }
   // Bricks that the transfer functions map to nothing are only left out of the pool when the
