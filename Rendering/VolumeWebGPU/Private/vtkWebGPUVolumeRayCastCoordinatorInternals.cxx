@@ -420,7 +420,12 @@ void SetAppearance(const vtkWebGPUVolumeRayCastContribution& contribution, int p
   bool anyGradientOpacity = false;
   for (int component = 0; component < appearance; ++component)
   {
-    anyGradientOpacity = anyGradientOpacity || property->GetDisableGradientOpacity(component) == 0;
+    // A property that was never given a gradient opacity function has none to apply, which is
+    // how vtkOpenGLGPUVolumeRayCastMapper reads it too. Taking the default one for a function
+    // would cost a gradient, six more samples, at every step.
+    anyGradientOpacity = anyGradientOpacity ||
+      (property->HasGradientOpacity(component) &&
+        property->GetDisableGradientOpacity(component) == 0);
   }
   if (anyGradientOpacity)
   {

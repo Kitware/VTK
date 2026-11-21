@@ -771,9 +771,11 @@ void vtkWebGPUVolumeRayCastMapper::vtkInternals::UpdateTransferFunctions(Input& 
     vtkPiecewiseFunction* gray =
       property->GetColorChannels(table) == 1 ? property->GetGrayTransferFunction(table) : nullptr;
     vtkPiecewiseFunction* scalarOpacity = property->GetScalarOpacity(table);
-    vtkPiecewiseFunction* gradientOpacity = property->GetDisableGradientOpacity(table) != 0
-      ? nullptr
-      : property->GetGradientOpacity(table);
+    // Asking for the function creates it, so only ask a property that has one.
+    vtkPiecewiseFunction* gradientOpacity =
+      property->HasGradientOpacity(table) && property->GetDisableGradientOpacity(table) == 0
+      ? property->GetGradientOpacity(table)
+      : nullptr;
 
     // Every table is indexed by where the sample sits in the data range, so that is what they are
     // tabulated over. SCALAR, the default, reads the function at the data value; NATIVE reads it at
