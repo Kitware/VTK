@@ -14,6 +14,8 @@ const MAX_LIGHTS: u32 = 6u;
 const MAX_CLIP_PLANES: u32 = 6u;
 const MAX_ISO_VALUES: u32 = 16u;
 const MAX_COMPONENTS: u32 = 4u;
+// How many acceleration cells a ray is walked through to bound an intensity projection.
+const MAX_BOUND_CELLS: u32 = 1024u;
 
 // Page.flags
 const PAGE_RESIDENT: u32 = 1u;
@@ -607,10 +609,11 @@ fn cellAt(volume_index: u32, voxel: vec3<f32>) -> vec2<f32> {
 }
 
 // Whether the cell the given voxel falls in holds a scalar beyond \a value, the greatest a
-// maximum intensity projection has met so far or the least a minimum one has. A sample is never
-// outside the extremes of the voxels it is interpolated from, so a cell that does not can be
-// stepped over without changing what the ray finds.
-fn cellCanMove(volume_index: u32, voxel: vec3<f32>, value: f32) -> bool {
+// maximum intensity projection has met so far or the least a minimum one has, and one that is
+// not short of \a bound, which the projection is known to reach somewhere along the ray. A sample
+// is never outside the extremes of the voxels it is interpolated from, so a cell that does not
+// can be stepped over without changing what the ray finds.
+fn cellCanMove(volume_index: u32, voxel: vec3<f32>, value: f32, bound: f32) -> bool {
   let params = &volumes[volume_index];
   if (params.range_offset == NO_RANGES) {
     return true;
@@ -620,9 +623,50 @@ fn cellCanMove(volume_index: u32, voxel: vec3<f32>, value: f32) -> bool {
     return true;
   }
   if (BLEND_MODE == BLEND_MAXIMUM_INTENSITY) {
-    return normalizeComponent(volume_index, params.primary_component, range.y) > value;
+    let greatest = normalizeComponent(volume_index, params.primary_component, range.y);
+    return greatest > value && greatest >= bound;
   }
-  return normalizeComponent(volume_index, params.primary_component, range.x) < value;
+  let least = normalizeComponent(volume_index, params.primary_component, range.x);
+  return least < value && least <= bound;
+}
+
+// A scalar the projection of a volume along a ray is sure to reach between \a t_from and
+// \a t_to: every sample is at least the least voxel of the cell it falls in, and a cell the ray
+// spends \a reach in has a sample taken in it. Walks the cells rather than the samples, which
+// are several times as many.
+fn projectionBound(volume_index: u32, origin: vec3<f32>, direction: vec3<f32>, t_from: f32,
+                   t_to: f32, reach: f32, start: f32) -> f32 {
+  let params = &volumes[volume_index];
+  var bound = start;
+  // What hides samples could hide the one counted on, and cell samples sit half a voxel off the
+  // blocks the ray is walked through.
+  if (params.range_offset == NO_RANGES ||
+      volumeHas(params.flags,
+        VOLUME_FLAG_MASKED | VOLUME_FLAG_CROPPING | VOLUME_FLAG_CELL_DATA)) {
+    return bound;
+  }
+  var t = t_from;
+  for (var visited = 0u; visited < MAX_BOUND_CELLS && t < t_to; visited++) {
+    let exit = min(t + blockExit(volume_index, origin, direction, t, params.cell_size), t_to);
+    if (exit - t >= reach) {
+      // Asked in the middle, clear of the faces where a rounding could name a neighbour.
+      let voxel = voxelOf(volume_index, origin + 0.5 * (t + exit) * direction);
+      let range = cell_ranges[params.range_offset + cellIndexOf(volume_index, voxel)];
+      let maximum = BLEND_MODE == BLEND_MAXIMUM_INTENSITY;
+      let reached = normalizeComponent(volume_index, params.primary_component,
+        select(range.y, range.x, maximum));
+      // Few cells improve on what is already known, and only those are worth asking whether
+      // the brick the sample would come from has arrived.
+      if (range.x <= range.y && ((maximum && reached > bound) || (!maximum && reached < bound))) {
+        let page = pageAt(volume_index, vec3<i32>(floor(voxel / params.brick_size)));
+        if ((page.flags & PAGE_RESIDENT) != 0u) {
+          bound = reached;
+        }
+      }
+    }
+    t = exit + max(1.0e-6, abs(exit) * 1.0e-5);
+  }
+  return bound;
 }
 
 // Distance, along the ray, from the current point to where it leaves the block of \a size voxels
@@ -1049,6 +1093,22 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
     t += hash(frag_coord.xy) * globals.jitter_scale;
   }
 
+  // What the projection is sure to reach, found before the march so that it can step over
+  // whatever falls short of it from the start rather than from where the ray happens to meet it.
+  var bound = state.value;
+  if (skip_settled) {
+    // No step is longer than this, so a cell the ray spends twice as long in holds a sample
+    // that is well inside it.
+    var widest = coarsest;
+    for (var i = 0u; i < VOLUME_COUNT; i++) {
+      widest = max(widest, volumes[i].base_step);
+    }
+    for (var i = 0u; i < VOLUME_COUNT; i++) {
+      bound = projectionBound(i, origin_of[i], direction_of[i], max(t_first, t_near_of[i]),
+        min(t_last, t_far_of[i]), 2.0 * widest, bound);
+    }
+  }
+
   // The page each volume has the current point in, found once a step and used by both loops
   // below. A volume the point is outside of is left without one.
   var voxel_of = array<vec3<f32>, MAX_VOLUMES>();
@@ -1106,7 +1166,7 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
         occupied = true;
         step = min(step, params.base_step *
           mix(globals.max_step_factor, globals.min_step_factor, cell.y));
-      } else if (skip_settled && !cellCanMove(i, voxel, state.value)) {
+      } else if (skip_settled && !cellCanMove(i, voxel, state.value, bound)) {
         skip_to = min(skip_to,
           t + blockExit(i, origin_of[i], direction_of[i], t, params.cell_size));
         pace = min(pace, params.base_step);
