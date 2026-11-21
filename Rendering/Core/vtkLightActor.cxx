@@ -82,21 +82,31 @@ void vtkLightActor::SetClippingRange(const double a[2])
 //------------------------------------------------------------------------------
 vtkProperty* vtkLightActor::GetConeProperty()
 {
-  if (this->ConeActor == nullptr)
-  {
-    this->UpdateViewProps();
-  }
+  this->CreateActors();
   return this->ConeActor->GetProperty();
 }
 
 //------------------------------------------------------------------------------
 vtkProperty* vtkLightActor::GetFrustumProperty()
 {
+  this->CreateActors();
+  return this->FrustumActor->GetProperty();
+}
+
+//------------------------------------------------------------------------------
+void vtkLightActor::CreateActors()
+{
+  // Both exist or neither: rendering and bounds use them together. They
+  // exist before there is a spotlight to show, so their properties can be
+  // set at any time.
+  if (this->ConeActor == nullptr)
+  {
+    this->ConeActor = vtkActor::New();
+  }
   if (this->FrustumActor == nullptr)
   {
-    this->UpdateViewProps();
+    this->FrustumActor = vtkCameraActor::New();
   }
-  return this->FrustumActor->GetProperty();
 }
 
 //------------------------------------------------------------------------------
@@ -146,7 +156,7 @@ double* vtkLightActor::GetBounds()
 
   this->BoundingBox->Reset();
 
-  if (this->ConeActor != nullptr)
+  if (this->ConeActor != nullptr && this->ConeActor->GetMapper() != nullptr)
   {
     if (this->ConeActor->GetUseBounds())
     {
@@ -243,11 +253,8 @@ void vtkLightActor::UpdateViewProps()
       this->ConeMapper->SetScalarVisibility(0);
     }
 
-    if (this->ConeActor == nullptr)
-    {
-      this->ConeActor = vtkActor::New();
-      this->ConeActor->SetMapper(this->ConeMapper);
-    }
+    this->CreateActors();
+    this->ConeActor->SetMapper(this->ConeMapper);
 
     this->ConeActor->SetVisibility(this->Light->GetSwitch());
 
@@ -270,10 +277,6 @@ void vtkLightActor::UpdateViewProps()
     // initial clip=(0.1,1000). near>0, far>near);
     this->CameraLight->SetClippingRange(this->ClippingRange);
 
-    if (this->FrustumActor == nullptr)
-    {
-      this->FrustumActor = vtkCameraActor::New();
-    }
     this->FrustumActor->SetCamera(this->CameraLight);
     this->FrustumActor->SetWidthByHeightRatio(1.0); // camera light is square
     this->FrustumActor->SetUseBounds(false);

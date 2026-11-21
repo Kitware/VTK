@@ -106,6 +106,7 @@ protected:
   ~vtkLightActor() override;
 
   void UpdateViewProps();
+  void CreateActors();
 
   vtkLight* Light;
   double ClippingRange[2];
