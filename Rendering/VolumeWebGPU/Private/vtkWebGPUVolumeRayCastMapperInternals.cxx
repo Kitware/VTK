@@ -87,26 +87,40 @@ void MeasureCells(const T* texels, int components, int component, const int dime
         const int x0 = bx * cellSize;
         const int x1 = std::min(x0 + cellSize, dimensions[0] - 1);
 
-        float low = std::numeric_limits<float>::max();
-        float high = std::numeric_limits<float>::lowest();
+        // Compared in the type of the data and over a run of it, which the compiler can do
+        // many voxels at a time: this is every voxel of the volume, each time it changes.
+        T low = std::numeric_limits<T>::max();
+        T high = std::numeric_limits<T>::lowest();
         for (int z = z0; z <= z1; ++z)
         {
           for (int y = y0; y <= y1; ++y)
           {
             const vtkIdType row = z * sliceStride + static_cast<vtkIdType>(y) * dimensions[0];
-            for (int x = x0; x <= x1; ++x)
+            const T* run = texels + (row + x0) * components + component;
+            const int length = x1 - x0 + 1;
+            if (components == 1)
             {
-              const float value = static_cast<float>(texels[(row + x) * components + component]);
-              low = std::min(low, value);
-              high = std::max(high, value);
+              for (int x = 0; x < length; ++x)
+              {
+                low = std::min(low, run[x]);
+                high = std::max(high, run[x]);
+              }
+            }
+            else
+            {
+              for (int x = 0; x < length; ++x)
+              {
+                low = std::min(low, run[x * components]);
+                high = std::max(high, run[x * components]);
+              }
             }
           }
         }
         const std::size_t index =
           static_cast<std::size_t>(bz) * cellDimensions[1] * cellDimensions[0] +
           static_cast<std::size_t>(by) * cellDimensions[0] + bx;
-        minimum[index] = low;
-        maximum[index] = high;
+        minimum[index] = static_cast<float>(low);
+        maximum[index] = static_cast<float>(high);
       }
     }
   }
