@@ -61,6 +61,37 @@ vtkFieldData* AttributesFor(vtkDataSet* dataset, int fieldAssoc)
   }
 }
 
+// Whether `dataObject`, or a block of it, has an array `name` in the attributes
+// `fieldAssoc` names.  Field data is also looked for on a composite dataset
+// itself.
+bool HasArray(vtkDataObject* dataObject, int fieldAssoc, const char* name)
+{
+  if (!dataObject)
+  {
+    return false;
+  }
+  if (fieldAssoc == vtkDataObject::FIELD_ASSOCIATION_NONE && dataObject->GetFieldData() &&
+    dataObject->GetFieldData()->GetAbstractArray(name))
+  {
+    return true;
+  }
+  if (auto* composite = vtkCompositeDataSet::SafeDownCast(dataObject))
+  {
+    auto iterator = vtkSmartPointer<vtkCompositeDataIterator>::Take(composite->NewIterator());
+    for (iterator->InitTraversal(); !iterator->IsDoneWithTraversal(); iterator->GoToNextItem())
+    {
+      if (HasArray(iterator->GetCurrentDataObject(), fieldAssoc, name))
+      {
+        return true;
+      }
+    }
+    return false;
+  }
+  auto* dataset = vtkDataSet::SafeDownCast(dataObject);
+  vtkFieldData* attributes = dataset ? AttributesFor(dataset, fieldAssoc) : nullptr;
+  return attributes && attributes->GetAbstractArray(name);
+}
+
 // vtkAbstractMapper::GetScalars() reports where it found the scalars as 0 for
 // points, 1 for cells and 2 for field data.
 int AssociationForCellFlag(int cellFlag)
@@ -165,6 +196,9 @@ vtkSurfaceRepresentation::vtkSurfaceRepresentation()
   // which silently discards the range of a map handed to SetColorMap().
   this->Mapper->UseLookupTableScalarRangeOn();
 
+  // Solid until a color array is named (see ApplyColorArray()).
+  this->Mapper->ScalarVisibilityOff();
+
   // vtkMapper builds its default lookup table lazily, which would leave
   // GetColorMap() modifying the representation the first time it is asked.
   // Settle the table here so that the getter stays a getter.
@@ -237,6 +271,7 @@ int vtkSurfaceRepresentation::RequestData(vtkInformation* vtkNotUsed(request),
       return 0;
     }
   }
+  this->ApplyColorArray();
   return 1;
 }
 
@@ -450,115 +485,133 @@ void vtkSurfaceRepresentation::GetEdgeColor(double rgb[3])
 //------------------------------------------------------------------------------
 void vtkSurfaceRepresentation::ColorBySolidColor()
 {
-  this->SetScalarVisibility(false);
-}
-
-//------------------------------------------------------------------------------
-void vtkSurfaceRepresentation::SetScalarVisibility(bool val)
-{
-  if (this->GetScalarVisibility() == val)
-  {
-    return;
-  }
-  this->Mapper->SetScalarVisibility(val);
-  this->Modified();
-}
-
-//------------------------------------------------------------------------------
-bool vtkSurfaceRepresentation::GetScalarVisibility()
-{
-  return this->Mapper->GetScalarVisibility() != 0;
+  this->SetColorArrayName(nullptr);
 }
 
 //------------------------------------------------------------------------------
 void vtkSurfaceRepresentation::ColorByPointArray(const char* arrayName)
 {
-  if (this->IsColoringBy(arrayName, VTK_SCALAR_MODE_USE_POINT_FIELD_DATA))
-  {
-    return;
-  }
-  this->Mapper->SetScalarVisibility(true);
-  this->Mapper->SetScalarModeToUsePointFieldData();
-  this->Mapper->SelectColorArray(arrayName);
-  this->Modified();
+  this->ColorByPointArray(arrayName, -1);
 }
 
 //------------------------------------------------------------------------------
 void vtkSurfaceRepresentation::ColorByPointArray(const char* arrayName, int component)
 {
-  this->ColorByPointArray(arrayName);
-  this->ColorByComponent(component);
+  this->SetColorArrayName(arrayName);
+  this->SetColorArrayAssociationToPoints();
+  this->SetColorArrayComponent(component);
 }
 
 //------------------------------------------------------------------------------
 void vtkSurfaceRepresentation::ColorByCellArray(const char* arrayName)
 {
-  if (this->IsColoringBy(arrayName, VTK_SCALAR_MODE_USE_CELL_FIELD_DATA))
-  {
-    return;
-  }
-  this->Mapper->SetScalarVisibility(true);
-  this->Mapper->SetScalarModeToUseCellFieldData();
-  this->Mapper->SelectColorArray(arrayName);
-  this->Modified();
+  this->ColorByCellArray(arrayName, -1);
 }
 
 //------------------------------------------------------------------------------
 void vtkSurfaceRepresentation::ColorByCellArray(const char* arrayName, int component)
 {
-  this->ColorByCellArray(arrayName);
-  this->ColorByComponent(component);
+  this->SetColorArrayName(arrayName);
+  this->SetColorArrayAssociationToCells();
+  this->SetColorArrayComponent(component);
 }
 
 //------------------------------------------------------------------------------
 void vtkSurfaceRepresentation::ColorByFieldArray(const char* arrayName)
 {
-  if (this->IsColoringBy(arrayName, VTK_SCALAR_MODE_USE_FIELD_DATA))
-  {
-    return;
-  }
-  this->Mapper->SetScalarVisibility(true);
-  this->Mapper->SetScalarModeToUseFieldData();
-  this->Mapper->SelectColorArray(arrayName);
-  this->Modified();
+  this->ColorByFieldArray(arrayName, -1);
 }
 
 //------------------------------------------------------------------------------
 void vtkSurfaceRepresentation::ColorByFieldArray(const char* arrayName, int component)
 {
-  this->ColorByFieldArray(arrayName);
-  this->ColorByComponent(component);
+  this->SetColorArrayName(arrayName);
+  this->SetColorArrayAssociationToNone();
+  this->SetColorArrayComponent(component);
 }
 
 //------------------------------------------------------------------------------
-bool vtkSurfaceRepresentation::IsColoringBy(const char* arrayName, int scalarMode)
+void vtkSurfaceRepresentation::ApplyColorArray()
 {
-  if (!this->Mapper->GetScalarVisibility() || this->Mapper->GetScalarMode() != scalarMode ||
-    this->Mapper->GetArrayAccessMode() != VTK_GET_ARRAY_BY_NAME)
+  const char* name = this->ColorArrayName;
+  vtkDataObject* data = this->Mapper->GetInputDataObject(0, 0);
+  int scalarMode = -1;
+  if (name && name[0] != '\0' && data)
   {
-    return false;
+    using vtkDO = vtkDataObject;
+    const int association = this->ColorArrayAssociation;
+    if ((association == vtkDO::FIELD_ASSOCIATION_POINTS ||
+          association == vtkDO::FIELD_ASSOCIATION_POINTS_THEN_CELLS) &&
+      ::HasArray(data, vtkDO::FIELD_ASSOCIATION_POINTS, name))
+    {
+      scalarMode = VTK_SCALAR_MODE_USE_POINT_FIELD_DATA;
+    }
+    else if ((association == vtkDO::FIELD_ASSOCIATION_CELLS ||
+               association == vtkDO::FIELD_ASSOCIATION_POINTS_THEN_CELLS) &&
+      ::HasArray(data, vtkDO::FIELD_ASSOCIATION_CELLS, name))
+    {
+      scalarMode = VTK_SCALAR_MODE_USE_CELL_FIELD_DATA;
+    }
+    else if (association == vtkDO::FIELD_ASSOCIATION_NONE &&
+      ::HasArray(data, vtkDO::FIELD_ASSOCIATION_NONE, name))
+    {
+      scalarMode = VTK_SCALAR_MODE_USE_FIELD_DATA;
+    }
+
+    // Warn once per array, and not for a piece with nothing in it, which has no
+    // arrays to find (another process has the data).
+    const bool empty =
+      data->GetNumberOfElements(vtkDO::POINT) == 0 && data->GetNumberOfElements(vtkDO::CELL) == 0;
+    if (scalarMode >= 0 || empty)
+    {
+      this->MissingColorArray.clear();
+    }
+    else if (this->MissingColorArray != name)
+    {
+      this->MissingColorArray = name;
+      vtkWarningMacro("Cannot color by '" << name << "': the data has no such array where "
+                                          << "ColorArrayAssociation looks.  Drawing a solid "
+                                          << "color until it does.");
+    }
   }
+  else
+  {
+    this->MissingColorArray.clear();
+  }
+
+  if (scalarMode < 0)
+  {
+    this->Mapper->SetScalarVisibility(false);
+    return;
+  }
+  this->Mapper->SetScalarVisibility(true);
+  this->Mapper->SetScalarMode(scalarMode);
   const char* current = this->Mapper->GetArrayName();
-  if (!current || !arrayName)
+  if (this->Mapper->GetArrayAccessMode() != VTK_GET_ARRAY_BY_NAME || !current ||
+    strcmp(current, name) != 0)
   {
-    return current == arrayName;
+    this->Mapper->SelectColorArray(name);
   }
-  return strcmp(current, arrayName) == 0;
+  this->ApplyColorArrayComponent();
 }
 
 //------------------------------------------------------------------------------
-void vtkSurfaceRepresentation::ColorByComponent(int component)
+void vtkSurfaceRepresentation::ApplyColorArrayComponent()
 {
-  vtkScalarsToColors* lut = this->Mapper->GetLookupTable();
-  if (this->Mapper->GetColorMode() == VTK_COLOR_MODE_MAP_SCALARS &&
-    lut->GetVectorMode() == vtkScalarsToColors::COMPONENT && lut->GetVectorComponent() == component)
+  vtkScalarsToColors* map = this->Mapper->GetLookupTable();
+  if (!map)
   {
     return;
   }
-  this->Mapper->SetColorModeToMapScalars();
-  lut->SetVectorModeToComponent();
-  lut->SetVectorComponent(component);
-  this->Modified();
+  if (this->ColorArrayComponent < 0)
+  {
+    map->SetVectorModeToMagnitude();
+  }
+  else
+  {
+    map->SetVectorModeToComponent();
+    map->SetVectorComponent(this->ColorArrayComponent);
+  }
 }
 
 //------------------------------------------------------------------------------
@@ -569,6 +622,10 @@ void vtkSurfaceRepresentation::SetColorMap(vtkScalarsToColors* map)
     return;
   }
   this->Mapper->SetLookupTable(map);
+  if (this->Mapper->GetScalarVisibility())
+  {
+    this->ApplyColorArrayComponent();
+  }
   this->Modified();
 }
 
@@ -924,30 +981,17 @@ vtkActor* vtkSurfaceRepresentation::GetSelectionActor()
 }
 
 //------------------------------------------------------------------------------
-void vtkSurfaceRepresentation::ResetColorArray()
-{
-  if (this->Mapper->GetScalarMode() == VTK_SCALAR_MODE_DEFAULT &&
-    this->Mapper->GetArrayAccessMode() == VTK_GET_ARRAY_BY_ID)
-  {
-    return;
-  }
-  this->Mapper->SetScalarModeToDefault();
-  this->Mapper->SelectColorArray(-1);
-  this->Modified();
-}
-
-//------------------------------------------------------------------------------
 vtkDataArray* vtkSurfaceRepresentation::GetRenderedScalars(int& fieldAssoc)
 {
+  // Updating is what resolves the color array properties onto the mapper.
+  if (this->GetNumberOfInputConnections(0) > 0)
+  {
+    this->Update();
+  }
   if (!this->Mapper->GetScalarVisibility())
   {
     // Nothing is being mapped to colors at all.
     return nullptr;
-  }
-
-  if (this->GetNumberOfInputConnections(0) > 0)
-  {
-    this->Update();
   }
 
   int cellFlag = 0;

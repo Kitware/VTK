@@ -41,6 +41,8 @@
 #include "vtkViewsScivisModule.h" // For export macro
 #include "vtkWrappingHints.h"     // For VTK_MARSHALAUTO
 
+#include <string> // For ivars
+
 VTK_ABI_NAMESPACE_BEGIN
 class vtkColorTransferFunction;
 class vtkDataArray;
@@ -113,16 +115,19 @@ public:
 
   ///@{
   /**
-   * Which array is rendered.  The mapper draws the data's active scalars until
-   * one of these selects an array; ResetColorArray goes back to that.
+   * Conveniences that set the color array properties
+   * (vtkScivisDataRepresentation::SetColorArrayName() and its siblings) in one
+   * call.  A volume has no solid color: with no array named it draws the
+   * data's active scalars.  It takes points, cells, and points then cells as
+   * the association, and the component of a three-component array (or its
+   * magnitude); field data is refused with a warning.
    *
    * The generated transfer functions span the range of the array being
-   * rendered, so selecting a different array rebuilds whichever of them is not
+   * rendered, so rendering a different array rebuilds whichever of them is not
    * yours, exactly as ResetTransferFunctions() would.
    */
   void ColorByPointArray(const char* arrayName);
   void ColorByCellArray(const char* arrayName);
-  void ResetColorArray();
   ///@}
 
   ///@{
@@ -220,9 +225,17 @@ private:
   vtkDataArray* GetRenderedScalars(int& fieldAssoc);
 
   /**
-   * Return true when the mapper already colors by `arrayName` in `scalarMode`.
+   * Point the mapper at the array the color array properties name, and set
+   * its vector mode for the component.  Returns a key for what is rendered,
+   * so the default transfer functions are rebuilt when it changes.  Called
+   * from RequestData().
    */
-  bool IsColoringBy(const char* arrayName, int scalarMode);
+  std::string ApplyColorArray();
+
+  // What the default transfer functions were built for, and the last array
+  // found missing (so it warns once).
+  std::string RenderedColorArray;
+  std::string MissingColorArray;
 
   vtkNew<vtkSmartVolumeMapper> VolumeMapper;
   vtkSmartPointer<vtkAbstractVolumeMapper> MapperDelegate;

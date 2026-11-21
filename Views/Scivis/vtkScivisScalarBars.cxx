@@ -412,7 +412,8 @@ void vtkScivisScalarBars::Update()
     for (vtkScivisDataRepresentation* rep : active.second)
     {
       double range[2];
-      if (rep->GetDataRange(arrayName.c_str(), fieldAssoc, range))
+      // Over the component the representation maps, or the magnitude.
+      if (rep->GetDataRange(arrayName.c_str(), fieldAssoc, range, rep->GetColorArrayComponent()))
       {
         merged[0] = std::min(merged[0], range[0]);
         merged[1] = std::max(merged[1], range[1]);

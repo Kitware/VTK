@@ -73,6 +73,45 @@ public:
   virtual int GetRenderedFieldAssociation() = 0;
   ///@}
 
+  ///@{
+  /**
+   * What this representation colors by: an array's name, where to look for
+   * it, and which of its components to map.
+   *
+   * - ColorArrayName: the array.  Empty (the default) draws a solid color --
+   *   except on a volume, which has no solid color and draws its data's active
+   *   scalars instead.
+   * - ColorArrayAssociation: one of the vtkDataObject::FIELD_ASSOCIATION_*
+   *   values.  FIELD_ASSOCIATION_POINTS_THEN_CELLS (the default) looks in the
+   *   point data and then in the cell data, so a name alone is enough unless
+   *   both have an array of that name.  FIELD_ASSOCIATION_POINTS and
+   *   FIELD_ASSOCIATION_CELLS look in one place; FIELD_ASSOCIATION_NONE takes
+   *   the array from the field data (surfaces only).  Other associations are
+   *   refused with a warning.
+   * - ColorArrayComponent: the component of a multi-component array to map,
+   *   or -1 (the default) for its magnitude.
+   *
+   * Each setter only records its value; the representation works out what to
+   * draw from the three when it next updates, so they can be set in any
+   * order, one at a time, and before the data exists.  An array the data does
+   * not have is not an error when set: the representation draws as if no
+   * array were named, and warns, until the data has it.
+   *
+   * The getters report what was set.  What is being drawn after resolution
+   * is GetRenderedArrayName() and GetRenderedFieldAssociation().
+   */
+  vtkSetStringMacro(ColorArrayName);
+  vtkGetStringMacro(ColorArrayName);
+  void SetColorArrayAssociation(int association);
+  vtkGetMacro(ColorArrayAssociation, int);
+  void SetColorArrayAssociationToPoints();
+  void SetColorArrayAssociationToCells();
+  void SetColorArrayAssociationToNone();
+  void SetColorArrayAssociationToPointsThenCells();
+  vtkSetClampMacro(ColorArrayComponent, int, -1, VTK_INT_MAX);
+  vtkGetMacro(ColorArrayComponent, int);
+  ///@}
+
   /**
    * The range of @a arrayName over the data this representation draws, so that
    * several representations of one array can be given a range that covers all
@@ -243,6 +282,9 @@ protected:
   bool Selectable;
   double UpdateTime = 0.0;
   bool UpdateTimeValid = false;
+  char* ColorArrayName = nullptr;
+  int ColorArrayAssociation;
+  int ColorArrayComponent = -1;
 
 private:
   friend class vtkScivisView;

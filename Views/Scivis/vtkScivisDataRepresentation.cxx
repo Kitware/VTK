@@ -184,11 +184,13 @@ vtkScivisDataRepresentation::vtkScivisDataRepresentation()
 {
   this->Implementation = new Internals();
   this->Selectable = true;
+  this->ColorArrayAssociation = vtkDataObject::FIELD_ASSOCIATION_POINTS_THEN_CELLS;
 }
 
 //------------------------------------------------------------------------------
 vtkScivisDataRepresentation::~vtkScivisDataRepresentation()
 {
+  this->SetColorArrayName(nullptr);
   delete this->Implementation;
 }
 
@@ -284,12 +286,64 @@ int vtkScivisDataRepresentation::RequestUpdateTime(vtkInformation* vtkNotUsed(re
 }
 
 //------------------------------------------------------------------------------
+void vtkScivisDataRepresentation::SetColorArrayAssociation(int association)
+{
+  switch (association)
+  {
+    case vtkDataObject::FIELD_ASSOCIATION_POINTS:
+    case vtkDataObject::FIELD_ASSOCIATION_CELLS:
+    case vtkDataObject::FIELD_ASSOCIATION_NONE:
+    case vtkDataObject::FIELD_ASSOCIATION_POINTS_THEN_CELLS:
+      break;
+    default:
+      vtkWarningMacro("Cannot color by an array with association " << association
+                                                                   << "; use points, cells, "
+                                                                      "points then cells, or "
+                                                                      "none (field data).");
+      return;
+  }
+  if (this->ColorArrayAssociation != association)
+  {
+    this->ColorArrayAssociation = association;
+    this->Modified();
+  }
+}
+
+//------------------------------------------------------------------------------
+void vtkScivisDataRepresentation::SetColorArrayAssociationToPoints()
+{
+  this->SetColorArrayAssociation(vtkDataObject::FIELD_ASSOCIATION_POINTS);
+}
+
+//------------------------------------------------------------------------------
+void vtkScivisDataRepresentation::SetColorArrayAssociationToCells()
+{
+  this->SetColorArrayAssociation(vtkDataObject::FIELD_ASSOCIATION_CELLS);
+}
+
+//------------------------------------------------------------------------------
+void vtkScivisDataRepresentation::SetColorArrayAssociationToNone()
+{
+  this->SetColorArrayAssociation(vtkDataObject::FIELD_ASSOCIATION_NONE);
+}
+
+//------------------------------------------------------------------------------
+void vtkScivisDataRepresentation::SetColorArrayAssociationToPointsThenCells()
+{
+  this->SetColorArrayAssociation(vtkDataObject::FIELD_ASSOCIATION_POINTS_THEN_CELLS);
+}
+
+//------------------------------------------------------------------------------
 void vtkScivisDataRepresentation::PrintSelf(ostream& os, vtkIndent indent)
 {
   this->Superclass::PrintSelf(os, indent);
   os << indent << "UpdateTime: " << this->UpdateTime << (this->UpdateTimeValid ? "" : " (not set)")
      << "\n";
   os << indent << "Selectable: " << this->Selectable << "\n";
+  os << indent << "ColorArrayName: " << (this->ColorArrayName ? this->ColorArrayName : "(none)")
+     << "\n";
+  os << indent << "ColorArrayAssociation: " << this->ColorArrayAssociation << "\n";
+  os << indent << "ColorArrayComponent: " << this->ColorArrayComponent << "\n";
   os << indent << "CurrentSelection: " << this->CurrentSelection << "\n";
   os << indent << "NumberOfClippingPlanes: " << this->GetNumberOfClippingPlanes() << "\n";
 }

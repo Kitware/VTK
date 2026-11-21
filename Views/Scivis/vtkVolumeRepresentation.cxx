@@ -95,8 +95,12 @@ int vtkVolumeRepresentation::RequestData(vtkInformation* vtkNotUsed(request),
       }
     }
 
-    if (!this->DefaultTransferFunctionsCreated)
+    // The generated transfer functions span the array being rendered, so they
+    // are built for the first one and rebuilt when it changes.
+    const std::string rendered = this->ApplyColorArray();
+    if (!this->DefaultTransferFunctionsCreated || rendered != this->RenderedColorArray)
     {
+      this->RenderedColorArray = rendered;
       this->CreateDefaultTransferFunctions();
       this->DefaultTransferFunctionsCreated = true;
     }
@@ -109,28 +113,18 @@ void vtkVolumeRepresentation::CreateDefaultTransferFunctions()
 {
   // Determine the scalar range from the input data, preferring point scalars
   // but falling back to cell scalars.
+  // Over the array being rendered, as the mapper resolves it, and over the
+  // component or magnitude it maps.
   double range[2] = { 0.0, 1.0 };
-  vtkAlgorithmOutput* inputPort = this->GetInternalOutputPort();
-  if (inputPort)
+  int fieldAssoc = vtkDataObject::FIELD_ASSOCIATION_POINTS;
+  if (vtkDataArray* scalars = this->GetRenderedScalars(fieldAssoc))
   {
-    inputPort->GetProducer()->Update();
-    vtkDataSet* ds = vtkDataSet::SafeDownCast(inputPort->GetProducer()->GetOutputDataObject(0));
-    if (ds)
+    int component = 0;
+    if (scalars->GetNumberOfComponents() == 3)
     {
-      vtkDataArray* scalars = nullptr;
-      if (ds->GetPointData() && ds->GetPointData()->GetScalars())
-      {
-        scalars = ds->GetPointData()->GetScalars();
-      }
-      else if (ds->GetCellData() && ds->GetCellData()->GetScalars())
-      {
-        scalars = ds->GetCellData()->GetScalars();
-      }
-      if (scalars)
-      {
-        scalars->GetRange(range);
-      }
+      component = this->ColorArrayComponent < 0 ? -1 : std::min(this->ColorArrayComponent, 2);
     }
+    scalars->GetRange(range, component);
   }
 
   double lo = range[0];
@@ -367,6 +361,11 @@ vtkDataArray* vtkVolumeRepresentation::GetRenderedScalars(int& fieldAssoc)
 //------------------------------------------------------------------------------
 const char* vtkVolumeRepresentation::GetRenderedArrayName()
 {
+  // Updating is what resolves the color array properties onto the mapper.
+  if (this->GetNumberOfInputConnections(0) > 0)
+  {
+    this->Update();
+  }
   int fieldAssoc = vtkDataObject::FIELD_ASSOCIATION_POINTS;
   vtkDataArray* scalars = this->GetRenderedScalars(fieldAssoc);
   return scalars ? scalars->GetName() : nullptr;
@@ -375,67 +374,126 @@ const char* vtkVolumeRepresentation::GetRenderedArrayName()
 //------------------------------------------------------------------------------
 int vtkVolumeRepresentation::GetRenderedFieldAssociation()
 {
+  if (this->GetNumberOfInputConnections(0) > 0)
+  {
+    this->Update();
+  }
   int fieldAssoc = vtkDataObject::FIELD_ASSOCIATION_POINTS;
   this->GetRenderedScalars(fieldAssoc);
   return fieldAssoc;
 }
 
 //------------------------------------------------------------------------------
-bool vtkVolumeRepresentation::IsColoringBy(const char* arrayName, int scalarMode)
-{
-  if (this->VolumeMapper->GetScalarMode() != scalarMode ||
-    this->VolumeMapper->GetArrayAccessMode() != VTK_GET_ARRAY_BY_NAME)
-  {
-    return false;
-  }
-  const char* current = this->VolumeMapper->GetArrayName();
-  if (!current || !arrayName)
-  {
-    return current == arrayName;
-  }
-  return strcmp(current, arrayName) == 0;
-}
-
-//------------------------------------------------------------------------------
 void vtkVolumeRepresentation::ColorByPointArray(const char* arrayName)
 {
-  if (this->IsColoringBy(arrayName, VTK_SCALAR_MODE_USE_POINT_FIELD_DATA))
-  {
-    return;
-  }
-  this->VolumeMapper->SetScalarModeToUsePointFieldData();
-  this->VolumeMapper->SelectScalarArray(arrayName);
-  // The generated functions span the range of the array being rendered, which
-  // is now a different array.
-  this->CreateDefaultTransferFunctions();
-  this->Modified();
+  this->SetColorArrayName(arrayName);
+  this->SetColorArrayAssociationToPoints();
+  this->SetColorArrayComponent(-1);
 }
 
 //------------------------------------------------------------------------------
 void vtkVolumeRepresentation::ColorByCellArray(const char* arrayName)
 {
-  if (this->IsColoringBy(arrayName, VTK_SCALAR_MODE_USE_CELL_FIELD_DATA))
-  {
-    return;
-  }
-  this->VolumeMapper->SetScalarModeToUseCellFieldData();
-  this->VolumeMapper->SelectScalarArray(arrayName);
-  this->CreateDefaultTransferFunctions();
-  this->Modified();
+  this->SetColorArrayName(arrayName);
+  this->SetColorArrayAssociationToCells();
+  this->SetColorArrayComponent(-1);
 }
 
 //------------------------------------------------------------------------------
-void vtkVolumeRepresentation::ResetColorArray()
+std::string vtkVolumeRepresentation::ApplyColorArray()
 {
-  if (this->VolumeMapper->GetScalarMode() == VTK_SCALAR_MODE_DEFAULT &&
-    this->VolumeMapper->GetArrayAccessMode() == VTK_GET_ARRAY_BY_ID)
+  using vtkDO = vtkDataObject;
+  const char* name = this->ColorArrayName;
+  vtkDataSet* dataset = this->GetInputDataSet();
+  int scalarMode = VTK_SCALAR_MODE_DEFAULT;
+  std::string missing;
+  if (name && name[0] != '\0' && dataset)
   {
-    return;
+    const int association = this->ColorArrayAssociation;
+    if ((association == vtkDO::FIELD_ASSOCIATION_POINTS ||
+          association == vtkDO::FIELD_ASSOCIATION_POINTS_THEN_CELLS) &&
+      dataset->GetPointData()->GetAbstractArray(name))
+    {
+      scalarMode = VTK_SCALAR_MODE_USE_POINT_FIELD_DATA;
+    }
+    else if ((association == vtkDO::FIELD_ASSOCIATION_CELLS ||
+               association == vtkDO::FIELD_ASSOCIATION_POINTS_THEN_CELLS) &&
+      dataset->GetCellData()->GetAbstractArray(name))
+    {
+      scalarMode = VTK_SCALAR_MODE_USE_CELL_FIELD_DATA;
+    }
+    else if (dataset->GetNumberOfPoints() > 0 || dataset->GetNumberOfCells() > 0)
+    {
+      missing = name;
+    }
   }
-  this->VolumeMapper->SetScalarModeToDefault();
-  this->VolumeMapper->SelectScalarArray(-1);
-  this->CreateDefaultTransferFunctions();
-  this->Modified();
+  if (missing.empty())
+  {
+    this->MissingColorArray.clear();
+  }
+  else if (missing != this->MissingColorArray)
+  {
+    this->MissingColorArray = missing;
+    if (this->ColorArrayAssociation == vtkDO::FIELD_ASSOCIATION_NONE)
+    {
+      vtkWarningMacro("A volume cannot color by field data ('"
+        << name << "'); drawing the data's active scalars.");
+    }
+    else
+    {
+      vtkWarningMacro("Cannot color by '" << name << "': the data has no such array where "
+                                          << "ColorArrayAssociation looks.  Drawing the data's "
+                                          << "active scalars until it does.");
+    }
+  }
+
+  if (scalarMode == VTK_SCALAR_MODE_DEFAULT)
+  {
+    this->VolumeMapper->SetScalarModeToDefault();
+    if (this->VolumeMapper->GetArrayAccessMode() != VTK_GET_ARRAY_BY_ID ||
+      this->VolumeMapper->GetArrayId() != -1)
+    {
+      this->VolumeMapper->SelectScalarArray(-1);
+    }
+  }
+  else
+  {
+    this->VolumeMapper->SetScalarMode(scalarMode);
+    const char* current = this->VolumeMapper->GetArrayName();
+    if (this->VolumeMapper->GetArrayAccessMode() != VTK_GET_ARRAY_BY_NAME || !current ||
+      strcmp(current, name) != 0)
+    {
+      this->VolumeMapper->SelectScalarArray(name);
+    }
+  }
+
+  // The mapper selects a component, or the magnitude, of three-component data.
+  int fieldAssoc = vtkDO::FIELD_ASSOCIATION_POINTS;
+  vtkDataArray* scalars = this->GetRenderedScalars(fieldAssoc);
+  if (scalars && scalars->GetNumberOfComponents() == 3)
+  {
+    if (this->ColorArrayComponent < 0)
+    {
+      this->VolumeMapper->SetVectorMode(vtkSmartVolumeMapper::MAGNITUDE);
+    }
+    else
+    {
+      this->VolumeMapper->SetVectorMode(vtkSmartVolumeMapper::COMPONENT);
+      this->VolumeMapper->SetVectorComponent(std::min(this->ColorArrayComponent, 2));
+    }
+  }
+  else
+  {
+    this->VolumeMapper->SetVectorMode(vtkSmartVolumeMapper::DISABLED);
+  }
+
+  if (!scalars)
+  {
+    return std::string();
+  }
+  return std::to_string(fieldAssoc) + ":" + (scalars->GetName() ? scalars->GetName() : "") + ":" +
+    std::to_string(this->VolumeMapper->GetVectorMode()) + ":" +
+    std::to_string(this->VolumeMapper->GetVectorComponent());
 }
 
 //------------------------------------------------------------------------------

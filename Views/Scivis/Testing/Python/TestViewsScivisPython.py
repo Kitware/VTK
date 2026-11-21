@@ -36,7 +36,7 @@ def colored_surface():
     sphere = vtkSphereSource()
     elevation = vtkElevationFilter()
     elevation.SetInputConnection(sphere.GetOutputPort())
-    representation = SurfaceRepresentation()
+    representation = SurfaceRepresentation(color_array_name="Elevation")
     representation.SetInputConnection(elevation.GetOutputPort())
     return sphere, elevation, representation
 
