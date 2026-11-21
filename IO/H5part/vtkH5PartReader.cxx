@@ -5,6 +5,7 @@
 #include "vtkH5PartReader.h"
 
 #include "vtkCellArray.h"
+#include "vtkCommand.h"
 #include "vtkDataArray.h"
 #include "vtkDataArraySelection.h"
 #include "vtkInformation.h"
@@ -81,6 +82,7 @@ vtkH5PartReader::vtkH5PartReader()
   this->TimeOutOfRange = 0;
   this->MaskOutOfTimeRangeOutput = 0;
   this->PointDataArraySelection = vtkDataArraySelection::New();
+  this->PointDataArraySelection->AddObserver(vtkCommand::ModifiedEvent, this, &vtkObject::Modified);
 }
 
 //------------------------------------------------------------------------------

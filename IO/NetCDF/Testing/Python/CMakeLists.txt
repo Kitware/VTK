@@ -32,6 +32,8 @@ vtk_add_test_python(
   NetCDFCFSphericalCoordsXArray,NetCDFCFSphericalCoords.py
   NetCDFReaderXArray,NetCDFReader.py
   NetCDFCFUnstructuredXArray,NetCDFCFUnstructured.py
+
+  TestUGRIDArraySelectionObserved.py,NO_DATA,NO_VALID
   )
 
 vtk_add_test_python(TestXArrayTimeSteps.py NO_DATA NO_VALID NO_OUTPUT)
