@@ -4,6 +4,7 @@
 
 #include "vtkCellArray.h"
 #include "vtkCharArray.h"
+#include "vtkCommand.h"
 #include "vtkDataArrayRange.h"
 #include "vtkDoubleArray.h"
 #include "vtkFileResourceStream.h"
@@ -814,6 +815,7 @@ vtkOpenVDBReader::vtkOpenVDBReader()
 {
   this->SetNumberOfInputPorts(0);
   this->SetNumberOfOutputPorts(1);
+  this->GridSelection->AddObserver(vtkCommand::ModifiedEvent, this, &vtkObject::Modified);
   openvdb::initialize();
 }
 

@@ -4,6 +4,7 @@
 
 #include "vtkCellArray.h"
 #include "vtkCellData.h"
+#include "vtkCommand.h"
 #include "vtkDataArraySelection.h"
 #include "vtkDoubleArray.h"
 #include "vtkInformation.h"
@@ -724,6 +725,9 @@ vtkTRUCHASReader::vtkTRUCHASReader()
   this->BlockChoices = vtkDataArraySelection::New();
   this->PointArrayChoices = vtkDataArraySelection::New();
   this->CellArrayChoices = vtkDataArraySelection::New();
+  this->BlockChoices->AddObserver(vtkCommand::ModifiedEvent, this, &vtkObject::Modified);
+  this->PointArrayChoices->AddObserver(vtkCommand::ModifiedEvent, this, &vtkObject::Modified);
+  this->CellArrayChoices->AddObserver(vtkCommand::ModifiedEvent, this, &vtkObject::Modified);
 
   this->SetNumberOfInputPorts(0);
   this->SetNumberOfOutputPorts(1);
