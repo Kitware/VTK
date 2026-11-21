@@ -340,6 +340,21 @@ fn sampleBrick(volume_index: u32, voxel: vec3<f32>, brick: vec3<i32>, page: Page
   return samplePool(params.pool_kind, uv) * params.value_scale + params.value_bias;
 }
 
+// A sample beside one whose page is known. A voxel away is usually still within reach of the same
+// slot, whose apron holds the neighbours' voxels, so the page table is not asked again; when it
+// is not, the sample is looked up like any other.
+fn sampleBeside(volume_index: u32, tex_coord: vec3<f32>, brick: vec3<i32>,
+                page: Page) -> vec4<f32> {
+  let voxel = voxelOf(volume_index, tex_coord);
+  let size = volumes[volume_index].brick_size;
+  let local = voxel - vec3<f32>(brick) * size;
+  if ((page.flags & PAGE_RESIDENT) != 0u && all(local >= vec3<f32>(-1.0)) &&
+      all(local < vec3<f32>(size))) {
+    return sampleBrick(volume_index, voxel, brick, page);
+  }
+  return sampleVector(volume_index, tex_coord);
+}
+
 // Whether a sample reads voxels it may not. A binary mask cuts exactly where it says, so only the
 // nearest voxel counts; ghosted and blanked voxels take anything interpolating through them too.
 fn masked(volume_index: u32, tex_coord: vec3<f32>) -> bool {
@@ -487,40 +502,50 @@ fn gradientOpacityOf(volume_index: u32, component: u32, gradient: vec3<f32>,
     vec2<f32>(position, 0.5), transferLayer(volume_index, component), 0.0).r;
 }
 
-// What the scalar opacity function makes of the point, before any gradient opacity is applied.
-fn sampleOpacity(volume_index: u32, tex_coord: vec3<f32>) -> f32 {
+// What the scalar opacity function makes of a point beside the given page, before any gradient
+// opacity is applied.
+fn sampleOpacity(volume_index: u32, tex_coord: vec3<f32>, brick: vec3<i32>, page: Page) -> f32 {
   let component = volumes[volume_index].primary_component;
-  let scalar = sampleVector(volume_index, tex_coord)[component];
+  let scalar = sampleBeside(volume_index, tex_coord, brick, page)[component];
   return opacityOf(volume_index, component, normalizeComponent(volume_index, component, scalar));
 }
 
 // Central differences of opacity rather than of the scalar, as
 // vtkVolumeMapper::ComputeNormalFromOpacity asks: surfaces follow what the transfer function shows.
-fn computeOpacityGradient(volume_index: u32, tex_coord: vec3<f32>) -> vec3<f32> {
+// The brick and page are the ones the point itself falls in.
+fn computeOpacityGradient(volume_index: u32, tex_coord: vec3<f32>, brick: vec3<i32>,
+                          page: Page) -> vec3<f32> {
   let params = &volumes[volume_index];
   let step = 1.0 / select(max(params.dims - vec3<f32>(1.0), vec3<f32>(1.0)), params.dims,
     volumeHas(params.flags, VOLUME_FLAG_CELL_DATA));
-  let xp = sampleOpacity(volume_index, tex_coord + vec3<f32>(step.x, 0.0, 0.0));
-  let xm = sampleOpacity(volume_index, tex_coord - vec3<f32>(step.x, 0.0, 0.0));
-  let yp = sampleOpacity(volume_index, tex_coord + vec3<f32>(0.0, step.y, 0.0));
-  let ym = sampleOpacity(volume_index, tex_coord - vec3<f32>(0.0, step.y, 0.0));
-  let zp = sampleOpacity(volume_index, tex_coord + vec3<f32>(0.0, 0.0, step.z));
-  let zm = sampleOpacity(volume_index, tex_coord - vec3<f32>(0.0, 0.0, step.z));
+  let xp = sampleOpacity(volume_index, tex_coord + vec3<f32>(step.x, 0.0, 0.0), brick, page);
+  let xm = sampleOpacity(volume_index, tex_coord - vec3<f32>(step.x, 0.0, 0.0), brick, page);
+  let yp = sampleOpacity(volume_index, tex_coord + vec3<f32>(0.0, step.y, 0.0), brick, page);
+  let ym = sampleOpacity(volume_index, tex_coord - vec3<f32>(0.0, step.y, 0.0), brick, page);
+  let zp = sampleOpacity(volume_index, tex_coord + vec3<f32>(0.0, 0.0, step.z), brick, page);
+  let zm = sampleOpacity(volume_index, tex_coord - vec3<f32>(0.0, 0.0, step.z), brick, page);
   return vec3<f32>(xp - xm, yp - ym, zp - zm);
 }
 
+fn scalarBeside(volume_index: u32, tex_coord: vec3<f32>, brick: vec3<i32>, page: Page) -> f32 {
+  let component = volumes[volume_index].primary_component;
+  return sampleBeside(volume_index, tex_coord, brick, page)[component];
+}
+
 // Central differences, returned in texture space. Divide component wise by twice the spacing to
-// get the gradient with respect to world distance.
-fn computeGradient(volume_index: u32, tex_coord: vec3<f32>) -> vec3<f32> {
+// get the gradient with respect to world distance. The brick and page are the ones the point
+// itself falls in.
+fn computeGradient(volume_index: u32, tex_coord: vec3<f32>, brick: vec3<i32>,
+                   page: Page) -> vec3<f32> {
   let params = &volumes[volume_index];
   let step = 1.0 / select(max(params.dims - vec3<f32>(1.0), vec3<f32>(1.0)), params.dims,
     volumeHas(params.flags, VOLUME_FLAG_CELL_DATA));
-  let xp = sampleScalar(volume_index, tex_coord + vec3<f32>(step.x, 0.0, 0.0));
-  let xm = sampleScalar(volume_index, tex_coord - vec3<f32>(step.x, 0.0, 0.0));
-  let yp = sampleScalar(volume_index, tex_coord + vec3<f32>(0.0, step.y, 0.0));
-  let ym = sampleScalar(volume_index, tex_coord - vec3<f32>(0.0, step.y, 0.0));
-  let zp = sampleScalar(volume_index, tex_coord + vec3<f32>(0.0, 0.0, step.z));
-  let zm = sampleScalar(volume_index, tex_coord - vec3<f32>(0.0, 0.0, step.z));
+  let xp = scalarBeside(volume_index, tex_coord + vec3<f32>(step.x, 0.0, 0.0), brick, page);
+  let xm = scalarBeside(volume_index, tex_coord - vec3<f32>(step.x, 0.0, 0.0), brick, page);
+  let yp = scalarBeside(volume_index, tex_coord + vec3<f32>(0.0, step.y, 0.0), brick, page);
+  let ym = scalarBeside(volume_index, tex_coord - vec3<f32>(0.0, step.y, 0.0), brick, page);
+  let zp = scalarBeside(volume_index, tex_coord + vec3<f32>(0.0, 0.0, step.z), brick, page);
+  let zm = scalarBeside(volume_index, tex_coord - vec3<f32>(0.0, 0.0, step.z), brick, page);
   return vec3<f32>(xp - xm, yp - ym, zp - zm);
 }
 
@@ -736,9 +761,11 @@ fn classify(volume_index: u32, normalized: f32, tex_coord: vec3<f32>) -> vec4<f3
   let opacity = opacityOf(volume_index, component, value);
   var color = colorOf(volume_index, component, value);
   if (volumeHas(params.flags, VOLUME_FLAG_SHADE) && opacity > 0.0) {
-    var gradient = computeGradient(volume_index, tex_coord);
+    let brick = vec3<i32>(floor(voxelOf(volume_index, tex_coord) / params.brick_size));
+    let page = pageAt(volume_index, brick);
+    var gradient = computeGradient(volume_index, tex_coord, brick, page);
     if (volumeHas(params.flags, VOLUME_FLAG_NORMAL_FROM_OPACITY)) {
-      gradient = computeOpacityGradient(volume_index, tex_coord);
+      gradient = computeOpacityGradient(volume_index, tex_coord, brick, page);
     }
     color = shade(volume_index, color, tex_coord, gradient);
   }
@@ -1126,11 +1153,17 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
       var gradient = vec3<f32>(0.0);
       var shading_gradient = vec3<f32>(0.0);
       let wants_gradient = volumeHas(params.flags, VOLUME_FLAG_SHADE | VOLUME_FLAG_GRADIENT_OPACITY);
-      if (wants_gradient) {
-        gradient = computeGradient(i, tex_coord);
+      // A gradient is six more samples, and a sample that shows nothing has no use for one.
+      // Where a single opacity lookup settles that, the gradient waits for it.
+      let gradient_can_wait =
+        !volumeHas(params.flags, VOLUME_FLAG_TRANSFER_2D | VOLUME_FLAG_LABEL_MAP) &&
+        (!volumeHas(params.flags, VOLUME_FLAG_INDEPENDENT_COMPONENTS) ||
+         componentCount(params.num_components) == 1u);
+      if (wants_gradient && !gradient_can_wait) {
+        gradient = computeGradient(i, tex_coord, brick_of[i], page_of[i]);
         shading_gradient = gradient;
         if (volumeHas(params.flags, VOLUME_FLAG_NORMAL_FROM_OPACITY)) {
-          shading_gradient = computeOpacityGradient(i, tex_coord);
+          shading_gradient = computeOpacityGradient(i, tex_coord, brick_of[i], page_of[i]);
         }
       }
 
@@ -1168,6 +1201,13 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
                             normalizeComponent(i, 2u, values[2]));
         }
         if (opacity > 0.0) {
+          if (wants_gradient) {
+            gradient = computeGradient(i, tex_coord, brick_of[i], page_of[i]);
+            shading_gradient = gradient;
+            if (volumeHas(params.flags, VOLUME_FLAG_NORMAL_FROM_OPACITY)) {
+              shading_gradient = computeOpacityGradient(i, tex_coord, brick_of[i], page_of[i]);
+            }
+          }
           // The step correction belongs to the scalar opacity alone: the OpenGL mapper bakes it
           // into that table and leaves the gradient opacity table untouched.
           opacity = correctOpacity(opacity, step, params.opacity_unit_distance) *
@@ -1177,6 +1217,13 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
         opacity = opacityOf(i, 0u, normalized);
         color = colorOf(i, 0u, normalized);
         if (opacity > 0.0) {
+          if (wants_gradient) {
+            gradient = computeGradient(i, tex_coord, brick_of[i], page_of[i]);
+            shading_gradient = gradient;
+            if (volumeHas(params.flags, VOLUME_FLAG_NORMAL_FROM_OPACITY)) {
+              shading_gradient = computeOpacityGradient(i, tex_coord, brick_of[i], page_of[i]);
+            }
+          }
           opacity = correctOpacity(opacity, step, params.opacity_unit_distance) *
             gradientOpacityOf(i, 0u, gradient, params.spacing);
         }
