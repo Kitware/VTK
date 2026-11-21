@@ -4,6 +4,7 @@ set(classes
 
 set(private_headers
   "Private/vtkWebGPUVolumeBrickPool.h"
+  "Private/vtkWebGPUVolumeOpacityExtremes.h"
   "Private/vtkWebGPUVolumeRayCastContribution.h"
   "Private/vtkWebGPUVolumeRayCastCoordinatorInternals.h"
   "Private/vtkWebGPUVolumeRayCastMapperInput.h"
@@ -16,6 +17,7 @@ set(private_sources
   "Private/vtkWebGPUVolumeRayCastMapperInternals.cxx")
 
 set(shader_files
+  wgsl/VolumeCellClassification.wgsl
   wgsl/VolumeRayCast.wgsl)
 
 set(sources)

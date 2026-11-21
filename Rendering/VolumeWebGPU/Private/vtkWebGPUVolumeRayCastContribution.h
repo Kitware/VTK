@@ -130,8 +130,13 @@ struct vtkWebGPUVolumeRayCastContribution
   /// pool's bricks, which are the coordinator's business and usually much larger.
   int CellSize = 8;
   int CellDimensions[3] = { 0, 0, 0 };
-  /// Two floats per cell: the largest opacity it maps to, and how much it varies.
-  const std::vector<float>* CellClassification = nullptr;
+  /// Least and greatest scalar of every cell, for each of the four components. A cell nobody
+  /// has read yet has its minimum above its maximum.
+  const std::vector<float>* CellMinimum = nullptr;
+  const std::vector<float>* CellMaximum = nullptr;
+  /// The extremes of each opacity function the cells are held against, one function after
+  /// another as vtkWebGPUVolumeOpacityExtremes lays them out.
+  const std::vector<float>* OpacityExtremes = nullptr;
 
   /// Whether colour and opacity come from a two dimensional transfer function, and whether its
   /// second axis is an array of its own rather than the gradient magnitude.
@@ -151,7 +156,7 @@ struct vtkWebGPUVolumeRayCastContribution
   /// When the voxels themselves last changed. Only this invalidates resident bricks: a new transfer
   /// function changes what the bricks mean, not what they hold.
   vtkMTimeType BrickTime = 0;
-  /// When cells were last classified on their own, as bricks of a streamed volume arrive.
+  /// When cells were last measured on their own, as bricks of a streamed volume arrive.
   vtkMTimeType CellsTime = 0;
   /// Read a brick at a time. A brick fetched from such a volume is also the first look at its
   /// cells, so the picture keeps changing for a frame after it arrives.

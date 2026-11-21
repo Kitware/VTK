@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "Private/vtkWebGPUVolumeRayCastMapperInternals.h"
 
+#include "Private/vtkWebGPUVolumeOpacityExtremes.h"
+
 #include "Private/vtkWebGPUHelpersPrivate.h"
 #include "Private/vtkWebGPUVolumeRayCastCoordinatorInternals.h"
 
@@ -126,63 +128,6 @@ void MeasureCells(const T* texels, int components, int component, const int dime
   }
 }
 
-//------------------------------------------------------------------------------
-// Extremes of the table between two entries in constant time, which turns block classification
-// from a per block scan into a lookup.
-class RangeTable
-{
-public:
-  explicit RangeTable(const std::array<float, TableSize>& values)
-  {
-    this->Levels = 1;
-    while ((1 << this->Levels) <= TableSize)
-    {
-      ++this->Levels;
-    }
-    this->Minimum.resize(this->Levels * TableSize);
-    this->Maximum.resize(this->Levels * TableSize);
-    // Which level answers a query of each length, so that a query does not count its way there.
-    this->LevelOf.assign(TableSize + 1, 0);
-    for (int length = 2; length <= TableSize; ++length)
-    {
-      this->LevelOf[length] = this->LevelOf[length / 2] + 1;
-    }
-    for (int i = 0; i < TableSize; ++i)
-    {
-      this->Minimum[i] = values[i];
-      this->Maximum[i] = values[i];
-    }
-    for (int level = 1; level < this->Levels; ++level)
-    {
-      const int span = 1 << level;
-      const int half = span >> 1;
-      for (int i = 0; i + span <= TableSize; ++i)
-      {
-        this->Minimum[level * TableSize + i] = std::min(this->Minimum[(level - 1) * TableSize + i],
-          this->Minimum[(level - 1) * TableSize + i + half]);
-        this->Maximum[level * TableSize + i] = std::max(this->Maximum[(level - 1) * TableSize + i],
-          this->Maximum[(level - 1) * TableSize + i + half]);
-      }
-    }
-  }
-
-  void Query(int first, int last, float& low, float& high) const
-  {
-    first = std::clamp(first, 0, TableSize - 1);
-    last = std::clamp(last, first, TableSize - 1);
-    const int level = this->LevelOf[last - first + 1];
-    const int offset = level * TableSize;
-    const int second = last - (1 << level) + 1;
-    low = std::min(this->Minimum[offset + first], this->Minimum[offset + second]);
-    high = std::max(this->Maximum[offset + first], this->Maximum[offset + second]);
-  }
-
-private:
-  int Levels = 1;
-  std::vector<int> LevelOf;
-  std::vector<float> Minimum;
-  std::vector<float> Maximum;
-};
 } // anonymous namespace
 
 //------------------------------------------------------------------------------
@@ -1022,117 +967,17 @@ void vtkWebGPUVolumeRayCastMapper::vtkInternals::UpdateTransferFunctions(Input& 
   }
 
   input.TransferFunctionTime = property->GetMTime();
-  input.CellClassification.clear();
+
+  // What the cells are held against: every opacity function when the components are independent,
+  // and the first alone when they describe one colour between them.
+  const int functions = input.IndependentComponents ? input.NumberOfComponents : 1;
+  input.OpacityExtremes.resize(functions * vtkWebGPUVolumeOpacityExtremes::Size);
+  for (int function = 0; function < functions; ++function)
+  {
+    vtkWebGPUVolumeOpacityExtremes::Build(input.OpacityCurve[function].data(),
+      input.OpacityExtremes.data() + function * vtkWebGPUVolumeOpacityExtremes::Size);
+  }
   input.ContentTime.Modified();
-}
-
-//------------------------------------------------------------------------------
-void vtkWebGPUVolumeRayCastMapper::vtkInternals::UpdateCellClassification(Input& input)
-{
-  if (input.CellMinimum[0].empty())
-  {
-    return;
-  }
-  // Either every cell, when the transfer functions or the data changed, or only the cells of a
-  // streamed volume measured since the last frame.
-  const bool whole = input.CellClassification.empty();
-  if (!whole && input.PendingCells.empty())
-  {
-    return;
-  }
-
-  const std::size_t cells = input.CellMinimum[0].size();
-  if (whole)
-  {
-    input.CellClassification.assign(cells * 2, 0.0f);
-  }
-  for (std::size_t cell : input.PendingCells)
-  {
-    input.CellClassification[cell * 2] = 0.0f;
-    input.CellClassification[cell * 2 + 1] = 0.0f;
-  }
-
-  // A cell is only empty when every component says so, and it is as detailed as the component
-  // that varies most across it, so each one is asked in turn and the answers are combined.
-  const int components = input.NumberOfComponents;
-  for (int component = 0; component < components; ++component)
-  {
-    // Dependent components describe one colour between them: the last carries the opacity, and
-    // it is looked up in the first set of tables.
-    const int measured = input.IndependentComponents ? component : components - 1;
-    const int table = input.IndependentComponents ? component : 0;
-    if (!input.IndependentComponents && component > 0)
-    {
-      break;
-    }
-
-    const RangeTable range(input.OpacityCurve[table]);
-    const double origin = input.ScalarRange[table][0];
-    const double scale = 1.0 / (input.ScalarRange[table][1] - origin);
-
-    // Every cell of the volume while a transfer function is being edited, so this runs each
-    // frame of that edit.
-    const auto classify = [&](std::size_t cell)
-    {
-      // Not read yet: it could hold anything, so it is treated as holding everything.
-      if (input.CellMinimum[measured][cell] > input.CellMaximum[measured][cell])
-      {
-        input.CellClassification[cell * 2] = 1.0f;
-        input.CellClassification[cell * 2 + 1] = 1.0f;
-        return;
-      }
-      const double low = std::clamp((input.CellMinimum[measured][cell] - origin) * scale, 0.0, 1.0);
-      const double high =
-        std::clamp((input.CellMaximum[measured][cell] - origin) * scale, 0.0, 1.0);
-
-      float opacityLow = 0.0f;
-      float opacityHigh = 0.0f;
-      // Neither is negative, so truncating rounds down, and rounding up is one more unless
-      // nothing was cut off.
-      const double firstEntry = low * (TableSize - 1);
-      const double lastEntry = high * (TableSize - 1);
-      const int first = static_cast<int>(firstEntry);
-      int last = static_cast<int>(lastEntry);
-      last += last < lastEntry ? 1 : 0;
-      range.Query(first, last, opacityLow, opacityHigh);
-
-      // How much the cell varies. Amplified so a cell only counts as featureless when it is
-      // almost flat, because coarse steps through a slowly changing region are what bands.
-      constexpr float sensitivity = 4.0f;
-      const float detail =
-        std::clamp(sensitivity * std::max(static_cast<float>(high - low), opacityHigh - opacityLow),
-          0.0f, 1.0f);
-
-      input.CellClassification[cell * 2] =
-        std::max(input.CellClassification[cell * 2], opacityHigh);
-      input.CellClassification[cell * 2 + 1] =
-        std::max(input.CellClassification[cell * 2 + 1], detail);
-    };
-    if (whole)
-    {
-      for (std::size_t cell = 0; cell < cells; ++cell)
-      {
-        classify(cell);
-      }
-    }
-    else
-    {
-      for (std::size_t cell : input.PendingCells)
-      {
-        classify(cell);
-      }
-    }
-  }
-
-  input.PendingCells.clear();
-  if (whole)
-  {
-    input.ContentTime.Modified();
-  }
-  else
-  {
-    input.CellsTime.Modified();
-  }
 }
 
 //------------------------------------------------------------------------------
@@ -1154,7 +999,12 @@ void vtkWebGPUVolumeRayCastMapper::vtkInternals::SyncDeviceResources(
       continue;
     }
     this->UpdateTransferFunctions(input);
-    this->UpdateCellClassification(input);
+    if (!input.PendingCells.empty())
+    {
+      // Bricks of a streamed volume were read since the last frame, and their cells with them.
+      input.PendingCells.clear();
+      input.CellsTime.Modified();
+    }
 
     vtkWebGPUVolumeRayCastContribution contribution;
     contribution.Mapper = this->Self;
@@ -1187,7 +1037,9 @@ void vtkWebGPUVolumeRayCastMapper::vtkInternals::SyncDeviceResources(
     }
     contribution.CellSize = input.CellSize;
     std::copy_n(input.CellDimensions, 3, contribution.CellDimensions);
-    contribution.CellClassification = &input.CellClassification;
+    contribution.CellMinimum = input.CellMinimum;
+    contribution.CellMaximum = input.CellMaximum;
+    contribution.OpacityExtremes = &input.OpacityExtremes;
     contribution.Transfer2D = input.Transfer2D && !input.Transfer2DTable.empty();
     contribution.Transfer2DHasYAxisArray = input.YAxisScalars != nullptr;
     contribution.Transfer2DTable = &input.Transfer2DTable;

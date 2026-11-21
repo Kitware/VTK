@@ -96,9 +96,6 @@ struct vtkWebGPUVolumeRayCastMapperInput : public vtkWebGPUVolumeBrickSource
   int CellSize = 0;
   std::vector<float> CellMinimum[4];
   std::vector<float> CellMaximum[4];
-  /// Two floats per cell: largest opacity the transfer functions map it to, and how much it
-  /// varies. Rebuilt whenever the transfer functions change.
-  std::vector<float> CellClassification;
 
   /// RGBA16Float texels ready to be dropped into a layer of the shared arrays, one set of
   /// tables per component laid out one after another.
@@ -111,6 +108,10 @@ struct vtkWebGPUVolumeRayCastMapperInput : public vtkWebGPUVolumeBrickSource
   /// Every component's opacity table again, unpacked, so cells can be classified without
   /// asking the transfer functions again.
   std::array<std::array<float, vtkWebGPUVolumeTransferFunctionSize>, 4> OpacityCurve = {};
+  /// The extremes of each opacity function the cells are held against, between any two of its
+  /// entries, one function after another as vtkWebGPUVolumeOpacityExtremes lays them out.
+  /// Independent components have a function each. Dependent ones share the first.
+  std::vector<float> OpacityExtremes;
   /// Which component that is: the one the intensity modes and the classification look at.
   int PrimaryComponent = 0;
 
@@ -120,7 +121,7 @@ struct vtkWebGPUVolumeRayCastMapperInput : public vtkWebGPUVolumeBrickSource
   vtkTimeStamp ContentTime;
   /// Bumped only when the voxels change, which is all that makes a resident brick stale.
   vtkTimeStamp BrickTime;
-  /// Bumped when cells are classified piecemeal, without the rest of the input changing.
+  /// Bumped when cells are measured piecemeal, without the rest of the input changing.
   vtkTimeStamp CellsTime;
 
   /// Read a brick at a time from Source, whose index space starts at WholeExtent. Data is then
@@ -131,7 +132,7 @@ struct vtkWebGPUVolumeRayCastMapperInput : public vtkWebGPUVolumeBrickSource
   int WholeExtent[6] = { 0, -1, 0, -1, 0, -1 };
   /// No range was published, so the transfer functions' own range stands in for the data's.
   bool RangeFromFunctions = false;
-  /// Cells measured as their bricks arrived, waiting to be classified.
+  /// Cells measured as their bricks arrived, which the coordinator has not been told of yet.
   std::vector<std::size_t> PendingCells;
   bool FetchStreamedBrick(const int brick[3], int slotSize, void* voxels);
 

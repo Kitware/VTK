@@ -86,6 +86,10 @@ private:
 
   void UpdateTransferFunctions(vtkWebGPURenderWindow* window);
   void UpdateCells(vtkWebGPURenderWindow* window);
+  /// Two steps of UpdateCells: what the transfer functions make of each brick of a volume, and of
+  /// each of the cells of all of them.
+  void UpdateBrickOpacity(std::size_t index, bool rangesChanged);
+  void ClassifyCells(vtkWebGPURenderWindow* window, bool rangesChanged);
   void UpdateResidency(vtkWebGPURenderWindow* window, vtkRenderer* renderer);
   void UpdateDepthView(vtkWebGPURenderWindow* window);
   void UpdateUniforms(vtkWebGPURenderWindow* window, vtkRenderer* renderer);
@@ -116,7 +120,16 @@ private:
     vtkMTimeType ContentTime = 0;
   };
   std::vector<LayerState> Layers;
-  std::vector<LayerState> CellLayers;
+  /// What the cells of each volume were last classified from: its scalars, which give the cells
+  /// their ranges, and its transfer functions.
+  struct CellLayerState
+  {
+    vtkWebGPUVolumeRayCastMapper* Mapper = nullptr;
+    int Port = -1;
+    vtkMTimeType ContentTime = 0;
+    vtkMTimeType RangesTime = 0;
+  };
+  std::vector<CellLayerState> CellLayers;
   /// What each volume held when its bricks were last uploaded, so that a volume whose data has
   /// been replaced does not go on being drawn from what the pool still holds.
   std::map<const void*, vtkMTimeType> BrickContent;
@@ -148,6 +161,22 @@ private:
   /// functions map it to, and how much it varies.
   vtkWebGPU::Buffer CellBuffer;
   std::size_t CellBufferElements = 0;
+  /// What the device classifies them from: the extremes of the scalars in each cell, sent when
+  /// the data changes, and of each opacity function between any two of its entries, sent when a
+  /// transfer function does. An edit therefore costs a small table and no pass over the cells.
+  vtkWebGPU::Buffer CellRangeBuffer;
+  std::size_t CellRangeElements = 0;
+  vtkWebGPU::Buffer OpacityExtremesBuffer;
+  std::size_t OpacityExtremesElements = 0;
+  vtkWebGPU::Buffer ClassificationParamsBuffer;
+  std::size_t ClassificationParamsElements = 0;
+  vtkWebGPU::ComputePipeline ClassificationPipeline;
+  vtkWebGPU::BindGroup ClassificationBindGroup;
+  /// The same question asked of each brick of the pool, on the host, since which bricks are
+  /// fetched is decided there: the extremes of its cells for each function, and the largest
+  /// opacity they map to.
+  std::vector<std::vector<float>> BrickRanges;
+  std::vector<std::vector<float>> BrickOpacity;
 
   vtkWebGPU::Texture ColorTransferFunctions;
   vtkWebGPU::TextureView ColorTransferFunctionsView;
