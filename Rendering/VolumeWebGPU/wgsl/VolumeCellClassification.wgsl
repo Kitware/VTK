@@ -77,9 +77,12 @@ fn classify(@builtin(global_invocation_id) id: vec3<u32>) {
       let low = clamp((range.x - volume.range_min[f]) * volume.range_scale[f], 0.0, 1.0);
       let high = clamp((range.y - volume.range_min[f]) * volume.range_scale[f], 0.0, 1.0);
 
+      // The entries a sample is filtered from: the function is read as a texture, whose texels
+      // sit half an entry in from where the range starts, and a sample between two of them
+      // takes something of both.
       let last_entry = TABLE_SIZE - 1u;
-      let first = min(u32(floor(low * f32(last_entry))), last_entry);
-      let last = clamp(u32(ceil(high * f32(last_entry))), first, last_entry);
+      let first = min(u32(floor(max(low * f32(TABLE_SIZE) - 0.5, 0.0))), last_entry);
+      let last = clamp(u32(ceil(max(high * f32(TABLE_SIZE) - 0.5, 0.0))), first, last_entry);
       // Two runs of the longest power of two that fits cover the entries between them.
       let level = firstLeadingBit(last - first + 1u);
       let base = volume.table_offset + (f * TABLE_LEVELS + level) * TABLE_SIZE;

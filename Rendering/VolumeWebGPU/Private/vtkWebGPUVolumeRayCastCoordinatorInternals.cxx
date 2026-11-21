@@ -1302,10 +1302,12 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateBrickOpacity(
         opacity[page] = 1.0f;
         continue;
       }
+      // The entries the device filters a sample from, as VolumeCellClassification.wgsl finds
+      // them: the texels of the function sit half an entry in from where its range starts.
       const double first =
-        std::clamp((range[2 * page] - origin) * scale, 0.0, 1.0) * (TableSize - 1);
-      const double last =
-        std::clamp((range[2 * page + 1] - origin) * scale, 0.0, 1.0) * (TableSize - 1);
+        std::max(std::clamp((range[2 * page] - origin) * scale, 0.0, 1.0) * TableSize - 0.5, 0.0);
+      const double last = std::max(
+        std::clamp((range[2 * page + 1] - origin) * scale, 0.0, 1.0) * TableSize - 0.5, 0.0);
       float low = 0.0f;
       float high = 0.0f;
       vtkWebGPUVolumeOpacityExtremes::Query(extremes, static_cast<int>(std::floor(first)),
