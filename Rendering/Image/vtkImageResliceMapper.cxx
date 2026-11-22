@@ -51,6 +51,7 @@ vtkImageResliceMapper::vtkImageResliceMapper()
   this->SlabSampleFactor = 2;
   this->ImageSampleFactor = 1;
   this->ResampleToScreenPixels = 1;
+  this->UseGPUReslice = 1;
   this->InternalResampleToScreenPixels = 0;
   this->ResliceNeedUpdate = 0;
 
@@ -1476,6 +1477,7 @@ void vtkImageResliceMapper::PrintSelf(ostream& os, vtkIndent indent)
   os << indent
      << "SeparateWindowLevelOperation: " << (this->SeparateWindowLevelOperation ? "On\n" : "Off\n");
   os << indent << "ResampleToScreenPixels: " << (this->ResampleToScreenPixels ? "On\n" : "Off\n");
+  os << indent << "UseGPUReslice: " << (this->UseGPUReslice ? "On\n" : "Off\n");
   os << indent << "SlabThickness: " << this->SlabThickness << "\n";
   os << indent << "SlabType: " << this->GetSlabTypeAsString() << "\n";
   os << indent << "SlabSampleFactor: " << this->SlabSampleFactor << "\n";
