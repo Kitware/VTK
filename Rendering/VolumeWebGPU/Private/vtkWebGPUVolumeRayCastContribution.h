@@ -48,12 +48,16 @@ struct vtkWebGPUVolumeBrickSource
   virtual ~vtkWebGPUVolumeBrickSource() = default;
 
   /**
-   * Copy the brick at \a brick, with a one voxel apron from its neighbours, into \a voxels, which
-   * holds \a slotSize cubed values in the contribution's pool kind, x fastest. Voxels outside the
+   * Copy the brick at \a brick, with a one voxel apron from its neighbours, into \a voxels, as
+   * \a slotSize cubed values in the contribution's pool kind, x fastest. Voxels outside the
    * volume repeat the nearest one. Returns false when the brick is not available yet, leaving it
    * out of this frame.
+   *
+   * \a rowLength is how many voxels lie between the start of one row of the brick and the start
+   * of the next in \a voxels, and a slice is \a slotSize such rows. It is \a slotSize for a brick
+   * on its own, and more when bricks are laid side by side to be sent together.
    */
-  virtual bool FetchBrick(const int brick[3], int slotSize, void* voxels) = 0;
+  virtual bool FetchBrick(const int brick[3], int slotSize, void* voxels, int rowLength) = 0;
 
   /**
    * Fill \a voxels with one byte per voxel of the same brick, non zero where the voxel is not to

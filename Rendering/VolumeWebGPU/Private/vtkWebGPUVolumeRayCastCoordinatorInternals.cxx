@@ -1693,12 +1693,17 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateResidency(
 
   const int slotSize = this->Pool.GetSlotSize();
   const std::size_t voxels = static_cast<std::size_t>(slotSize) * slotSize * slotSize;
-  std::vector<float> floatBrick;
-  std::vector<unsigned char> byteBrick;
-  std::vector<unsigned short> shortBrick;
-  std::vector<unsigned char> maskBrick;
   int allowance = this->Self->GetMaximumBricksPerFrame();
 
+  // Every brick is given its slot before any is read, so that the ones which land side by side in
+  // the pool can be read side by side and sent in one write. A volume arriving is thousands of
+  // bricks, and a write costs more than the voxels in it.
+  struct Arrival
+  {
+    const Candidate* Wanted;
+    std::uint32_t Slot;
+  };
+  std::vector<Arrival> arrivals;
   for (const Candidate& candidate : wanted)
   {
     if ((table[candidate.Page].Flags & PageResident) != 0u)
@@ -1711,7 +1716,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateResidency(
       continue;
     }
 
-    auto& contribution = this->Contributions[candidate.Volume];
+    const auto& contribution = this->Contributions[candidate.Volume];
     if (contribution.BrickSource == nullptr)
     {
       continue;
@@ -1726,52 +1731,99 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateResidency(
       this->Complete = false;
       continue;
     }
+    arrivals.push_back({ &candidate, slot });
+    --allowance;
+  }
+  std::sort(arrivals.begin(), arrivals.end(),
+    [](const Arrival& a, const Arrival& b)
+    {
+      return a.Wanted->Volume != b.Wanted->Volume ? a.Wanted->Volume < b.Wanted->Volume
+                                                  : a.Slot < b.Slot;
+    });
+
+  // Words, so that the voxels are aligned for whichever kind they turn out to be.
+  std::vector<std::uint32_t> run;
+  std::vector<unsigned char> maskBrick;
+  std::vector<char> fetched;
+  for (std::size_t first = 0; first < arrivals.size();)
+  {
+    const std::size_t volume = arrivals[first].Wanted->Volume;
+    const std::uint32_t slot = arrivals[first].Slot;
+    auto& contribution = this->Contributions[volume];
+
+    // The bricks of this volume that follow one another along a row of the pool.
+    const std::size_t limit =
+      std::min<std::size_t>(this->Pool.SlotsLeftInRow(slot), arrivals.size() - first);
+    std::size_t count = 1;
+    while (count < limit && arrivals[first + count].Wanted->Volume == volume &&
+      arrivals[first + count].Slot == slot + count)
+    {
+      ++count;
+    }
 
     const std::size_t channels = static_cast<std::size_t>(contribution.PoolChannels);
-    void* destination = nullptr;
-    if (contribution.BytePool)
-    {
-      byteBrick.resize(voxels * channels);
-      destination = byteBrick.data();
-    }
-    else if (contribution.ShortPool)
-    {
-      shortBrick.resize(voxels * channels);
-      destination = shortBrick.data();
-    }
-    else
-    {
-      floatBrick.resize(voxels * channels);
-      destination = floatBrick.data();
-    }
-    if (!contribution.BrickSource->FetchBrick(candidate.Brick, slotSize, destination))
-    {
-      this->Pool.Release(key);
-      this->Complete = false;
-      continue;
-    }
+    const std::size_t texel = channels *
+      (contribution.BytePool       ? 1u
+          : contribution.ShortPool ? 2u
+                                   : 4u);
+    run.resize((count * voxels * texel + 3) / 4);
+    auto* destination = reinterpret_cast<unsigned char*>(run.data());
+    // A row of the run is a row of each brick in turn.
+    const int rowLength = static_cast<int>(count) * slotSize;
 
-    const auto kind = PoolKindOf(contribution);
-    this->Pool.Upload(kind, slot, destination);
-
-    // What is hidden travels with the voxels, into the same slot of the mask pool.
-    if (contribution.HasMask)
+    fetched.assign(count, 0);
+    bool any = false;
+    for (std::size_t i = 0; i < count; ++i)
     {
-      // Two bytes a voxel: whether it is hidden, and what label it carries.
-      maskBrick.resize(voxels * 2);
-      if (contribution.BrickSource->FetchMask(candidate.Brick, slotSize, maskBrick.data()))
+      const Candidate& candidate = *arrivals[first + i].Wanted;
+      if (contribution.BrickSource->FetchBrick(
+            candidate.Brick, slotSize, destination + i * slotSize * texel, rowLength))
       {
-        this->Pool.Upload(vtkWebGPUVolumeBrickPool::Kind::Mask, slot, maskBrick.data());
+        fetched[i] = 1;
+        any = true;
+      }
+      else
+      {
+        // Its slot is filled with whatever the run held there, which nothing is told to read.
+        this->Pool.Release(
+          { contribution.BrickSource, candidate.Page - this->PageOffsets[volume] });
+        this->Complete = false;
       }
     }
-    table[candidate.Page].Slot = placeOf(slot);
-    table[candidate.Page].Flags |= PageResident;
-    --allowance;
-    // Its cells were measured just now and are classified next frame, which changes the picture.
-    if (contribution.Streaming)
+    if (any)
     {
-      this->Complete = false;
+      this->Pool.Upload(
+        PoolKindOf(contribution), slot, destination, static_cast<std::uint32_t>(count));
     }
+
+    for (std::size_t i = 0; i < count; ++i)
+    {
+      if (!fetched[i])
+      {
+        continue;
+      }
+      const Candidate& candidate = *arrivals[first + i].Wanted;
+      const std::uint32_t place = arrivals[first + i].Slot;
+      // What is hidden travels with the voxels, into the same slot of the mask pool.
+      if (contribution.HasMask)
+      {
+        // Two bytes a voxel: whether it is hidden, and what label it carries.
+        maskBrick.resize(voxels * 2);
+        if (contribution.BrickSource->FetchMask(candidate.Brick, slotSize, maskBrick.data()))
+        {
+          this->Pool.Upload(vtkWebGPUVolumeBrickPool::Kind::Mask, place, maskBrick.data());
+        }
+      }
+      table[candidate.Page].Slot = placeOf(place);
+      table[candidate.Page].Flags |= PageResident;
+      // Its cells were measured just now and are classified next frame, which changes the
+      // picture.
+      if (contribution.Streaming)
+      {
+        this->Complete = false;
+      }
+    }
+    first += count;
   }
 
   auto configuration = window->GetWGPUConfiguration();

@@ -100,8 +100,19 @@ public:
   /**
    * Fill a slot. \a voxels must hold GetSlotSize() cubed values, the brick and its apron in
    * x fastest order.
+   *
+   * With \a count above one, fill that many slots that follow one another along a row of the
+   * pool, in one write: \a voxels then holds their rows end to end, a row of the first slot, the
+   * same row of the second and so on. What a write costs is mostly not its size, and a volume
+   * arriving is thousands of bricks.
    */
-  void Upload(Kind kind, std::uint32_t slot, const void* voxels);
+  void Upload(Kind kind, std::uint32_t slot, const void* voxels, std::uint32_t count = 1);
+
+  /// How many slots, \a slot included, can be filled in one Upload starting there.
+  std::uint32_t SlotsLeftInRow(std::uint32_t slot) const
+  {
+    return this->SlotGrid[0] > 0 ? this->SlotGrid[0] - slot % this->SlotGrid[0] : 1;
+  }
 
   /// Give a slot back, for when the brick it was allocated for could not be fetched after all.
   void Release(const Key& key);

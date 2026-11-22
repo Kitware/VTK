@@ -230,11 +230,13 @@ void vtkWebGPUVolumeBrickPool::EnsureTexture(Kind kind)
 }
 
 //------------------------------------------------------------------------------
-void vtkWebGPUVolumeBrickPool::Upload(Kind kind, std::uint32_t slot, const void* voxels)
+void vtkWebGPUVolumeBrickPool::Upload(
+  Kind kind, std::uint32_t slot, const void* voxels, std::uint32_t count)
 {
   this->EnsureTexture(kind);
   const int index = static_cast<int>(kind);
-  if (this->Textures[index] == nullptr || slot >= this->Capacity)
+  if (this->Textures[index] == nullptr || slot >= this->Capacity || count == 0 ||
+    count > this->SlotsLeftInRow(slot))
   {
     return;
   }
@@ -252,12 +254,12 @@ void vtkWebGPUVolumeBrickPool::Upload(Kind kind, std::uint32_t slot, const void*
 
   WGPUTexelCopyBufferLayout layout = {};
   layout.offset = 0;
-  layout.bytesPerRow = slotSize * bytesPerVoxel;
+  layout.bytesPerRow = count * slotSize * bytesPerVoxel;
   layout.rowsPerImage = slotSize;
 
-  const WGPUExtent3D extent = { slotSize, slotSize, slotSize };
+  const WGPUExtent3D extent = { count * slotSize, slotSize, slotSize };
   const std::size_t bytes =
-    static_cast<std::size_t>(slotSize) * slotSize * slotSize * bytesPerVoxel;
+    static_cast<std::size_t>(count) * slotSize * slotSize * slotSize * bytesPerVoxel;
 
   WGPUQueue queue = wgpuDeviceGetQueue(this->Window->GetDevice());
   wgpuQueueWriteTexture(queue, &destination, voxels, bytes, &layout, &extent);

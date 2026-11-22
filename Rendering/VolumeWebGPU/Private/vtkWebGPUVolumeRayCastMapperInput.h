@@ -39,7 +39,7 @@ struct vtkWebGPUVolumeRayCastMapperInput : public vtkWebGPUVolumeBrickSource
   vtkVolumeProperty* Property = nullptr;
   vtkMatrix4x4* WorldMatrix = nullptr;
 
-  bool FetchBrick(const int brick[3], int slotSize, void* voxels) override;
+  bool FetchBrick(const int brick[3], int slotSize, void* voxels, int rowLength) override;
   bool FetchMask(const int brick[3], int slotSize, unsigned char* voxels) override;
 
   /// Two bytes per voxel: the first non zero where the voxel is not to be drawn, the second
@@ -140,8 +140,8 @@ struct vtkWebGPUVolumeRayCastMapperInput : public vtkWebGPUVolumeBrickSource
   std::vector<std::size_t> PendingCells;
   /// Turn the sixteen bit integers of a brick into what the pool stores: unsigned, low byte
   /// first. Nothing to do for a brick of any other kind.
-  void FinishShortBrick(int slotSize, void* voxels) const;
-  bool FetchStreamedBrick(const int brick[3], int slotSize, void* voxels);
+  void FinishShortBrick(int slotSize, void* voxels, int rowLength) const;
+  bool FetchStreamedBrick(const int brick[3], int slotSize, void* voxels, int rowLength);
 
   /**
    * Read \a extent, in the source's own index space, from \a source through the pipeline. The
