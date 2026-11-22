@@ -74,6 +74,10 @@ struct vtkWebGPUVolumeRayCastMapperInput : public vtkWebGPUVolumeBrickSource
 
   /// Whether the scalars go to the device as bytes rather than floats.
   bool BytePool = false;
+  /// Whether they go as the two bytes of a sixteen bit integer, and whether that integer is
+  /// signed, in which case it is stored offset so that it is not.
+  bool ShortPool = false;
+  bool SignedShortPool = false;
   int PoolChannels = 1;
 
   int Dimensions[3] = { 0, 0, 0 };
@@ -134,6 +138,9 @@ struct vtkWebGPUVolumeRayCastMapperInput : public vtkWebGPUVolumeBrickSource
   bool RangeFromFunctions = false;
   /// Cells measured as their bricks arrived, which the coordinator has not been told of yet.
   std::vector<std::size_t> PendingCells;
+  /// Turn the sixteen bit integers of a brick into what the pool stores: unsigned, low byte
+  /// first. Nothing to do for a brick of any other kind.
+  void FinishShortBrick(int slotSize, void* voxels) const;
   bool FetchStreamedBrick(const int brick[3], int slotSize, void* voxels);
 
   /**

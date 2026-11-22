@@ -7,6 +7,7 @@
 #include "vtkAbstractMapper.h"
 #include "vtkAlgorithm.h"
 #include "vtkDataArray.h"
+#include "vtkEndian.h"
 #include "vtkImageData.h"
 #include "vtkInformation.h"
 #include "vtkInformationVector.h"
@@ -222,6 +223,33 @@ bool vtkWebGPUVolumeRayCastMapperInput::FetchMask(
 }
 
 //------------------------------------------------------------------------------
+void vtkWebGPUVolumeRayCastMapperInput::FinishShortBrick(int slotSize, void* voxels) const
+{
+  if (!this->ShortPool)
+  {
+    return;
+  }
+  auto* out = static_cast<unsigned short*>(voxels);
+  const std::size_t count = static_cast<std::size_t>(slotSize) * slotSize * slotSize;
+  if (this->SignedShortPool)
+  {
+    // Flipping the top bit adds 32768 to a signed value read as unsigned, so the order of the
+    // values is the order of what is stored, as a filter needs it to be.
+    for (std::size_t i = 0; i < count; ++i)
+    {
+      out[i] ^= 0x8000u;
+    }
+  }
+#ifdef VTK_WORDS_BIGENDIAN
+  // The shader takes the first byte of a texel for the low one.
+  for (std::size_t i = 0; i < count; ++i)
+  {
+    out[i] = static_cast<unsigned short>((out[i] << 8) | (out[i] >> 8));
+  }
+#endif
+}
+
+//------------------------------------------------------------------------------
 bool vtkWebGPUVolumeRayCastMapperInput::FetchStreamedBrick(
   const int brick[3], int slotSize, void* voxels)
 {
@@ -278,6 +306,10 @@ bool vtkWebGPUVolumeRayCastMapperInput::FetchStreamedBrick(
         ExtractBrick(static_cast<const VTK_TT*>(source), components, channels, this->Dimensions,
           brickSize, brick, slotSize, static_cast<unsigned char*>(voxels), blockOrigin,
           blockDimensions);
+      } else if (this->ShortPool) {
+        ExtractBrick(static_cast<const VTK_TT*>(source), components, channels, this->Dimensions,
+          brickSize, brick, slotSize, static_cast<unsigned short*>(voxels), blockOrigin,
+          blockDimensions);
       } else {
         ExtractBrick(static_cast<const VTK_TT*>(source), components, channels, this->Dimensions,
           brickSize, brick, slotSize, static_cast<float*>(voxels), blockOrigin, blockDimensions);
@@ -285,6 +317,7 @@ bool vtkWebGPUVolumeRayCastMapperInput::FetchStreamedBrick(
     default:
       return false;
   }
+  this->FinishShortBrick(slotSize, voxels);
 
   // The brick is also the first look anyone has had at its cells.
   for (int component = 0; component < this->NumberOfComponents; ++component)
@@ -328,6 +361,10 @@ bool vtkWebGPUVolumeRayCastMapperInput::FetchBrick(const int brick[3], int slotS
         ExtractBrick(static_cast<const VTK_TT*>(source), components, channels, this->Dimensions,
           brickSize, brick, slotSize, static_cast<unsigned char*>(voxels), WholeOrigin,
           this->Dimensions);
+      } else if (this->ShortPool) {
+        ExtractBrick(static_cast<const VTK_TT*>(source), components, channels, this->Dimensions,
+          brickSize, brick, slotSize, static_cast<unsigned short*>(voxels), WholeOrigin,
+          this->Dimensions);
       } else {
         ExtractBrick(static_cast<const VTK_TT*>(source), components, channels, this->Dimensions,
           brickSize, brick, slotSize, static_cast<float*>(voxels), WholeOrigin, this->Dimensions);
@@ -335,6 +372,7 @@ bool vtkWebGPUVolumeRayCastMapperInput::FetchBrick(const int brick[3], int slotS
     default:
       return false;
   }
+  this->FinishShortBrick(slotSize, voxels);
 
   if (this->AOSYAxisScalars != nullptr && channels > 1)
   {

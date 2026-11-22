@@ -33,6 +33,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 
@@ -494,14 +495,26 @@ void vtkWebGPUVolumeRayCastMapper::vtkInternals::UpdateVolumeData(Input& input, 
                                           << " components, only the first four are rendered.");
   }
 
-  // Eight bit data stays eight bit on the device and is scaled back up in the shader. Everything
-  // else becomes single precision float, which is exact for the types that fit.
+  // Eight bit data stays eight bit on the device and is scaled back up in the shader. Sixteen bit
+  // integers stay sixteen bit, below. Everything else becomes single precision float, which is
+  // exact for the types that fit.
   input.BytePool = scalars->GetDataType() == VTK_UNSIGNED_CHAR &&
     (input.YAxisScalars == nullptr || input.YAxisScalars->GetDataType() == VTK_UNSIGNED_CHAR);
   input.ValueScale = input.BytePool ? 255.0f : 1.0f;
   input.ValueBias = 0.0f;
   // A second axis array takes the channel a second component would have taken.
   input.PoolChannels = (input.NumberOfComponents > 1 || input.YAxisScalars != nullptr) ? 4 : 1;
+  // A single component of sixteen bit integers goes as its two bytes: half of what a float
+  // takes to send and to keep. The environment variable puts it back in the float pool, for a
+  // device whose filtering of bytes turns out too coarse to rebuild the integer from.
+  input.SignedShortPool = scalars->GetDataType() == VTK_SHORT;
+  input.ShortPool = input.PoolChannels == 1 &&
+    (input.SignedShortPool || scalars->GetDataType() == VTK_UNSIGNED_SHORT) &&
+    std::getenv("VTK_WEBGPU_VOLUME_NO_SHORT_POOL") == nullptr;
+  if (input.ShortPool && input.SignedShortPool)
+  {
+    input.ValueBias = -32768.0f;
+  }
   input.RangeFromFunctions = false;
   if (input.Streaming)
   {
@@ -1017,6 +1030,7 @@ void vtkWebGPUVolumeRayCastMapper::vtkInternals::SyncDeviceResources(
     contribution.ClippingPlanes = this->Self->GetClippingPlanes();
     contribution.BrickSource = &input;
     contribution.BytePool = input.BytePool;
+    contribution.ShortPool = input.ShortPool;
     contribution.PoolChannels = input.PoolChannels;
     contribution.CellData = input.CellData;
     contribution.HasMask = !input.Hidden.empty();

@@ -216,6 +216,18 @@ struct PageEntry
 static_assert(sizeof(PageEntry) == 8, "PageEntry must match the WGSL layout");
 
 constexpr std::uint32_t PageResident = 1u;
+// The pool a volume's bricks go to, which is chosen by channels rather than components: a second
+// transfer function axis array rides in a channel of its own.
+vtkWebGPUVolumeBrickPool::Kind PoolKindOf(const vtkWebGPUVolumeRayCastContribution& contribution)
+{
+  using Kind = vtkWebGPUVolumeBrickPool::Kind;
+  if (contribution.PoolChannels > 1)
+  {
+    return contribution.BytePool ? Kind::ByteRGBA : Kind::FloatRGBA;
+  }
+  return contribution.BytePool ? Kind::Byte : contribution.ShortPool ? Kind::Short : Kind::Float;
+}
+
 // PipelineKey::PoolKind of a pass whose volumes are not all in one pool. Shared with
 // VolumeRayCast.wgsl.
 constexpr std::uint32_t PoolPerVolume = 4u;
@@ -388,8 +400,7 @@ void SetAppearance(const vtkWebGPUVolumeRayCastContribution& contribution, int p
 
   // The pool the bricks were uploaded to, which is chosen by channels rather than components:
   // a second transfer function axis array rides in a channel of its own.
-  params.PoolKind = static_cast<std::uint32_t>(
-    (contribution.BytePool ? 0 : 1) + (contribution.PoolChannels > 1 ? 2 : 0));
+  params.PoolKind = static_cast<std::uint32_t>(PoolKindOf(contribution));
   params.CellSize = static_cast<float>(std::max(contribution.CellSize, 1));
   params.OpacityUnitDistance =
     static_cast<float>(std::max(property->GetScalarOpacityUnitDistance(appearance - 1), 1.0e-6));
@@ -1684,6 +1695,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateResidency(
   const std::size_t voxels = static_cast<std::size_t>(slotSize) * slotSize * slotSize;
   std::vector<float> floatBrick;
   std::vector<unsigned char> byteBrick;
+  std::vector<unsigned short> shortBrick;
   std::vector<unsigned char> maskBrick;
   int allowance = this->Self->GetMaximumBricksPerFrame();
 
@@ -1722,6 +1734,11 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateResidency(
       byteBrick.resize(voxels * channels);
       destination = byteBrick.data();
     }
+    else if (contribution.ShortPool)
+    {
+      shortBrick.resize(voxels * channels);
+      destination = shortBrick.data();
+    }
     else
     {
       floatBrick.resize(voxels * channels);
@@ -1734,8 +1751,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateResidency(
       continue;
     }
 
-    const auto kind = static_cast<vtkWebGPUVolumeBrickPool::Kind>(
-      (contribution.BytePool ? 0 : 1) + (channels > 1 ? 2 : 0));
+    const auto kind = PoolKindOf(contribution);
     this->Pool.Upload(kind, slot, destination);
 
     // What is hidden travels with the voxels, into the same slot of the mask pool.
@@ -2159,7 +2175,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateBindGroup(vtkWebGPUR
 
   if (this->BindGroupLayout == nullptr)
   {
-    std::vector<WGPUBindGroupLayoutEntry> entries(17, WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT);
+    std::vector<WGPUBindGroupLayoutEntry> entries(18, WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT);
 
     entries[0].binding = 0;
     entries[0].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
@@ -2190,9 +2206,10 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateBindGroup(vtkWebGPUR
     entries[7].texture.sampleType = WGPUTextureSampleType_Depth;
     entries[7].texture.viewDimension = WGPUTextureViewDimension_2D;
 
-    // One pool per way of storing scalars: one and four channels, eight bit and float. The
+    // One pool per way of storing scalars: one and four channels, eight bit and float, and one
+    // channel of sixteen bit integers. The
     // number of volumes a pass can hold is therefore not a number of texture bindings.
-    for (int i : { 8, 9, 11, 12 })
+    for (int i : { 8, 9, 11, 12, 17 })
     {
       entries[i].binding = static_cast<std::uint32_t>(i);
       entries[i].visibility = WGPUShaderStage_Fragment;
@@ -2240,7 +2257,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateBindGroup(vtkWebGPUR
     return;
   }
 
-  std::vector<WGPUBindGroupEntry> entries(17, WGPU_BIND_GROUP_ENTRY_INIT);
+  std::vector<WGPUBindGroupEntry> entries(18, WGPU_BIND_GROUP_ENTRY_INIT);
 
   entries[0].binding = 0;
   entries[0].buffer = this->GlobalUniformBuffer;
@@ -2286,6 +2303,8 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateBindGroup(vtkWebGPUR
   entries[12].textureView = this->Pool.GetView(vtkWebGPUVolumeBrickPool::Kind::FloatRGBA);
   entries[13].binding = 13;
   entries[13].textureView = this->Pool.GetView(vtkWebGPUVolumeBrickPool::Kind::Mask);
+  entries[17].binding = 17;
+  entries[17].textureView = this->Pool.GetView(vtkWebGPUVolumeBrickPool::Kind::Short);
 
   // A binding cannot be left empty, so a pass with no two dimensional function still binds the
   // one dimensional colours in its place; nothing reads them there.
@@ -2680,7 +2699,11 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::Render(
     }
     bricks += count;
     const std::uint32_t channels = static_cast<std::uint32_t>(contribution.PoolChannels);
-    bytesPerVoxel = std::max(bytesPerVoxel, channels * (contribution.BytePool ? 1u : 4u));
+    bytesPerVoxel = std::max(bytesPerVoxel,
+      channels *
+        (contribution.BytePool       ? 1u
+            : contribution.ShortPool ? 2u
+                                     : 4u));
   }
   this->Pool.Configure(window, brickSize,
     static_cast<std::size_t>(this->Self->GetBrickPoolSizeMB()) << 20, bricks, bytesPerVoxel);

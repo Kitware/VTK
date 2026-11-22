@@ -83,9 +83,12 @@ struct vtkWebGPUVolumeRayCastContribution
   /// Clipping planes of the mapper that owns this input, if any.
   vtkPlaneCollection* ClippingPlanes = nullptr;
 
-  /// Where the coordinator asks for voxels, and whether they come back as bytes or floats.
+  /// Where the coordinator asks for voxels, and whether they come back as bytes, sixteen bit
+  /// integers or floats.
   vtkWebGPUVolumeBrickSource* BrickSource = nullptr;
   bool BytePool = false;
+  /// Or as the two bytes of a sixteen bit integer.
+  bool ShortPool = false;
   /// How many channels of a pool slot one voxel takes. More than the components alone when a
   /// second axis array rides along with them.
   int PoolChannels = 1;

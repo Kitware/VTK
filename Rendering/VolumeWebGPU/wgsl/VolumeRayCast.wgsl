@@ -179,6 +179,7 @@ const POOL_BYTE_RGBA: u32 = 2u;
 const POOL_FLOAT_RGBA: u32 = 3u;
 // POOL_KIND of a pass whose volumes do not agree on one.
 const POOL_PER_VOLUME: u32 = 4u;
+const POOL_SHORT: u32 = 5u;
 
 // One entry per brick of every volume. Bricks that are resident say where in the pool's grid of
 // slots they sit, ten bits an axis; the rest are stepped over until they arrive.
@@ -200,6 +201,8 @@ struct Page {
 @group(0) @binding(9) var pool_float: texture_3d<f32>;
 @group(0) @binding(11) var pool_byte_rgba: texture_3d<f32>;
 @group(0) @binding(12) var pool_float_rgba: texture_3d<f32>;
+// Sixteen bit integers as their two bytes, the low one first.
+@group(0) @binding(17) var pool_short: texture_3d<f32>;
 // One byte per voxel, non zero where the voxel is not to be drawn.
 @group(0) @binding(13) var pool_mask: texture_3d<f32>;
 // Colour and opacity together, indexed by where the sample sits in the data range along x and by
@@ -318,6 +321,12 @@ fn samplePool(kind: u32, uv: vec3<f32>) -> vec4<f32> {
     }
     case 2u: { return textureSampleLevel(pool_byte_rgba, transfer_function_sampler, uv, 0.0); }
     case 3u: { return textureSampleLevel(pool_float_rgba, transfer_function_sampler, uv, 0.0); }
+    case 5u: {
+      // Each byte is filtered on its own and the two are put together after, which gives what
+      // filtering the whole integers would have: the filter is a weighted sum.
+      let bytes = textureSampleLevel(pool_short, transfer_function_sampler, uv, 0.0).rg;
+      return vec4<f32>(dot(bytes, vec2<f32>(255.0, 65280.0)), 0.0, 0.0, 0.0);
+    }
     default: {
       return vec4<f32>(textureSampleLevel(pool_float, transfer_function_sampler, uv, 0.0).r, 0.0, 0.0, 0.0);
     }
