@@ -55,7 +55,11 @@ public:
     /// Two bytes per voxel: whether it is hidden, by a ghost, blanking or a binary mask, and its
     /// label for a volume drawn through a label map. Shares slot numbering with the scalar pool.
     Mask = 4,
-    Count = 5
+    /// Sixteen bit integers, one component, as the two bytes they are made of. Both filter like
+    /// any other bytes and the shader puts them back together, which is exact because filtering
+    /// is linear, and needs no format a device may not have.
+    Short = 5,
+    Count = 6
   };
 
   /// Identifies one brick of one volume for as long as the volume keeps offering itself.

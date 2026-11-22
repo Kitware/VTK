@@ -25,6 +25,7 @@ WGPUTextureFormat FormatOf(Kind kind)
     case Kind::Byte:
       return WGPUTextureFormat_R8Unorm;
     case Kind::Mask:
+    case Kind::Short:
       return WGPUTextureFormat_RG8Unorm;
     case Kind::ByteRGBA:
       return WGPUTextureFormat_RGBA8Unorm;
@@ -42,6 +43,7 @@ std::uint32_t BytesPerVoxel(Kind kind)
     case Kind::Byte:
       return 1u;
     case Kind::Mask:
+    case Kind::Short:
       return 2u;
     case Kind::ByteRGBA:
       return 4u;
@@ -60,6 +62,8 @@ const char* LabelOf(Kind kind)
       return "VolumeBrickPoolByte";
     case Kind::Mask:
       return "VolumeBrickPoolMask";
+    case Kind::Short:
+      return "VolumeBrickPoolShort";
     case Kind::ByteRGBA:
       return "VolumeBrickPoolByteRGBA";
     case Kind::FloatRGBA:
