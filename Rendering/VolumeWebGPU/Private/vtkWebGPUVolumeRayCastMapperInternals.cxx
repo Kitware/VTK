@@ -24,6 +24,7 @@
 #include "vtkMultiVolume.h"
 #include "vtkPiecewiseFunction.h"
 #include "vtkPointData.h"
+#include "vtkSMPTools.h"
 #include "vtkStreamingDemandDrivenPipeline.h"
 #include "vtkUnsignedCharArray.h"
 #include "vtkVolume.h"
@@ -65,68 +66,92 @@ std::uint16_t PackHalf(float value)
 
 //------------------------------------------------------------------------------
 // Scalar extremes of every cell, including one voxel of overlap on the far side so the range also
-// covers what interpolation can produce inside the cell.
+// covers what interpolation can produce inside the cell, and with them the extremes of the whole
+// component, in \a range, which every voxel has been looked at for by then.
 template <typename T>
 void MeasureCells(const T* texels, int components, int component, const int dimensions[3],
   int cellSize, const int cellDimensions[3], std::vector<float>& minimum,
-  std::vector<float>& maximum)
+  std::vector<float>& maximum, double range[2])
 {
   const vtkIdType sliceStride = static_cast<vtkIdType>(dimensions[0]) * dimensions[1];
   const std::size_t count =
     static_cast<std::size_t>(cellDimensions[0]) * cellDimensions[1] * cellDimensions[2];
-  minimum.assign(count, std::numeric_limits<float>::max());
-  maximum.assign(count, std::numeric_limits<float>::lowest());
+  minimum.resize(count);
+  maximum.resize(count);
+  // What each layer of cells found, kept in the type of the data so that the range is exact.
+  std::vector<T> layerLow(cellDimensions[2], std::numeric_limits<T>::max());
+  std::vector<T> layerHigh(cellDimensions[2], std::numeric_limits<T>::lowest());
 
-  for (int bz = 0; bz < cellDimensions[2]; ++bz)
-  {
-    const int z0 = bz * cellSize;
-    const int z1 = std::min(z0 + cellSize, dimensions[2] - 1);
-    for (int by = 0; by < cellDimensions[1]; ++by)
+  // This is every voxel of the volume, each time it changes. A cell is a short run of each row
+  // it covers, too short to be compared many voxels at a time, so the rows a line of cells
+  // covers are first folded into one, at their full length, and that one is cut into cells.
+  vtkSMPTools::For(0, cellDimensions[2],
+    [&](vtkIdType begin, vtkIdType end)
     {
-      const int y0 = by * cellSize;
-      const int y1 = std::min(y0 + cellSize, dimensions[1] - 1);
-      for (int bx = 0; bx < cellDimensions[0]; ++bx)
+      const int width = dimensions[0];
+      std::vector<T> columnLow(width);
+      std::vector<T> columnHigh(width);
+      for (int bz = static_cast<int>(begin); bz < static_cast<int>(end); ++bz)
       {
-        const int x0 = bx * cellSize;
-        const int x1 = std::min(x0 + cellSize, dimensions[0] - 1);
-
-        // Compared in the type of the data and over a run of it, which the compiler can do
-        // many voxels at a time: this is every voxel of the volume, each time it changes.
-        T low = std::numeric_limits<T>::max();
-        T high = std::numeric_limits<T>::lowest();
-        for (int z = z0; z <= z1; ++z)
+        const int z0 = bz * cellSize;
+        const int z1 = std::min(z0 + cellSize, dimensions[2] - 1);
+        for (int by = 0; by < cellDimensions[1]; ++by)
         {
-          for (int y = y0; y <= y1; ++y)
+          const int y0 = by * cellSize;
+          const int y1 = std::min(y0 + cellSize, dimensions[1] - 1);
+          std::fill(columnLow.begin(), columnLow.end(), std::numeric_limits<T>::max());
+          std::fill(columnHigh.begin(), columnHigh.end(), std::numeric_limits<T>::lowest());
+          T* low = columnLow.data();
+          T* high = columnHigh.data();
+          for (int z = z0; z <= z1; ++z)
           {
-            const vtkIdType row = z * sliceStride + static_cast<vtkIdType>(y) * dimensions[0];
-            const T* run = texels + (row + x0) * components + component;
-            const int length = x1 - x0 + 1;
-            if (components == 1)
+            for (int y = y0; y <= y1; ++y)
             {
-              for (int x = 0; x < length; ++x)
+              const vtkIdType row = z * sliceStride + static_cast<vtkIdType>(y) * dimensions[0];
+              const T* run = texels + row * components + component;
+              if (components == 1)
               {
-                low = std::min(low, run[x]);
-                high = std::max(high, run[x]);
+                for (int x = 0; x < width; ++x)
+                {
+                  low[x] = std::min(low[x], run[x]);
+                  high[x] = std::max(high[x], run[x]);
+                }
               }
-            }
-            else
-            {
-              for (int x = 0; x < length; ++x)
+              else
               {
-                low = std::min(low, run[x * components]);
-                high = std::max(high, run[x * components]);
+                for (int x = 0; x < width; ++x)
+                {
+                  low[x] = std::min(low[x], run[x * components]);
+                  high[x] = std::max(high[x], run[x * components]);
+                }
               }
             }
           }
+
+          const std::size_t line = (static_cast<std::size_t>(bz) * cellDimensions[1] + by) *
+            static_cast<std::size_t>(cellDimensions[0]);
+          for (int bx = 0; bx < cellDimensions[0]; ++bx)
+          {
+            const int x0 = bx * cellSize;
+            const int x1 = std::min(x0 + cellSize, width - 1);
+            T cellLow = low[x0];
+            T cellHigh = high[x0];
+            for (int x = x0 + 1; x <= x1; ++x)
+            {
+              cellLow = std::min(cellLow, low[x]);
+              cellHigh = std::max(cellHigh, high[x]);
+            }
+            minimum[line + bx] = static_cast<float>(cellLow);
+            maximum[line + bx] = static_cast<float>(cellHigh);
+            layerLow[bz] = std::min(layerLow[bz], cellLow);
+            layerHigh[bz] = std::max(layerHigh[bz], cellHigh);
+          }
         }
-        const std::size_t index =
-          static_cast<std::size_t>(bz) * cellDimensions[1] * cellDimensions[0] +
-          static_cast<std::size_t>(by) * cellDimensions[0] + bx;
-        minimum[index] = static_cast<float>(low);
-        maximum[index] = static_cast<float>(high);
       }
-    }
-  }
+    });
+
+  range[0] = static_cast<double>(*std::min_element(layerLow.begin(), layerLow.end()));
+  range[1] = static_cast<double>(*std::max_element(layerHigh.begin(), layerHigh.end()));
 }
 
 } // anonymous namespace
@@ -536,17 +561,6 @@ void vtkWebGPUVolumeRayCastMapper::vtkInternals::UpdateVolumeData(Input& input, 
         << "vtkDataObject::FIELD_RANGE() from the source to map them over the data's.");
     }
   }
-  else
-  {
-    for (int component = 0; component < 4; ++component)
-    {
-      scalars->GetRange(input.DataRange[component], std::min(component, available - 1));
-    }
-    if (input.YAxisScalars != nullptr)
-    {
-      input.YAxisScalars->GetRange(input.DataRange[1], 0);
-    }
-  }
 
   input.CellSize = cellSize;
   for (int i = 0; i < 3; ++i)
@@ -580,15 +594,39 @@ void vtkWebGPUVolumeRayCastMapper::vtkInternals::UpdateVolumeData(Input& input, 
       const int read = std::min(component, available - 1);
       switch (scalars->GetDataType())
       {
-        vtkTemplateMacro(
-          MeasureCells(static_cast<const VTK_TT*>(source), available, read, dimensions, cellSize,
-            input.CellDimensions, input.CellMinimum[component], input.CellMaximum[component]));
+        vtkTemplateMacro(MeasureCells(static_cast<const VTK_TT*>(source), available, read,
+          dimensions, cellSize, input.CellDimensions, input.CellMinimum[component],
+          input.CellMaximum[component], input.DataRange[component]));
         default:
           vtkErrorWithObjectMacro(
             this->Self, << "Unsupported scalar type on input " << input.Port << ".");
           input.CellSize = 0;
           return;
       }
+    }
+
+    // Measuring the cells read every voxel, so the range of the data came with them and the
+    // array is not walked a second time to find it. A component that is not rendered has no
+    // cells; it has the range of the array's component of that number, or of its last one.
+    for (int component = 0; component < 4; ++component)
+    {
+      const int read = std::min(component, available - 1);
+      double* range = input.DataRange[component];
+      if (component >= input.NumberOfComponents && read < input.NumberOfComponents)
+      {
+        range[0] = input.DataRange[read][0];
+        range[1] = input.DataRange[read][1];
+      }
+      // Nothing compares in an array of nothing but NaN, which is left to the array to describe.
+      if (component >= input.NumberOfComponents ? read >= input.NumberOfComponents
+                                                : range[0] > range[1])
+      {
+        scalars->GetRange(range, read);
+      }
+    }
+    if (input.YAxisScalars != nullptr)
+    {
+      input.YAxisScalars->GetRange(input.DataRange[1], 0);
     }
 
     this->UpdateHiddenVoxels(input);
