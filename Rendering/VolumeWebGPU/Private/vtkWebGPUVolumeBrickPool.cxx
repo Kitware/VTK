@@ -14,8 +14,6 @@ VTK_ABI_NAMESPACE_BEGIN
 
 namespace
 {
-constexpr std::uint32_t MaximumTextureDimension = 2048;
-
 using Kind = vtkWebGPUVolumeBrickPool::Kind;
 
 WGPUTextureFormat FormatOf(Kind kind)
@@ -72,6 +70,18 @@ const char* LabelOf(Kind kind)
       return "VolumeBrickPoolFloat";
   }
 }
+}
+
+//------------------------------------------------------------------------------
+WGPUTextureFormat vtkWebGPUVolumeBrickPool::GetFormat(Kind kind)
+{
+  return FormatOf(kind);
+}
+
+//------------------------------------------------------------------------------
+std::uint32_t vtkWebGPUVolumeBrickPool::GetBytesPerVoxel(Kind kind)
+{
+  return BytesPerVoxel(kind);
 }
 
 //------------------------------------------------------------------------------

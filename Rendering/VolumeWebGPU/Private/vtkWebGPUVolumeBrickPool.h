@@ -133,6 +133,15 @@ public:
   /// Views of the pool textures. A kind that no volume has used yet is a one voxel placeholder.
   WGPUTextureView GetView(Kind kind);
 
+  ///@{
+  /// What a voxel of \a kind is on the device, for a volume that is kept outside the pool.
+  static WGPUTextureFormat GetFormat(Kind kind);
+  static std::uint32_t GetBytesPerVoxel(Kind kind);
+  ///@}
+
+  /// The most voxels a texture may have along an axis, which every device allows.
+  static constexpr std::uint32_t MaximumTextureDimension = 2048;
+
   /// Whether \a kind has been asked for since the pool was configured.
   bool IsUsed(Kind kind) const { return this->Textures[static_cast<int>(kind)] != nullptr; }
 
