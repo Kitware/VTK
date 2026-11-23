@@ -2968,6 +2968,12 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::Render(
     // Whichever way it was kept is not the way it is going to be read.
     this->WholeVolume = whole;
     this->ReleaseWholeVolume();
+    if (whole)
+    {
+      // Nothing is left for the pool to hold, and what it grew to is not kept beside the volume.
+      this->Pool.ReleaseGraphicsResources();
+      this->BrickContent.clear();
+    }
     for (const auto& contribution : this->Contributions)
     {
       this->Pool.Forget(contribution.BrickSource);
