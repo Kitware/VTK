@@ -53,10 +53,12 @@ void ExtractBrick(const T* source, int components, int channels, const int dimen
       {
         runBegin = std::clamp(-firstColumn, 0, slotSize);
         runEnd = std::clamp(dimensions[0] - firstColumn, runBegin, slotSize);
-        const T* run = source + row + (firstColumn - blockOrigin[0]);
+        // Pointed at the first voxel that is there, rather than at where one before the volume
+        // would have been.
+        const T* run = source + row + (firstColumn + runBegin - blockOrigin[0]);
         for (int x = runBegin; x < runEnd; ++x)
         {
-          out[x] = static_cast<D>(run[x]);
+          out[x] = static_cast<D>(run[x - runBegin]);
         }
       }
       for (int x = 0; x < slotSize; ++x)
