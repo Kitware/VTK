@@ -396,11 +396,19 @@ private:
   friend class vtkWebGPUActor;
   // For the mapper to query 'HasImageBasedLighting' and DeviceResourcesSyncTime
   friend class vtkWebGPUPolyDataMapper;
+  // For the selector to query 'DrewPointSelection'
+  friend class vtkWebGPUHardwareSelector;
 
   /**
    * Returns true when the image based lighting textures are ready to be bound.
    */
   bool HasImageBasedLighting() const { return this->ImageBasedLightingReady; }
+
+  /**
+   * Whether the last frame was drawn for a selection of points. Such a frame holds nothing but
+   * points, and their ids are in the ids attachment where a frame has the ids of cells.
+   */
+  bool DrewPointSelection = false;
 
   vtkWebGPURenderer(const vtkWebGPURenderer&) = delete;
   void operator=(const vtkWebGPURenderer&) = delete;

@@ -19,6 +19,7 @@
 #include "vtkCollectionRange.h"
 #include "vtkCuller.h"
 #include "vtkCullerCollection.h"
+#include "vtkDataObject.h"
 #include "vtkFrameBufferObjectBase.h"
 #include "vtkHardwareSelector.h"
 #include "vtkLight.h"
@@ -1221,6 +1222,9 @@ void vtkWebGPURenderer::ConfigurePasses()
 //------------------------------------------------------------------------------
 void vtkWebGPURenderer::UpdateBuffers()
 {
+  vtkHardwareSelector* selector = this->GetSelector();
+  this->DrewPointSelection = selector != nullptr &&
+    selector->GetFieldAssociation() == vtkDataObject::FIELD_ASSOCIATION_POINTS;
   this->ConfigurePasses();
   this->RenderStage = RenderStageEnum::SyncDeviceResources;
   this->DeviceResourcesSyncTime.Modified();
