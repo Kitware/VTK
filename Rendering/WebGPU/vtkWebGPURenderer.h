@@ -324,6 +324,18 @@ public:
   vtkProp* GetPropWithId(vtkTypeUInt32 id);
 
   /**
+   * The id of the prop this renderer is drawing: its position in the list that
+   * GetPropWithId() reads. A mapper whose prop is not in that list itself, as
+   * the images of a vtkImageStack and the parts of an assembly are not, writes
+   * this id into the ids attachment, so that a selection names the prop the
+   * renderer holds. When a vtkRenderPass goes through the props, the id is that
+   * of the prop the pass names with SetCurrentProp(). Outside of a call to one
+   * of the props, and when a pass does not say which one it renders, it is an
+   * id that no prop has, for which GetPropWithId() returns nullptr.
+   */
+  vtkTypeUInt32 GetCurrentPropId() const;
+
+  /**
    * Whether the pass currently being recorded is the translucent one. A prop
    * with both opaque and translucent geometry is asked to render in both passes,
    * so a mapper that draws all of its geometry each time needs this to avoid
@@ -409,6 +421,12 @@ private:
    * points, and their ids are in the ids attachment where a frame has the ids of cells.
    */
   bool DrewPointSelection = false;
+
+  /**
+   * See GetCurrentPropId().
+   */
+  static constexpr vtkTypeUInt32 NoPropId = 0xFFFFFFFFu;
+  vtkTypeUInt32 CurrentPropId = NoPropId;
 
   vtkWebGPURenderer(const vtkWebGPURenderer&) = delete;
   void operator=(const vtkWebGPURenderer&) = delete;

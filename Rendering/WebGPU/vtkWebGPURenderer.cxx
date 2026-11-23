@@ -577,6 +577,20 @@ void vtkWebGPURenderer::WarnIfCullingWithRenderBundles()
 }
 
 //------------------------------------------------------------------------------
+vtkTypeUInt32 vtkWebGPURenderer::GetCurrentPropId() const
+{
+  if (this->CurrentPropId != NoPropId || this->CurrentProp == nullptr)
+  {
+    return this->CurrentPropId;
+  }
+  // A vtkRenderPass is going through the props, and has named the one it renders.
+  const auto found = std::find(this->PropArray.begin(), this->PropArray.end(), this->CurrentProp);
+  return found != this->PropArray.end()
+    ? static_cast<vtkTypeUInt32>(std::distance(this->PropArray.begin(), found))
+    : NoPropId;
+}
+
+//------------------------------------------------------------------------------
 vtkProp* vtkWebGPURenderer::GetPropWithId(vtkTypeUInt32 id)
 {
   if (id >= this->PropArray.size())
@@ -1369,6 +1383,7 @@ int vtkWebGPURenderer::UpdateGeometry(vtkFrameBufferObjectBase* /*fbo=nullptr*/)
     {
       for (std::size_t i = 0; i < this->PropArray.size(); i++)
       {
+        this->CurrentPropId = static_cast<vtkTypeUInt32>(i);
         this->NumberOfPropsRendered += this->PropArray[i]->RenderVolumetricGeometry(this);
       }
     }
@@ -1381,9 +1396,11 @@ int vtkWebGPURenderer::UpdateGeometry(vtkFrameBufferObjectBase* /*fbo=nullptr*/)
           mapper2D->SetPropId(static_cast<vtkTypeUInt32>(i));
         }
       }
+      this->CurrentPropId = static_cast<vtkTypeUInt32>(i);
       this->NumberOfPropsRendered += this->PropArray[i]->RenderOverlay(this);
     }
   }
+  this->CurrentPropId = NoPropId;
 
   this->RenderTime.Modified();
 
@@ -1408,8 +1425,10 @@ int vtkWebGPURenderer::UpdateOpaquePolygonalGeometry()
         {
           wgpuActor->SetId(static_cast<vtkTypeUInt32>(i));
         }
+        this->CurrentPropId = static_cast<vtkTypeUInt32>(i);
         this->PropArray[i]->RenderOpaqueGeometry(this);
       }
+      this->CurrentPropId = NoPropId;
       result += static_cast<int>(this->PropArray.size());
     }
     break;
@@ -1424,7 +1443,9 @@ int vtkWebGPURenderer::UpdateOpaquePolygonalGeometry()
         }
         else
         {
+          this->CurrentPropId = static_cast<vtkTypeUInt32>(i);
           rendered = this->PropArray[i]->RenderOpaqueGeometry(this);
+          this->CurrentPropId = NoPropId;
         }
         if (rendered > 0)
         {
@@ -1457,8 +1478,10 @@ int vtkWebGPURenderer::UpdateTranslucentPolygonalGeometry()
         {
           wgpuActor->SetId(static_cast<vtkTypeUInt32>(i));
         }
+        this->CurrentPropId = static_cast<vtkTypeUInt32>(i);
         this->PropArray[i]->RenderTranslucentPolygonalGeometry(this);
       }
+      this->CurrentPropId = NoPropId;
       result += static_cast<int>(this->PropArray.size());
     }
     break;
@@ -1473,7 +1496,9 @@ int vtkWebGPURenderer::UpdateTranslucentPolygonalGeometry()
         }
         else
         {
+          this->CurrentPropId = static_cast<vtkTypeUInt32>(i);
           rendered = this->PropArray[i]->RenderTranslucentPolygonalGeometry(this);
+          this->CurrentPropId = NoPropId;
         }
         if (rendered > 0)
         {
@@ -2462,12 +2487,15 @@ void vtkWebGPURenderer::RenderDeferredProps()
   wgpuRenderPassEncoderSetBindGroup(propEncoder, 0, this->SceneBindGroup, 0, nullptr);
   this->ActiveCamera->UpdateViewport(this);
   int unfilteredPropsRendered = 0;
+  // The deferred props are those of PropArray, in its order, so their indices are prop ids.
   if (this->DeferredPropsIncludeVolumes)
   {
-    for (const auto& prop : this->DeferredProps)
+    for (std::size_t i = 0; i < this->DeferredProps.size(); ++i)
     {
+      vtkProp* prop = this->DeferredProps[i];
       if (prop->GetVisibility())
       {
+        this->CurrentPropId = static_cast<vtkTypeUInt32>(i);
         unfilteredPropsRendered += prop->RenderVolumetricGeometry(this);
       }
     }
@@ -2486,8 +2514,10 @@ void vtkWebGPURenderer::RenderDeferredProps()
         mapper2D->SetPropId(static_cast<vtkTypeUInt32>(i));
       }
     }
+    this->CurrentPropId = static_cast<vtkTypeUInt32>(i);
     unfilteredPropsRendered += prop->RenderOverlay(this);
   }
+  this->CurrentPropId = NoPropId;
   this->NumberOfPropsRendered += unfilteredPropsRendered;
   this->UseRenderBundles = previousUseBundles;
   this->WGPURenderEncoder = previousEncoder;
