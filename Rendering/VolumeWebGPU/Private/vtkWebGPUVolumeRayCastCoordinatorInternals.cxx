@@ -2119,6 +2119,13 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateTableLayout()
     this->CellRangeOffsets[index] = rangeCursor;
     rangeCursor += cells * this->CellFunctions[index];
   }
+  // The extremes of the cells are one binding, and a device only takes one so large. Past that
+  // nothing is said of any cell, which draws the same picture without stepping over anything.
+  if (static_cast<std::uint64_t>(rangeCursor) * 2 * sizeof(float) > this->StorageBindingLimit)
+  {
+    std::fill(this->CellFunctions.begin(), this->CellFunctions.end(), 0);
+    std::fill(this->CellRangeOffsets.begin(), this->CellRangeOffsets.end(), 0);
+  }
 }
 
 //------------------------------------------------------------------------------
@@ -2926,6 +2933,11 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::Render(
     this->ReleaseDeviceResources();
   }
   this->DeviceIdentity = device;
+  WGPULimits limits = WGPU_LIMITS_INIT;
+  if (wgpuDeviceGetLimits(device, &limits) == WGPUStatus_Success)
+  {
+    this->StorageBindingLimit = limits.maxStorageBufferBindingSize;
+  }
 
   this->EnsurePlaceholders(window);
   // The pool has to exist before the uniforms, which tell the shader its geometry, and the

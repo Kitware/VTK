@@ -194,6 +194,8 @@ private:
   /// transfer function does. An edit therefore costs a small table and no pass over the cells.
   vtkWebGPU::Buffer CellRangeBuffer;
   std::size_t CellRangeElements = 0;
+  /// The most bytes the device lets one storage binding span.
+  std::uint64_t StorageBindingLimit = ~std::uint64_t(0);
   vtkWebGPU::Buffer OpacityExtremesBuffer;
   std::size_t OpacityExtremesElements = 0;
   vtkWebGPU::Buffer ClassificationParamsBuffer;
