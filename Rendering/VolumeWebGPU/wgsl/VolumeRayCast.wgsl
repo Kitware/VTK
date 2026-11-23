@@ -591,7 +591,9 @@ fn computeGradient(volume_index: u32, tex_coord: vec3<f32>, brick: vec3<i32>,
   // side of the point in the slot it is read from, and nothing has to be worked out per sample.
   let voxel = voxelOf(volume_index, tex_coord);
   let local = voxel - vec3<f32>(brick) * params.brick_size;
-  if ((page.flags & PAGE_RESIDENT) != 0u && all(local >= vec3<f32>(0.0)) &&
+  // Not for nearest neighbour sampling, where each neighbour rounds to a voxel on its own.
+  if (!volumeHas(params.flags, VOLUME_FLAG_NEAREST) &&
+      (page.flags & PAGE_RESIDENT) != 0u && all(local >= vec3<f32>(0.0)) &&
       all(local < vec3<f32>(params.brick_size - 1.0)) && all(voxel >= vec3<f32>(1.0)) &&
       all(voxel <= params.dims - vec3<f32>(2.0))) {
     let uv = poolCoordinate(volume_index, voxel, brick, page);
