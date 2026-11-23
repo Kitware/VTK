@@ -33,6 +33,7 @@ OPTIONAL_DEPENDS
   VTK::RenderingFreeType
   VTK::RenderingGridAxes
   VTK::RenderingImage
+  VTK::RenderingImageWebGPU
   VTK::RenderingLabel
   VTK::RenderingOpenGL2
   VTK::RenderingUI

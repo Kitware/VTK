@@ -712,6 +712,7 @@ Rendering/Image/vtkDepthImageToPointCloud.h
 Rendering/Image/vtkImageResliceMapper.h
 Rendering/Image/vtkImageSliceCollection.h
 Rendering/Image/vtkImageStack.h
+Rendering/ImageWebGPU/vtkWebGPUImageResliceMapper.h
 Rendering/Label/vtkDynamic2DLabelMapper.h
 Rendering/Label/vtkFreeTypeLabelRenderStrategy.h
 Rendering/Label/vtkLabeledDataMapper.h
