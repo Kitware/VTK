@@ -1729,126 +1729,139 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateResidency(
     std::uint32_t Slot;
   };
   std::vector<Arrival> arrivals;
-  for (const Candidate& candidate : wanted)
-  {
-    if ((table[candidate.Page].Flags & PageResident) != 0u)
-    {
-      continue;
-    }
-    if (allowance <= 0)
-    {
-      this->Complete = false;
-      continue;
-    }
-
-    const auto& contribution = this->Contributions[candidate.Volume];
-    if (contribution.BrickSource == nullptr)
-    {
-      continue;
-    }
-    const vtkWebGPUVolumeBrickPool::Key key{ contribution.BrickSource,
-      candidate.Page - this->PageOffsets[candidate.Volume] };
-    const std::uint32_t slot = this->Pool.Allocate(key);
-    if (slot == vtkWebGPUVolumeBrickPool::InvalidSlot)
-    {
-      // The pool is full of bricks this frame is already drawing. What is left arrives next
-      // frame, once the ones behind the camera have aged out.
-      this->Complete = false;
-      continue;
-    }
-    arrivals.push_back({ &candidate, slot });
-    --allowance;
-  }
-  std::sort(arrivals.begin(), arrivals.end(),
-    [](const Arrival& a, const Arrival& b)
-    {
-      return a.Wanted->Volume != b.Wanted->Volume ? a.Wanted->Volume < b.Wanted->Volume
-                                                  : a.Slot < b.Slot;
-    });
-
   // Words, so that the voxels are aligned for whichever kind they turn out to be.
   std::vector<std::uint32_t> run;
   std::vector<unsigned char> maskBrick;
   std::vector<char> fetched;
-  for (std::size_t first = 0; first < arrivals.size();)
+  // A brick that could not be read hands its place in the frame to the next one wanted, so that
+  // one which never can be does not keep the rest from arriving.
+  std::size_t next = 0;
+  while (allowance > 0 && next < wanted.size())
   {
-    const std::size_t volume = arrivals[first].Wanted->Volume;
-    const std::uint32_t slot = arrivals[first].Slot;
-    auto& contribution = this->Contributions[volume];
-
-    // The bricks of this volume that follow one another along a row of the pool.
-    const std::size_t limit =
-      std::min<std::size_t>(this->Pool.SlotsLeftInRow(slot), arrivals.size() - first);
-    std::size_t count = 1;
-    while (count < limit && arrivals[first + count].Wanted->Volume == volume &&
-      arrivals[first + count].Slot == slot + count)
+    arrivals.clear();
+    for (; next < wanted.size() && allowance > 0; ++next)
     {
-      ++count;
-    }
-
-    const std::size_t channels = static_cast<std::size_t>(contribution.PoolChannels);
-    const std::size_t texel = channels *
-      (contribution.BytePool       ? 1u
-          : contribution.ShortPool ? 2u
-                                   : 4u);
-    run.resize((count * voxels * texel + 3) / 4);
-    auto* destination = reinterpret_cast<unsigned char*>(run.data());
-    // A row of the run is a row of each brick in turn.
-    const int rowLength = static_cast<int>(count) * slotSize;
-
-    fetched.assign(count, 0);
-    bool any = false;
-    for (std::size_t i = 0; i < count; ++i)
-    {
-      const Candidate& candidate = *arrivals[first + i].Wanted;
-      if (contribution.BrickSource->FetchBrick(
-            candidate.Brick, slotSize, destination + i * slotSize * texel, rowLength))
-      {
-        fetched[i] = 1;
-        any = true;
-      }
-      else
-      {
-        // Its slot is filled with whatever the run held there, which nothing is told to read.
-        this->Pool.Release(
-          { contribution.BrickSource, candidate.Page - this->PageOffsets[volume] });
-        this->Complete = false;
-      }
-    }
-    if (any)
-    {
-      this->Pool.Upload(
-        PoolKindOf(contribution), slot, destination, static_cast<std::uint32_t>(count));
-    }
-
-    for (std::size_t i = 0; i < count; ++i)
-    {
-      if (!fetched[i])
+      const Candidate& candidate = wanted[next];
+      if ((table[candidate.Page].Flags & PageResident) != 0u)
       {
         continue;
       }
-      const Candidate& candidate = *arrivals[first + i].Wanted;
-      const std::uint32_t place = arrivals[first + i].Slot;
-      // What is hidden travels with the voxels, into the same slot of the mask pool.
-      if (contribution.HasMask)
+
+      const auto& contribution = this->Contributions[candidate.Volume];
+      if (contribution.BrickSource == nullptr)
       {
-        // Two bytes a voxel: whether it is hidden, and what label it carries.
-        maskBrick.resize(voxels * 2);
-        if (contribution.BrickSource->FetchMask(candidate.Brick, slotSize, maskBrick.data()))
+        continue;
+      }
+      const vtkWebGPUVolumeBrickPool::Key key{ contribution.BrickSource,
+        candidate.Page - this->PageOffsets[candidate.Volume] };
+      const std::uint32_t slot = this->Pool.Allocate(key);
+      if (slot == vtkWebGPUVolumeBrickPool::InvalidSlot)
+      {
+        // The pool is full of bricks this frame is already drawing. What is left arrives next
+        // frame, once the ones behind the camera have aged out.
+        this->Complete = false;
+        continue;
+      }
+      arrivals.push_back({ &candidate, slot });
+      --allowance;
+    }
+    std::sort(arrivals.begin(), arrivals.end(),
+      [](const Arrival& a, const Arrival& b)
+      {
+        return a.Wanted->Volume != b.Wanted->Volume ? a.Wanted->Volume < b.Wanted->Volume
+                                                    : a.Slot < b.Slot;
+      });
+
+    for (std::size_t first = 0; first < arrivals.size();)
+    {
+      const std::size_t volume = arrivals[first].Wanted->Volume;
+      const std::uint32_t slot = arrivals[first].Slot;
+      auto& contribution = this->Contributions[volume];
+
+      // The bricks of this volume that follow one another along a row of the pool.
+      const std::size_t limit =
+        std::min<std::size_t>(this->Pool.SlotsLeftInRow(slot), arrivals.size() - first);
+      std::size_t count = 1;
+      while (count < limit && arrivals[first + count].Wanted->Volume == volume &&
+        arrivals[first + count].Slot == slot + count)
+      {
+        ++count;
+      }
+
+      const std::size_t channels = static_cast<std::size_t>(contribution.PoolChannels);
+      const std::size_t texel = channels *
+        (contribution.BytePool       ? 1u
+            : contribution.ShortPool ? 2u
+                                     : 4u);
+      run.resize((count * voxels * texel + 3) / 4);
+      auto* destination = reinterpret_cast<unsigned char*>(run.data());
+      // A row of the run is a row of each brick in turn.
+      const int rowLength = static_cast<int>(count) * slotSize;
+
+      fetched.assign(count, 0);
+      bool any = false;
+      for (std::size_t i = 0; i < count; ++i)
+      {
+        const Candidate& candidate = *arrivals[first + i].Wanted;
+        if (contribution.BrickSource->FetchBrick(
+              candidate.Brick, slotSize, destination + i * slotSize * texel, rowLength))
         {
-          this->Pool.Upload(vtkWebGPUVolumeBrickPool::Kind::Mask, place, maskBrick.data());
+          fetched[i] = 1;
+          any = true;
+        }
+        else
+        {
+          // Its slot is filled with whatever the run held there, which nothing is told to read.
+          this->Pool.Release(
+            { contribution.BrickSource, candidate.Page - this->PageOffsets[volume] });
+          this->Complete = false;
+          ++allowance;
         }
       }
-      table[candidate.Page].Slot = placeOf(place);
-      table[candidate.Page].Flags |= PageResident;
-      // Its cells were measured just now and are classified next frame, which changes the
-      // picture.
-      if (contribution.Streaming)
+      if (any)
       {
-        this->Complete = false;
+        this->Pool.Upload(
+          PoolKindOf(contribution), slot, destination, static_cast<std::uint32_t>(count));
       }
+
+      for (std::size_t i = 0; i < count; ++i)
+      {
+        if (!fetched[i])
+        {
+          continue;
+        }
+        const Candidate& candidate = *arrivals[first + i].Wanted;
+        const std::uint32_t place = arrivals[first + i].Slot;
+        // What is hidden travels with the voxels, into the same slot of the mask pool.
+        if (contribution.HasMask)
+        {
+          // Two bytes a voxel: whether it is hidden, and what label it carries.
+          maskBrick.resize(voxels * 2);
+          if (contribution.BrickSource->FetchMask(candidate.Brick, slotSize, maskBrick.data()))
+          {
+            this->Pool.Upload(vtkWebGPUVolumeBrickPool::Kind::Mask, place, maskBrick.data());
+          }
+        }
+        table[candidate.Page].Slot = placeOf(place);
+        table[candidate.Page].Flags |= PageResident;
+        // Its cells were measured just now and are classified next frame, which changes the
+        // picture.
+        if (contribution.Streaming)
+        {
+          this->Complete = false;
+        }
+      }
+      first += count;
     }
-    first += count;
+  }
+  // Whatever is still wanted when the frame has had its fill arrives in the ones that follow.
+  for (; next < wanted.size(); ++next)
+  {
+    if ((table[wanted[next].Page].Flags & PageResident) == 0u &&
+      this->Contributions[wanted[next].Volume].BrickSource != nullptr)
+    {
+      this->Complete = false;
+    }
   }
 
   this->WritePageTable(window, table.data(), table.size());
