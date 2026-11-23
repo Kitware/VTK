@@ -83,7 +83,16 @@ composites the result once.
 
 ## Bricks, and how a volume reaches the device
 
-No volume is bound as a texture of its own. Every volume is cut into bricks of
+A volume that is drawn alone and fits in `BrickPoolSizeMB` megabytes is kept
+whole: one texture, a texel to a voxel, bound where the pool of its kind would
+be. Nothing is copied into bricks on the way, most arrays are sent from where
+they lie, and a sample is one read with no page table to ask first. A volume
+that is streamed, that has voxels hidden, that is larger than the budget or
+than 2048 voxels along an axis, or that shares the pass with another volume is
+cut up as described below. Setting `VTK_WEBGPU_VOLUME_NO_WHOLE_TEXTURE` in the
+environment cuts every volume up.
+
+Any other volume is cut into bricks of
 `vtkWebGPUVolumeRayCastCoordinator::PoolBrickSize` voxels a side, the bricks that
 are resident live in one shared pool texture
 (`Private/vtkWebGPUVolumeBrickPool.h`), and a page table says which pool slot
