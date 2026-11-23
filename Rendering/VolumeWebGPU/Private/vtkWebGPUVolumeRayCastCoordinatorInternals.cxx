@@ -2026,7 +2026,8 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateWholeVolume(
 
   this->WholeFilled = filled;
   this->WholeTime = contribution.BrickTime;
-  // Voxels that could not be had are asked for again next frame.
+  // Voxels that could not be had are asked for again next frame, and nothing is drawn of a
+  // volume that is only partly there: UpdateBindGroup leaves the pass without its bindings.
   this->Complete = filled;
 }
 
@@ -2493,7 +2494,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateBindGroup(vtkWebGPUR
   }
 
   if (!this->DepthAvailable || this->PageBuffer == nullptr || this->CellBuffer == nullptr ||
-    this->CellRangeBuffer == nullptr)
+    this->CellRangeBuffer == nullptr || (this->WholeVolume && !this->WholeFilled))
   {
     // A binding cannot be left empty, so there is nothing to draw into either.
     this->BindGroup = nullptr;
