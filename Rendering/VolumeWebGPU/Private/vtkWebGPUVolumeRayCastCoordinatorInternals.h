@@ -91,6 +91,15 @@ private:
   void UpdateBrickOpacity(std::size_t index, bool rangesChanged);
   void ClassifyCells(vtkWebGPURenderWindow* window, bool rangesChanged);
   void UpdateResidency(vtkWebGPURenderWindow* window, vtkRenderer* renderer);
+  /// Send the page table, \a count entries of it, unless the device already holds the same.
+  void WritePageTable(vtkWebGPURenderWindow* window, const void* table, std::size_t count);
+  /// Whether the pass is one volume that can be kept whole, and keeping it so.
+  bool WantsWholeVolume() const;
+  void UpdateWholeVolume(vtkWebGPURenderWindow* window);
+  void ReleaseWholeVolume();
+  /// How many voxels a side the volumes are cut into: the pool's bricks, or more than any volume
+  /// has when the pass keeps its volume whole, which makes one brick of it.
+  int LayoutBrickSize() const;
   void UpdateDepthView(vtkWebGPURenderWindow* window);
   void UpdateUniforms(vtkWebGPURenderWindow* window, vtkRenderer* renderer);
   /// Two steps of UpdateUniforms: the id hardware selection knows each volume by, and where each
@@ -149,6 +158,21 @@ private:
   /// Bricks of every volume, and the table that says where each one landed.
   vtkWebGPUVolumeBrickPool Pool;
   bool Complete = true;
+
+  /// A pass of one volume that fits on the device is not cut up at all. The volume is a texture
+  /// of its own, bound where the pool of its kind would be, and the shader reads it without
+  /// asking the page table where anything is: nothing is copied into bricks, no apron is sent,
+  /// and a sample costs one read less. Streamed volumes, masked ones and passes of several
+  /// volumes keep the pool.
+  bool WholeVolume = false;
+  vtkWebGPU::Texture WholeTexture;
+  vtkWebGPU::TextureView WholeView;
+  vtkWebGPUVolumeBrickPool::Kind WholeKind = vtkWebGPUVolumeBrickPool::Kind::Byte;
+  int WholeDimensions[3] = { 0, 0, 0 };
+  /// Whose voxels the texture holds, and as of when.
+  const void* WholeOwner = nullptr;
+  vtkMTimeType WholeTime = 0;
+  bool WholeFilled = false;
   /// Whether the pass is allowed to leave bricks the transfer functions map to nothing out of
   /// the pool entirely, decided with the rest of the march in UpdateUniforms.
   bool SkipEmptyBricks = false;
@@ -227,13 +251,17 @@ private:
     std::uint32_t ComponentLimit = 1;
     /// The pool all of the volumes are in, or PoolPerVolume when they are in several.
     std::uint32_t PoolKind = 0;
+    /// Whether the volume is one texture rather than bricks in a pool.
+    bool WholeVolume = false;
 
     bool operator<(const PipelineKey& other) const
     {
       return std::tie(this->ColorFormat, this->RenderToImage, this->VolumeCount, this->BlendMode,
-               this->PassFeatures, this->VolumeFeatures, this->ComponentLimit, this->PoolKind) <
-        std::tie(other.ColorFormat, other.RenderToImage, other.VolumeCount, other.BlendMode,
-          other.PassFeatures, other.VolumeFeatures, other.ComponentLimit, other.PoolKind);
+               this->PassFeatures, this->VolumeFeatures, this->ComponentLimit, this->PoolKind,
+               this->WholeVolume) < std::tie(other.ColorFormat, other.RenderToImage,
+                                      other.VolumeCount, other.BlendMode, other.PassFeatures,
+                                      other.VolumeFeatures, other.ComponentLimit, other.PoolKind,
+                                      other.WholeVolume);
     }
   };
   /// What this frame needs of its pipeline, worked out with the uniforms.
