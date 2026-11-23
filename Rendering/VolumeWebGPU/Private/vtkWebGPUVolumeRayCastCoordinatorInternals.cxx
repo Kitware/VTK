@@ -1911,7 +1911,9 @@ bool vtkWebGPUVolumeRayCastCoordinator::vtkInternals::WantsWholeVolume() const
   {
     return false;
   }
-  std::size_t bytes = vtkWebGPUVolumeBrickPool::GetBytesPerVoxel(PoolKindOf(contribution));
+  // Counted in sixty four bits: a volume that does not fit is the one whose size a narrower
+  // count would get wrong.
+  std::uint64_t bytes = vtkWebGPUVolumeBrickPool::GetBytesPerVoxel(PoolKindOf(contribution));
   for (int axis = 0; axis < 3; ++axis)
   {
     const int size = contribution.Dimensions[axis];
@@ -1919,11 +1921,11 @@ bool vtkWebGPUVolumeRayCastCoordinator::vtkInternals::WantsWholeVolume() const
     {
       return false;
     }
-    bytes *= static_cast<std::size_t>(size);
+    bytes *= static_cast<std::uint64_t>(size);
   }
   // The budget that would have bounded its bricks bounds the volume too. One that does not fit
   // is the pool's to page in.
-  return bytes <= static_cast<std::size_t>(this->Self->GetBrickPoolSizeMB()) << 20;
+  return bytes <= static_cast<std::uint64_t>(this->Self->GetBrickPoolSizeMB()) << 20;
 }
 
 //------------------------------------------------------------------------------
