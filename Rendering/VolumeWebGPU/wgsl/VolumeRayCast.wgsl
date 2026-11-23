@@ -233,6 +233,9 @@ override COMPONENT_LIMIT: u32 = 4u;
 // The pool every volume of the pass keeps its bricks in, when they all keep them in the same
 // one, which saves choosing between the pools at every sample.
 override POOL_KIND: u32 = 4u;
+// Whether the pass is one volume kept as a texture of its own, bound where the pool of its kind
+// would be. Such a volume is all there and is read where its voxels are, with no page to ask.
+override WHOLE_VOLUME: u32 = 0u;
 
 fn passHas(feature: u32) -> bool {
   return (globals.flags & PASS_FEATURES & feature) != 0u;
@@ -298,7 +301,18 @@ fn voxelOf(volume_index: u32, tex_coord: vec3<f32>) -> vec3<f32> {
   return clamped * max(params.dims - vec3<f32>(1.0), vec3<f32>(1.0));
 }
 
+// The brick of its volume a voxel falls in.
+fn brickOf(volume_index: u32, voxel: vec3<f32>) -> vec3<i32> {
+  if (WHOLE_VOLUME != 0u) {
+    return vec3<i32>(0);
+  }
+  return vec3<i32>(floor(voxel / volumes[volume_index].brick_size));
+}
+
 fn pageAt(volume_index: u32, brick: vec3<i32>) -> Page {
+  if (WHOLE_VOLUME != 0u) {
+    return Page(0u, PAGE_RESIDENT);
+  }
   let params = &volumes[volume_index];
   let dims = vec3<i32>(params.page_dims);
   let clamped = clamp(brick, vec3<i32>(0), dims - vec3<i32>(1));
@@ -337,7 +351,7 @@ fn samplePool(kind: u32, uv: vec3<f32>) -> vec4<f32> {
 // neighbours' voxels. One page lookup serves the interpolation, so a brick boundary is not a seam.
 fn sampleVector(volume_index: u32, tex_coord: vec3<f32>) -> vec4<f32> {
   let voxel = voxelOf(volume_index, tex_coord);
-  let brick = vec3<i32>(floor(voxel / volumes[volume_index].brick_size));
+  let brick = brickOf(volume_index, voxel);
   let page = pageAt(volume_index, brick);
   if ((page.flags & PAGE_RESIDENT) == 0u) {
     return vec4<f32>(0.0);
@@ -355,6 +369,11 @@ fn sampleBrick(volume_index: u32, voxel: vec3<f32>, brick: vec3<i32>, page: Page
 // Where in the pool a voxel of a resident brick is read from.
 fn poolCoordinate(volume_index: u32, voxel: vec3<f32>, brick: vec3<i32>, page: Page) -> vec3<f32> {
   let params = &volumes[volume_index];
+  if (WHOLE_VOLUME != 0u) {
+    // The texture is the volume, a texel to a voxel.
+    return (select(voxel, round(voxel), volumeHas(params.flags, VOLUME_FLAG_NEAREST)) +
+            vec3<f32>(0.5)) / params.dims;
+  }
 
   // The apron takes up the first voxel of the slot, so the brick itself starts one in, and a
   // texel is sampled at its middle.
@@ -393,7 +412,7 @@ fn masked(volume_index: u32, tex_coord: vec3<f32>) -> bool {
   }
   let voxel = voxelOf(volume_index, tex_coord);
 
-  let brick = vec3<i32>(floor(voxel / params.brick_size));
+  let brick = brickOf(volume_index, voxel);
   let page = pageAt(volume_index, brick);
   if ((page.flags & PAGE_RESIDENT) == 0u) {
     return true;
@@ -423,7 +442,7 @@ fn masked(volume_index: u32, tex_coord: vec3<f32>) -> bool {
 fn labelAt(volume_index: u32, tex_coord: vec3<f32>) -> u32 {
   let params = &volumes[volume_index];
   let voxel = voxelOf(volume_index, tex_coord);
-  let brick = vec3<i32>(floor(voxel / params.brick_size));
+  let brick = brickOf(volume_index, voxel);
   let page = pageAt(volume_index, brick);
   if ((page.flags & PAGE_RESIDENT) == 0u) {
     return 0u;
@@ -576,7 +595,8 @@ fn computeGradient(volume_index: u32, tex_coord: vec3<f32>, brick: vec3<i32>,
       all(local < vec3<f32>(params.brick_size - 1.0)) && all(voxel >= vec3<f32>(1.0)) &&
       all(voxel <= params.dims - vec3<f32>(2.0))) {
     let uv = poolCoordinate(volume_index, voxel, brick, page);
-    let texel = 1.0 / (globals.pool_slot_grid * globals.pool_slot_size);
+    let texel = 1.0 / select(globals.pool_slot_grid * globals.pool_slot_size, params.dims,
+      WHOLE_VOLUME != 0u);
     let kind = params.pool_kind;
     let component = params.primary_component;
     let dx = vec3<f32>(texel.x, 0.0, 0.0);
@@ -605,7 +625,7 @@ fn computeGradient(volume_index: u32, tex_coord: vec3<f32>, brick: vec3<i32>,
 fn pageOf(volume_index: u32, tex_coord: vec3<f32>) -> Page {
   let params = &volumes[volume_index];
   let voxel = voxelOf(volume_index, tex_coord);
-  return pageAt(volume_index, vec3<i32>(floor(voxel / params.brick_size)));
+  return pageAt(volume_index, brickOf(volume_index, voxel));
 }
 
 // Which of its volume's acceleration cells the given voxel falls in.
@@ -672,7 +692,7 @@ fn projectionBound(volume_index: u32, origin: vec3<f32>, direction: vec3<f32>, t
       // Few cells improve on what is already known, and only those are worth asking whether
       // the brick the sample would come from has arrived.
       if (range.x <= range.y && ((maximum && reached > bound) || (!maximum && reached < bound))) {
-        let page = pageAt(volume_index, vec3<i32>(floor(voxel / params.brick_size)));
+        let page = pageAt(volume_index, brickOf(volume_index, voxel));
         if ((page.flags & PAGE_RESIDENT) != 0u) {
           bound = reached;
         }
@@ -1158,7 +1178,7 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
       let tex_coord = origin_of[i] + t * direction_of[i];
 
       let voxel = voxelOf(i, tex_coord);
-      let brick = vec3<i32>(floor(voxel / params.brick_size));
+      let brick = brickOf(i, voxel);
       let page = pageAt(i, brick);
       voxel_of[i] = voxel;
       brick_of[i] = brick;
