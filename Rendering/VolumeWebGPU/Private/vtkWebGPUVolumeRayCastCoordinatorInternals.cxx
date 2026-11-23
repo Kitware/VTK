@@ -1215,13 +1215,16 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateCells(vtkWebGPURende
   {
     const std::array<int, 3>& grid = this->PageDimensions[index];
     const std::size_t pages = static_cast<std::size_t>(grid[0]) * grid[1] * grid[2];
-    // The pool may have been told to cut its bricks differently since.
-    const bool recut = this->BrickOpacity[index].size() != pages;
+    // The pool may have been told to cut its bricks differently since, which need not change how
+    // many of them there are.
+    const bool recut = this->BrickOpacity[index].size() != pages ||
+      this->BrickOpacitySize != this->LayoutBrickSize();
     if (functionsChanged || recut)
     {
       this->UpdateBrickOpacity(index, rangesChanged || recut);
     }
   }
+  this->BrickOpacitySize = this->LayoutBrickSize();
   if (!functionsChanged)
   {
     // Nothing changed hands and nothing was edited, so the buffer still holds what it should.

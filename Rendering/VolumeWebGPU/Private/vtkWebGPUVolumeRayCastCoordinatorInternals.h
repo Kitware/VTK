@@ -205,6 +205,8 @@ private:
   /// opacity they map to.
   std::vector<std::vector<float>> BrickRanges;
   std::vector<std::vector<float>> BrickOpacity;
+  /// The brick size those were worked out for.
+  int BrickOpacitySize = 0;
 
   vtkWebGPU::Texture ColorTransferFunctions;
   vtkWebGPU::TextureView ColorTransferFunctionsView;
