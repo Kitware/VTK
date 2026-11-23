@@ -679,6 +679,11 @@ fn projectionBound(volume_index: u32, origin: vec3<f32>, direction: vec3<f32>, t
         VOLUME_FLAG_MASKED | VOLUME_FLAG_CROPPING | VOLUME_FLAG_CELL_DATA)) {
     return bound;
   }
+  // A cell that lies across bricks may have only some of them there, and the sample counted on
+  // could fall in one that is not. Only cells that sit whole in one brick are asked.
+  if (WHOLE_VOLUME == 0u && params.brick_size % params.cell_size != 0.0) {
+    return bound;
+  }
   var t = t_from;
   for (var visited = 0u; visited < MAX_BOUND_CELLS && t < t_to; visited++) {
     let exit = min(t + blockExit(volume_index, origin, direction, t, params.cell_size), t_to);
