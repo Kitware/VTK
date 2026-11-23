@@ -708,13 +708,17 @@ fn projectionBound(volume_index: u32, origin: vec3<f32>, direction: vec3<f32>, t
 fn blockExit(volume_index: u32, origin: vec3<f32>, direction: vec3<f32>, t: f32,
              size: f32) -> f32 {
   let params = &volumes[volume_index];
-  let extent = select(max(params.dims - vec3<f32>(1.0), vec3<f32>(1.0)), params.dims,
-    volumeHas(params.flags, VOLUME_FLAG_CELL_DATA));
-  let voxel = (origin + t * direction) * extent;
+  // Blocks are counted in samples, as voxelOf counts them, and the samples of cell data sit half
+  // a cell in. Measured from anywhere else, the block left would not be the one that was asked
+  // about.
+  let cell_data = volumeHas(params.flags, VOLUME_FLAG_CELL_DATA);
+  let extent = select(max(params.dims - vec3<f32>(1.0), vec3<f32>(1.0)), params.dims, cell_data);
+  let shift = select(vec3<f32>(0.0), vec3<f32>(0.5), cell_data);
+  let voxel = (origin + t * direction) * extent - shift;
   let block = floor(voxel / size);
 
-  let lower = block * size / extent;
-  let upper = (block + vec3<f32>(1.0)) * size / extent;
+  let lower = (block * size + shift) / extent;
+  let upper = ((block + vec3<f32>(1.0)) * size + shift) / extent;
 
   let inverse = 1.0 / direction;
   let t0 = (lower - origin) * inverse;
