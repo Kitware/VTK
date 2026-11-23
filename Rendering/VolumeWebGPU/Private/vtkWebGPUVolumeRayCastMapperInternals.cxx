@@ -974,8 +974,12 @@ void vtkWebGPUVolumeRayCastMapper::vtkInternals::UpdateTransferFunctions(Input& 
   // A label map names transfer functions per label, and a label naming none is drawn with the
   // volume's. One row per label, indexed by the label itself, so labels may be sparse.
   input.LabelTable.clear();
+  // The most any label makes of each scalar, which the cells have to be held against as well:
+  // a label can show what the volume's own function hides.
+  std::vector<float> labelEnvelope;
   if (input.MaximumLabel > 0)
   {
+    labelEnvelope.assign(static_cast<std::size_t>(TableSize), 0.0f);
     const int rows = input.MaximumLabel + 1;
     input.LabelTable.assign(static_cast<std::size_t>(TableSize) * rows * 4, 0);
     vtkColorTransferFunction* baseRgb =
@@ -1018,6 +1022,7 @@ void vtkWebGPUVolumeRayCastMapper::vtkInternals::UpdateTransferFunctions(Input& 
         input.LabelTable[base + i * 4 + 1] = PackHalf(colors[i * 3 + 1]);
         input.LabelTable[base + i * 4 + 2] = PackHalf(colors[i * 3 + 2]);
         input.LabelTable[base + i * 4 + 3] = PackHalf(alphas[i]);
+        labelEnvelope[i] = std::max(labelEnvelope[i], std::clamp(alphas[i], 0.0f, 1.0f));
       }
     }
   }
@@ -1025,13 +1030,27 @@ void vtkWebGPUVolumeRayCastMapper::vtkInternals::UpdateTransferFunctions(Input& 
   input.TransferFunctionTime = property->GetMTime();
 
   // What the cells are held against: every opacity function when the components are independent,
-  // and the first alone when they describe one colour between them.
+  // and that of the last component alone when they describe one colour between them, since it is
+  // the one that carries the opacity and its table is laid over its own range.
   const int functions = input.IndependentComponents ? input.NumberOfComponents : 1;
   input.OpacityExtremes.resize(functions * vtkWebGPUVolumeOpacityExtremes::Size);
   for (int function = 0; function < functions; ++function)
   {
-    vtkWebGPUVolumeOpacityExtremes::Build(input.OpacityCurve[function].data(),
-      input.OpacityExtremes.data() + function * vtkWebGPUVolumeOpacityExtremes::Size);
+    const int component = input.IndependentComponents ? function : input.NumberOfComponents - 1;
+    std::array<float, TableSize> curve = input.OpacityCurve[component];
+    if (!labelEnvelope.empty())
+    {
+      // The labels' functions are laid over the range of the first component. Held against any
+      // other, all that can be said is that no label makes more of a scalar than the most it
+      // makes of any.
+      const float most = *std::max_element(labelEnvelope.begin(), labelEnvelope.end());
+      for (int i = 0; i < TableSize; ++i)
+      {
+        curve[i] = std::max(curve[i], component == 0 ? labelEnvelope[i] : most);
+      }
+    }
+    vtkWebGPUVolumeOpacityExtremes::Build(
+      curve.data(), input.OpacityExtremes.data() + function * vtkWebGPUVolumeOpacityExtremes::Size);
   }
   input.ContentTime.Modified();
 }

@@ -1315,8 +1315,11 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateBrickOpacity(
   {
     const float* extremes = contribution.OpacityExtremes->data() +
       static_cast<std::size_t>(function) * vtkWebGPUVolumeOpacityExtremes::Size;
-    const double origin = contribution.ScalarRange[function][0];
-    const double scale = 1.0 / (contribution.ScalarRange[function][1] - origin);
+    // The range the function was tabulated over, which is that of the component it belongs to.
+    const int component =
+      contribution.IndependentComponents ? function : contribution.NumberOfComponents - 1;
+    const double origin = contribution.ScalarRange[component][0];
+    const double scale = 1.0 / (contribution.ScalarRange[component][1] - origin);
     const float* range = ranges.data() + static_cast<std::size_t>(function) * pages * 2;
     for (std::size_t page = 0; page < pages; ++page)
     {
@@ -1375,9 +1378,11 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::ClassifyCells(
     params.FunctionCount = static_cast<std::uint32_t>(functions);
     for (int function = 0; function < functions; ++function)
     {
-      params.RangeMinimum[function] = static_cast<float>(contribution.ScalarRange[function][0]);
-      params.RangeScale[function] = static_cast<float>(
-        1.0 / (contribution.ScalarRange[function][1] - contribution.ScalarRange[function][0]));
+      const int component =
+        contribution.IndependentComponents ? function : contribution.NumberOfComponents - 1;
+      const double* range = contribution.ScalarRange[component];
+      params.RangeMinimum[function] = static_cast<float>(range[0]);
+      params.RangeScale[function] = static_cast<float>(1.0 / (range[1] - range[0]));
     }
     rangeCount += cells * functions;
     tableCount += vtkWebGPUVolumeOpacityExtremes::Size / 2 * functions;
