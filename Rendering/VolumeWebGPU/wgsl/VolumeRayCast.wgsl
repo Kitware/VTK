@@ -1192,6 +1192,10 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
         // happens to hold; it will be there once the mapper has had a chance to fetch it.
         skip_to = min(skip_to,
           t + blockExit(i, origin_of[i], direction_of[i], t, params.brick_size));
+        if (!adaptive) {
+          // The samples beyond it stay where they were going to be, as past an empty cell.
+          pace = min(pace, params.base_step);
+        }
         continue;
       }
       if (adaptive || skip_empty) {
@@ -1219,7 +1223,9 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
       }
     }
 
-    step = max(step, coarsest);
+    // A volume that is stepped over here still has samples due further on, and they are where
+    // its own step puts them only if the ray goes on taking steps no longer than that.
+    step = max(min(step, pace), coarsest);
 
     if (!occupied) {
       if (!any_active && skip_to >= FAR_AWAY) {
