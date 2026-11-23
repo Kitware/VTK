@@ -38,6 +38,7 @@ class vtkImageResliceToColors;
 class vtkMatrix4x4;
 class vtkAbstractImageInterpolator;
 class vtkImageChangeInformation;
+class vtkPoints;
 
 class VTKRENDERINGIMAGE_EXPORT VTK_MARSHALAUTO vtkImageResliceMapper : public vtkImageMapper3D
 {
@@ -265,6 +266,13 @@ protected:
    * Make a polygon by cutting the data bounds with a plane.
    */
   void UpdatePolygonCoords(vtkRenderer* ren);
+
+  /**
+   * The polygon made by UpdatePolygonCoords(), as a convex loop of points in
+   * slice coordinates.  It is empty when the slice misses the image, and null
+   * before the first update.
+   */
+  vtkPoints* GetSlicePolygonPoints();
 
   ///@{
   /**
