@@ -955,13 +955,18 @@ void vtkWebGPUVolumeRayCastMapper::vtkInternals::UpdateTransferFunctions(Input& 
           envelope[x] = std::max(envelope[x], std::clamp(alpha, 0.0f, 1.0f));
         }
       }
-      // The envelope is measured on the function's own grid, so every entry of the table it
-      // stands in for has to be given the value nearest it rather than only every fourth one.
+      // The envelope is measured on the function's own grid, which is coarser than the table it
+      // stands in for and is filtered when it is read: a sample takes something of the two
+      // columns either side of it. An entry of the table is asked about samples up to an entry
+      // away, so it is given the most of every column those samples can reach.
       for (int i = 0; i < TableSize; ++i)
       {
-        const int x = std::clamp(
-          static_cast<int>(std::lround(i * (size - 1.0) / (TableSize - 1.0))), 0, size - 1);
-        input.OpacityCurve[component][i] = envelope[x];
+        const double low = (i - 0.5) / TableSize * size - 0.5;
+        const double high = (i + 1.5) / TableSize * size - 0.5;
+        const int first = std::clamp(static_cast<int>(std::floor(low)), 0, size - 1);
+        const int last = std::clamp(static_cast<int>(std::ceil(high)), first, size - 1);
+        input.OpacityCurve[component][i] =
+          *std::max_element(envelope.begin() + first, envelope.begin() + last + 1);
       }
     }
   }
