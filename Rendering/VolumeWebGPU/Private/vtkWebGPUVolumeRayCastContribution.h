@@ -60,6 +60,19 @@ struct vtkWebGPUVolumeBrickSource
   virtual bool FetchBrick(const int brick[3], int slotSize, void* voxels, int rowLength) = 0;
 
   /**
+   * The slices \a first to \a first + \a count - 1 of the whole volume, as the contribution's
+   * pool kind stores voxels, x fastest and with no apron: what a volume that fits on the device
+   * as one texture is sent as. Returns where they are, which is \a voxels once they have been
+   * copied there, or the volume's own memory when that already holds them as they are wanted and
+   * nothing needs copying. Returns nullptr when the volume cannot be had whole.
+   */
+  virtual const void* FetchSlices(
+    int vtkNotUsed(first), int vtkNotUsed(count), void* vtkNotUsed(voxels))
+  {
+    return nullptr;
+  }
+
+  /**
    * Fill \a voxels with one byte per voxel of the same brick, non zero where the voxel is not to
    * be drawn. Returns false when the volume has nothing hidden, which is the usual case.
    */

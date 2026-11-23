@@ -84,6 +84,44 @@ void ExtractBrick(const T* source, int components, int channels, const int dimen
 constexpr int WholeOrigin[3] = { 0, 0, 0 };
 
 //------------------------------------------------------------------------------
+// Copy \a count voxels as they lie in the volume, turned into what the pool stores and padded to
+// \a channels where the volume has fewer components.
+template <typename T, typename D>
+void ExtractVoxels(const T* source, int components, int channels, vtkIdType count, D* destination)
+{
+  if (components == 1 && channels == 1)
+  {
+    for (vtkIdType i = 0; i < count; ++i)
+    {
+      destination[i] = static_cast<D>(source[i]);
+    }
+    return;
+  }
+  const int copied = std::min(components, channels);
+  for (vtkIdType i = 0; i < count; ++i)
+  {
+    for (int c = 0; c < copied; ++c)
+    {
+      destination[i * channels + c] = static_cast<D>(source[i * components + c]);
+    }
+    for (int c = copied; c < channels; ++c)
+    {
+      destination[i * channels + c] = D(0);
+    }
+  }
+}
+
+// One component of \a count voxels, into every \a channels th value of \a destination.
+template <typename T, typename D>
+void ExtractChannel(const T* source, int components, int channels, vtkIdType count, D* destination)
+{
+  for (vtkIdType i = 0; i < count; ++i)
+  {
+    destination[i * channels] = static_cast<D>(source[i * components]);
+  }
+}
+
+//------------------------------------------------------------------------------
 // Scalar extremes of the cells that lie wholly inside the voxels [\a low, \a high], read from a
 // streamed block. A cell reaching outside is left unmeasured rather than half measured: it could
 // otherwise look empty and keep the brick that holds the rest of it from ever being read.
@@ -257,6 +295,112 @@ void vtkWebGPUVolumeRayCastMapperInput::FinishShortBrick(
     }
 #endif
   }
+}
+
+//------------------------------------------------------------------------------
+const void* vtkWebGPUVolumeRayCastMapperInput::FetchSlices(int first, int count, void* voxels)
+{
+  vtkDataArray* scalars = this->AOSScalars;
+  if (this->Streaming || scalars == nullptr || first < 0 || count <= 0 ||
+    first + count > this->Dimensions[2])
+  {
+    return nullptr;
+  }
+  const int components = scalars->GetNumberOfComponents();
+  const int channels = this->PoolChannels;
+  const vtkIdType slice = static_cast<vtkIdType>(this->Dimensions[0]) * this->Dimensions[1];
+  const vtkIdType total = slice * count;
+  const vtkIdType start = slice * first;
+  if (scalars->GetNumberOfTuples() < start + total)
+  {
+    return nullptr;
+  }
+  const int type = scalars->GetDataType();
+  const void* source =
+    scalars->GetVoidPointer(start * components); // NOLINT(bugprone-unsafe-functions)
+
+  // Most volumes are already what the device is to hold, and are sent from where they are.
+  bool asStored = components == channels && this->AOSYAxisScalars == nullptr;
+  if (this->BytePool)
+  {
+    asStored = asStored && type == VTK_UNSIGNED_CHAR;
+  }
+  else if (this->ShortPool)
+  {
+#ifdef VTK_WORDS_BIGENDIAN
+    asStored = false;
+#else
+    asStored = asStored && type == VTK_UNSIGNED_SHORT;
+#endif
+  }
+  else
+  {
+    asStored = asStored && type == VTK_FLOAT;
+  }
+  if (asStored)
+  {
+    return source;
+  }
+
+  switch (type)
+  {
+    vtkTemplateMacro(
+      if (this->BytePool) {
+        ExtractVoxels(static_cast<const VTK_TT*>(source), components, channels, total,
+          static_cast<unsigned char*>(voxels));
+      } else if (this->ShortPool) {
+        ExtractVoxels(static_cast<const VTK_TT*>(source), components, channels, total,
+          static_cast<unsigned short*>(voxels));
+      } else {
+        ExtractVoxels(static_cast<const VTK_TT*>(source), components, channels, total,
+          static_cast<float*>(voxels));
+      });
+    default:
+      return nullptr;
+  }
+  if (this->ShortPool)
+  {
+    // As FinishShortBrick does for a brick, over voxels that here have nothing between them.
+    auto* out = static_cast<unsigned short*>(voxels);
+    if (this->SignedShortPool)
+    {
+      for (vtkIdType i = 0; i < total; ++i)
+      {
+        out[i] ^= 0x8000u;
+      }
+    }
+#ifdef VTK_WORDS_BIGENDIAN
+    for (vtkIdType i = 0; i < total; ++i)
+    {
+      out[i] = static_cast<unsigned short>((out[i] << 8) | (out[i] >> 8));
+    }
+#endif
+  }
+
+  if (this->AOSYAxisScalars != nullptr && channels > 1)
+  {
+    const int yComponents = this->AOSYAxisScalars->GetNumberOfComponents();
+    if (this->AOSYAxisScalars->GetNumberOfTuples() < start + total)
+    {
+      return nullptr;
+    }
+    // NOLINTNEXTLINE(bugprone-unsafe-functions)
+    const void* yaxis = this->AOSYAxisScalars->GetVoidPointer(start * yComponents);
+    switch (this->AOSYAxisScalars->GetDataType())
+    {
+      vtkTemplateMacro(
+        if (this->BytePool) {
+          ExtractChannel(static_cast<const VTK_TT*>(yaxis), yComponents, channels, total,
+            static_cast<unsigned char*>(voxels) + 1);
+        } else {
+          ExtractChannel(static_cast<const VTK_TT*>(yaxis), yComponents, channels, total,
+            static_cast<float*>(voxels) + 1);
+        });
+      default:
+        return nullptr;
+    }
+  }
+  return voxels;
 }
 
 //------------------------------------------------------------------------------

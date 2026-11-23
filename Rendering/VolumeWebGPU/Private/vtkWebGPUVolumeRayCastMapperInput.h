@@ -41,6 +41,7 @@ struct vtkWebGPUVolumeRayCastMapperInput : public vtkWebGPUVolumeBrickSource
 
   bool FetchBrick(const int brick[3], int slotSize, void* voxels, int rowLength) override;
   bool FetchMask(const int brick[3], int slotSize, unsigned char* voxels) override;
+  const void* FetchSlices(int first, int count, void* voxels) override;
 
   /// Two bytes per voxel: the first non zero where the voxel is not to be drawn, the second
   /// its label. Empty when the volume has neither anything hidden nor a label map.
