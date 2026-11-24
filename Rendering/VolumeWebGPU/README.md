@@ -67,6 +67,21 @@ are composited over a finished frame.
 
 `wgsl/VolumeRayCast.wgsl` holds both stages.
 
+`slang/vtkVolumeRayCastSlang.slang` is the same program in Slang, and
+`slang/vtkVolumeCellClassificationSlang.slang` the cell classification. Both build on SlangKit's
+`slangkit_volume` module. A pass of one volume with a single scalar component, and no two
+dimensional transfer function, label map, slice or per volume blend mode, is marched by the
+module's `marchVolume`, with the brick pool, transfer functions, cells, cropping, masking and
+shading handed to it through the module's interfaces. Any other pass follows the WGSL march,
+assembled from the same module's pieces. The pipeline constants keep their WGSL names and are set
+by id on the Slang programs.
+
+The pass compiles them through SlangKit when the global switch
+(`vtkWebGPUShaderProperty::SetGlobalUseSlang`, or `VTK_WEBGPU_SLANG=1`) or the shader property of
+any volume in the pass (`UseSlang`) asks for it, since one pipeline draws every volume. They
+render like the WGSL programs and take no customization yet; if one fails to compile, the pass
+reports the error once and uses the WGSL.
+
 The vertex stage draws the world space box that bounds every input, keeping the
 faces that point away from the camera so that one ray is cast per covered pixel
 even when the camera is inside the box. When the near plane cuts into the box

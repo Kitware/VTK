@@ -8,6 +8,7 @@
 #include "vtkWebGPUVolumeRayCastMapper.h"
 
 #include "vtkBoundingBox.h"
+#include "vtkCallbackCommand.h"
 #include "vtkCamera.h"
 #include "vtkContourValues.h"
 #include "vtkImageData.h"
@@ -19,22 +20,28 @@
 #include "vtkPlane.h"
 #include "vtkPlaneCollection.h"
 #include "vtkRenderer.h"
+#include "vtkSlangShaderManager.h"
 #include "vtkVolume.h"
 #include "vtkVolumeMapper.h"
 #include "vtkVolumeProperty.h"
 #include "vtkWebGPUConfiguration.h"
 #include "vtkWebGPURenderWindow.h"
 #include "vtkWebGPURenderer.h"
+#include "vtkWebGPUShaderProperty.h"
 #include "vtkWindow.h"
 
 #include "VolumeCellClassification.h"
 #include "VolumeRayCast.h"
+#include "vtkVolumeCellClassificationSlang.h"
+#include "vtkVolumeRayCastSlang.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <mutex>
+#include <utility>
 
 VTK_ABI_NAMESPACE_BEGIN
 
@@ -85,6 +92,66 @@ void vtkWebGPUVolumeReplace(
     source.replace(at, marker.size(), replacement);
     at = source.find(marker, at + replacement.size());
   }
+}
+
+/// A volume program compiled from Slang, once per source and set of defines. A failed compile
+/// leaves the WGSL empty and keeps the diagnostics.
+struct SlangVolumeProgram
+{
+  std::string WGSL;
+  std::string Error;
+};
+
+/// Returns a pointer, never null: a reference returned from a call that takes a temporary list
+/// of entry points reads to GCC as one that may dangle.
+const SlangVolumeProgram* GetSlangVolumeProgram(const char* label, const char* source,
+  const std::vector<std::string>& entryPoints, bool renderToImage)
+{
+  static std::mutex mutex;
+  static std::map<std::pair<std::string, bool>, SlangVolumeProgram> programs;
+  std::lock_guard<std::mutex> lock(mutex);
+  auto found = programs.find({ label, renderToImage });
+  if (found == programs.end())
+  {
+    // Failures are reported once by the coordinator that asked, not by the manager.
+    static vtkNew<vtkSlangShaderManager> manager;
+    static const bool quiet = []()
+    {
+      vtkNew<vtkCallbackCommand> ignore;
+      manager->AddObserver(vtkCommand::ErrorEvent, ignore);
+      if (const char* directory = std::getenv("VTK_SLANG_CACHE_DIR"))
+      {
+        manager->SetCacheDirectory(directory);
+      }
+      return true;
+    }();
+    (void)quiet;
+    vtkSlangShaderManager::StringPairs defines;
+    if (renderToImage)
+    {
+      defines.emplace_back("VTK_RENDER_TO_IMAGE", "1");
+    }
+    SlangVolumeProgram program;
+    program.WGSL = manager->CompileSourceToWGSL(source, entryPoints, defines, {}, {}, {}, label);
+    if (program.WGSL.empty())
+    {
+      program.Error = "the Slang shaders failed to compile:\n" + manager->GetLastDiagnostics();
+    }
+    found =
+      programs.emplace(std::make_pair(std::string(label), renderToImage), std::move(program)).first;
+  }
+  return &found->second;
+}
+
+/// A pipeline constant, named for the WGSL shaders and by its id for the Slang ones, whose
+/// overrides carry the ids rather than the names.
+WGPUConstantEntry PipelineConstant(const char* name, int id, bool slang, double value)
+{
+  static const char* const ids[] = { "0", "1", "2", "3", "4", "5", "6", "7" };
+  WGPUConstantEntry entry = WGPU_CONSTANT_ENTRY_INIT;
+  entry.key = WGPUStringView{ slang ? ids[id] : name, WGPU_STRLEN };
+  entry.value = value;
+  return entry;
 }
 
 enum VolumeFlag : std::uint32_t
@@ -1480,9 +1547,28 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::ClassifyCells(
   configuration->WriteBuffer(this->ClassificationParamsBuffer, 0, parameters.data(),
     parameters.size() * sizeof(ClassificationParams), "VolumeCellClassification");
 
-  if (this->ClassificationPipeline == nullptr)
+  const bool useSlang = this->UsesSlang();
+  if (this->ClassificationPipeline == nullptr || this->ClassificationSlang != useSlang)
   {
-    const std::string source = reinterpret_cast<const char*>(VolumeCellClassification);
+    std::string source = reinterpret_cast<const char*>(VolumeCellClassification);
+    bool slangSource = false;
+    if (useSlang)
+    {
+      const SlangVolumeProgram& program = *GetSlangVolumeProgram("VolumeCellClassification",
+        reinterpret_cast<const char*>(vtkVolumeCellClassificationSlang), { "classify" }, false);
+      if (!program.WGSL.empty())
+      {
+        source = program.WGSL;
+        slangSource = true;
+        this->SlangError.clear();
+      }
+      else if (program.Error != this->SlangError)
+      {
+        vtkErrorWithObjectMacro(this->Self, << "Slang shading for VolumeCellClassification: "
+                                            << program.Error << "; using the WGSL shaders.");
+        this->SlangError = program.Error;
+      }
+    }
     WGPUShaderSourceWGSL wgsl = WGPU_SHADER_SOURCE_WGSL_INIT;
     wgsl.code = vtkWebGPUMakeStringView(source);
     WGPUShaderModuleDescriptor moduleDescriptor = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
@@ -1491,11 +1577,9 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::ClassifyCells(
     auto shaderModule =
       vtkWebGPU::ShaderModule::Acquire(wgpuDeviceCreateShaderModule(device, &moduleDescriptor));
 
-    WGPUConstantEntry constants[2] = { WGPU_CONSTANT_ENTRY_INIT, WGPU_CONSTANT_ENTRY_INIT };
-    constants[0].key = WGPUStringView{ "TABLE_SIZE", WGPU_STRLEN };
-    constants[0].value = vtkWebGPUVolumeOpacityExtremes::TableSize;
-    constants[1].key = WGPUStringView{ "TABLE_LEVELS", WGPU_STRLEN };
-    constants[1].value = vtkWebGPUVolumeOpacityExtremes::Levels;
+    const WGPUConstantEntry constants[2] = { PipelineConstant("TABLE_SIZE", 0, slangSource,
+                                               vtkWebGPUVolumeOpacityExtremes::TableSize),
+      PipelineConstant("TABLE_LEVELS", 1, slangSource, vtkWebGPUVolumeOpacityExtremes::Levels) };
 
     // The layout is the shader's own: nothing else binds these buffers this way.
     WGPUComputePipelineDescriptor descriptor = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
@@ -1506,6 +1590,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::ClassifyCells(
     descriptor.compute.constants = constants;
     this->ClassificationPipeline =
       vtkWebGPU::ComputePipeline::Acquire(wgpuDeviceCreateComputePipeline(device, &descriptor));
+    this->ClassificationSlang = useSlang;
     rebind = true;
   }
 
@@ -2580,14 +2665,30 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateBindGroup(vtkWebGPUR
 }
 
 //------------------------------------------------------------------------------
+bool vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UsesSlang() const
+{
+  bool useSlang = vtkWebGPUShaderProperty::GetGlobalUseSlang();
+  for (const auto& contribution : this->Contributions)
+  {
+    auto* property = contribution.Volume
+      ? vtkWebGPUShaderProperty::SafeDownCast(contribution.Volume->GetShaderProperty())
+      : nullptr;
+    useSlang = useSlang || (property && property->GetUseSlang());
+  }
+  return useSlang;
+}
+
+//------------------------------------------------------------------------------
 void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::EnsurePipeline(vtkWebGPURenderWindow* window)
 {
   // The pass draws into the renderer's offscreen attachment, not into the surface; the two
   // formats differ and a pipeline built for the wrong one invalidates the command buffer.
   const WGPUTextureFormat colorFormat = window->GetOffscreenColorTextureFormat();
+  const bool useSlang = this->UsesSlang();
   PipelineKey key = this->Specialization;
   key.ColorFormat = colorFormat;
   key.RenderToImage = this->RenderToImage;
+  key.Slang = useSlang;
   this->PipelineColorFormat = colorFormat;
   const auto found = this->Pipelines.find(key);
   if (found != this->Pipelines.end())
@@ -2611,6 +2712,25 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::EnsurePipeline(vtkWebGPURe
   vtkWebGPUVolumeReplace(source, "//VTK::FragmentOutput::SecondDef", secondDef);
   vtkWebGPUVolumeReplace(source, "//VTK::FragmentOutput::SecondWrite", secondWrite);
   source = window->PreprocessShaderSource(source);
+  bool slangSource = false;
+  if (useSlang)
+  {
+    const SlangVolumeProgram& program =
+      *GetSlangVolumeProgram("VolumeRayCast", reinterpret_cast<const char*>(vtkVolumeRayCastSlang),
+        { "vertexMain", "fragmentMain" }, this->RenderToImage);
+    if (!program.WGSL.empty())
+    {
+      source = program.WGSL;
+      slangSource = true;
+      this->SlangError.clear();
+    }
+    else if (program.Error != this->SlangError)
+    {
+      vtkErrorWithObjectMacro(this->Self,
+        << "Slang shading for VolumeRayCast: " << program.Error << "; using the WGSL shaders.");
+      this->SlangError = program.Error;
+    }
+  }
 
   WGPUShaderSourceWGSL wgsl = WGPU_SHADER_SOURCE_WGSL_INIT;
   wgsl.code = vtkWebGPUMakeStringView(source);
@@ -2651,18 +2771,13 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::EnsurePipeline(vtkWebGPURe
   fragment.targetCount = 2;
   fragment.targets = targets;
 
-  const auto constant = [](const char* name, std::uint32_t value)
-  {
-    WGPUConstantEntry entry = WGPU_CONSTANT_ENTRY_INIT;
-    entry.key = WGPUStringView{ name, WGPU_STRLEN };
-    entry.value = static_cast<double>(value);
-    return entry;
-  };
-  const std::array<WGPUConstantEntry, 7> constants = { constant("VOLUME_COUNT", key.VolumeCount),
-    constant("BLEND_MODE", key.BlendMode), constant("PASS_FEATURES", key.PassFeatures),
-    constant("VOLUME_FEATURES", key.VolumeFeatures),
-    constant("COMPONENT_LIMIT", key.ComponentLimit), constant("POOL_KIND", key.PoolKind),
-    constant("WHOLE_VOLUME", key.WholeVolume ? 1u : 0u) };
+  const auto constant = [slangSource](const char* name, int id, std::uint32_t value)
+  { return PipelineConstant(name, id, slangSource, static_cast<double>(value)); };
+  const std::array<WGPUConstantEntry, 7> constants = { constant("VOLUME_COUNT", 0, key.VolumeCount),
+    constant("BLEND_MODE", 1, key.BlendMode), constant("PASS_FEATURES", 2, key.PassFeatures),
+    constant("VOLUME_FEATURES", 3, key.VolumeFeatures),
+    constant("COMPONENT_LIMIT", 4, key.ComponentLimit), constant("POOL_KIND", 5, key.PoolKind),
+    constant("WHOLE_VOLUME", 6, key.WholeVolume ? 1u : 0u) };
   fragment.constantCount = constants.size();
   fragment.constants = constants.data();
 
