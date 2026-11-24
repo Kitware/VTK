@@ -2,7 +2,8 @@
 vtk_add_test_cxx(vtkRenderingImageWebGPUCxxTests tests
   --vtk-factory-prefer RenderingBackend=WebGPU
   TestWebGPUImageResliceMapperAccuracy.cxx,NO_DATA,NO_VALID
-  TestWebGPUImageResliceMapperFallback.cxx,NO_DATA,NO_VALID)
+  TestWebGPUImageResliceMapperFallback.cxx,NO_DATA,NO_VALID
+  TestWebGPUImageResliceMapperUpdates.cxx,NO_DATA,NO_VALID)
 
 vtk_test_cxx_executable(vtkRenderingImageWebGPUCxxTests tests
   RENDERING_FACTORY
@@ -12,4 +13,5 @@ vtk_test_cxx_executable(vtkRenderingImageWebGPUCxxTests tests
 set_property(TEST
   VTK::RenderingImageWebGPUCxx-TestWebGPUImageResliceMapperAccuracy
   VTK::RenderingImageWebGPUCxx-TestWebGPUImageResliceMapperFallback
+  VTK::RenderingImageWebGPUCxx-TestWebGPUImageResliceMapperUpdates
   APPEND PROPERTY FAIL_REGULAR_EXPRESSION "Validation error")
