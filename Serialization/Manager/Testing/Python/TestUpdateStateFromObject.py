@@ -94,6 +94,104 @@ class TestUpdateStateFromObject(vtkTesting.vtkTest):
         names = states[0]["SuperClassNames"]
         self.assertEqual(len(names), len(set(names)))
 
+    def test4(self):
+        from vtkmodules.vtkSerializationManager import vtkObjectManager
+        from vtkmodules.vtkCommonCore import (
+            vtkFloatArray,
+            vtkPoints,
+            vtkTypeInt64Array,
+            vtkUnsignedCharArray,
+        )
+        from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkImageData, vtkPolyData
+        from vtkmodules.vtkRenderingCore import (
+            vtkActor,
+            vtkImageSlice,
+            vtkImageSliceMapper,
+            vtkPolyDataMapper,
+            vtkRenderer,
+            vtkRenderWindow,
+        )
+        import vtkmodules.vtkRenderingOpenGL2  # noqa: F401
+        import json
+
+        # The arrays of a scene that has not changed keep the same state from one update to
+        # the next when they are reached through datasets and mappers, not registered as roots.
+        points = vtkPoints()
+        points.SetDataTypeToFloat()
+        for xyz in ((0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)):
+            points.InsertNextPoint(xyz)
+        polys = vtkCellArray()
+        polys.InsertNextCell(4, (0, 1, 2, 3))
+        colors = vtkUnsignedCharArray()
+        colors.SetName("colors")
+        colors.SetNumberOfComponents(3)
+        for rgb in ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0)):
+            colors.InsertNextTuple(rgb)
+        labels = vtkTypeInt64Array()
+        labels.SetName("labels")
+        for label in (10, 20, 30, 40):
+            labels.InsertNextValue(label)
+        polyData = vtkPolyData()
+        polyData.SetPoints(points)
+        polyData.SetPolys(polys)
+        polyData.GetPointData().SetScalars(colors)
+        polyData.GetPointData().AddArray(labels)
+        polyMapper = vtkPolyDataMapper()
+        polyMapper.SetInputData(polyData)
+        polyActor = vtkActor()
+        polyActor.SetMapper(polyMapper)
+
+        image = vtkImageData()
+        image.SetDimensions(4, 3, 1)
+        pixels = vtkUnsignedCharArray()
+        pixels.SetName("pixels")
+        pixels.SetNumberOfTuples(12)
+        pixels.Fill(7)
+        image.GetPointData().SetScalars(pixels)
+        weights = vtkFloatArray()
+        weights.SetName("weights")
+        weights.SetNumberOfTuples(12)
+        weights.Fill(0.5)
+        image.GetPointData().AddArray(weights)
+        counts = vtkTypeInt64Array()
+        counts.SetName("counts")
+        counts.SetNumberOfTuples(12)
+        counts.Fill(3)
+        image.GetPointData().AddArray(counts)
+        imageMapper = vtkImageSliceMapper()
+        imageMapper.SetInputData(image)
+        imageSlice = vtkImageSlice()
+        imageSlice.SetMapper(imageMapper)
+
+        renderer = vtkRenderer()
+        renderer.AddActor(polyActor)
+        renderer.AddViewProp(imageSlice)
+        renderWindow = vtkRenderWindow()
+        renderWindow.AddRenderer(renderer)
+
+        manager = vtkObjectManager()
+        manager.Initialize()
+        manager.RegisterObject(renderWindow)
+
+        def walk():
+            manager.UpdateStatesFromObjects()
+            return {i: manager.GetState(i) for i in manager.GetAllDependencies(0)}
+
+        walk()  # prime
+        settled = walk()
+        self.assertEqual(walk(), settled)
+        self.assertEqual(walk(), settled)
+
+        classNames = set()
+        for text in settled.values():
+            state = json.loads(text)
+            names = state.get("SuperClassNames", [])
+            self.assertEqual(len(names), len(set(names)),
+                             "%s lists a superclass twice: %s" % (state["ClassName"], names))
+            classNames.add(state["ClassName"])
+        for arrayClass in ("vtkFloatArray", "vtkUnsignedCharArray", "vtkTypeInt64Array"):
+            self.assertIn(arrayClass, classNames)
+
 
 
 if __name__ == "__main__":
