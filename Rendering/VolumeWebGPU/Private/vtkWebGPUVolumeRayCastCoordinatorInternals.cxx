@@ -1482,7 +1482,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::ClassifyCells(
 
   if (this->ClassificationPipeline == nullptr)
   {
-    const std::string source = VolumeCellClassification;
+    const std::string source = reinterpret_cast<const char*>(VolumeCellClassification);
     WGPUShaderSourceWGSL wgsl = WGPU_SHADER_SOURCE_WGSL_INIT;
     wgsl.code = vtkWebGPUMakeStringView(source);
     WGPUShaderModuleDescriptor moduleDescriptor = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
@@ -2600,7 +2600,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::EnsurePipeline(vtkWebGPURe
   // The second fragment output is the selection ids normally and the first hit depth when the
   // volume is being drawn into an image, so the shader is finished off here rather than branched
   // at runtime: the two write different types to the same location.
-  std::string source = VolumeRayCast;
+  std::string source = reinterpret_cast<const char*>(VolumeRayCast);
   const std::string secondDef = this->RenderToImage ? "  @location(1) first_hit_depth: vec4<f32>,"
                                                     : "  @location(1) ids: vec4<u32>,";
   const std::string secondWrite = this->RenderToImage
