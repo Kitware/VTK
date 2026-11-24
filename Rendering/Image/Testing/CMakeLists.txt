@@ -9,6 +9,7 @@ if (NOT vtk_testing_cxx_disabled)
   add_subdirectory(Cxx)
 endif ()
 
-if (VTK_WRAP_PYTHON)
+# The Python tests are only registered for OpenGL.
+if (VTK_WRAP_PYTHON AND TARGET VTK::RenderingOpenGL2)
   add_subdirectory(Python)
 endif ()

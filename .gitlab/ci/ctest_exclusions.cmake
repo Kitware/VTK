@@ -464,10 +464,10 @@ if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "macos")
     "^VTK::FiltersCorePython-TestPolyDataPlaneCutter$"
     "^VTK::RenderingAnnotationCxx-TestLegendScaleActorCustomLabels$"
     "^VTK::RenderingAnnotationCxx-TestLegendScaleActorCustomLabelsSerDes$"
-    "^VTK::RenderingImageCxx-TestImageResliceMapperBackground$"
-    "^VTK::RenderingImageCxx-TestImageResliceMapperInterpolation$"
-    "^VTK::RenderingImageCxx-TestImageSliceMapperBackground$"
-    "^VTK::RenderingImageCxx-TestImageSliceMapperBackgroundSerDes$"
+    "^VTK::RenderingImageCxx-OpenGL-TestImageResliceMapperBackground$"
+    "^VTK::RenderingImageCxx-OpenGL-TestImageResliceMapperInterpolation$"
+    "^VTK::RenderingImageCxx-OpenGL-TestImageSliceMapperBackground$"
+    "^VTK::RenderingImageCxx-OpenGL-TestImageSliceMapperBackgroundSerDes$"
     "^VTK::RenderingOpenGL2Cxx-TestSSAOPass(SerDes)?$"
     "^VTK::RenderingOpenGL2Cxx-TestSSAOPassWithRenderer(SerDes)?$"
     "^VTK::RenderingVolumeCxx-OpenGL-TestGPURayCastAverageIP$"
@@ -864,7 +864,16 @@ if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "^wasm(32|64)")
     "^VTK::RenderingVolumeCxx-WebGPU-TestGPURayCastTwoComponentsDependentGradient$"
     "^VTK::RenderingVolumeCxx-WebGPU-TestGPURayCastTwoComponentsIndependent$"
     "^VTK::RenderingVolumeCxx-WebGPU-TestGPURayCastVolumeGhostArraysCellData$"
-    "^VTK::RenderingVolumeCxx-WebGPU-TestMultiBlockMapperRectilinearGrid$")
+    "^VTK::RenderingVolumeCxx-WebGPU-TestMultiBlockMapperRectilinearGrid$"
+    # RenderingImageCxx tests that fail with WebGPU. They draw with vtkImageSliceMapper, whose
+    # WebGPU implementation draws a textured quad and ignores the background, the pass flags of
+    # vtkImageStack and the hardware selector. The vtkImageResliceMapper tests pass.
+    # see https://gitlab.kitware.com/vtk/vtk/-/issues/19921
+    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperAlpha(SerDes)?$"
+    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperBackground(SerDes)?$"
+    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperLargeImage(SerDes)?$"
+    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperSelection(SerDes)?$"
+    "^VTK::RenderingImageCxx-WebGPU-TestImageStack(SerDes)?$")
 endif ()
 
 if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "webgpu")
@@ -911,7 +920,16 @@ if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "webgpu")
     "^VTK::RenderingVolumeCxx-WebGPU-TestGPURayCastTwoComponentsDependentGradient$"
     "^VTK::RenderingVolumeCxx-WebGPU-TestGPURayCastTwoComponentsIndependent$"
     "^VTK::RenderingVolumeCxx-WebGPU-TestGPURayCastVolumeGhostArraysCellData$"
-    "^VTK::RenderingVolumeCxx-WebGPU-TestMultiBlockMapperRectilinearGrid$")
+    "^VTK::RenderingVolumeCxx-WebGPU-TestMultiBlockMapperRectilinearGrid$"
+    # RenderingImageCxx tests that fail with WebGPU. They draw with vtkImageSliceMapper, whose
+    # WebGPU implementation draws a textured quad and ignores the background, the pass flags of
+    # vtkImageStack and the hardware selector. The vtkImageResliceMapper tests pass.
+    # see https://gitlab.kitware.com/vtk/vtk/-/issues/19921
+    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperAlpha(SerDes)?$"
+    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperBackground(SerDes)?$"
+    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperLargeImage(SerDes)?$"
+    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperSelection(SerDes)?$"
+    "^VTK::RenderingImageCxx-WebGPU-TestImageStack(SerDes)?$")
 endif ()
 
 # Kept separate from the shared webgpu list above on purpose: this one is a
