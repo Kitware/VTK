@@ -42,8 +42,6 @@ VTK_ABI_NAMESPACE_BEGIN
 
 namespace
 {
-constexpr int TableSize = vtkWebGPUVolumeTransferFunctionSize;
-
 //------------------------------------------------------------------------------
 std::uint16_t PackHalf(float value)
 {
