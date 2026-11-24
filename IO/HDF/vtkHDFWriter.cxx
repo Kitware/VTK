@@ -197,8 +197,13 @@ bool IsDistributedSingleFileSupported(vtkDataObject* input, vtkMultiProcessContr
     for (iterator->InitTraversal(); !iterator->IsDoneWithTraversal(); iterator->GoToNextItem())
     {
       hasInput = 1;
-      if (!isSupportedType(iterator->GetCurrentDataObject()))
+      auto* obj = iterator->GetCurrentDataObject();
+      if (obj && !isSupportedType(obj))
       {
+        vtkDebugWithObjectMacro(nullptr,
+          << "Unsupported distributed single-file type "
+          << (iterator->GetCurrentDataObject() ? iterator->GetCurrentDataObject()->GetClassName()
+                                               : ""));
         supported = 0;
         break;
       }
@@ -2572,7 +2577,10 @@ bool vtkHDFWriter::AppendMultiblock(hid_t assemblyGroup, vtkMultiBlockDataSet* m
       auto subTree = vtkMultiBlockDataSet::SafeDownCast(treeIter->GetCurrentDataObject());
       vtkHDF::ScopedH5GHandle subTreeGroup =
         this->Impl->CreateHdfGroupWithLinkOrder(assemblyGroup, originalSubTreeName.c_str());
-      this->AppendMultiblock(subTreeGroup, subTree, leafIndex);
+      if (!this->AppendMultiblock(subTreeGroup, subTree, leafIndex))
+      {
+        return false;
+      }
     }
     else
     {
@@ -2591,11 +2599,17 @@ bool vtkHDFWriter::AppendMultiblock(hid_t assemblyGroup, vtkMultiBlockDataSet* m
         this->Impl->CreateHdfGroupWithLinkOrder(this->Impl->GetRoot(), uniqueSubTreeName.c_str());
         if (this->Impl->GetSubFilesReady())
         {
-          this->AppendCompositeSubfilesDataObject(uniqueSubTreeName);
+          if (!this->AppendCompositeSubfilesDataObject(uniqueSubTreeName))
+          {
+            return false;
+          }
         }
-        else if (treeIter->GetCurrentDataObject())
+        else if (treeIter->GetCurrentDataObject() || this->Impl->GetUseDistributedWriting())
         {
-          this->AppendIterDataObject(treeIter, leafIndex, uniqueSubTreeName);
+          if (!this->AppendIterDataObject(treeIter, leafIndex, uniqueSubTreeName))
+          {
+            return false;
+          }
         }
       }
 
@@ -2622,20 +2636,31 @@ bool vtkHDFWriter::AppendIterDataObject(
 {
   this->PreviousStepMeshMTime = this->CompositeMeshMTime[leafIndex];
   auto group = this->Impl->OpenExistingGroup(this->Impl->GetRoot(), uniqueSubTreeName.c_str());
+  vtkSmartPointer<vtkDataObject> input = treeIter->GetCurrentDataObject();
+  if (this->Impl->GetUseDistributedWriting() && (!input || vtkPointSet::SafeDownCast(input)))
+  {
+    // Null leaves must participate in the same collective operations as populated leaves.
+    input = this->Impl->CreateEmptyPartition(input);
+    if (!input)
+    {
+      // The leaf is null on every rank.
+      return true;
+    }
+  }
   if (!(this->ExternalFlags & ExternalDistributed) && !this->Impl->GetSubFilesReady())
   {
-    if (!this->Impl->CollectOffsets(group, treeIter->GetCurrentDataObject()))
+    if (!this->Impl->CollectOffsets(group, input))
     {
       return false;
     }
   }
-  if (!this->DispatchDataObject(group, treeIter->GetCurrentDataObject()))
+  if (!this->DispatchDataObject(group, input))
   {
     return false;
   }
 
-  auto ds = vtkDataSet::SafeDownCast(treeIter->GetCurrentDataObject());
-  auto pds = vtkPartitionedDataSet::SafeDownCast(treeIter->GetCurrentDataObject());
+  auto ds = vtkDataSet::SafeDownCast(input);
+  auto pds = vtkPartitionedDataSet::SafeDownCast(input);
   if (ds)
   {
     this->CompositeMeshMTime[leafIndex] = ds->GetMeshMTime();

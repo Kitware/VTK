@@ -49,5 +49,13 @@ int TestHDFWriterCompositeConfigs(int argc, char* argv[])
       }
     }
   }
+  // Collective write with multiblock leaf null on some ranks.
+  Configuration config;
+  config.Name = "mb_rank_local_temp";
+  config.Types = { DataType::UnstructuredGrid, DataType::PolyData };
+  config.Composite = CompositeType::MultiBlockNullLeaf;
+  config.Temporal = TemporalType::Temporal;
+  configs.push_back(std::move(config));
+
   return RunDistributedConfigurations(argc, argv, std::move(configs)) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

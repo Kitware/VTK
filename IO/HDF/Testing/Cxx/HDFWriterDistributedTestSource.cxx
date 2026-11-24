@@ -170,12 +170,19 @@ protected:
 
   vtkSmartPointer<vtkDataObjectTree> BuildComposite(uint32_t rank, uint32_t step)
   {
-    if (this->Config.Composite == CompositeType::Multiblock)
+    if (this->Config.Composite == CompositeType::Multiblock ||
+      this->Config.Composite == CompositeType::MultiBlockNullLeaf)
     {
       vtkNew<vtkMultiBlockDataSet> mb;
       mb->SetNumberOfBlocks(static_cast<unsigned int>(this->Config.Types.size()));
       for (unsigned int blockId = 0; blockId < mb->GetNumberOfBlocks(); blockId++)
       {
+        if (this->Config.Composite == CompositeType::MultiBlockNullLeaf &&
+          blockId % vtkMPIController::GetGlobalController()->GetNumberOfProcesses() != rank)
+        {
+          // Null leaf
+          continue;
+        }
         if (this->Config.Types[blockId] == DataType::UnstructuredGrid)
         {
           mb->SetBlock(blockId, this->BuildUGPart(rank, blockId, step));
@@ -226,7 +233,8 @@ protected:
     vtkInformation* info = outputVector->GetInformationObject(0);
 
     vtkSmartPointer<vtkDataObject> dataObject;
-    if (this->Config.Composite == CompositeType::Multiblock)
+    if (this->Config.Composite == CompositeType::Multiblock ||
+      this->Config.Composite == CompositeType::MultiBlockNullLeaf)
     {
       dataObject = vtkSmartPointer<vtkMultiBlockDataSet>::New();
     }

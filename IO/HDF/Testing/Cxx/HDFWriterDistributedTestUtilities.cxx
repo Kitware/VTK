@@ -192,6 +192,13 @@ bool CompareComposite(vtkDataObject* actual, vtkDataObjectTree* expected,
 bool CompareReadOutput(vtkDataObject* actual, vtkDataObject* expected, const Configuration& config,
   int rank, bool mainFile)
 {
+  if (!expected)
+  {
+    // Null leaf is an empty placeholder in the shared file.
+    auto* piece = GetReadPartition(actual, mainFile ? rank : 0);
+    auto* data = vtkDataSet::SafeDownCast(piece);
+    return !piece || (data && data->GetNumberOfPoints() == 0 && data->GetNumberOfCells() == 0);
+  }
   if (auto* partitions = vtkPartitionedDataSet::SafeDownCast(expected))
   {
     // The reader re-balances partition counts, so we need to re-map pieces manually for comparison
