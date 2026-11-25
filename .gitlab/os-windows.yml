@@ -114,6 +114,12 @@
     variables:
         CMAKE_CONFIGURATION: wheel_windows_abi3_x86_64_py314_test
 
+.wheel_windows_abi3_x86_64_py315_test:
+    extends: .wheel_windows_abi3_x86_64
+
+    variables:
+        CMAKE_CONFIGURATION: wheel_windows_abi3_x86_64_py315_test
+
 ### Build and test
 
 .windows_build:

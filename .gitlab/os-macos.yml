@@ -76,6 +76,13 @@
         CMAKE_CONFIGURATION: wheel_macos_abi3_arm64_py314_test
         PYTHON_VERSION_SUFFIX: "3.14"
 
+.wheel_macos_abi3_arm64_py315_test:
+    extends: .wheel_macos_abi3_arm64
+
+    variables:
+        CMAKE_CONFIGURATION: wheel_macos_abi3_arm64_py315_test
+        PYTHON_VERSION_SUFFIX: "3.15"
+
 .wheel_macos_x86_64:
     extends: .macos
 
@@ -139,6 +146,13 @@
     variables:
         CMAKE_CONFIGURATION: wheel_macos_abi3_x86_64_py314_test
         PYTHON_VERSION_SUFFIX: "3.14"
+
+.wheel_macos_abi3_x86_64_py315_test:
+    extends: .wheel_macos_abi3_x86_64
+
+    variables:
+        CMAKE_CONFIGURATION: wheel_macos_abi3_x86_64_py315_test
+        PYTHON_VERSION_SUFFIX: "3.15"
 
 ### Build and test
 
