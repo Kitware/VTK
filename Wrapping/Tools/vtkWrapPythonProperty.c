@@ -313,15 +313,6 @@ void vtkWrapPython_GenerateProperties(FILE* fp, const char* classname, ClassInfo
     fprintf(fp, "};\n\n");
   }
 
-  /* useful macro for Python 3.6 and earlier */
-  fprintf(fp,
-    "#if PY_VERSION_HEX >= 0x03070000\n"
-    "#define pystr(x) x\n"
-    "#else\n"
-    "#define pystr(x) const_cast<char*>(x)\n"
-    "#endif\n"
-    "\n");
-
   /* start the PyGetSetDef for this class */
   fprintf(fp, "static PyGetSetDef Py%s_GetSets[] = {\n", classname);
 
@@ -331,7 +322,7 @@ void vtkWrapPython_GenerateProperties(FILE* fp, const char* classname, ClassInfo
 
     /* Start a new PyGetSetDef item */
     fprintf(fp, "  {\n");
-    fprintf(fp, "    pystr(\"%s\"), // name\n", getSetInfo->SnakeName);
+    fprintf(fp, "    \"%s\", // name\n", getSetInfo->SnakeName);
 
     /* The getter and setter */
     if (getSetInfo->HasGetter)
@@ -366,18 +357,18 @@ void vtkWrapPython_GenerateProperties(FILE* fp, const char* classname, ClassInfo
     /* Define the doc string */
     if (getSetInfo->HasAddSetter && getSetInfo->HasGetter)
     {
-      fprintf(fp, "    pystr(\"read-write, calls Get%s/Add%s/RemoveAll%s\\n\"), // doc\n",
+      fprintf(fp, "    \"read-write, calls Get%s/Add%s/RemoveAll%s\\n\", // doc\n",
         getSetInfo->Name, getSetInfo->AddSuffix, getSetInfo->Name);
     }
     else if (getSetInfo->HasAddSetter && !getSetInfo->HasGetter)
     {
-      fprintf(fp, "    pystr(\"write-only, calls Add%s/RemoveAll%s\\n\"), // doc\n",
-        getSetInfo->AddSuffix, getSetInfo->Name);
+      fprintf(fp, "    \"write-only, calls Add%s/RemoveAll%s\\n\", // doc\n", getSetInfo->AddSuffix,
+        getSetInfo->Name);
     }
     else if (getSetInfo->IsEnum && getSetInfo->HasGetter && getSetInfo->HasSetter)
     {
       int k;
-      fprintf(fp, "    pystr(\"read-write (");
+      fprintf(fp, "    \"read-write (");
       for (k = 0; getSetInfo->EnumNames[k] != NULL; k++)
       {
         if (k > 0)
@@ -386,19 +377,19 @@ void vtkWrapPython_GenerateProperties(FILE* fp, const char* classname, ClassInfo
         }
         fprintf(fp, "%s", getSetInfo->EnumNames[k]);
       }
-      fprintf(fp, "), calls Get%s/Set%s\\n\"), // doc\n", getSetInfo->Name, getSetInfo->Name);
+      fprintf(fp, "), calls Get%s/Set%s\\n\", // doc\n", getSetInfo->Name, getSetInfo->Name);
     }
     else if (getSetInfo->HasGetter && !getSetInfo->HasSetter)
     {
-      fprintf(fp, "    pystr(\"read-only, calls Get%s\\n\"), // doc\n", getSetInfo->Name);
+      fprintf(fp, "    \"read-only, calls Get%s\\n\", // doc\n", getSetInfo->Name);
     }
     else if (!getSetInfo->HasGetter && getSetInfo->HasSetter)
     {
-      fprintf(fp, "    pystr(\"write-only, calls Set%s\\n\"), // doc\n", getSetInfo->Name);
+      fprintf(fp, "    \"write-only, calls Set%s\\n\", // doc\n", getSetInfo->Name);
     }
     else
     {
-      fprintf(fp, "    pystr(\"read-write, calls Get%s/Set%s\\n\"), // doc\n", getSetInfo->Name,
+      fprintf(fp, "    \"read-write, calls Get%s/Set%s\\n\", // doc\n", getSetInfo->Name,
         getSetInfo->Name);
     }
     /* closure provides the methods that we call */

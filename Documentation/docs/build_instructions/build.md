@@ -88,7 +88,7 @@ Required:
 - **Python**
   In order to use scripting, [Python][python] is required. The minimum
   supported version is **3.10**. Custom builds may choose to use Python as low
-  as 3.6 (the "viable" version), but there is no regular testing of unsupported
+  as 3.7 (the "viable" version), but there is no regular testing of unsupported
   versions. The instructions are using the system Python. On Ubuntu/Debian the
   required package is `python3-dev`. If you use a different Python
   implementation or a virtual environment make sure the environment you use is
