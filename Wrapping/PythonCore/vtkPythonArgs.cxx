@@ -425,7 +425,6 @@ inline bool vtkPythonGetFilePath(PyObject* o, const char*& a)
     return true;
   }
 
-#if PY_VERSION_HEX >= 0x03060000
   bool rval = false;
   PyObject* s = PyOS_FSPath(o);
   if (s != nullptr)
@@ -434,16 +433,12 @@ inline bool vtkPythonGetFilePath(PyObject* o, const char*& a)
     Py_DECREF(s);
   }
   return rval;
-#else
-  return vtkPythonGetStringValue(o, a, exctext);
-#endif
 }
 
 inline bool vtkPythonGetFilePath(PyObject* o, std::string& a)
 {
   const char* exctext = "string or pathlike object required";
 
-#if PY_VERSION_HEX >= 0x03060000
   bool rval = false;
   PyObject* s = PyOS_FSPath(o);
   if (s != nullptr)
@@ -452,9 +447,6 @@ inline bool vtkPythonGetFilePath(PyObject* o, std::string& a)
     Py_DECREF(s);
   }
   return rval;
-#else
-  return vtkPythonGetStdStringValue(o, a, exctext);
-#endif
 }
 
 //------------------------------------------------------------------------------
