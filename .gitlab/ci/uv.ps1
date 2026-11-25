@@ -1,12 +1,12 @@
 $erroractionpreference = "stop"
 
-$version = "0.12.1"
+$version = "0.13.10"
 
 if ("$env:PROCESSOR_ARCHITECTURE" -eq "AMD64") {
-    $sha256sum = "8fcb0cb46e1229065e344758980924e569bef5882ef45f46fada8fb24e06b74a"
+    $sha256sum = "297b3881fe1adfb922becc2c1613202abb41dc83ea5ff43d472aa087ca1f8683"
     $filename = "uv-x86_64-pc-windows-msvc"
 } elseif ("$env:PROCESSOR_ARCHITECTURE" -eq "ARM64") {
-    $sha256sum = "9bc7c18e616230fa2dc6fb24bc3afde18a95c2b5c9433de747e9502c66041568"
+    $sha256sum = "f223bcd3fa010174ffeeb885cc1d5334bb81388640c65baa5b8b42b47017337e"
     $filename = "uv-aarch64-pc-windows-msvc"
 } else {
     throw ('unknown PROCESSOR_ARCHITECTURE: ' + "$env:PROCESSOR_ARCHITECTURE")
