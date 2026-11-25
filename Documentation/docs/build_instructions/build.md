@@ -86,12 +86,14 @@ Required:
   MPI][msmpi] is required.
 
 - **Python**
-  In order to use scripting, [Python][python] is required. The minimum supported version is **3.4**.
-  The instructions are using the system Python. On Ubuntu/Debian the required package is
-  `python3-dev`. If you use a different Python
+  In order to use scripting, [Python][python] is required. The minimum
+  supported version is **3.10**. Custom builds may choose to use Python as low
+  as 3.4 (the "viable" version), but there is no regular testing of unsupported
+  versions. The instructions are using the system Python. On Ubuntu/Debian the
+  required package is `python3-dev`. If you use a different Python
   implementation or a virtual environment make sure the environment you use is
-  activated. On Ubuntu/Debian the required package for creating virtual environments is
-  `python3-venv`.
+  activated. On Ubuntu/Debian the required package for creating virtual
+  environments is `python3-venv`.
 
 - **Qt5**
   VTK uses Qt as its GUI library (if the relevant modules are enabled).
