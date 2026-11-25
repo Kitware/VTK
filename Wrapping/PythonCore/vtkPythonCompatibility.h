@@ -26,10 +26,8 @@
 #define VTK_WRAP_PYTHON_SUPPRESS_UNINITIALIZED nullptr, 0, nullptr, nullptr, 0,
 #elif PY_VERSION_HEX >= 0x03090000
 #define VTK_WRAP_PYTHON_SUPPRESS_UNINITIALIZED nullptr, 0, nullptr, nullptr,
-#elif PY_VERSION_HEX >= 0x03080000
-#define VTK_WRAP_PYTHON_SUPPRESS_UNINITIALIZED 0, 0, 0, 0, 0,
 #else
-#define VTK_WRAP_PYTHON_SUPPRESS_UNINITIALIZED 0, 0, 0,
+#define VTK_WRAP_PYTHON_SUPPRESS_UNINITIALIZED 0, 0, 0, 0, 0,
 #endif
 
 // Python 3.8 contains a deprecation marker on the `tp_print` field. Since some

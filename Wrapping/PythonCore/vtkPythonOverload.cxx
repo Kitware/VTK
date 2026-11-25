@@ -246,11 +246,7 @@ static bool vtkPythonCanConvertToInt(PyObject* arg)
   // check for the existence of the __int__ and __index__ slots ourselves
   // instead of simply attempting a conversion.
   PyNumberMethods* nb = Py_TYPE(arg)->tp_as_number;
-#if PY_VERSION_HEX >= 0x03080000
   return (nb && (nb->nb_int || nb->nb_index));
-#else
-  return (nb && nb->nb_int);
-#endif
 #endif
 }
 

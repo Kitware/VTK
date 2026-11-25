@@ -40,8 +40,7 @@
 #define VTKPY_DEBUG_MESSAGE_VV(x)                                                                  \
   vtkVLog(vtkLogger::ConvertToVerbosity(vtkPythonInterpreter::GetLogVerbosity() + 1), x)
 
-#if defined(_WIN32) && !defined(__CYGWIN__) && defined(VTK_BUILD_SHARED_LIBS) &&                   \
-  PY_VERSION_HEX >= 0x03080000
+#if defined(_WIN32) && !defined(__CYGWIN__) && defined(VTK_BUILD_SHARED_LIBS)
 #define vtkPythonInterpreter_USE_DIRECTORY_COOKIE
 #endif
 
@@ -98,22 +97,6 @@ wchar_t* vtk_Py_UTF8ToWide(const char* arg)
 
   return result;
 }
-
-#if PY_VERSION_HEX < 0x03080000
-std::string vtk_Py_WideToUTF8(const wchar_t* arg)
-{
-  std::string result;
-  size_t length = vtksysEncoding_wcstombs(nullptr, arg, 0);
-  if (length > 0)
-  {
-    std::vector<char> chars(length + 1);
-    vtksysEncoding_wcstombs(chars.data(), arg, length + 1);
-    result.assign(chars.data(), length);
-  }
-
-  return result;
-}
-#endif
 
 std::vector<vtkWeakPointer<vtkPythonInterpreter>>* GlobalInterpreters;
 std::vector<std::string> PythonPaths;
@@ -231,9 +214,7 @@ bool vtkPythonInterpreter::Initialize(int initsigs /*=0*/)
   return vtkPythonInterpreter::InitializeWithArgs(initsigs, 0, nullptr);
 }
 
-#if PY_VERSION_HEX >= 0x03080000
 static WCharStringPool PythonProgramName;
-#endif
 
 //------------------------------------------------------------------------------
 // Ensure that Python is pre-initialized enough for VTK to do its
@@ -248,7 +229,6 @@ static bool vtkPythonPreConfig()
   }
   done = true;
 
-#if PY_VERSION_HEX >= 0x03080000
   PyStatus status;
   PyPreConfig preconfig;
   PyPreConfig_InitPythonConfig(&preconfig);
@@ -263,9 +243,6 @@ static bool vtkPythonPreConfig()
   }
 
   return preconfig.isolated;
-#else
-  return Py_FrozenFlag;
-#endif
 }
 
 //------------------------------------------------------------------------------
@@ -344,16 +321,12 @@ void SetupPythonPaths(bool isolated, std::string vtklib, const char* landmark)
 
   if (vtklib.empty())
   {
-#if PY_VERSION_HEX >= 0x03080000
     vtkPythonScopeGilEnsurer gilEnsurer;
     PyObject* executable_path = PySys_GetObject("executable");
     if (executable_path != Py_None)
     {
       vtklib = PyUnicode_AsUTF8AndSize(executable_path, nullptr);
     }
-#else
-    vtklib = vtk_Py_WideToUTF8(Py_GetProgramName());
-#endif
   }
 
   vtklib = systools::CollapseFullPath(vtklib);
@@ -365,7 +338,6 @@ void SetupPythonPaths(bool isolated, std::string vtklib, const char* landmark)
   // the issue.
   if (!vtkdir.empty())
   {
-#if PY_VERSION_HEX >= 0x03080000
     vtkPythonScopeGilEnsurer gilEnsurer;
     CloseDLLDirectoryCookie();
     PyObject* os = PyImport_ImportModule("os");
@@ -383,18 +355,6 @@ void SetupPythonPaths(bool isolated, std::string vtklib, const char* landmark)
     }
 
     Py_XDECREF(os);
-#else
-    std::string env_path;
-    if (systools::GetEnv("PATH", env_path))
-    {
-      env_path = vtkdir + ";" + env_path;
-    }
-    else
-    {
-      env_path = vtkdir;
-    }
-    systools::PutEnv(std::string("PATH=") + env_path);
-#endif
   }
 #endif
 
@@ -467,14 +427,6 @@ bool vtkPythonInterpreter::InitializeWithArgs(
     }
     argvForPython.push_back(nullptr);
 
-#if PY_VERSION_HEX < 0x03080000
-    Py_InitializeEx(initsigs);
-    // setup default argv. Without this, code snippets that check `sys.argv` may
-    // fail when run in embedded VTK Python environment.
-    PySys_SetArgvEx(argc, argvForPython.data(), 0);
-
-    isolated = Py_FrozenFlag;
-#else
     PyConfig config;
     PyStatus status;
     PyConfig_InitPythonConfig(&config);
@@ -495,7 +447,6 @@ bool vtkPythonInterpreter::InitializeWithArgs(
     }
     isolated = config.pathconfig_warnings == 0;
     PyConfig_Clear(&config);
-#endif
 
 #ifdef VTK_PYTHON_FULL_THREADSAFE
 #if PY_VERSION_HEX < 0x03090000
@@ -608,7 +559,6 @@ void vtkPythonInterpreter::SetProgramName(const char* programname)
   vtkPythonPreConfig();
   if (programname)
   {
-#if PY_VERSION_HEX >= 0x03080000
     if (wchar_t* argv0 = vtk_Py_UTF8ToWide(programname))
     {
       PythonProgramName.push_back(argv0);
@@ -622,27 +572,6 @@ void vtkPythonInterpreter::SetProgramName(const char* programname)
       empty[0] = 0;
       PythonProgramName.push_back(empty);
     }
-#else
-    // From Python Docs: The argument should point to a zero-terminated character
-    // string in static storage whose contents will not change for the duration of
-    // the program's execution. No code in the Python interpreter will change the
-    // contents of this storage.
-    wchar_t* argv0 = vtk_Py_UTF8ToWide(programname);
-    if (argv0 == nullptr)
-    {
-      vtk::print(stderr,
-        "Fatal vtkpython error: "
-        "unable to decode the program name\n");
-      static wchar_t empty[1] = { 0 };
-      argv0 = empty;
-      Py_SetProgramName(argv0);
-    }
-    else
-    {
-      static WCharStringPool wpool;
-      Py_SetProgramName(wpool.push_back(argv0));
-    }
-#endif
   }
 }
 
@@ -767,84 +696,8 @@ int vtkPythonInterpreter::PyMain(int argc, char** argv)
 
   vtkPythonInterpreter::InitializeWithArgs(1, argvForPythonSize, argvForPython.data());
 
-#if PY_VERSION_HEX >= 0x03070000 && PY_VERSION_HEX < 0x03080000
-  // Python 3.7.0 has a bug where Py_InitializeEx (called above) followed by
-  // Py_Main (at the end of this block) causes a crash. Gracefully exit with
-  // failure if we're using 3.7.0 and suggest getting the newest 3.7.x release.
-  // See <https://gitlab.kitware.com/vtk/vtk/-/issues/17434> for details.
-  {
-    bool is_ok = true;
-    vtkPythonScopeGilEnsurer gilEnsurer(false, true);
-    PyObject* sys = PyImport_ImportModule("sys");
-    if (sys)
-    {
-      // XXX: Check sys.implementation.name == 'cpython'?
-
-      PyObject* version_info = PyObject_GetAttrString(sys, "version_info");
-      if (version_info)
-      {
-        PyObject* major = PyObject_GetAttrString(version_info, "major");
-        PyObject* minor = PyObject_GetAttrString(version_info, "minor");
-        PyObject* micro = PyObject_GetAttrString(version_info, "micro");
-
-        auto py_number_cmp = [](PyObject* obj, long expected)
-        { return obj && PyLong_Check(obj) && PyLong_AsLong(obj) == expected; };
-
-        // Only 3.7.0 has this issue. Any failures to get the version
-        // information is OK; we'll just crash later anyways if the version is
-        // bad.
-        is_ok = !py_number_cmp(major, 3) || !py_number_cmp(minor, 7) || !py_number_cmp(micro, 0);
-
-        Py_XDECREF(micro);
-        Py_XDECREF(minor);
-        Py_XDECREF(major);
-      }
-
-      Py_XDECREF(version_info);
-    }
-
-    Py_XDECREF(sys);
-
-    if (!is_ok)
-    {
-      std::cerr << "Python 3.7.0 has a known issue that causes a crash with a "
-                   "specific API usage pattern. This has been fixed in 3.7.1 and all "
-                   "newer 3.7.x Python releases. Exiting now to avoid the crash."
-                << std::endl;
-      return 1;
-    }
-  }
-#endif
-
-#if PY_VERSION_HEX < 0x03080000
-  // Need two copies of args, because programs might modify the first
-  using OwnedWideString = std::unique_ptr<wchar_t, CharDeleter>;
-  std::vector<wchar_t*> argvForPythonWide;
-  std::vector<OwnedWideString> argvCleanupWide;
-  for (size_t i = 0; i < argvCleanup.size(); i++)
-  {
-    OwnedWideString argCopy(vtk_Py_UTF8ToWide(argvCleanup[i].get()), CharDeleter());
-    if (argCopy == nullptr)
-    {
-      vtk::print(stderr,
-        "Fatal vtkpython error: "
-        "unable to decode the command line argument #{:d}\n",
-        i + 1);
-      return 1;
-    }
-
-    argvForPythonWide.push_back(argCopy.get());
-    argvCleanupWide.emplace_back(std::move(argCopy));
-  }
-  int argvForPythonWideSize = static_cast<int>(argvForPythonWide.size());
-  argvForPythonWide.push_back(nullptr);
-
-  vtkPythonScopeGilEnsurer gilEnsurer(false, true);
-  return Py_Main(argvForPythonWideSize, argvForPythonWide.data());
-#else
   vtkPythonScopeGilEnsurer gilEnsurer(false, true);
   return Py_RunMain();
-#endif
 }
 
 //------------------------------------------------------------------------------
