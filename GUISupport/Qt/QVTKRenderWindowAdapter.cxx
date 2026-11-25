@@ -368,6 +368,18 @@ public:
       case VTK_CURSOR_HAND:
         this->setCursor(QCursor(Qt::PointingHandCursor));
         break;
+      case VTK_CURSOR_IBEAM:
+        this->setCursor(QCursor(Qt::IBeamCursor));
+        break;
+      case VTK_CURSOR_WAIT:
+        this->setCursor(QCursor(Qt::WaitCursor));
+        break;
+      case VTK_CURSOR_PROGRESS:
+        this->setCursor(QCursor(Qt::BusyCursor));
+        break;
+      case VTK_CURSOR_NOTALLOWED:
+        this->setCursor(QCursor(Qt::ForbiddenCursor));
+        break;
       case VTK_CURSOR_ARROW:
         this->setCursor(QCursor(Qt::ArrowCursor));
         break;

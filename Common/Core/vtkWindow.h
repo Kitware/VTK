@@ -34,6 +34,10 @@ class vtkUnsignedCharArray;
 #define VTK_CURSOR_HAND 9
 #define VTK_CURSOR_CROSSHAIR 10
 #define VTK_CURSOR_CUSTOM 11
+#define VTK_CURSOR_IBEAM 12
+#define VTK_CURSOR_WAIT 13
+#define VTK_CURSOR_PROGRESS 14
+#define VTK_CURSOR_NOTALLOWED 15
 
 class VTKCOMMONCORE_EXPORT VTK_MARSHALAUTO vtkWindow : public vtkObject
 {

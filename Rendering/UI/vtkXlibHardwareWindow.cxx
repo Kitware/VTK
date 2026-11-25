@@ -106,6 +106,10 @@ vtkXlibHardwareWindow::vtkXlibHardwareWindow()
   this->XCSizeSE = 0;
   this->XCSizeSW = 0;
   this->XCHand = 0;
+  this->XCIbeam = 0;
+  this->XCWait = 0;
+  this->XCProgress = 0;
+  this->XCNotAllowed = 0;
   this->XCCustom = 0;
 
   vtkX11FunctionsInitialize();
@@ -385,6 +389,22 @@ void vtkXlibHardwareWindow::Destroy()
     {
       vtkXFreeCursor(this->DisplayId, this->XCHand);
     }
+    if (this->XCIbeam)
+    {
+      vtkXFreeCursor(this->DisplayId, this->XCIbeam);
+    }
+    if (this->XCWait)
+    {
+      vtkXFreeCursor(this->DisplayId, this->XCWait);
+    }
+    if (this->XCProgress)
+    {
+      vtkXFreeCursor(this->DisplayId, this->XCProgress);
+    }
+    if (this->XCNotAllowed)
+    {
+      vtkXFreeCursor(this->DisplayId, this->XCNotAllowed);
+    }
     if (this->XCCustom)
     {
       vtkXFreeCursor(this->DisplayId, this->XCCustom);
@@ -412,6 +432,10 @@ void vtkXlibHardwareWindow::Destroy()
   this->XCSizeSE = 0;
   this->XCSizeSW = 0;
   this->XCHand = 0;
+  this->XCIbeam = 0;
+  this->XCWait = 0;
+  this->XCProgress = 0;
+  this->XCNotAllowed = 0;
   this->XCCustom = 0;
 
   this->CloseDisplay();
@@ -696,6 +720,34 @@ void vtkXlibHardwareWindow::SetCurrentCursor(int shape)
         this->XCHand = vtkXCreateFontCursor(this->DisplayId, XC_hand1);
       }
       vtkXDefineCursor(this->DisplayId, this->WindowId, this->XCHand);
+      break;
+    case VTK_CURSOR_IBEAM:
+      if (!this->XCIbeam)
+      {
+        this->XCIbeam = vtkXCreateFontCursor(this->DisplayId, XC_xterm);
+      }
+      vtkXDefineCursor(this->DisplayId, this->WindowId, this->XCIbeam);
+      break;
+    case VTK_CURSOR_WAIT:
+      if (!this->XCWait)
+      {
+        this->XCWait = vtkXCreateFontCursor(this->DisplayId, XC_watch);
+      }
+      vtkXDefineCursor(this->DisplayId, this->WindowId, this->XCWait);
+      break;
+    case VTK_CURSOR_PROGRESS:
+      if (!this->XCProgress)
+      {
+        this->XCProgress = vtkXCreateFontCursor(this->DisplayId, XC_watch);
+      }
+      vtkXDefineCursor(this->DisplayId, this->WindowId, this->XCProgress);
+      break;
+    case VTK_CURSOR_NOTALLOWED:
+      if (!this->XCNotAllowed)
+      {
+        this->XCNotAllowed = vtkXCreateFontCursor(this->DisplayId, XC_X_cursor);
+      }
+      vtkXDefineCursor(this->DisplayId, this->WindowId, this->XCNotAllowed);
       break;
     case VTK_CURSOR_CUSTOM:
 #if VTK_HAVE_XCURSOR
