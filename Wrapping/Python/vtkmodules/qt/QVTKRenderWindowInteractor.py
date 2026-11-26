@@ -318,6 +318,10 @@ class QVTKRenderWindowInteractor(QVTKRWIBaseClass):
         8:  CursorShape.SizeAllCursor,        # VTK_CURSOR_SIZEALL
         9:  CursorShape.PointingHandCursor,   # VTK_CURSOR_HAND
         10: CursorShape.CrossCursor,          # VTK_CURSOR_CROSSHAIR
+        12: CursorShape.IBeamCursor,          # VTK_CURSOR_IBEAM
+        13: CursorShape.WaitCursor,           # VTK_CURSOR_WAIT
+        14: CursorShape.BusyCursor,           # VTK_CURSOR_PROGRESS
+        15: CursorShape.ForbiddenCursor,      # VTK_CURSOR_NOTALLOWED
     }
 
     def __init__(self, parent=None, **kw):

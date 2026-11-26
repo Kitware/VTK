@@ -31,6 +31,10 @@ int TestCustomCursorShape(int argc, char* argv[])
   fileName = vtkTestUtilities::ExpandDataFileName(argc, argv, "Data/pen_1.xcursor");
 #endif
   renWin->Render();
+  renWin->SetCurrentCursor(VTK_CURSOR_IBEAM);
+  renWin->SetCurrentCursor(VTK_CURSOR_WAIT);
+  renWin->SetCurrentCursor(VTK_CURSOR_PROGRESS);
+  renWin->SetCurrentCursor(VTK_CURSOR_NOTALLOWED);
   renWin->SetCursorFileName(fileName);
   renWin->SetCurrentCursor(VTK_CURSOR_CUSTOM);
   renWin->Render();

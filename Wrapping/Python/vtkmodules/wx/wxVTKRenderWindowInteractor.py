@@ -223,6 +223,10 @@ class wxVTKRenderWindowInteractor(baseClass):
                             8: wx.CURSOR_SIZING, # VTK_CURSOR_SIZEALL
                             9: wx.CURSOR_HAND, # VTK_CURSOR_HAND
                             10: wx.CURSOR_CROSS, # VTK_CURSOR_CROSSHAIR
+                            12: wx.CURSOR_IBEAM, # VTK_CURSOR_IBEAM
+                            13: wx.CURSOR_WAIT, # VTK_CURSOR_WAIT
+                            14: wx.CURSOR_WAIT, # VTK_CURSOR_PROGRESS
+                            15: wx.CURSOR_NO_ENTRY, # VTK_CURSOR_NOTALLOWED
                            }
 
     def BindEvents(self):
