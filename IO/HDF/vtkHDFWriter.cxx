@@ -2282,10 +2282,20 @@ bool vtkHDFWriter::AppendDataSetAttributes(hid_t baseGroup, vtkDataObject* input
       int attrId = attributes->IsArrayAnAttribute(iArray);
       if (attrId >= 0)
       {
+        if (!this->Impl->DatasetAndGroupExist(arrayName, attributeGroup))
+        {
+          continue;
+        }
+
         const char* attrName = attributes->GetAttributeTypeAsString(attrId);
         vtkHDF::ScopedH5DHandle dataset =
           this->Impl->OpenDataset(attributeGroup, arrayName.c_str());
-        this->Impl->CreateStringAttribute(dataset, "Attribute", attrName);
+        if (dataset == H5I_INVALID_HID ||
+          this->Impl->CreateStringAttribute(dataset, "Attribute", attrName) == H5I_INVALID_HID)
+        {
+          vtkErrorMacro(<< "Could not write attribute marker for " << arrayName);
+          return false;
+        }
       }
     }
   }

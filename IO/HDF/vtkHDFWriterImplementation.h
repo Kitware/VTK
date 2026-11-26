@@ -199,6 +199,11 @@ public:
    */
   hsize_t GetDataSetSize(hid_t group, const char* name);
 
+  /**
+   * Return true if the given dataset exists in the given existing group.
+   */
+  bool DatasetAndGroupExist(const std::string& dataset, hid_t group);
+
   //--------------- Data writing ---------------
   /**
    * Creates a dataset in the given group from a dataArray and write data to it
@@ -405,11 +410,6 @@ private:
    */
   bool AddArrayToDataset(hid_t dataset, vtkAbstractArray* dataArray, hsize_t rowOffset,
     const std::vector<hsize_t>& dims = {});
-
-  /**
-   * Return true if the given dataset exists in the given existing group.
-   */
-  bool DatasetAndGroupExist(const std::string& dataset, hid_t group);
 
   //--------------- Meta-file tools ---------------
   /**
