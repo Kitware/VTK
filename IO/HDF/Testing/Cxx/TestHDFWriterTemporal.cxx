@@ -7,6 +7,7 @@
 #include "vtkDataObject.h"
 #include "vtkDataObjectTree.h"
 #include "vtkDataSet.h"
+#include "vtkFieldData.h"
 #include "vtkForceStaticMesh.h"
 #include "vtkGenerateTimeSteps.h"
 #include "vtkGeometryFilter.h"
@@ -156,8 +157,8 @@ bool TestTemporalData(const std::string& tempDir, const std::string& dataRoot,
 }
 
 //----------------------------------------------------------------------------
-bool TestTemporalStaticMesh(
-  const std::string& tempDir, const std::string& baseName, int dataSetType)
+bool TestTemporalStaticMesh(const std::string& tempDir, const std::string& baseName,
+  int dataSetType, bool useExternalTimeSteps = false)
 {
   // Custom static mesh source
   vtkNew<vtkSpatioTemporalHarmonicsSource> harmonics;
@@ -188,11 +189,12 @@ bool TestTemporalStaticMesh(
   // Write the data to a file using the vtkHDFWriter
   vtkNew<vtkHDFWriter> HDFWriter;
   HDFWriter->SetInputConnection(staticMesh->GetOutputPort());
-  HDFWriter->SetInputConnection(staticMesh->GetOutputPort());
-  std::string staticPath = tempDir + "/HDFWriter_" + baseName + "_static.vtkhdf";
-  std::string nonStaticPath = tempDir + "/HDFWriter_" + baseName + "_nostatic.vtkhdf";
+  const std::string suffix = useExternalTimeSteps ? "_external" : "";
+  std::string staticPath = tempDir + "/HDFWriter_" + baseName + suffix + "_static.vtkhdf";
+  std::string nonStaticPath = tempDir + "/HDFWriter_" + baseName + suffix + "_nostatic.vtkhdf";
   HDFWriter->SetFileName(staticPath.c_str());
   HDFWriter->SetWriteAllTimeSteps(true);
+  HDFWriter->SetUseExternalTimeSteps(useExternalTimeSteps);
   HDFWriter->SetCompressionLevel(1);
 
   if (!HDFWriter->Write())
@@ -227,6 +229,24 @@ bool TestTemporalStaticMesh(
     readerStatic->Update();
     readerNonStatic->SetStep(step);
     readerNonStatic->Update();
+
+    vtkAlgorithm* source = dataSetType == VTK_UNSTRUCTURED_GRID
+      ? static_cast<vtkAlgorithm*>(pointDataToCellData)
+      : static_cast<vtkAlgorithm*>(geom);
+    source->UpdateTimeStep(readerStatic->GetTimeValue());
+    auto* expectedScalars =
+      vtkDataSet::SafeDownCast(source->GetOutputDataObject(0))->GetPointData()->GetScalars();
+    for (auto* reader : { readerStatic.GetPointer(), readerNonStatic.GetPointer() })
+    {
+      auto* output = reader->GetOutputAsDataSet();
+      auto* scalars = output ? output->GetPointData()->GetScalars() : nullptr;
+      if (std::string(scalars->GetName()) != expectedScalars->GetName() ||
+        !vtkTestUtilities::CompareAbstractArray(scalars, expectedScalars))
+      {
+        vtkLog(ERROR, "Active point scalars do not match the source at time step " << step);
+        return false;
+      }
+    }
 
     if (dataSetType == VTK_UNSTRUCTURED_GRID)
     {
@@ -515,9 +535,12 @@ int TestHDFWriterTemporal(int argc, char* argv[])
   result &= TestTemporalComposite(
     tempDir, dataRoot, baseNamesComposite, VTK_PARTITIONED_DATA_SET_COLLECTION);
   result &= TestTemporalPartitioned(tempDir);
-
-  result &= TestTemporalStaticMesh(tempDir, "transient_static_sphere_ug_source", VTK_POLY_DATA);
-  result &=
-    TestTemporalStaticMesh(tempDir, "transient_static_sphere_polydata_source", VTK_POLY_DATA);
+  for (bool useExternalTimeSteps : { false, true })
+  {
+    result &= TestTemporalStaticMesh(
+      tempDir, "transient_static_sphere_ug_source", VTK_UNSTRUCTURED_GRID, useExternalTimeSteps);
+    result &= TestTemporalStaticMesh(
+      tempDir, "transient_static_sphere_polydata_source", VTK_POLY_DATA, useExternalTimeSteps);
+  }
   return result ? EXIT_SUCCESS : EXIT_FAILURE;
 }
