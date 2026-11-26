@@ -154,6 +154,18 @@ std::string GetBasePath(const std::string& fullPath)
   return basePath;
 }
 
+int GetPolyDataTopology(const std::string& path)
+{
+  for (std::size_t topology = 0; topology < vtkHDFUtilities::NUM_POLY_DATA_TOPOS; ++topology)
+  {
+    if (path.find("/" + vtkHDFUtilities::POLY_DATA_TOPOS[topology] + "/") != std::string::npos)
+    {
+      return static_cast<int>(topology);
+    }
+  }
+  return -1;
+}
+
 }
 
 namespace
@@ -197,6 +209,27 @@ void CopyAttributeSchema(vtkFieldData* source, vtkFieldData* destination)
     }
   }
 }
+}
+
+//------------------------------------------------------------------------------
+vtkHDFWriter::Implementation::GeometryOffset&
+vtkHDFWriter::Implementation::GeometryOffset::operator+=(const GeometryOffset& other)
+{
+  this->PartOffset += other.PartOffset;
+  this->PointOffset += other.PointOffset;
+  this->CellOffset += other.CellOffset;
+  this->PointDataOffset += other.PointDataOffset;
+  this->CellDataOffset += other.CellDataOffset;
+  this->ConnectivityOffset += other.ConnectivityOffset;
+  this->FaceOffset += other.FaceOffset;
+  this->FaceConnectivityOffset += other.FaceConnectivityOffset;
+  this->PolyhedronToFaceOffset += other.PolyhedronToFaceOffset;
+  for (std::size_t topology = 0; topology < this->PrimitiveCellOffsets.size(); ++topology)
+  {
+    this->PrimitiveCellOffsets[topology] += other.PrimitiveCellOffsets[topology];
+    this->PrimitiveConnectivityOffsets[topology] += other.PrimitiveConnectivityOffsets[topology];
+  }
+  return *this;
 }
 
 //------------------------------------------------------------------------------
@@ -262,9 +295,7 @@ bool vtkHDFWriter::Implementation::InitializeAppendOffsets(hid_t group, vtkDataO
       vtkErrorWithObjectMacro(this->Writer, "Invalid timestep offset array " << name);
       return false;
     }
-    ++dimensions[0];
-    if (H5Dset_extent(dataset, dimensions.data()) < 0 ||
-      !this->WriteOneRowDataset(dataset, values, dimensions[0] - 1, false, false))
+    if (!this->AppendStepsRow(dataset, values, false, false))
     {
       return false;
     }
@@ -460,21 +491,7 @@ void vtkHDFWriter::Implementation::CollectPartitionOffsets(
   {
     const auto sizes = result.GeoOffsets[partition];
     result.GeoOffsets[partition] = current;
-    current.PartOffset += sizes.PartOffset;
-    current.PointOffset += sizes.PointOffset;
-    current.CellOffset += sizes.CellOffset;
-    current.PointDataOffset += sizes.PointDataOffset;
-    current.CellDataOffset += sizes.CellDataOffset;
-    current.ConnectivityOffset += sizes.ConnectivityOffset;
-    current.FaceOffset += sizes.FaceOffset;
-    current.FaceConnectivityOffset += sizes.FaceConnectivityOffset;
-    current.PolyhedronToFaceOffset += sizes.PolyhedronToFaceOffset;
-    for (std::size_t topology = 0; topology < current.PrimitiveCellOffsets.size(); ++topology)
-    {
-      current.PrimitiveCellOffsets[topology] += sizes.PrimitiveCellOffsets[topology];
-      current.PrimitiveConnectivityOffsets[topology] +=
-        sizes.PrimitiveConnectivityOffsets[topology];
-    }
+    current += sizes;
   }
   result.GeoOffsets.back() = current;
   this->GeoOffsets = std::move(result);
@@ -1480,13 +1497,27 @@ bool vtkHDFWriter::Implementation::AddStepsRow(hid_t group, unsigned int partId,
     return false;
   }
   auto dataset = this->OpenDataset(group, name);
-  const hsize_t current = this->GetDataSetSize(group, name);
-  dimensions[0] = current + (trim ? 0 : 1);
-  if (dimensions[0] != current && H5Dset_extent(dataset, dimensions.data()) < 0)
+  return this->AppendStepsRow(dataset, globalValues, offset, trim);
+}
+
+//------------------------------------------------------------------------------
+bool vtkHDFWriter::Implementation::AppendStepsRow(
+  hid_t dataset, const std::vector<vtkIdType>& values, bool offset, bool trim)
+{
+  auto dimensions = vtkHDFUtilities::GetDimensions(dataset);
+  if (dimensions.empty() || (trim && dimensions[0] == 0))
   {
     return false;
   }
-  return this->WriteOneRowDataset(dataset, globalValues, dimensions[0] - 1, offset, trim);
+  if (!trim)
+  {
+    ++dimensions[0];
+    if (H5Dset_extent(dataset, dimensions.data()) < 0)
+    {
+      return false;
+    }
+  }
+  return this->WriteOneRowDataset(dataset, values, dimensions[0] - 1, offset, trim);
 }
 
 //------------------------------------------------------------------------------
@@ -1829,7 +1860,6 @@ bool vtkHDFWriter::Implementation::CreateVirtualDataset(
   }
 
   // Find if dataset is indexed on points, cells, or connectivity, or is a meta-data array
-  IndexingMode indexMode = this->GetDatasetIndexationMode(datasetPath);
   std::string basePath = PATH::GetBasePath(groupPath);
 
   // Find primitive type for PolyData
@@ -1956,135 +1986,8 @@ bool vtkHDFWriter::Implementation::CreateVirtualDataset(
         vtkDebugWithObjectMacro(this->Writer,
           << "Extent source " << sourceDims[0] << " " << sourceDims[1] << " " << sourceDims[2]);
 
-        // By default, select the whole source dataset
-        std::vector<hsize_t> mappingSize{ sourceDims[0] };
-
-        // Correctly set mappingSize given the type of dataset
-        switch (indexMode)
-        {
-          case IndexingMode::MetaData:
-          {
-            vtkDebugWithObjectMacro(this->Writer, << "Is Indexed on metadata");
-
-            // Select only one value in the source dataspace
-            mappingSize[0] = 1;
-
-            break;
-          }
-          case IndexingMode::Points:
-          {
-            vtkDebugWithObjectMacro(this->Writer, << "Is Indexed on points");
-
-            hsize_t nbPointsPart =
-              this->GetSubfileNumberOf(basePath, PATH::NUMBER_OF_POINTS, file, part + partOffset);
-
-            mappingSize[0] = nbPointsPart;
-
-            break;
-          }
-          case IndexingMode::Cells:
-          {
-            vtkDebugWithObjectMacro(this->Writer, << "Is Indexed on cells");
-            hsize_t partNbCells = this->GetNumberOfCellsSubfile(
-              basePath, file, part + partOffset, isPolyData, this->GetGroupName(group));
-
-            mappingSize[0] = partNbCells;
-
-            // For N cells, store N+1 cell offsets
-            if (name == PATH::OFFSETS)
-            {
-              mappingSize[0]++;
-            }
-
-            // Find the number of bytes corresponding to the mask size
-            if (name == PATH::MASK)
-            {
-              mappingSize[0] = (mappingSize[0] + (8 - mappingSize[0]) % 8) / 8;
-            }
-
-            vtkDebugWithObjectMacro(this->Writer, << "Mapping size is " << mappingSize[0]);
-            break;
-          }
-          case IndexingMode::Connectivity:
-          {
-            vtkDebugWithObjectMacro(this->Writer, << "Is Indexed on connectivity");
-
-            hsize_t nbConnectivityIdPart = this->GetSubfileNumberOf(
-              groupPath, PATH::NUMBER_OF_CONNECTIVITY_IDS, file, part + partOffset);
-
-            mappingSize[0] = nbConnectivityIdPart;
-            break;
-          }
-          case IndexingMode::FaceConnectivity:
-            mappingSize[0] = this->GetSubfileNumberOf(
-              groupPath, PATH::NUMBER_OF_FACE_CONNECTIVITY_IDS, file, part + partOffset);
-            break;
-          case IndexingMode::FaceOffsets:
-            mappingSize[0] =
-              this->GetSubfileNumberOf(groupPath, PATH::NUMBER_OF_FACES, file, part + partOffset);
-            ++mappingSize[0];
-            break;
-          case IndexingMode::PolyhedronToFaces:
-            mappingSize[0] = this->GetSubfileNumberOf(
-              groupPath, PATH::NUMBER_OF_POLYHEDRON_TO_FACE_IDS, file, part + partOffset);
-            break;
-          case IndexingMode::PolyhedronOffsets:
-            mappingSize[0] = this->GetNumberOfCellsSubfile(
-              basePath, file, part + partOffset, false, this->GetGroupName(group));
-            if (mappingSize[0] > 0)
-            {
-              ++mappingSize[0];
-            }
-            break;
-          case IndexingMode::Trees:
-          {
-            vtkDebugWithObjectMacro(this->Writer, << "Is Indexed on trees");
-            hsize_t partNbTrees =
-              this->GetSubfileNumberOf(basePath, PATH::NUMBER_OF_TREES, file, part + partOffset);
-            mappingSize[0] = partNbTrees;
-            break;
-          }
-          case IndexingMode::TreeDepths:
-          {
-            vtkDebugWithObjectMacro(this->Writer, << "Is Indexed on tree depths");
-            hsize_t partNbDepths =
-              this->GetSubfileNumberOf(basePath, PATH::NUMBER_OF_DEPTHS, file, part + partOffset);
-            mappingSize[0] = partNbDepths;
-            break;
-          }
-          case IndexingMode::Descriptor:
-          {
-            vtkDebugWithObjectMacro(this->Writer, << "Is Indexed on descriptor sizes");
-            hsize_t partDescrSize =
-              this->GetSubfileNumberOf(basePath, PATH::DESCRIPTORS_SIZE, file, part + partOffset);
-            mappingSize[0] = (partDescrSize + (8 - partDescrSize) % 8) / 8;
-            break;
-          }
-          case IndexingMode::HTGCoords:
-          {
-            vtkDebugWithObjectMacro(this->Writer, << "Is Indexed on HTG Coords");
-            std::vector<unsigned int> dimensions(3);
-            vtkHDFUtilities::GetAttribute(
-              this->OpenExistingGroup(this->Subfiles[file], basePath.c_str()), "Dimensions",
-              dimensions.size(), dimensions.data());
-            if (name == PATH::XCOORDS)
-            {
-              mappingSize[0] = dimensions[0];
-            }
-            else if (name == PATH::YCOORDS)
-            {
-              mappingSize[0] = dimensions[1];
-            }
-            else if (name == PATH::ZCOORDS)
-            {
-              mappingSize[0] = dimensions[2];
-            }
-            break;
-          }
-          default:
-            vtkErrorWithObjectMacro(this->Writer, "Unknown indexing mode for " << datasetPath);
-            break;
-        }
+        std::vector<hsize_t> mappingSize{ this->GetSubfileDatasetSize(
+          datasetPath, file, part + partOffset, isPolyData, sourceDims[0]) };
 
         if (mappingSize[0] == 0)
         {
@@ -2149,6 +2052,90 @@ bool vtkHDFWriter::Implementation::CreateVirtualDataset(
 }
 
 //------------------------------------------------------------------------------
+hsize_t vtkHDFWriter::Implementation::GetDatasetPadding(
+  const std::string& datasetPath, IndexingMode mode, hsize_t partitions)
+{
+  const std::string name = datasetPath.substr(datasetPath.find_last_of('/') + 1);
+  // Offset arrays have 1 more value per partition
+  return mode == IndexingMode::FaceOffsets || mode == IndexingMode::PolyhedronOffsets ||
+      (mode == IndexingMode::Cells && name == PATH::OFFSETS)
+    ? partitions
+    : 0;
+}
+
+//------------------------------------------------------------------------------
+hsize_t vtkHDFWriter::Implementation::GetSubfileDatasetSize(const std::string& datasetPath,
+  std::size_t file, hsize_t part, bool isPolyData, hsize_t defaultSize)
+{
+  const std::string groupPath = datasetPath.substr(0, datasetPath.find_last_of('/'));
+  const std::string basePath = PATH::GetBasePath(groupPath);
+  const std::string name = datasetPath.substr(datasetPath.find_last_of('/') + 1);
+  const IndexingMode mode = this->GetDatasetIndexationMode(datasetPath);
+  auto readCount = [&](std::string_view count)
+  { return this->GetSubfileNumberOf(basePath, count, file, part); };
+  hsize_t size = defaultSize;
+  switch (mode)
+  {
+    case IndexingMode::MetaData:
+      return 1;
+    case IndexingMode::Points:
+      return readCount(PATH::NUMBER_OF_POINTS);
+    case IndexingMode::Cells:
+      size = this->GetNumberOfCellsSubfile(basePath, file, part, isPolyData, groupPath);
+      if (name == PATH::MASK)
+      {
+        return (size + 7) / 8;
+      }
+      break;
+    case IndexingMode::Connectivity:
+      return this->GetSubfileNumberOf(groupPath, PATH::NUMBER_OF_CONNECTIVITY_IDS, file, part);
+    case IndexingMode::FaceConnectivity:
+      return readCount(PATH::NUMBER_OF_FACE_CONNECTIVITY_IDS);
+    case IndexingMode::FaceOffsets:
+      size = readCount(PATH::NUMBER_OF_FACES);
+      break;
+    case IndexingMode::PolyhedronToFaces:
+      return readCount(PATH::NUMBER_OF_POLYHEDRON_TO_FACE_IDS);
+    case IndexingMode::PolyhedronOffsets:
+      size = readCount(PATH::NUMBER_OF_CELLS);
+      if (size == 0)
+      {
+        return 0;
+      }
+      break;
+    case IndexingMode::Trees:
+      return readCount(PATH::NUMBER_OF_TREES);
+    case IndexingMode::TreeDepths:
+      return readCount(PATH::NUMBER_OF_DEPTHS);
+    case IndexingMode::Descriptor:
+      return (readCount(PATH::DESCRIPTORS_SIZE) + 7) / 8;
+    case IndexingMode::HTGCoords:
+    {
+      std::array<unsigned int, 3> dimensions{};
+      vtkHDFUtilities::GetAttribute(this->OpenExistingGroup(this->Subfiles[file], basePath.c_str()),
+        "Dimensions", dimensions.size(), dimensions.data());
+      if (name == PATH::XCOORDS)
+      {
+        return dimensions[0];
+      }
+      if (name == PATH::YCOORDS)
+      {
+        return dimensions[1];
+      }
+      if (name == PATH::ZCOORDS)
+      {
+        return dimensions[2];
+      }
+      return defaultSize;
+    }
+    default:
+      vtkErrorWithObjectMacro(this->Writer, "Unknown indexing mode for " << datasetPath);
+      return defaultSize;
+  }
+  return size + this->GetDatasetPadding(datasetPath, mode, 1);
+}
+
+//------------------------------------------------------------------------------
 hsize_t vtkHDFWriter::Implementation::GetNumberOfCellsSubfile(const std::string& basePath,
   std::size_t subfileId, hsize_t part, bool isPolyData, const std::string& groupName)
 {
@@ -2171,7 +2158,10 @@ hsize_t vtkHDFWriter::Implementation::GetNumberOfCellsSubfile(const std::string&
   }
   else
   {
-    return this->GetSubfileNumberOf(groupName, PATH::NUMBER_OF_CELLS, subfileId, part);
+    const int topology = PATH::GetPolyDataTopology(groupName + "/");
+    const std::string topologyPath =
+      topology >= 0 ? basePath + "/" + vtkHDFUtilities::POLY_DATA_TOPOS[topology] : groupName;
+    return this->GetSubfileNumberOf(topologyPath, PATH::NUMBER_OF_CELLS, subfileId, part);
   }
 }
 
@@ -2562,7 +2552,6 @@ hsize_t vtkHDFWriter::Implementation::GetSubfileFieldSize(
   {
     return 0;
   }
-  const bool pointData = PATH::ContainsAny(datasetPath, { PATH::POINT_DATA });
   int type = -1;
   auto sourceGroup = this->OpenExistingGroup(this->Subfiles[file], basePath.c_str());
   if (!vtkHDFUtilities::ReadDataSetType(sourceGroup, type))
@@ -2572,10 +2561,8 @@ hsize_t vtkHDFWriter::Implementation::GetSubfileFieldSize(
   hsize_t tuples = 0;
   for (hsize_t part = 0; part < parts; ++part)
   {
-    tuples += pointData
-      ? this->GetSubfileNumberOf(basePath, PATH::NUMBER_OF_POINTS, file, partOffset + part)
-      : this->GetNumberOfCellsSubfile(
-          basePath, file, partOffset + part, type == VTK_POLY_DATA, datasetPath);
+    tuples +=
+      this->GetSubfileDatasetSize(datasetPath, file, partOffset + part, type == VTK_POLY_DATA);
   }
   return tuples;
 }
@@ -2676,63 +2663,42 @@ hsize_t vtkHDFWriter::Implementation::GetDatasetValueOffset(
   std::size_t partition, const std::string& datasetPath, IndexingMode mode) const
 {
   vtkIdType offset = 0;
+  const auto& geometry = this->GeoOffsets.GeoOffsets[partition];
+  const int topology = PATH::GetPolyDataTopology(datasetPath);
   switch (mode)
   {
     case IndexingMode::Points:
-      offset = PATH::ContainsAny(datasetPath, { PATH::POINT_DATA })
-        ? this->GeoOffsets.GeoOffsets[partition].PointDataOffset
-        : this->GeoOffsets.GeoOffsets[partition].PointOffset;
+      offset = PATH::ContainsAny(datasetPath, { PATH::POINT_DATA }) ? geometry.PointDataOffset
+                                                                    : geometry.PointOffset;
       break;
     case IndexingMode::Cells:
     {
-      offset = PATH::ContainsAny(datasetPath, { PATH::CELL_DATA })
-        ? this->GeoOffsets.GeoOffsets[partition].CellDataOffset
-        : this->GeoOffsets.GeoOffsets[partition].CellOffset;
-      for (std::size_t topology = 0; topology < vtkHDFUtilities::NUM_POLY_DATA_TOPOS; ++topology)
+      offset = PATH::ContainsAny(datasetPath, { PATH::CELL_DATA }) ? geometry.CellDataOffset
+                                                                   : geometry.CellOffset;
+      if (topology >= 0)
       {
-        if (datasetPath.find("/" + vtkHDFUtilities::POLY_DATA_TOPOS[topology] + "/") !=
-          std::string::npos)
-        {
-          offset = this->GeoOffsets.GeoOffsets[partition].PrimitiveCellOffsets[topology];
-          break;
-        }
-      }
-      // 'Offset' dataset has size (nCells + nPart)
-      const std::size_t lastSlash = datasetPath.find_last_of('/');
-      if (lastSlash != std::string::npos && datasetPath.substr(lastSlash + 1) == PATH::OFFSETS)
-      {
-        offset += this->GeoOffsets.GeoOffsets[partition].PartOffset;
+        offset = geometry.PrimitiveCellOffsets[topology];
       }
       break;
     }
     case IndexingMode::Connectivity:
-      offset = this->GeoOffsets.GeoOffsets[partition].ConnectivityOffset;
-      for (std::size_t topology = 0; topology < vtkHDFUtilities::NUM_POLY_DATA_TOPOS; ++topology)
-      {
-        if (datasetPath.find("/" + vtkHDFUtilities::POLY_DATA_TOPOS[topology] + "/") !=
-          std::string::npos)
-        {
-          offset = this->GeoOffsets.GeoOffsets[partition].PrimitiveConnectivityOffsets[topology];
-          break;
-        }
-      }
+      offset = topology >= 0 ? geometry.PrimitiveConnectivityOffsets[topology]
+                             : geometry.ConnectivityOffset;
       break;
     case IndexingMode::FaceConnectivity:
-      offset = this->GeoOffsets.GeoOffsets[partition].FaceConnectivityOffset;
+      offset = geometry.FaceConnectivityOffset;
       break;
     case IndexingMode::FaceOffsets:
-      offset = this->GeoOffsets.GeoOffsets[partition].FaceOffset +
-        this->GeoOffsets.GeoOffsets[partition].PartOffset;
+      offset = geometry.FaceOffset;
       break;
     case IndexingMode::PolyhedronToFaces:
-      offset = this->GeoOffsets.GeoOffsets[partition].PolyhedronToFaceOffset;
+      offset = geometry.PolyhedronToFaceOffset;
       break;
     case IndexingMode::PolyhedronOffsets:
-      offset = this->GeoOffsets.GeoOffsets[partition].CellOffset +
-        this->GeoOffsets.GeoOffsets[partition].PartOffset;
+      offset = geometry.CellOffset;
       break;
     case IndexingMode::MetaData:
-      offset = this->GeoOffsets.GeoOffsets[partition].PartOffset;
+      offset = geometry.PartOffset;
       break;
     default:
       vtkErrorWithObjectMacro(this->Writer,
@@ -2741,6 +2707,7 @@ hsize_t vtkHDFWriter::Implementation::GetDatasetValueOffset(
       return 0;
   }
 
+  offset += this->GetDatasetPadding(datasetPath, mode, geometry.PartOffset);
   vtkDebugWithObjectMacro(this->Writer,
     "Offset for " << datasetPath << " with mode " << static_cast<uint8_t>(mode) << " partition "
                   << partition << " is " << offset);

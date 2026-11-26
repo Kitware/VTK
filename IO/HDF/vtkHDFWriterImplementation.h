@@ -316,6 +316,8 @@ private:
     // PolyData specific
     std::array<vtkIdType, 4> PrimitiveCellOffsets;
     std::array<vtkIdType, 4> PrimitiveConnectivityOffsets;
+
+    GeometryOffset& operator+=(const GeometryOffset& other);
   };
   struct PartitionedOffsets
   {
@@ -401,6 +403,11 @@ private:
     bool offset, bool trim = false);
 
   /**
+   * Extend a step information dataset and write or update its last row.
+   */
+  bool AppendStepsRow(hid_t dataset, const std::vector<vtkIdType>& values, bool offset, bool trim);
+
+  /**
    * Write a contiguous buffer into an existing dataset selection, without resizing.
    */
   bool WriteDataset(hid_t dataset, hid_t memoryType, const std::vector<hsize_t>& start,
@@ -482,6 +489,19 @@ private:
     MetaData,
     Undefined,
   };
+
+  /**
+   * Number of extra offset entries stored for the given partitions.
+   * 1 for offset arrays, 0 for others
+   */
+  static hsize_t GetDatasetPadding(
+    const std::string& datasetPath, IndexingMode mode, hsize_t partitions);
+
+  /**
+   * Read the extent contributed by one subfile partition.
+   */
+  hsize_t GetSubfileDatasetSize(const std::string& datasetPath, std::size_t file, hsize_t part,
+    bool isPolyData, hsize_t defaultSize = 0);
 
   /**
    * Return the total number of rows for the given dataset.
