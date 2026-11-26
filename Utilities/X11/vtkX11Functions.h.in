@@ -124,6 +124,7 @@
 
 #if VTK_HAVE_XCURSOR
 #define vtkXcursorFilenameLoadCursor VTK_ABI_NAMESPACE_MANGLE(vtkXcursorFilenameLoadCursor)
+#define vtkXcursorLibraryLoadCursor VTK_ABI_NAMESPACE_MANGLE(vtkXcursorLibraryLoadCursor)
 #endif // VTK_HAVE_XCURSOR
 #endif // defined(VTK_USE_X)
 
@@ -226,6 +227,7 @@ extern "C"
   // Xcursor API
 #if VTK_HAVE_XCURSOR
   typedef Cursor (*vtkXcursorFilenameLoadCursorType)(Display*, const char*);
+  typedef Cursor (*vtkXcursorLibraryLoadCursorType)(Display*, const char*);
 #endif
   VTKX11_EXPORT extern vtkXInternAtomType vtkXInternAtom;
   VTKX11_EXPORT extern vtkXQueryPointerType vtkXQueryPointer;
@@ -298,6 +300,7 @@ extern "C"
   // Xcursor API
 #if VTK_HAVE_XCURSOR
   VTKX11_EXPORT extern vtkXcursorFilenameLoadCursorType vtkXcursorFilenameLoadCursor;
+  VTKX11_EXPORT extern vtkXcursorLibraryLoadCursorType vtkXcursorLibraryLoadCursor;
 #endif
 #endif // defined(VTK_USE_X)
   /**

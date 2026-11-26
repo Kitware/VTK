@@ -736,16 +736,50 @@ void vtkXlibHardwareWindow::SetCurrentCursor(int shape)
       vtkXDefineCursor(this->DisplayId, this->WindowId, this->XCWait);
       break;
     case VTK_CURSOR_PROGRESS:
-      if (!this->XCProgress)
+    {
+      Cursor cursor = this->XCProgress;
+      if (!cursor)
       {
-        this->XCProgress = vtkXCreateFontCursor(this->DisplayId, XC_watch);
+#if VTK_HAVE_XCURSOR
+        if (vtkXcursorLibraryLoadCursor)
+        {
+          cursor = vtkXcursorLibraryLoadCursor(this->DisplayId, "left_ptr_watch");
+          if (!cursor)
+          {
+            cursor = vtkXcursorLibraryLoadCursor(this->DisplayId, "progress");
+          }
+          this->XCProgress = cursor;
+        }
+#endif
       }
-      vtkXDefineCursor(this->DisplayId, this->WindowId, this->XCProgress);
+      if (!cursor)
+      {
+        if (!this->XCWait)
+        {
+          this->XCWait = vtkXCreateFontCursor(this->DisplayId, XC_watch);
+        }
+        cursor = this->XCWait;
+      }
+      vtkXDefineCursor(this->DisplayId, this->WindowId, cursor);
       break;
+    }
     case VTK_CURSOR_NOTALLOWED:
       if (!this->XCNotAllowed)
       {
-        this->XCNotAllowed = vtkXCreateFontCursor(this->DisplayId, XC_X_cursor);
+#if VTK_HAVE_XCURSOR
+        if (vtkXcursorLibraryLoadCursor)
+        {
+          this->XCNotAllowed = vtkXcursorLibraryLoadCursor(this->DisplayId, "not-allowed");
+          if (!this->XCNotAllowed)
+          {
+            this->XCNotAllowed = vtkXcursorLibraryLoadCursor(this->DisplayId, "crossed_circle");
+          }
+        }
+#endif
+        if (!this->XCNotAllowed)
+        {
+          this->XCNotAllowed = vtkXCreateFontCursor(this->DisplayId, XC_X_cursor);
+        }
       }
       vtkXDefineCursor(this->DisplayId, this->WindowId, this->XCNotAllowed);
       break;
