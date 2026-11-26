@@ -904,6 +904,15 @@ bool vtkHDFWriter::Implementation::OpenSubfile(const std::string& filename)
 }
 
 //------------------------------------------------------------------------------
+void vtkHDFWriter::Implementation::ClearSubfiles()
+{
+  this->Subfiles.clear();
+  this->SubfileNames.clear();
+  this->SubFilesReady = false;
+  this->SubfilesAreTimeSteps = false;
+}
+
+//------------------------------------------------------------------------------
 vtkHDF::ScopedH5GHandle vtkHDFWriter::Implementation::OpenExistingGroup(
   hid_t group, const char* name)
 {
@@ -1491,7 +1500,8 @@ bool vtkHDFWriter::Implementation::AddOrCreateSingleRowDataset(hid_t group, unsi
   }
   // Assume that when subfiles are set, we don't need to write data unless
   // SubFilesReady is set, which means all subfiles have been written.
-  if (!this->Subfiles.empty() && (group != this->StepsGroup || this->Writer->NbPieces > 1))
+  if (!this->Subfiles.empty() &&
+    (group != this->StepsGroup || (this->Writer->NbPieces > 1 && !this->SubfilesAreTimeSteps)))
   {
     if (this->SubFilesReady)
     {
@@ -1795,7 +1805,7 @@ bool vtkHDFWriter::Implementation::CreateVirtualDataset(
   type = sourceType;
 
   hsize_t numberOfSteps = 1;
-  if (this->Writer->IsTemporal && this->Writer->NbPieces != 1)
+  if (this->Writer->IsTemporal && this->Writer->NbPieces != 1 && !this->SubfilesAreTimeSteps)
   {
     numberOfSteps = this->Writer->NumberOfTimeSteps;
   }

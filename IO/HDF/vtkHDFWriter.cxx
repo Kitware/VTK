@@ -422,22 +422,6 @@ bool vtkHDFWriter::CheckOptionsCompatibility(vtkDataObject* input)
     this->ExternalFlags = 0;
   }
 
-  if (this->IsTemporal)
-  {
-    // Temporal + composite writing can currently only be done in a single file.
-    // The current writer implementation makes External<X> difficult when time is involved,
-    // because we rely on writers outside of the current pipeline that simply write a data object.
-    // Supporting these cases would require to give the writer the ability to add timesteps to an
-    // existing file.
-    if (this->ExternalFlags & (ExternalPartitions | ExternalComposite))
-    {
-      vtkWarningMacro("Writing composite blocks/partitions as external VTKHDF files is "
-                      "currently not supported for time-dependant datasets, disabling "
-                      "UseExternal[Composite/Partitions]");
-    }
-    this->ExternalFlags &= ~(ExternalPartitions | ExternalComposite);
-  }
-
   // For now, distributed writing is only available for (partitioned) UnstructuredGrid/PolyData.
   // And is not compatible with other external files options.
   // Other distributed inputs use external files.
@@ -467,6 +451,10 @@ bool vtkHDFWriter::WriteDataAndReturn()
 {
   vtkDataObject* input = this->GetInput();
 
+  if (this->CurrentTimeIndex == 0)
+  {
+    this->Impl->ClearSubfiles();
+  }
   this->Impl->SetSubFilesReady(false);
   this->Impl->SetCompressionLevel(this->CompressionLevel);
   this->Impl->SetChunkSize(this->ChunkSize);
@@ -520,12 +508,18 @@ bool vtkHDFWriter::WriteDataAndReturn()
   this->Controller->Barrier();
 
   // Write the time step data in an external file
-  if (this->NbPieces == 1 && this->IsTemporal && (this->ExternalFlags & ExternalTimeSteps))
+  if (this->IsTemporal &&
+    (this->ExternalFlags & (ExternalTimeSteps | ExternalPartitions | ExternalComposite)))
   {
     const std::string timestepSuffix = vtk::to_string(this->CurrentTimeIndex);
-    const std::string subFilePath =
-      ::GetExternalBlockFileName(std::string(this->FileName), timestepSuffix);
+    const std::string container = this->NbPieces > 1
+      ? ::GetExternalBlockFileName(this->FileName, "part" + vtk::to_string(this->CurrentPiece))
+      : std::string(this->FileName);
+    const std::string subFilePath = ::GetExternalBlockFileName(container, timestepSuffix);
     vtkNew<vtkHDFWriter> writer;
+    vtkNew<vtkDummyController> controller;
+    writer->SetController(controller);
+    writer->SetWriteAllTimeSteps(false);
     writer->SetInputData(input);
     writer->SetFileName(subFilePath.c_str());
     writer->SetCompressionLevel(this->CompressionLevel);
@@ -542,6 +536,7 @@ bool vtkHDFWriter::WriteDataAndReturn()
       vtkErrorMacro(<< "Could not open subfile" << subFilePath);
       return false;
     }
+    this->Impl->SetSubfilesAreTimeSteps(true);
     if (this->CurrentTimeIndex == this->NumberOfTimeSteps - 1)
     {
       // On the last timestep, the implementation creates virtual datasets referencing all
@@ -588,6 +583,7 @@ bool vtkHDFWriter::WriteDistributedMetafile(vtkDataObject* input)
   }
 
   this->Impl->CloseFile();
+  this->Impl->ClearSubfiles();
 
   // Make sure all processes have written and closed their associated subfile
   this->Controller->Barrier();
@@ -1169,7 +1165,8 @@ bool vtkHDFWriter::WriteDatasetToFile(hid_t group, vtkPartitionedDataSet* input)
     }
 
     // Write individual partitions in different files
-    if ((this->ExternalFlags & ExternalPartitions) && !this->Impl->GetSubFilesReady())
+    if ((this->ExternalFlags & ExternalPartitions) && !this->Impl->GetSubFilesReady() &&
+      !this->Impl->GetSubfilesAreTimeSteps())
     {
       const std::string partitionSuffix = "part" + vtk::to_string(nonNullPartCount);
       const std::string container = this->NbPieces > 1 && !this->Impl->GetUseDistributedWriting()
@@ -1202,7 +1199,9 @@ bool vtkHDFWriter::WriteDatasetToFile(hid_t group, vtkPartitionedDataSet* input)
     nonNullPartCount++;
   }
 
-  if (partition && ((this->ExternalFlags & ExternalPartitions) || this->Impl->GetSubFilesReady()))
+  if (partition &&
+    (((this->ExternalFlags & ExternalPartitions) && !this->Impl->GetSubfilesAreTimeSteps()) ||
+      this->Impl->GetSubFilesReady()))
   {
     // On the last partition, the implementation creates virtual datasets referencing all
     // Subfiles. This can only be done once we know the size of all sub-datasets.
@@ -1210,7 +1209,10 @@ bool vtkHDFWriter::WriteDatasetToFile(hid_t group, vtkPartitionedDataSet* input)
     this->Impl->SetSubFilesReady(true);
     // Use partId = 0 so datasets are initialized properly before (virtual) content is added,
     // Only when no steps are added, because temporal already initializes datasets properly.
-    unsigned int partId = this->IsTemporal && this->NbPieces <= 1 ? nonNullPartCount - 1 : 0;
+    unsigned int partId =
+      this->IsTemporal && (this->NbPieces <= 1 || this->Impl->GetSubfilesAreTimeSteps())
+      ? nonNullPartCount - 1
+      : 0;
     success &= this->DispatchDataObject(group, partition, partId);
     this->Impl->SetSubFilesReady(save);
   }
@@ -1512,7 +1514,8 @@ bool vtkHDFWriter::UpdateStepsGroup(hid_t group, vtkPolyData* input, unsigned in
     stepsGroup, partId, "PartOffsets", { 1 }, true, addToLastValue);
 
   // Special code path when writing meta-file
-  if (this->Impl->GetSubFilesReady() && this->NbPieces > 1)
+  if (this->Impl->GetSubFilesReady() && this->NbPieces > 1 &&
+    !this->Impl->GetSubfilesAreTimeSteps())
   {
     result &= this->Impl->WriteSumStepsPolyData(stepsGroup, "ConnectivityIdOffsets");
     result &= this->Impl->WriteSumStepsPolyData(stepsGroup, "CellOffsets");
@@ -2411,7 +2414,8 @@ bool vtkHDFWriter::AppendBlocks(hid_t group, vtkPartitionedDataSetCollection* pd
     vtkPartitionedDataSet* currentBlock = pdc->GetPartitionedDataSet(datasetId);
     const std::string currentName = ::getBlockName(pdc, datasetId);
 
-    if (this->ExternalFlags & ExternalComposite)
+    if ((this->ExternalFlags & ExternalComposite) && !this->Impl->GetSubfilesAreTimeSteps() &&
+      !this->Impl->GetSubFilesReady())
     {
       if (!this->AppendExternalBlock(currentBlock, currentName))
       {
@@ -2452,16 +2456,20 @@ bool vtkHDFWriter::AppendBlocks(hid_t group, vtkPartitionedDataSetCollection* pd
 bool vtkHDFWriter::AppendExternalBlock(vtkDataObject* block, const std::string& blockName)
 {
   // Write the block data in an external file. Append data if it already exists
-  const std::string subfileName =
-    ::GetExternalBlockFileName(std::string(this->FileName), blockName);
+  const std::string container = this->NbPieces > 1 && !this->Impl->GetUseDistributedWriting()
+    ? ::GetExternalBlockFileName(this->FileName, "part" + vtk::to_string(this->CurrentPiece))
+    : std::string(this->FileName);
+  const std::string subfileName = ::GetExternalBlockFileName(container, blockName);
   vtkNew<vtkHDFWriter> writer;
+  vtkNew<vtkDummyController> controller;
+  writer->SetController(controller);
   writer->SetInputData(block);
   writer->SetFileName(subfileName.c_str());
   writer->SetCompressionLevel(this->CompressionLevel);
   writer->SetChunkSize(this->ChunkSize);
   writer->SetUseExternalComposite(this->ExternalFlags & ExternalComposite);
   writer->SetUseExternalPartitions(this->ExternalFlags & ExternalPartitions);
-  if (!writer->Write())
+  if (block ? !writer->Write() : !writer->Impl->CreateFile(true, subfileName))
   {
     vtkErrorMacro(<< "Could not write block file " << subfileName);
     return false;
@@ -2552,7 +2560,8 @@ bool vtkHDFWriter::AppendMultiblock(hid_t assemblyGroup, vtkMultiBlockDataSet* m
     }
     else
     {
-      if (this->ExternalFlags & ExternalComposite)
+      if ((this->ExternalFlags & ExternalComposite) && !this->Impl->GetSubfilesAreTimeSteps() &&
+        !this->Impl->GetSubFilesReady())
       {
         // Create the block in a separate file and link it externally
         if (!this->AppendExternalBlock(treeIter->GetCurrentDataObject(), uniqueSubTreeName))
@@ -2751,8 +2760,10 @@ bool vtkHDFWriter::HasGeometryChangedFromPreviousStep(vtkDataSet* input)
   // so the metafile does not mess up offsets
   const bool externalRankFile = this->NbPieces > 1 && !this->Impl->GetUseDistributedWriting() &&
     !this->Impl->GetSubFilesReady();
-  int localGeometryChanged = this->AppendTimeSteps || (this->ExternalFlags & ExternalTimeSteps) ||
-    externalRankFile || input->GetMeshMTime() != this->PreviousStepMeshMTime;
+  const bool externalTimeLayout = this->IsTemporal &&
+    (this->ExternalFlags & (ExternalTimeSteps | ExternalPartitions | ExternalComposite));
+  int localGeometryChanged = this->AppendTimeSteps || externalTimeLayout || externalRankFile ||
+    input->GetMeshMTime() != this->PreviousStepMeshMTime;
   if (!this->Impl->GetUseDistributedWriting() || this->Impl->GetSubFilesReady())
   {
     return this->CurrentTimeIndex != 0 && localGeometryChanged;

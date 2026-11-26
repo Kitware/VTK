@@ -111,9 +111,14 @@ public:
    * Inform the implementation that all the data has been written in subfiles,
    * and that the virtual datasets can now be created from them.
    * This mechanism is used when writing a meta-file for temporal and/or multi-piece data.
+   * We also keep track of whether subfiles contain one or multiple time steps;
+   * Virtual datasets are only written once all time steps have been written.
    */
   void SetSubFilesReady(bool status) { this->SubFilesReady = status; }
   bool GetSubFilesReady() { return this->SubFilesReady; }
+  void SetSubfilesAreTimeSteps(bool value) { this->SubfilesAreTimeSteps = value; }
+  bool GetSubfilesAreTimeSteps() const { return this->SubfilesAreTimeSteps; }
+  void ClearSubfiles();
   ///@}
 
   //--------------- Attributes ---------------
@@ -348,6 +353,7 @@ private:
   std::vector<vtkHDF::ScopedH5FHandle> Subfiles;
   std::vector<std::string> SubfileNames;
   bool SubFilesReady = false;
+  bool SubfilesAreTimeSteps = false;
   vtkHDF::ScopedH5PHandle TransferPropertyList;
   PartitionedOffsets GeoOffsets;
 
