@@ -72,7 +72,8 @@ struct ParticleInformation_t
   int SourceID;
   int TimeStepAge; // amount of time steps the particle has advanced
   int InjectedPointId;
-  int InjectedStepId; // time step the particle was injected
+  int InjectedStepId;   // time step the particle was injected
+  int UniqueParticleId; // monotonically increasing id, unique across reinjections
   double SimulationTime;
   // These are useful to track for debugging etc
   int ErrorCode;
@@ -539,6 +540,7 @@ protected:
 
   // A counter to keep track of how many times we reinjected
   int ReinjectionCounter;
+  vtkIdType UniqueIdCounter; // counter to provide unique particle ids across reinjections
 
   // Important for Caching of Cells/Ids/Weights etc
   vtkTypeBool AllFixedGeometry;

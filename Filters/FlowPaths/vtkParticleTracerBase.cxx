@@ -98,6 +98,7 @@ vtkParticleTracerBase::vtkParticleTracerBase()
 
   this->ForceReinjectionEveryNSteps = 0;
   this->ReinjectionCounter = 0;
+  this->UniqueIdCounter = 0;
   this->AllFixedGeometry = 1;
   this->MeshOverTime = MeshOverTimeTypes::DIFFERENT;
   this->StaticSeeds = 0;
@@ -446,6 +447,7 @@ void vtkParticleTracerBase::AssignSeedsToProcessors(
     info.CachedDataSetId[1] = 0;
     info.InjectedPointId = i;
     info.InjectedStepId = this->ReinjectionCounter;
+    info.UniqueParticleId = static_cast<int>(this->UniqueIdCounter++);
 
     info.SourceID = sourceIds->GetValue(i);
     info.TimeStepAge = 0;
@@ -1363,7 +1365,7 @@ void vtkParticleTracerBase::SetParticle(vtkParticleTracerBaseNamespace::Particle
   this->ErrorCodeArray->SetValue(particleId, info.ErrorCode);
   this->ParticleSourceIds->SetValue(particleId, info.SourceID);
   this->ParticleAge->SetValue(particleId, info.age);
-  this->ParticleIds->SetValue(particleId, info.InjectedPointId);
+  this->ParticleIds->SetValue(particleId, info.UniqueParticleId);
   this->SetToExtraPointDataArrays(particleId, info);
 
   // Interpolate all existing point attributes
