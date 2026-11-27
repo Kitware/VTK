@@ -551,6 +551,7 @@ bool vtkHDFWriter::WriteDataAndReturn()
     }
   }
 
+  this->Impl->InitializeFieldData(input);
   if (!(this->ExternalFlags & ExternalDistributed) && !this->Impl->GetSubFilesReady())
   {
     if (!this->Impl->CollectOffsets(this->Impl->GetRoot(), input))
@@ -2334,6 +2335,11 @@ bool vtkHDFWriter::AppendDataSetAttributes(hid_t baseGroup, vtkDataObject* input
 //------------------------------------------------------------------------------
 bool vtkHDFWriter::AppendFieldDataArrays(hid_t baseGroup, vtkDataObject* input, unsigned int partId)
 {
+  // Field data is shared by all non-null partitions, so only use the first one.
+  if (partId > 0 && !this->Impl->GetSubFilesReady())
+  {
+    return true;
+  }
   // Create the group corresponding to field data
   std::string groupName{ PATH::FIELD_DATA };
   const std::string offsetsGroupName = groupName + "Offsets";
@@ -2391,16 +2397,23 @@ bool vtkHDFWriter::AppendFieldDataArrays(hid_t baseGroup, vtkDataObject* input, 
       return true;
     }
 
+    vtkSmartPointer<vtkAbstractArray> selectedArray;
+    if (!this->Impl->GetSubFilesReady())
+    {
+      selectedArray = this->Impl->SelectFieldArray(array);
+      array = selectedArray;
+    }
+
     // For temporal data, also add the offset in the steps group
     if (this->IsTemporal &&
-      !this->AppendDataArrayOffset(baseGroup, array, arrayName, offsetsGroupName, partId))
+      !this->AppendDataArrayOffset(baseGroup, array, arrayName, offsetsGroupName, 0))
     {
       vtkErrorMacro(<< "Could not append data array offset for : " << arrayName
                     << " when creating: " << this->FileName);
       return false;
     }
     if (this->IsTemporal &&
-      !this->AppendDataArraySizeOffset(baseGroup, array, arrayName, fieldDataSizeName, partId))
+      !this->AppendDataArraySizeOffset(baseGroup, array, arrayName, fieldDataSizeName))
     {
       vtkErrorMacro(<< "Could not append data array size offset for : " << arrayName
                     << " when creating: " << this->FileName);
@@ -2449,6 +2462,7 @@ bool vtkHDFWriter::AppendBlocks(hid_t group, vtkPartitionedDataSetCollection* pd
       datasetGroup = this->Impl->CreateHdfGroup(group, currentName.c_str());
       if (!(this->ExternalFlags & ExternalDistributed) && !this->Impl->GetSubFilesReady())
       {
+        this->Impl->InitializeFieldData(currentBlock);
         if (!this->Impl->CollectOffsets(datasetGroup, currentBlock))
         {
           return false;
@@ -2637,6 +2651,7 @@ bool vtkHDFWriter::AppendIterDataObject(
   this->PreviousStepMeshMTime = this->CompositeMeshMTime[leafIndex];
   auto group = this->Impl->OpenExistingGroup(this->Impl->GetRoot(), uniqueSubTreeName.c_str());
   vtkSmartPointer<vtkDataObject> input = treeIter->GetCurrentDataObject();
+  this->Impl->InitializeFieldData(input);
   if (this->Impl->GetUseDistributedWriting() && (!input || vtkPointSet::SafeDownCast(input)))
   {
     // Null leaves must participate in the same collective operations as populated leaves.
@@ -2772,19 +2787,20 @@ bool vtkHDFWriter::AppendDataArrayOffset(hid_t baseGroup, vtkAbstractArray* arra
 
 //------------------------------------------------------------------------------
 bool vtkHDFWriter::AppendDataArraySizeOffset(hid_t baseGroup, vtkAbstractArray* array,
-  const std::string& arrayName, const std::string& offsetsGroupName, unsigned int partId)
+  const std::string& arrayName, const std::string& offsetsGroupName)
 {
   std::string datasetName{ offsetsGroupName + "/" + arrayName };
 
-  if (this->CurrentTimeIndex < 0 || partId > 0)
+  if (this->CurrentTimeIndex < 0)
   {
     // silently do nothing as it could mean that there is no temporal data to write
     return true;
   }
 
+  // Each field contributes exactly one size row per timestep.
   if (this->CurrentTimeIndex < this->NumberOfTimeSteps &&
-    !this->Impl->AddOrCreateSingleRowDataset(this->Impl->GetStepsGroup(baseGroup), partId,
-      datasetName, { array->GetNumberOfComponents(), array->GetNumberOfTuples() }))
+    !this->Impl->AddOrCreateSingleRowDataset(this->Impl->GetStepsGroup(baseGroup), 0, datasetName,
+      { array->GetNumberOfComponents(), array->GetNumberOfTuples() }))
   {
     vtkErrorMacro(<< "Could not insert a field-data size in the offsets array: " << arrayName
                   << " when creating: " << this->FileName);

@@ -102,12 +102,17 @@ bool CollectTemporalOffsets(hid_t group, GeometryOffset& offsets);
 
 /**
  * Create placeholders for empty inputs to make sure all ranks have the same data type,
- * and synchronize point/cell array names on all ranks.
+ * and synchronize point/cell/field array names on all ranks.
  * This is used to make sure that all ranks share the same structure before collective writes.
  * At least 1 rank should have a non null partition.
  */
 vtkSmartPointer<vtkDataObject> CreateEmptyPartition(
   vtkSmartPointer<vtkDataObject> input, vtkMultiProcessController* controller);
+
+/**
+ * Find the lowest rank with at least one non-null partition.
+ */
+int GetFirstNonNullRank(vtkDataObject* input, vtkMultiProcessController* controller);
 
 /**
  * Add schemas for point/cell arrays found in any subfile during metafile assembly.
@@ -247,7 +252,28 @@ struct VirtualDataset
   bool IsAttribute;
   bool PadEmptyPolyhedronParts;
   bool IsPolyData;
+  bool SubfilesAreTimeSteps = false;
 };
+
+struct FieldArrayRange
+{
+  std::size_t File = 0;
+  hsize_t Offset = 0;
+  hsize_t Tuples = 0;
+  hsize_t Components = 0;
+};
+
+/** Read a field array's extent for one timestep in a subfile. */
+bool GetSubfileFieldArrayRange(const Subfiles& subfiles, const std::string& path, std::size_t file,
+  hsize_t step, FieldArrayRange& range);
+
+/** Read field metadata from the first non-null subfile for the requested timestep. */
+bool GetFieldArrayRange(
+  const Subfiles& subfiles, const std::string& path, hsize_t step, FieldArrayRange& range);
+
+/** Total field tuples after selecting one subfile per timestep. */
+bool GetFieldDatasetSize(const Subfiles& subfiles, const std::string& path, hsize_t numberOfSteps,
+  bool subfilesAreTimeSteps, hsize_t& size);
 
 /**
  * Build HDF5 virtual dataset mappings from a VirtualDataset description

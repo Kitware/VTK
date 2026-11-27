@@ -496,7 +496,7 @@ private:
   bool AppendDataArrayOffset(hid_t baseGroup, vtkAbstractArray* array, const std::string& arrayName,
     const std::string& offsetsGroupName, unsigned int partId, bool isStructured = false);
   bool AppendDataArraySizeOffset(hid_t baseGroup, vtkAbstractArray* array,
-    const std::string& arrayName, const std::string& offsetsGroupName, unsigned int partId);
+    const std::string& arrayName, const std::string& offsetsGroupName);
   ///@}
 
   /**
