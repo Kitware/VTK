@@ -103,8 +103,9 @@ public:
 
   ///@{
   /**
-   * The bounds of what is rendered, for the renderer's camera and clipping range.
-   * Without them, the input's.
+   * The bounds of what is rendered, for the renderer's camera, clipping range and
+   * culling. Without them, the input's: a dataset's, or what a vtkExternalDataObject's
+   * Describe() gives, so a mapper whose input says where it is need not set them.
    */
   void SetBounds(double xmin, double xmax, double ymin, double ymax, double zmin, double zmax);
   double* GetBounds() override;

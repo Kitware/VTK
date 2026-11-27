@@ -19,9 +19,14 @@
  * property; normal generation, feature angle, triangulation, subdivision and the
  * AMR and composite options on the geometry filter.
  *
+ * A vtkExternalDataObject (data a library outside VTK owns) is drawn as what it
+ * converts to (vtkExternalDataToDataObject), unless a geometry delegate takes it
+ * as it is.
+ *
  * @par Internal pipeline:
  * @verbatim
  * Input (any dataset)
+ *   [-> vtkExternalDataToDataObject, for an external data object]
  *   -> vtkGeometryFilterDispatcher (extract outer surface)
  *     -> vtkCompositePolyDataMapper
  *       -> vtkActor
@@ -49,6 +54,7 @@ class vtkBlockProperties;
 class vtkCompositePolyDataMapper;
 class vtkDataArray;
 class vtkExtractSelection;
+class vtkExternalDataToDataObject;
 class vtkGeometryFilterDispatcher;
 class vtkMapper;
 class vtkProperty;
@@ -341,6 +347,7 @@ private:
   void SyncMapperDelegate();
 
   vtkNew<vtkGeometryFilterDispatcher> GeometryFilter;
+  vtkNew<vtkExternalDataToDataObject> Converter;
   vtkNew<vtkCompositePolyDataMapper> Mapper;
   vtkNew<vtkActor> Actor;
   vtkNew<vtkBlockProperties> Blocks;

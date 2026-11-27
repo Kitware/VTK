@@ -8,12 +8,15 @@
 #include "vtkCellData.h"
 #include "vtkColorTransferFunction.h"
 #include "vtkDataArray.h"
+#include "vtkDataObjectSummary.h"
 #include "vtkDataSet.h"
+#include "vtkExternalDataObject.h"
 #include "vtkInformation.h"
 #include "vtkInformationVector.h"
 #include "vtkObjectFactory.h"
 #include "vtkPiecewiseFunction.h"
 #include "vtkPointData.h"
+#include "vtkRenderWindow.h"
 #include "vtkRenderer.h"
 #include "vtkScalarsToColors.h"
 #include "vtkScivisView.h"
@@ -22,6 +25,7 @@
 #include "vtkVolumeProperty.h"
 
 #include <algorithm>
+#include <cstring>
 
 VTK_ABI_NAMESPACE_BEGIN
 vtkStandardNewMacro(vtkVolumeRepresentation);
@@ -79,25 +83,37 @@ int vtkVolumeRepresentation::RequestData(vtkInformation* vtkNotUsed(request),
   vtkAlgorithmOutput* inputPort = this->GetInternalOutputPort();
   if (inputPort)
   {
-    this->VolumeMapper->SetInputConnection(inputPort);
-    if (vtkAbstractVolumeMapper* delegate = this->MapperDelegate)
+    if (this->MapperDelegate)
     {
-      // The delegate draws what the built-in mapper would have.
-      delegate->SetInputConnection(inputPort);
-      delegate->SetScalarMode(this->VolumeMapper->GetScalarMode());
-      if (this->VolumeMapper->GetArrayAccessMode() == VTK_GET_ARRAY_BY_NAME)
-      {
-        delegate->SelectScalarArray(this->VolumeMapper->GetArrayName());
-      }
-      else
-      {
-        delegate->SelectScalarArray(this->VolumeMapper->GetArrayId());
-      }
+      this->MapperDelegate->SetInputConnection(inputPort);
     }
 
     // The generated transfer functions span the array being rendered, so they
     // are built for the first one and rebuilt when it changes.
-    const std::string rendered = this->ApplyColorArray();
+    std::string rendered;
+    if (this->GetInputExternalData())
+    {
+      // Only a delegate draws it; the built-in mapper takes datasets.
+      rendered = this->ApplyExternalColorArray();
+    }
+    else
+    {
+      this->VolumeMapper->SetInputConnection(inputPort);
+      rendered = this->ApplyColorArray();
+      if (vtkAbstractVolumeMapper* delegate = this->MapperDelegate)
+      {
+        // The delegate draws what the built-in mapper would have.
+        delegate->SetScalarMode(this->VolumeMapper->GetScalarMode());
+        if (this->VolumeMapper->GetArrayAccessMode() == VTK_GET_ARRAY_BY_NAME)
+        {
+          delegate->SelectScalarArray(this->VolumeMapper->GetArrayName());
+        }
+        else
+        {
+          delegate->SelectScalarArray(this->VolumeMapper->GetArrayId());
+        }
+      }
+    }
     if (!this->DefaultTransferFunctionsCreated || rendered != this->RenderedColorArray)
     {
       this->RenderedColorArray = rendered;
@@ -117,7 +133,22 @@ void vtkVolumeRepresentation::CreateDefaultTransferFunctions()
   // component or magnitude it maps.
   double range[2] = { 0.0, 1.0 };
   int fieldAssoc = vtkDataObject::FIELD_ASSOCIATION_POINTS;
-  if (vtkDataArray* scalars = this->GetRenderedScalars(fieldAssoc))
+  if (vtkExternalDataObject* external = this->GetInputExternalData())
+  {
+    std::string name;
+    int components = 1;
+    if (this->GetExternalRenderedArray(name, fieldAssoc, components))
+    {
+      const int component = components == 1 ? 0 : this->ColorArrayComponent;
+      double found[2];
+      if (external->ComputeRange(name.c_str(), fieldAssoc, component, found))
+      {
+        range[0] = found[0];
+        range[1] = found[1];
+      }
+    }
+  }
+  else if (vtkDataArray* scalars = this->GetRenderedScalars(fieldAssoc))
   {
     int component = 0;
     if (scalars->GetNumberOfComponents() == 3)
@@ -164,10 +195,27 @@ void vtkVolumeRepresentation::CreateDefaultTransferFunctions()
 }
 
 //------------------------------------------------------------------------------
+bool vtkVolumeRepresentation::CanRenderIn(vtkRenderWindow* window)
+{
+  // The volume mapper is OpenGL's; a window on another backend has nothing it
+  // could draw with, and the OpenGL mapper would make calls without a context.
+  const char* backend = window ? window->GetRenderingBackend() : nullptr;
+  return backend && strcmp(backend, "OpenGL2") == 0;
+}
+
+//------------------------------------------------------------------------------
 bool vtkVolumeRepresentation::AddToView(vtkScivisView* view)
 {
   if (!view)
   {
+    return false;
+  }
+  // A delegate draws on the backends it supports.
+  if (!this->MapperDelegate && !vtkVolumeRepresentation::CanRenderIn(view->GetRenderWindow()))
+  {
+    const char* backend = view->GetRenderWindow()->GetRenderingBackend();
+    vtkErrorMacro("Volume rendering is not available on the "
+      << (backend && *backend ? backend : "current") << " rendering backend.");
     return false;
   }
   view->GetRenderer()->AddVolume(this->Volume);
@@ -366,6 +414,10 @@ const char* vtkVolumeRepresentation::GetRenderedArrayName()
   {
     this->Update();
   }
+  if (this->GetInputExternalData())
+  {
+    return this->ExternalRenderedArray.empty() ? nullptr : this->ExternalRenderedArray.c_str();
+  }
   int fieldAssoc = vtkDataObject::FIELD_ASSOCIATION_POINTS;
   vtkDataArray* scalars = this->GetRenderedScalars(fieldAssoc);
   return scalars ? scalars->GetName() : nullptr;
@@ -379,6 +431,13 @@ int vtkVolumeRepresentation::GetRenderedFieldAssociation()
     this->Update();
   }
   int fieldAssoc = vtkDataObject::FIELD_ASSOCIATION_POINTS;
+  if (this->GetInputExternalData())
+  {
+    std::string name;
+    int components = 1;
+    this->GetExternalRenderedArray(name, fieldAssoc, components);
+    return fieldAssoc;
+  }
   this->GetRenderedScalars(fieldAssoc);
   return fieldAssoc;
 }
@@ -505,6 +564,11 @@ bool vtkVolumeRepresentation::GetDataRange(
     return false;
   }
 
+  if (vtkExternalDataObject* external = this->GetInputExternalData())
+  {
+    return external->ComputeRange(arrayName, fieldAssoc, component, range);
+  }
+
   vtkDataSet* dataset = this->GetInputDataSet();
   if (!dataset)
   {
@@ -542,6 +606,18 @@ bool vtkVolumeRepresentation::GetDataRange(
 //------------------------------------------------------------------------------
 bool vtkVolumeRepresentation::GetBounds(double bounds[6])
 {
+  if (vtkExternalDataObject* external = this->GetInputExternalData())
+  {
+    // The data's own account of where it is: the delegate may not know until it
+    // first draws.
+    vtkNew<vtkDataObjectSummary> summary;
+    if (!external->Describe(summary) || !summary->HasBounds())
+    {
+      return false;
+    }
+    summary->GetBounds(bounds);
+    return bounds[0] <= bounds[1];
+  }
   if (!this->GetInputDataSet())
   {
     return false;
@@ -620,11 +696,107 @@ vtkAbstractVolumeMapper* vtkVolumeRepresentation::GetMapperDelegate()
 }
 
 //------------------------------------------------------------------------------
+vtkExternalDataObject* vtkVolumeRepresentation::GetInputExternalData()
+{
+  if (this->GetNumberOfInputConnections(0) < 1)
+  {
+    return nullptr;
+  }
+  // As GetInputDataSet(): the input brought up to date, not this representation.
+  this->GetInputAlgorithm(0, 0)->Update();
+  return vtkExternalDataObject::SafeDownCast(this->GetInputDataObject(0, 0));
+}
+
+//------------------------------------------------------------------------------
+bool vtkVolumeRepresentation::GetExternalRenderedArray(
+  std::string& name, int& association, int& components)
+{
+  vtkExternalDataObject* external = this->GetInputExternalData();
+  vtkNew<vtkDataObjectSummary> summary;
+  if (!external || !external->Describe(summary) || summary->GetNumberOfArrays() == 0)
+  {
+    return false;
+  }
+  using vtkDO = vtkDataObject;
+  int index = -1;
+  const char* wanted = this->ColorArrayName;
+  if (wanted && wanted[0] != '\0')
+  {
+    const int asked = this->ColorArrayAssociation;
+    if (asked == vtkDO::FIELD_ASSOCIATION_POINTS ||
+      asked == vtkDO::FIELD_ASSOCIATION_POINTS_THEN_CELLS)
+    {
+      index = summary->FindArray(wanted, vtkDO::FIELD_ASSOCIATION_POINTS);
+    }
+    if (index < 0 &&
+      (asked == vtkDO::FIELD_ASSOCIATION_CELLS ||
+        asked == vtkDO::FIELD_ASSOCIATION_POINTS_THEN_CELLS))
+    {
+      index = summary->FindArray(wanted, vtkDO::FIELD_ASSOCIATION_CELLS);
+    }
+  }
+  if (index < 0)
+  {
+    index = 0;
+  }
+  name = summary->GetArrayName(index);
+  association = summary->GetArrayAssociation(index);
+  components = summary->GetArrayNumberOfComponents(index);
+  return true;
+}
+
+//------------------------------------------------------------------------------
+std::string vtkVolumeRepresentation::ApplyExternalColorArray()
+{
+  std::string name;
+  int association = vtkDataObject::FIELD_ASSOCIATION_POINTS;
+  int components = 1;
+  if (!this->GetExternalRenderedArray(name, association, components))
+  {
+    this->ExternalRenderedArray.clear();
+    return std::string();
+  }
+  const char* wanted = this->ColorArrayName;
+  if (wanted && wanted[0] != '\0' && name != wanted)
+  {
+    if (this->MissingColorArray != wanted)
+    {
+      this->MissingColorArray = wanted;
+      vtkWarningMacro("Cannot color by '" << wanted << "': the data has no such array where "
+                                          << "ColorArrayAssociation looks.  Drawing '" << name
+                                          << "' until it does.");
+    }
+  }
+  else
+  {
+    this->MissingColorArray.clear();
+  }
+  vtkAbstractVolumeMapper* mapper = this->MapperDelegate;
+  if (!mapper)
+  {
+    vtkWarningMacro("The input is a " << this->GetInputDataObject(0, 0)->GetClassName()
+                                      << ", which only a mapper delegate can draw.");
+    this->ExternalRenderedArray = name;
+    return std::string();
+  }
+  mapper->SetScalarMode(association == vtkDataObject::FIELD_ASSOCIATION_CELLS
+      ? VTK_SCALAR_MODE_USE_CELL_FIELD_DATA
+      : VTK_SCALAR_MODE_USE_POINT_FIELD_DATA);
+  const char* current = mapper->GetArrayName();
+  if (mapper->GetArrayAccessMode() != VTK_GET_ARRAY_BY_NAME || !current || name != current)
+  {
+    mapper->SelectScalarArray(name.c_str());
+  }
+  this->ExternalRenderedArray = name;
+  const int component = components == 1 ? 0 : this->ColorArrayComponent;
+  return std::to_string(association) + ":" + name + ":" + std::to_string(component);
+}
+
+//------------------------------------------------------------------------------
 void vtkVolumeRepresentation::PrintSelf(ostream& os, vtkIndent indent)
 {
   this->Superclass::PrintSelf(os, indent);
   os << indent << "VolumeMapper: " << this->VolumeMapper << "\n";
-  os << indent << "MapperDelegate: " << this->MapperDelegate.GetPointer() << "\n";
   os << indent << "Volume: " << this->Volume << "\n";
   os << indent << "VolumeProperty: " << this->VolumeProperty << "\n";
 }

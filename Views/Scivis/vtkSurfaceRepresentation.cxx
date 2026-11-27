@@ -16,6 +16,8 @@
 #include "vtkDataObjectTree.h"
 #include "vtkDataObjectTreeIterator.h"
 #include "vtkDataSet.h"
+#include "vtkExternalDataObject.h"
+#include "vtkExternalDataToDataObject.h"
 #include "vtkExtractSelection.h"
 #include "vtkFieldData.h"
 #include "vtkGeometryFilterDispatcher.h"
@@ -255,6 +257,13 @@ int vtkSurfaceRepresentation::RequestData(vtkInformation* vtkNotUsed(request),
     vtkAlgorithm* geometry = this->GeometryDelegate
       ? this->GeometryDelegate.GetPointer()
       : static_cast<vtkAlgorithm*>(this->GeometryFilter.GetPointer());
+    if (!this->GeometryDelegate &&
+      vtkExternalDataObject::SafeDownCast(this->GetInputDataObject(0, 0)))
+    {
+      // Data VTK does not look into: drawn as what it converts to.
+      this->Converter->SetInputConnection(inputPort);
+      inputPort = this->Converter->GetOutputPort();
+    }
     geometry->SetInputConnection(inputPort);
     const bool updated = geometry->Update();
     vtkDataObject* surface = updated ? geometry->GetOutputDataObject(0) : nullptr;

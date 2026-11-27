@@ -2173,7 +2173,7 @@ void vtkWebGPURenderWindow::StereoRenderComplete()
 //------------------------------------------------------------------------------
 const char* vtkWebGPURenderWindow::GetRenderingBackend()
 {
-  return "";
+  return "WebGPU";
 }
 
 //------------------------------------------------------------------------------

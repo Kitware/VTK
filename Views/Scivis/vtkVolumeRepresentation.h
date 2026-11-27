@@ -27,7 +27,11 @@
  * @endverbatim
  *
  * A mapper delegate (SetMapperDelegate()) draws in place of vtkSmartVolumeMapper,
- * given the same input, clipping planes and array to draw.
+ * on whatever backend it supports. With one, the input may also be a
+ * vtkExternalDataObject, data the representation does not look into: its arrays,
+ * bounds and ranges come from the object's Describe() and ComputeRange(), and the
+ * delegate, given the array to draw (SetScalarMode(), SelectScalarArray()), draws
+ * it.
  *
  * @sa vtkScivisDataRepresentation vtkScivisView vtkSurfaceRepresentation
  */
@@ -44,12 +48,15 @@
 #include <string> // For ivars
 
 VTK_ABI_NAMESPACE_BEGIN
+class vtkRenderWindow;
 class vtkColorTransferFunction;
 class vtkDataArray;
 class vtkDataSet;
-class vtkAbstractVolumeMapper;
 class vtkPiecewiseFunction;
 class vtkScalarsToColors;
+class vtkAbstractVolumeMapper;
+class vtkDataObjectSummary;
+class vtkExternalDataObject;
 class vtkSmartVolumeMapper;
 class vtkVolume;
 class vtkVolumeProperty;
@@ -61,6 +68,13 @@ public:
   static vtkVolumeRepresentation* New();
   vtkTypeMacro(vtkVolumeRepresentation, vtkScivisDataRepresentation);
   void PrintSelf(ostream& os, vtkIndent indent) override;
+
+  /**
+   * Whether volumes can be drawn in @a window.  Volume rendering is available
+   * on the OpenGL backend only for now; a view on another backend (WebGPU)
+   * refuses a volume representation rather than drawing nothing, or worse.
+   */
+  static bool CanRenderIn(vtkRenderWindow* window);
 
   /**
    * The representation stores its properties on the volume mapper and volume it
@@ -179,12 +193,13 @@ public:
   ///@{
   /**
    * A volume mapper that draws in place of the built-in vtkSmartVolumeMapper:
-   * one for data or a backend the built-in mapper does not support (a Python
-   * mapper rendering data of its own, say). It takes the representation's
-   * input, the clipping planes, and before each render the array to draw
-   * (scalar mode and array, as the coloring methods set them on the built-in
-   * mapper). The volume property's transfer functions are the representation's
-   * as before. nullptr (the default) restores the built-in mapper.
+   * one for data the built-in mapper cannot draw (a vtkExternalDataObject, such
+   * as a Python data object whose Python mapper renders it), or on a backend it
+   * does not support. It takes the representation's input, the clipping planes,
+   * and before each render the array to draw (scalar mode and array name, as the
+   * color array properties resolve them). The volume property's transfer
+   * functions are the representation's as before. nullptr (the default) restores
+   * the built-in mapper.
    */
   VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
   void SetMapperDelegate(vtkAbstractVolumeMapper* mapper);
@@ -232,6 +247,23 @@ private:
    */
   std::string ApplyColorArray();
 
+  /**
+   * The input, brought up to date, if it is a vtkExternalDataObject.
+   */
+  vtkExternalDataObject* GetInputExternalData();
+
+  /**
+   * For an external input: the array the color array properties name, if its
+   * summary lists one there, else its first array (name, association,
+   * components); false if it lists none.
+   */
+  bool GetExternalRenderedArray(std::string& name, int& association, int& components);
+
+  /**
+   * ApplyColorArray() for an external input: the delegate is given the array.
+   */
+  std::string ApplyExternalColorArray();
+
   // What the default transfer functions were built for, and the last array
   // found missing (so it warns once).
   std::string RenderedColorArray;
@@ -239,6 +271,7 @@ private:
 
   vtkNew<vtkSmartVolumeMapper> VolumeMapper;
   vtkSmartPointer<vtkAbstractVolumeMapper> MapperDelegate;
+  std::string ExternalRenderedArray;
   vtkNew<vtkVolume> Volume;
   vtkNew<vtkVolumeProperty> VolumeProperty;
   bool DefaultTransferFunctionsCreated;
