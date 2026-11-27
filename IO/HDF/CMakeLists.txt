@@ -13,7 +13,8 @@ set(templates
   vtkHDFUtilities.txx)
 
 set(private_headers
-  vtkHDFVersion.h)
+  vtkHDFVersion.h
+  vtkHDFWriterImplementationPaths.h)
 
 vtk_module_add_module(VTK::IOHDF
   CLASSES ${classes}

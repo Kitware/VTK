@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
 // SPDX-License-Identifier: BSD-3-Clause
 #include "vtkHDFWriterImplementation.h"
+#include "vtkHDFWriterImplementationPaths.h"
 
 #include "H5public.h"
 #include "vtkBitArray.h"
@@ -45,128 +46,7 @@ void vtkHDFWriter::Implementation::SetUseDistributedWriting(bool distributedFile
 #endif
 }
 
-namespace PATH
-{
-// VTKHDF Group & Dataset paths definitions, used to create virtual datasets properly in meta-files.
-
-// vtkPointSet
-constexpr std::string_view POINTS = "Points";
-constexpr std::string_view OFFSETS = "Offsets";
-constexpr std::string_view TYPES = "Types";
-constexpr std::string_view CONNECTIVITY = "Connectivity";
-constexpr std::string_view NUMBER_OF_POINTS = "NumberOfPoints";
-constexpr std::string_view NUMBER_OF_CELLS = "NumberOfCells";
-constexpr std::string_view NUMBER_OF_CONNECTIVITY_IDS = "NumberOfConnectivityIds";
-
-// Polyhedron topology
-constexpr std::string_view NUMBER_OF_FACES = "NumberOfFaces";
-constexpr std::string_view NUMBER_OF_FACE_CONNECTIVITY_IDS = "NumberOfFaceConnectivityIds";
-constexpr std::string_view NUMBER_OF_POLYHEDRON_TO_FACE_IDS = "NumberOfPolyhedronToFaceIds";
-constexpr std::string_view FACE_OFFSETS = "FaceOffsets";
-constexpr std::string_view FACE_CONNECTIVITY = "FaceConnectivity";
-constexpr std::string_view POLYHEDRON_OFFSETS = "PolyhedronOffsets";
-constexpr std::string_view POLYHEDRON_TO_FACES = "PolyhedronToFaces";
-
-// vtkHyperTreeGrid
-constexpr std::string_view DEPTH_PER_TREE = "DepthPerTree";
-constexpr std::string_view NUMBER_OF_CELLS_PER_TREE_DEPTH = "NumberOfCellsPerTreeDepth";
-constexpr std::string_view DESCRIPTORS = "Descriptors";
-constexpr std::string_view TREE_IDS = "TreeIds";
-constexpr std::string_view MASK = "Mask";
-constexpr std::string_view NUMBER_OF_TREES = "NumberOfTrees";
-constexpr std::string_view NUMBER_OF_DEPTHS = "NumberOfDepths";
-constexpr std::string_view DESCRIPTORS_SIZE = "DescriptorsSize";
-constexpr std::string_view XCOORDS = "XCoordinates";
-constexpr std::string_view YCOORDS = "YCoordinates";
-constexpr std::string_view ZCOORDS = "ZCoordinates";
-
-constexpr std::string_view CELL_DATA = "CellData";
-constexpr std::string_view POINT_DATA = "PointData";
-constexpr std::string_view FIELD_DATA = "FieldData";
-
-constexpr std::string_view STEPS = "Steps";
-constexpr std::string_view PART_OFFSETS = "PartOffsets";
-constexpr std::string_view POINT_OFFSETS = "PointOffsets";
-constexpr std::string_view CELL_OFFSETS = "CellOffsets";
-constexpr std::string_view CONNECTIVITY_ID_OFFSETS = "ConnectivityIdOffsets";
-constexpr std::string_view FACE_CONNECTIVITY_OFFSETS = "FaceConnectivityOffsets";
-constexpr std::string_view FACE_OFFSETS_OFFSETS = "FaceOffsetsOffsets";
-constexpr std::string_view POLYHEDRON_TO_FACE_ID_OFFSETS = "PolyhedronToFaceIdOffsets";
-constexpr std::string_view STEPS_PART_OFFSETS = "Steps/PartOffsets";
-constexpr std::string_view STEPS_NUMBER_OF_PARTS = "Steps/NumberOfParts";
-
-using namespace std::literals::string_view_literals;
-
-constexpr std::initializer_list<std::string_view> COUNT_VALUES = {
-  NUMBER_OF_POINTS,
-  NUMBER_OF_CELLS,
-  NUMBER_OF_CONNECTIVITY_IDS,
-  NUMBER_OF_TREES,
-  NUMBER_OF_DEPTHS,
-  DESCRIPTORS_SIZE,
-};
-constexpr std::initializer_list<std::string_view> PRIMITIVE_TYPES = {
-  "Strips"sv,
-  "Polygons"sv,
-  "Vertices"sv,
-  "Lines"sv,
-};
-
-/**
- * Return true if `path` contains one of the given `subpath`.
- */
-bool ContainsAny(const std::string& path, std::initializer_list<std::string_view> subpath)
-{
-  for (auto& sub : subpath)
-  {
-    if (path.find(sub) != std::string::npos)
-    {
-      return true;
-    }
-  }
-  return false;
-}
-
-/**
- * Get base path for the dataset: either /VTKHDF/ or /VTKHDF/XXX/YYY... for composite types
- */
-std::string GetBasePath(const std::string& fullPath)
-{
-  auto removePrefix = [](std::string& path, const std::string_view& suffix)
-  {
-    if (path.find(suffix) != std::string::npos)
-    {
-      path = path.substr(0, path.find(suffix) - 1);
-    }
-  };
-
-  std::string basePath = fullPath;
-  for (const std::string_view& suffix : PATH::PRIMITIVE_TYPES)
-  {
-    removePrefix(basePath, suffix);
-  }
-
-  for (const std::string_view& suffix :
-    { PATH::STEPS, PATH::CELL_DATA, PATH::POINT_DATA, PATH::FIELD_DATA })
-  {
-    removePrefix(basePath, suffix);
-  }
-  return basePath;
-}
-
-int GetPolyDataTopology(const std::string& path)
-{
-  for (std::size_t topology = 0; topology < vtkHDFUtilities::NUM_POLY_DATA_TOPOS; ++topology)
-  {
-    if (path.find("/" + vtkHDFUtilities::POLY_DATA_TOPOS[topology] + "/") != std::string::npos)
-    {
-      return static_cast<int>(topology);
-    }
-  }
-  return -1;
-}
-
-}
+namespace PATH = vtkHDFWriterPaths;
 
 namespace
 {
@@ -1483,12 +1363,12 @@ bool vtkHDFWriter::Implementation::AppendStepsRow(
 
 //------------------------------------------------------------------------------
 bool vtkHDFWriter::Implementation::AddOrCreateSingleRowDataset(hid_t group, unsigned int partId,
-  const char* name, const std::vector<vtkIdType>& values, bool offset, bool trim)
+  const std::string& name, const std::vector<vtkIdType>& values, bool offset, bool trim)
 {
   vtkDebugWithObjectMacro(this->Writer, "Preparing " << name << " for partition " << partId);
   if (this->GetUseDistributedWriting() && group == this->StepsGroup)
   {
-    return this->AddStepsRow(group, partId, name, values, offset, trim);
+    return this->AddStepsRow(group, partId, name.c_str(), values, offset, trim);
   }
   // Assume that when subfiles are set, we don't need to write data unless
   // SubFilesReady is set, which means all subfiles have been written.
@@ -1498,7 +1378,7 @@ bool vtkHDFWriter::Implementation::AddOrCreateSingleRowDataset(hid_t group, unsi
     if (this->SubFilesReady)
     {
       return this->CreateVirtualDataset(
-        group, name, H5T_STD_I64LE, static_cast<int>(values.size()));
+        group, name.c_str(), H5T_STD_I64LE, static_cast<int>(values.size()));
     }
     return true;
   }
@@ -1511,7 +1391,7 @@ bool vtkHDFWriter::Implementation::AddOrCreateSingleRowDataset(hid_t group, unsi
   }
   hsize_t rowOffset = 0;
   auto dataset = this->CreateAndAllocateDataSet(
-    group, name, H5T_STD_I64LE, partId, dimensions, small_chunk, rowOffset, trim);
+    group, name.c_str(), H5T_STD_I64LE, partId, dimensions, small_chunk, rowOffset, trim);
   if (dataset == H5I_INVALID_HID)
   {
     return false;
@@ -1643,7 +1523,8 @@ bool vtkHDFWriter::Implementation::AddArrayToDataset(
 
 //------------------------------------------------------------------------------
 bool vtkHDFWriter::Implementation::AddOrCreateDataset(hid_t group, unsigned int partId,
-  const char* name, hid_t type, vtkAbstractArray* dataArray, const std::vector<hsize_t>& dims)
+  const std::string& name, hid_t type, vtkAbstractArray* dataArray,
+  const std::vector<hsize_t>& dims)
 {
   vtkDebugWithObjectMacro(this->Writer, "Preparing " << name << " for partition " << partId);
   if (!dataArray)
@@ -1656,12 +1537,13 @@ bool vtkHDFWriter::Implementation::AddOrCreateDataset(hid_t group, unsigned int 
   {
     if (this->SubFilesReady)
     {
-      return this->CreateVirtualDataset(group, name, type, dataArray->GetNumberOfComponents());
+      return this->CreateVirtualDataset(
+        group, name.c_str(), type, dataArray->GetNumberOfComponents());
     }
     return true;
   }
 
-  if (this->Writer->CurrentTimeIndex > 0 && H5Lexists(group, name, H5P_DEFAULT) <= 0)
+  if (this->Writer->CurrentTimeIndex > 0 && H5Lexists(group, name.c_str(), H5P_DEFAULT) <= 0)
   {
     vtkErrorWithObjectMacro(this->Writer,
       "Cannot append array " << this->GetGroupName(group) << "/" << name
@@ -1669,10 +1551,10 @@ bool vtkHDFWriter::Implementation::AddOrCreateDataset(hid_t group, unsigned int 
     return false;
   }
 
-  if (!dims.empty() && H5Lexists(group, name, H5P_DEFAULT) <= 0)
+  if (!dims.empty() && H5Lexists(group, name.c_str(), H5P_DEFAULT) <= 0)
   {
     // Dataset needs to be created
-    return this->CreateHdfDatasetFromDataArray(group, name, type, dataArray, dims) !=
+    return this->CreateHdfDatasetFromDataArray(group, name.c_str(), type, dataArray, dims) !=
       H5I_INVALID_HID;
   }
   std::vector<hsize_t> dimensions;
@@ -1696,8 +1578,8 @@ bool vtkHDFWriter::Implementation::AddOrCreateDataset(hid_t group, unsigned int 
     static_cast<hsize_t>(dataArray->GetNumberOfComponents()),
   };
   hsize_t rowOffset = 0;
-  auto prepared =
-    this->CreateAndAllocateDataSet(group, name, type, partId, dimensions, chunkSize, rowOffset);
+  auto prepared = this->CreateAndAllocateDataSet(
+    group, name.c_str(), type, partId, dimensions, chunkSize, rowOffset);
   if (prepared == H5I_INVALID_HID)
   {
     return false;
@@ -2606,8 +2488,8 @@ vtkHDFWriter::Implementation::IndexingMode vtkHDFWriter::Implementation::GetData
 }
 
 //------------------------------------------------------------------------------
-bool vtkHDFWriter::Implementation::InitDynamicDataset(
-  hid_t group, const char* name, hid_t type, hsize_t cols, const std::vector<hsize_t>& chunkSize)
+bool vtkHDFWriter::Implementation::InitDynamicDataset(hid_t group, const std::string& name,
+  hid_t type, hsize_t cols, const std::vector<hsize_t>& chunkSize)
 {
   std::vector<hsize_t> dims = { 0 };
   if (cols > 1)
@@ -2619,8 +2501,8 @@ bool vtkHDFWriter::Implementation::InitDynamicDataset(
 }
 
 //------------------------------------------------------------------------------
-bool vtkHDFWriter::Implementation::InitDynamicDataset(hid_t group, const char* name, hid_t type,
-  const std::vector<hsize_t>& dims, const std::vector<hsize_t>& chunkSize)
+bool vtkHDFWriter::Implementation::InitDynamicDataset(hid_t group, const std::string& name,
+  hid_t type, const std::vector<hsize_t>& dims, const std::vector<hsize_t>& chunkSize)
 {
   // When writing data externally, don't create a dynamic dataset,
   // But create a virtual one based on the subfiles on the last step or partition.
@@ -2630,7 +2512,7 @@ bool vtkHDFWriter::Implementation::InitDynamicDataset(hid_t group, const char* n
   }
 
   // Skip if dataset already exists
-  if (H5Lexists(group, name, H5P_DEFAULT) > 0)
+  if (H5Lexists(group, name.c_str(), H5P_DEFAULT) > 0)
   {
     return true;
   }
@@ -2664,7 +2546,7 @@ bool vtkHDFWriter::Implementation::InitDynamicDataset(hid_t group, const char* n
   }
 
   vtkHDF::ScopedH5DHandle dataset =
-    H5Dcreate(group, name, type, emptyDataspace, H5P_DEFAULT, plist, H5P_DEFAULT);
+    H5Dcreate(group, name.c_str(), type, emptyDataspace, H5P_DEFAULT, plist, H5P_DEFAULT);
   return dataset != H5I_INVALID_HID;
 }
 

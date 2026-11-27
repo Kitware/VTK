@@ -5,7 +5,6 @@
 #include "vtkAbstractArray.h"
 #include "vtkBitArray.h"
 #include "vtkCellData.h"
-#include "vtkCellType.h"
 #include "vtkCommunicator.h"
 #include "vtkDataAssembly.h"
 #include "vtkDataAssemblyUtilities.h"
@@ -19,6 +18,7 @@
 #include "vtkHDF5ScopedHandle.h"
 #include "vtkHDFUtilities.h"
 #include "vtkHDFWriterImplementation.h"
+#include "vtkHDFWriterImplementationPaths.h"
 #include "vtkHyperTree.h"
 #include "vtkHyperTreeGrid.h"
 #include "vtkIdList.h"
@@ -51,6 +51,7 @@
 #include <string>
 
 VTK_ABI_NAMESPACE_BEGIN
+namespace PATH = vtkHDFWriterPaths;
 vtkStandardNewMacro(vtkHDFWriter);
 vtkCxxSetObjectMacro(vtkHDFWriter, Controller, vtkMultiProcessController);
 
@@ -823,8 +824,8 @@ bool vtkHDFWriter::WriteDatasetToFile(hid_t group, vtkStructuredGrid* input, uns
       static_cast<hsize_t>(std::min(this->ChunkSize, dims[1])),
       static_cast<hsize_t>(std::min(this->ChunkSize, dims[2])), static_cast<hsize_t>(components) };
 
-    writeSuccess &=
-      this->Impl->InitDynamicDataset(group, "Points", datatype, dimensions, pointChunkSize);
+    writeSuccess &= this->Impl->InitDynamicDataset(
+      group, std::string(PATH::POINTS), datatype, dimensions, pointChunkSize);
   }
   writeSuccess &= this->AppendPoints(group, partId, input, dims.data());
   writeSuccess &= this->AppendDataSetAttributes(group, input, partId, nullptr, dims);
@@ -982,14 +983,14 @@ bool vtkHDFWriter::WriteDatasetToFile(hid_t group, vtkHyperTreeGrid* input, unsi
   if (input->GetMaxNumberOfTrees() > 0)
   {
     auto xcoords = input->GetXCoordinates();
-    this->Impl->AddOrCreateDataset(group, partId, "XCoordinates",
+    this->Impl->AddOrCreateDataset(group, partId, std::string(PATH::XCOORDS),
       vtkHDFUtilities::getH5TypeFromVtkType(xcoords->GetDataType()), xcoords);
     auto ycoords = input->GetYCoordinates();
-    this->Impl->AddOrCreateDataset(group, partId, "YCoordinates",
+    this->Impl->AddOrCreateDataset(group, partId, std::string(PATH::YCOORDS),
       vtkHDFUtilities::getH5TypeFromVtkType(ycoords->GetDataType()), ycoords);
 
     auto zcoords = input->GetZCoordinates();
-    this->Impl->AddOrCreateDataset(group, partId, "ZCoordinates",
+    this->Impl->AddOrCreateDataset(group, partId, std::string(PATH::ZCOORDS),
       vtkHDFUtilities::getH5TypeFromVtkType(zcoords->GetDataType()), zcoords);
   }
   else
@@ -997,12 +998,12 @@ bool vtkHDFWriter::WriteDatasetToFile(hid_t group, vtkHyperTreeGrid* input, unsi
     // When HTG are initialized without any trees, an empty tuple is pushed in coordinate arrays.
     // We don't want to write it to the file.
     vtkNew<vtkDoubleArray> empty;
-    this->Impl->AddOrCreateDataset(
-      group, partId, "XCoordinates", vtkHDFUtilities::getH5TypeFromVtkType(VTK_DOUBLE), empty);
-    this->Impl->AddOrCreateDataset(
-      group, partId, "YCoordinates", vtkHDFUtilities::getH5TypeFromVtkType(VTK_DOUBLE), empty);
-    this->Impl->AddOrCreateDataset(
-      group, partId, "ZCoordinates", vtkHDFUtilities::getH5TypeFromVtkType(VTK_DOUBLE), empty);
+    this->Impl->AddOrCreateDataset(group, partId, std::string(PATH::XCOORDS),
+      vtkHDFUtilities::getH5TypeFromVtkType(VTK_DOUBLE), empty);
+    this->Impl->AddOrCreateDataset(group, partId, std::string(PATH::YCOORDS),
+      vtkHDFUtilities::getH5TypeFromVtkType(VTK_DOUBLE), empty);
+    this->Impl->AddOrCreateDataset(group, partId, std::string(PATH::ZCOORDS),
+      vtkHDFUtilities::getH5TypeFromVtkType(VTK_DOUBLE), empty);
   }
 
   vtkNew<vtkBitArray> descriptors;
@@ -1069,18 +1070,26 @@ bool vtkHDFWriter::WriteDatasetToFile(hid_t group, vtkHyperTreeGrid* input, unsi
     maskSizeBytes = packedMask->GetNumberOfValues();
     packedMask->SetVoidArray( // NOLINTNEXTLINE(bugprone-unsafe-functions)
       breadthFirstReorderedMask->GetVoidPointer(0), packedMask->GetNumberOfValues(), 1);
-    this->Impl->AddOrCreateDataset(group, partId, "Mask", H5T_STD_U8LE, packedMask);
+    this->Impl->AddOrCreateDataset(
+      group, partId, std::string(PATH::MASK), H5T_STD_U8LE, packedMask);
   }
 
-  this->Impl->AddOrCreateSingleRowDataset(group, partId, "NumberOfDepths", { numberOfDepths });
-  this->Impl->AddOrCreateSingleRowDataset(group, partId, "NumberOfTrees", { currentId });
-  this->Impl->AddOrCreateSingleRowDataset(group, partId, "NumberOfCells", { numCells });
-  this->Impl->AddOrCreateSingleRowDataset(group, partId, "DescriptorsSize", { descriptorsSize });
-  this->Impl->AddOrCreateDataset(group, partId, "TreeIds", H5T_STD_I64LE, treeIds);
-  this->Impl->AddOrCreateDataset(group, partId, "DepthPerTree", H5T_STD_I64LE, depthPerTree);
+  this->Impl->AddOrCreateSingleRowDataset(
+    group, partId, std::string(PATH::NUMBER_OF_DEPTHS), { numberOfDepths });
+  this->Impl->AddOrCreateSingleRowDataset(
+    group, partId, std::string(PATH::NUMBER_OF_TREES), { currentId });
+  this->Impl->AddOrCreateSingleRowDataset(
+    group, partId, std::string(PATH::NUMBER_OF_CELLS), { numCells });
+  this->Impl->AddOrCreateSingleRowDataset(
+    group, partId, std::string(PATH::DESCRIPTORS_SIZE), { descriptorsSize });
   this->Impl->AddOrCreateDataset(
-    group, partId, "NumberOfCellsPerTreeDepth", H5T_STD_I64LE, numberOfCellsPerDepth);
-  this->Impl->AddOrCreateDataset(group, partId, "Descriptors", H5T_STD_U8LE, packedDescriptors);
+    group, partId, std::string(PATH::TREE_IDS), H5T_STD_I64LE, treeIds);
+  this->Impl->AddOrCreateDataset(
+    group, partId, std::string(PATH::DEPTH_PER_TREE), H5T_STD_I64LE, depthPerTree);
+  this->Impl->AddOrCreateDataset(group, partId, std::string(PATH::NUMBER_OF_CELLS_PER_TREE_DEPTH),
+    H5T_STD_I64LE, numberOfCellsPerDepth);
+  this->Impl->AddOrCreateDataset(
+    group, partId, std::string(PATH::DESCRIPTORS), H5T_STD_U8LE, packedDescriptors);
 
   if (!this->UpdateStepsGroup(group, input, partId, numberOfCellsPerDepth->GetNumberOfTuples(),
         packedDescriptors->GetNumberOfTuples(), maskSizeBytes))
@@ -1774,15 +1783,15 @@ bool vtkHDFWriter::CreatePrimitiveGroups(hid_t group, vtkPolyData* input)
 bool vtkHDFWriter::AppendRectilinearCoordinates(
   hid_t group, unsigned int partId, vtkRectilinearGrid* input)
 {
-  auto appendCoordinates = [&](const char* name, vtkDataArray* array)
+  auto appendCoordinates = [&](const std::string& name, vtkDataArray* array)
   {
     hid_t dataType = vtkHDFUtilities::getH5TypeFromVtkType(array->GetDataType());
     return this->Impl->AddOrCreateDataset(group, partId, name, dataType, array);
   };
 
-  if (!appendCoordinates("XCoordinates", input->GetXCoordinates()) ||
-    !appendCoordinates("YCoordinates", input->GetYCoordinates()) ||
-    !appendCoordinates("ZCoordinates", input->GetZCoordinates()))
+  if (!appendCoordinates(std::string(PATH::XCOORDS), input->GetXCoordinates()) ||
+    !appendCoordinates(std::string(PATH::YCOORDS), input->GetYCoordinates()) ||
+    !appendCoordinates(std::string(PATH::ZCOORDS), input->GetZCoordinates()))
   {
     vtkErrorMacro(<< "Could not create rectilinear grid coordinate arrays for " << this->FileName);
     return false;
@@ -1795,7 +1804,7 @@ bool vtkHDFWriter::AppendRectilinearCoordinates(
 bool vtkHDFWriter::AppendNumberOfPoints(hid_t group, unsigned int partId, vtkPointSet* input)
 {
   if (!this->Impl->AddOrCreateSingleRowDataset(
-        group, partId, "NumberOfPoints", { input->GetNumberOfPoints() }))
+        group, partId, std::string(PATH::NUMBER_OF_POINTS), { input->GetNumberOfPoints() }))
   {
     vtkErrorMacro(<< "Cannot create NumberOfPoints dataset when creating: " << this->FileName);
     return false;
@@ -1807,7 +1816,8 @@ bool vtkHDFWriter::AppendNumberOfPoints(hid_t group, unsigned int partId, vtkPoi
 bool vtkHDFWriter::AppendNumberOfCells(hid_t group, unsigned int partId, vtkCellArray* input)
 {
   vtkIdType nbCells = input ? input->GetNumberOfCells() : 0;
-  if (!this->Impl->AddOrCreateSingleRowDataset(group, partId, "NumberOfCells", { nbCells }))
+  if (!this->Impl->AddOrCreateSingleRowDataset(
+        group, partId, std::string(PATH::NUMBER_OF_CELLS), { nbCells }))
   {
     vtkErrorMacro(<< "Cannot create NumberOfCells dataset when creating: " << this->FileName);
     return false;
@@ -1821,7 +1831,7 @@ bool vtkHDFWriter::AppendNumberOfConnectivityIds(
 {
   vtkIdType nbConn = input ? input->GetNumberOfConnectivityIds() : 0;
   if (!this->Impl->AddOrCreateSingleRowDataset(
-        group, partId, "NumberOfConnectivityIds", { nbConn }))
+        group, partId, std::string(PATH::NUMBER_OF_CONNECTIVITY_IDS), { nbConn }))
   {
     vtkErrorMacro(<< "Cannot create NumberOfConnectivityIds dataset when creating: "
                   << this->FileName);
@@ -1833,7 +1843,8 @@ bool vtkHDFWriter::AppendNumberOfConnectivityIds(
 //------------------------------------------------------------------------------
 bool vtkHDFWriter::AppendCellTypes(hid_t group, unsigned int partId, vtkUnstructuredGrid* input)
 {
-  if (!this->Impl->AddOrCreateDataset(group, partId, "Types", H5T_STD_U8LE, input->GetCellTypes()))
+  if (!this->Impl->AddOrCreateDataset(
+        group, partId, std::string(PATH::TYPES), H5T_STD_U8LE, input->GetCellTypes()))
   {
     vtkErrorMacro(<< "Can not create Types dataset when creating: " << this->FileName);
     return false;
@@ -1847,7 +1858,7 @@ bool vtkHDFWriter::AppendNumberOfFaceConnectivityIds(
 {
   vtkIdType nbFaceConn = faces ? faces->GetNumberOfConnectivityIds() : 0;
   if (!this->Impl->AddOrCreateSingleRowDataset(
-        group, partId, "NumberOfFaceConnectivityIds", { nbFaceConn }))
+        group, partId, std::string(PATH::NUMBER_OF_FACE_CONNECTIVITY_IDS), { nbFaceConn }))
   {
     vtkErrorMacro(<< "Cannot create NumberOfFaceConnectivityIds dataset when creating: "
                   << this->FileName);
@@ -1861,7 +1872,8 @@ bool vtkHDFWriter::AppendNumberOfFaces(hid_t group, unsigned int partId, vtkCell
 {
 #if 1
   vtkIdType nbFaces = faces ? faces->GetNumberOfCells() : 0;
-  if (!this->Impl->AddOrCreateSingleRowDataset(group, partId, "NumberOfFaces", { nbFaces }))
+  if (!this->Impl->AddOrCreateSingleRowDataset(
+        group, partId, std::string(PATH::NUMBER_OF_FACES), { nbFaces }))
   {
     vtkErrorMacro(<< "Cannot create NumberOfFaces dataset when creating: " << this->FileName);
     return false;
@@ -1882,7 +1894,8 @@ bool vtkHDFWriter::AppendOffsets(hid_t group, unsigned int partId, vtkCellArray*
   {
     offsetsArray = vtkSmartPointer<vtkIntArray>::New();
   }
-  if (!this->Impl->AddOrCreateDataset(group, partId, "Offsets", H5T_STD_I64LE, offsetsArray))
+  if (!this->Impl->AddOrCreateDataset(
+        group, partId, std::string(PATH::OFFSETS), H5T_STD_I64LE, offsetsArray))
   {
     vtkErrorMacro(<< "Can not create Offsets dataset when creating: " << this->FileName);
     return false;
@@ -1902,7 +1915,8 @@ bool vtkHDFWriter::AppendConnectivity(hid_t group, unsigned int partId, vtkCellA
   {
     connArray = vtkSmartPointer<vtkIntArray>::New();
   }
-  if (!this->Impl->AddOrCreateDataset(group, partId, "Connectivity", H5T_STD_I64LE, connArray))
+  if (!this->Impl->AddOrCreateDataset(
+        group, partId, std::string(PATH::CONNECTIVITY), H5T_STD_I64LE, connArray))
   {
     vtkErrorMacro(<< "Can not create Connectivity dataset when creating: " << this->FileName);
     return false;
@@ -1922,7 +1936,8 @@ bool vtkHDFWriter::AppendFaceConnectivity(hid_t group, unsigned int partId, vtkC
   {
     connArray = vtkSmartPointer<vtkIntArray>::New();
   }
-  if (!this->Impl->AddOrCreateDataset(group, partId, "FaceConnectivity", H5T_STD_I64LE, connArray))
+  if (!this->Impl->AddOrCreateDataset(
+        group, partId, std::string(PATH::FACE_CONNECTIVITY), H5T_STD_I64LE, connArray))
   {
     vtkErrorMacro(<< "Can not create FaceConnectivity dataset when creating: " << this->FileName);
     return false;
@@ -1942,7 +1957,8 @@ bool vtkHDFWriter::AppendFaceOffsets(hid_t group, unsigned int partId, vtkCellAr
   {
     offsetsArray = vtkSmartPointer<vtkIntArray>::New();
   }
-  if (!this->Impl->AddOrCreateDataset(group, partId, "FaceOffsets", H5T_STD_I64LE, offsetsArray))
+  if (!this->Impl->AddOrCreateDataset(
+        group, partId, std::string(PATH::FACE_OFFSETS), H5T_STD_I64LE, offsetsArray))
   {
     vtkErrorMacro(<< "Can not create FaceOffsets dataset when creating: " << this->FileName);
     return false;
@@ -1963,7 +1979,8 @@ bool vtkHDFWriter::AppendPolyhedronToFaces(
   {
     connArray = vtkSmartPointer<vtkIntArray>::New();
   }
-  if (!this->Impl->AddOrCreateDataset(group, partId, "PolyhedronToFaces", H5T_STD_I64LE, connArray))
+  if (!this->Impl->AddOrCreateDataset(
+        group, partId, std::string(PATH::POLYHEDRON_TO_FACES), H5T_STD_I64LE, connArray))
   {
     vtkErrorMacro(<< "Can not create PolyhedronToFaces dataset when creating: " << this->FileName);
     return false;
@@ -1985,7 +2002,7 @@ bool vtkHDFWriter::AppendPolyhedronOffsets(
     offsetsArray = vtkSmartPointer<vtkIntArray>::New();
   }
   if (!this->Impl->AddOrCreateDataset(
-        group, partId, "PolyhedronOffsets", H5T_STD_I64LE, offsetsArray))
+        group, partId, std::string(PATH::POLYHEDRON_OFFSETS), H5T_STD_I64LE, offsetsArray))
   {
     vtkErrorMacro(<< "Can not create PolyhedronOffsets dataset when creating: " << this->FileName);
     return false;
@@ -1999,7 +2016,7 @@ bool vtkHDFWriter::AppendNumberOfPolyhedronToFaceIds(
 {
   vtkIdType nbPolyToFaceIds = polyhedrons ? polyhedrons->GetNumberOfConnectivityIds() : 0;
   if (!this->Impl->AddOrCreateSingleRowDataset(
-        group, partId, "NumberOfPolyhedronToFaceIds", { nbPolyToFaceIds }))
+        group, partId, std::string(PATH::NUMBER_OF_POLYHEDRON_TO_FACE_IDS), { nbPolyToFaceIds }))
   {
     vtkErrorMacro(<< "Cannot create NumberOfPolyhedronToFaceIds dataset when creating: "
                   << this->FileName);
@@ -2029,7 +2046,7 @@ bool vtkHDFWriter::AppendPoints(
       static_cast<hsize_t>(dims[0]) };
   }
 
-  if (!this->Impl->AddOrCreateDataset(group, partId, "Points",
+  if (!this->Impl->AddOrCreateDataset(group, partId, std::string(PATH::POINTS),
         vtkHDFUtilities::getH5TypeFromVtkType(points->GetDataType()), points->GetData(), dsetDims))
   {
     vtkErrorMacro(<< "Can not create points dataset when creating: " << this->FileName);
@@ -2145,7 +2162,8 @@ bool vtkHDFWriter::AppendDataSetAttributes(hid_t baseGroup, vtkDataObject* input
 
   constexpr std::array<int, 3> attributeTypes = { vtkDataObject::AttributeTypes::POINT,
     vtkDataObject::AttributeTypes::CELL, vtkDataObject::AttributeTypes::ROW };
-  constexpr std::array<const char*, 3> groupNames = { "PointData", "CellData", "RowData" };
+  const std::array<std::string, 3> groupNames = { std::string(PATH::POINT_DATA),
+    std::string(PATH::CELL_DATA), std::string(PATH::ROW_DATA) };
 
   for (size_t iAttribute = 0; iAttribute < attributeTypes.size(); ++iAttribute)
   {
@@ -2156,11 +2174,11 @@ bool vtkHDFWriter::AppendDataSetAttributes(hid_t baseGroup, vtkDataObject* input
     }
 
     // Create the group corresponding to point, cell or field data
-    const char* groupName = groupNames[iAttribute];
-    const std::string offsetsGroupNameStr = std::string(groupName) + "Offsets";
+    const std::string& groupName = groupNames[iAttribute];
+    const std::string offsetsGroupNameStr = groupName + "Offsets";
     const char* offsetsGroupName = offsetsGroupNameStr.c_str();
 
-    if (this->Impl->CreateHdfGroup(baseGroup, groupName) == H5I_INVALID_HID)
+    if (this->Impl->CreateHdfGroup(baseGroup, groupName.c_str()) == H5I_INVALID_HID)
     {
       vtkErrorMacro(<< "Could not create " << groupName
                     << " group when creating: " << this->FileName);
@@ -2180,7 +2198,8 @@ bool vtkHDFWriter::AppendDataSetAttributes(hid_t baseGroup, vtkDataObject* input
     }
 
     int nArrays = attributes->GetNumberOfArrays();
-    vtkHDF::ScopedH5GHandle attributeGroup = this->Impl->OpenExistingGroup(baseGroup, groupName);
+    vtkHDF::ScopedH5GHandle attributeGroup =
+      this->Impl->OpenExistingGroup(baseGroup, groupName.c_str());
 
     // Add the arrays data in the group
     for (int iArray = 0; iArray < nArrays; ++iArray)
@@ -2258,7 +2277,7 @@ bool vtkHDFWriter::AppendDataSetAttributes(hid_t baseGroup, vtkDataObject* input
             chunkDims[i] = std::min<hsize_t>(initDims[i], this->ChunkSize);
           }
           if (!this->Impl->InitDynamicDataset(
-                attributeGroup, arrayName.c_str(), dataType, initDims, chunkDims))
+                attributeGroup, arrayName, dataType, initDims, chunkDims))
           {
             vtkErrorMacro(<< "Could not initialize temporal structured dataset for: " << arrayName
                           << " when creating: " << this->FileName);
@@ -2267,13 +2286,13 @@ bool vtkHDFWriter::AppendDataSetAttributes(hid_t baseGroup, vtkDataObject* input
         }
 
         writeSuccess = this->Impl->AddOrCreateDataset(
-          attributeGroup, partId, arrayName.c_str(), dataType, array, fileDims);
+          attributeGroup, partId, arrayName, dataType, array, fileDims);
       }
       else
       {
         // Add actual array in the dataset
-        writeSuccess = this->Impl->AddOrCreateDataset(
-          attributeGroup, partId, arrayName.c_str(), dataType, array);
+        writeSuccess =
+          this->Impl->AddOrCreateDataset(attributeGroup, partId, arrayName, dataType, array);
       }
 
       if (!writeSuccess)
@@ -2311,9 +2330,9 @@ bool vtkHDFWriter::AppendDataSetAttributes(hid_t baseGroup, vtkDataObject* input
 bool vtkHDFWriter::AppendFieldDataArrays(hid_t baseGroup, vtkDataObject* input, unsigned int partId)
 {
   // Create the group corresponding to field data
-  std::string groupName = "FieldData";
+  std::string groupName{ PATH::FIELD_DATA };
   const std::string offsetsGroupName = groupName + "Offsets";
-  std::string fieldDataSizeName = "FieldDataSizes";
+  const std::string fieldDataSizeName = std::string(PATH::FIELD_DATA_SIZES);
 
   vtkDebugMacro("Create fields group");
   vtkHDFUtilities::MakeObjectNameValid(groupName);
@@ -2391,7 +2410,7 @@ bool vtkHDFWriter::AppendFieldDataArrays(hid_t baseGroup, vtkDataObject* input, 
     }
 
     // Add actual array in the dataset
-    if (!this->Impl->AddOrCreateDataset(fieldDataGroup, partId, arrayName.c_str(), dataType, array))
+    if (!this->Impl->AddOrCreateDataset(fieldDataGroup, partId, arrayName, dataType, array))
     {
       vtkErrorMacro(<< "Can not create array " << arrayName << " of attribute " << groupName
                     << " when creating: " << this->FileName);
@@ -2698,7 +2717,7 @@ bool vtkHDFWriter::AppendDataArrayOffset(hid_t baseGroup, vtkAbstractArray* arra
   {
     // Push a 0 value to the offsets array
     if (!this->Impl->AddOrCreateSingleRowDataset(
-          this->Impl->GetStepsGroup(baseGroup), partId, datasetName.c_str(), { 0 }, false))
+          this->Impl->GetStepsGroup(baseGroup), partId, datasetName, { 0 }, false))
     {
       vtkErrorMacro(<< "Could not push a 0 value in the offsets array: " << arrayName
                     << " when creating: " << this->FileName);
@@ -2715,7 +2734,7 @@ bool vtkHDFWriter::AppendDataArrayOffset(hid_t baseGroup, vtkAbstractArray* arra
                                << " append to last? " << appendToLastValue << " for part "
                                << partId);
     if (!this->Impl->AddOrCreateSingleRowDataset(this->Impl->GetStepsGroup(baseGroup), partId,
-          datasetName.c_str(), { offsetValue }, true, appendToLastValue))
+          datasetName, { offsetValue }, true, appendToLastValue))
     {
       vtkErrorMacro(<< "Could not insert a value in the offsets array: " << arrayName
                     << " when creating: " << this->FileName);
@@ -2740,7 +2759,7 @@ bool vtkHDFWriter::AppendDataArraySizeOffset(hid_t baseGroup, vtkAbstractArray* 
 
   if (this->CurrentTimeIndex < this->NumberOfTimeSteps &&
     !this->Impl->AddOrCreateSingleRowDataset(this->Impl->GetStepsGroup(baseGroup), partId,
-      datasetName.c_str(), { array->GetNumberOfComponents(), array->GetNumberOfTuples() }))
+      datasetName, { array->GetNumberOfComponents(), array->GetNumberOfTuples() }))
   {
     vtkErrorMacro(<< "Could not insert a field-data size in the offsets array: " << arrayName
                   << " when creating: " << this->FileName);

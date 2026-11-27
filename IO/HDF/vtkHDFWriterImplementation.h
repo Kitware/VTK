@@ -186,9 +186,9 @@ public:
    * Create a chunked dataset with an empty extendable dataspace using chunking
    * Return true if the operation was successful.
    */
-  bool InitDynamicDataset(
-    hid_t group, const char* name, hid_t type, hsize_t cols, const std::vector<hsize_t>& chunkSize);
-  bool InitDynamicDataset(hid_t group, const char* name, hid_t type,
+  bool InitDynamicDataset(hid_t group, const std::string& name, hid_t type, hsize_t cols,
+    const std::vector<hsize_t>& chunkSize);
+  bool InitDynamicDataset(hid_t group, const std::string& name, hid_t type,
     const std::vector<hsize_t>& dims, const std::vector<hsize_t>& chunkSize);
   ///@}
 
@@ -219,7 +219,7 @@ public:
    * dims provides the dimensions of the structured dataset. Used only for ImageData for now.
    * Return true if the operation was successful.
    */
-  bool AddOrCreateDataset(hid_t group, unsigned int partId, const char* name, hid_t type,
+  bool AddOrCreateDataset(hid_t group, unsigned int partId, const std::string& name, hid_t type,
     vtkAbstractArray* dataArray, const std::vector<hsize_t>& dims = {});
 
   /**
@@ -229,7 +229,7 @@ public:
    * dataspace.
    * Return true if the operation is successful.
    */
-  bool AddOrCreateSingleRowDataset(hid_t group, unsigned int partId, const char* name,
+  bool AddOrCreateSingleRowDataset(hid_t group, unsigned int partId, const std::string& name,
     const std::vector<vtkIdType>& value, bool offset = false, bool trim = false);
 
   //--------------- Subfile tools ---------------
