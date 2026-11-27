@@ -3,11 +3,11 @@
 
 #include "vtkOpenGLToneMappingPass.h"
 
-#include "vtkImageProcessingPass.h"
 #include "vtkNew.h"
 #include "vtkObjectFactory.h"
 #include "vtkOpenGLError.h"
 #include "vtkOpenGLFramebufferObject.h"
+#include "vtkOpenGLImageProcessingPass.h"
 #include "vtkOpenGLQuadHelper.h"
 #include "vtkOpenGLRenderUtilities.h"
 #include "vtkOpenGLRenderWindow.h"
@@ -24,13 +24,13 @@ VTK_ABI_NAMESPACE_BEGIN
 namespace
 {
 // Renders the delegate into the framebuffer object the way the image processing passes do.
-class vtkToneMappingDelegateRenderer : public vtkImageProcessingPass
+class vtkToneMappingDelegateRenderer : public vtkOpenGLImageProcessingPass
 {
 public:
   static vtkToneMappingDelegateRenderer* New();
-  vtkTypeMacro(vtkToneMappingDelegateRenderer, vtkImageProcessingPass);
+  vtkTypeMacro(vtkToneMappingDelegateRenderer, vtkOpenGLImageProcessingPass);
   void Render(const vtkRenderState*) override {}
-  using vtkImageProcessingPass::RenderDelegate;
+  using vtkOpenGLImageProcessingPass::RenderDelegate;
 };
 vtkStandardNewMacro(vtkToneMappingDelegateRenderer);
 }

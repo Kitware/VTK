@@ -38,7 +38,7 @@
 #ifndef vtkOutlineGlowPass_h
 #define vtkOutlineGlowPass_h
 
-#include "vtkImageProcessingPass.h"
+#include "vtkOpenGLImageProcessingPass.h"
 #include "vtkRenderingOpenGL2Module.h" // For export macro
 #include "vtkWrappingHints.h"          // For VTK_MARSHALAUTO
 
@@ -47,11 +47,12 @@ class vtkOpenGLFramebufferObject;
 class vtkOpenGLHelper;
 class vtkTextureObject;
 
-class VTKRENDERINGOPENGL2_EXPORT VTK_MARSHALAUTO vtkOutlineGlowPass : public vtkImageProcessingPass
+class VTKRENDERINGOPENGL2_EXPORT VTK_MARSHALAUTO vtkOutlineGlowPass
+  : public vtkOpenGLImageProcessingPass
 {
 public:
   static vtkOutlineGlowPass* New();
-  vtkTypeMacro(vtkOutlineGlowPass, vtkImageProcessingPass);
+  vtkTypeMacro(vtkOutlineGlowPass, vtkOpenGLImageProcessingPass);
   void PrintSelf(ostream& os, vtkIndent indent) override;
 
   /**

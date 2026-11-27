@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: BSD-3-Clause
 /**
  * @class   vtkImageProcessingPass
- * @brief   Convenient class for post-processing passes.
- * render pass.
+ * @brief   Base class for passes that post-process the image of a delegate pass.
  *
- * Abstract class with some convenient methods frequently used in subclasses.
- *
+ * Abstract class that holds the delegate pass rendering the image to be processed. The OpenGL
+ * passes derive from vtkOpenGLImageProcessingPass, which renders the delegate into a framebuffer
+ * object for them.
  *
  * @sa
- * vtkOpenGLRenderPass vtkGaussianBlurPass vtkSobelGradientMagnitudePass
+ * vtkOpenGLImageProcessingPass vtkGaussianBlurPass vtkSobelGradientMagnitudePass
  */
 
 #ifndef vtkImageProcessingPass_h
@@ -20,11 +20,6 @@
 #include "vtkWrappingHints.h"          // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
-class vtkOpenGLRenderWindow;
-class vtkDepthPeelingPassLayerList; // Pimpl
-class vtkOpenGLFramebufferObject;
-class vtkTextureObject;
-
 class VTKRENDERINGOPENGL2_EXPORT VTK_MARSHALAUTO vtkImageProcessingPass : public vtkOpenGLRenderPass
 {
 public:
@@ -59,26 +54,6 @@ protected:
    * Destructor.
    */
   ~vtkImageProcessingPass() override;
-
-  /**
-   * Render delegate with a image of different dimensions than the
-   * original one.
-   * \pre s_exists: s!=0
-   * \pre fbo_exists: fbo!=0
-   * \pre fbo_has_context: fbo->GetContext()!=0
-   * \pre target_exists: target!=0
-   * \pre target_has_context: target->GetContext()!=0
-   */
-  void RenderDelegate(const vtkRenderState* s, int width, int height, int newWidth, int newHeight,
-    vtkOpenGLFramebufferObject* fbo, vtkTextureObject* target);
-
-  /**
-   * Function called by RenderDelegate to prepare the color target before rendering.
-   * The default implementation copies the pixel data from the render window's color target before
-   * triggering the render on the delegate pass.
-   */
-  virtual void InitializeRenderTarget(
-    vtkTextureObject* textureTarget, const vtkRenderState* states);
 
   vtkRenderPass* DelegatePass;
 

@@ -48,6 +48,7 @@ set(classes
   vtkOpenGLHyperTreeGridMapper
   vtkOpenGLImageAlgorithmHelper
   vtkOpenGLImageMapper
+  vtkOpenGLImageProcessingPass
   vtkOpenGLImageSliceMapper
   vtkOpenGLIndexBufferObject
   vtkOpenGLInstanceCulling

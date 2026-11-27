@@ -18,21 +18,22 @@
 #ifndef vtkPanoramicProjectionPass_h
 #define vtkPanoramicProjectionPass_h
 
-#include "vtkImageProcessingPass.h"
+#include "vtkOpenGLImageProcessingPass.h"
 #include "vtkRenderingOpenGL2Module.h" // For export macro
 #include "vtkWrappingHints.h"          // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkOpenGLFramebufferObject;
 class vtkOpenGLQuadHelper;
+class vtkOpenGLRenderWindow;
 class vtkTextureObject;
 
 class VTKRENDERINGOPENGL2_EXPORT VTK_MARSHALAUTO vtkPanoramicProjectionPass
-  : public vtkImageProcessingPass
+  : public vtkOpenGLImageProcessingPass
 {
 public:
   static vtkPanoramicProjectionPass* New();
-  vtkTypeMacro(vtkPanoramicProjectionPass, vtkImageProcessingPass);
+  vtkTypeMacro(vtkPanoramicProjectionPass, vtkOpenGLImageProcessingPass);
   void PrintSelf(ostream& os, vtkIndent indent) override;
 
   /**

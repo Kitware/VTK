@@ -48,7 +48,7 @@
 #ifndef vtkSobelGradientMagnitudePass_h
 #define vtkSobelGradientMagnitudePass_h
 
-#include "vtkImageProcessingPass.h"
+#include "vtkOpenGLImageProcessingPass.h"
 #include "vtkRenderingOpenGL2Module.h" // For export macro
 #include "vtkWrappingHints.h"          // For VTK_MARSHALAUTO
 
@@ -60,11 +60,11 @@ class vtkOpenGLRenderWindow;
 class vtkTextureObject;
 
 class VTKRENDERINGOPENGL2_EXPORT VTK_MARSHALAUTO vtkSobelGradientMagnitudePass
-  : public vtkImageProcessingPass
+  : public vtkOpenGLImageProcessingPass
 {
 public:
   static vtkSobelGradientMagnitudePass* New();
-  vtkTypeMacro(vtkSobelGradientMagnitudePass, vtkImageProcessingPass);
+  vtkTypeMacro(vtkSobelGradientMagnitudePass, vtkOpenGLImageProcessingPass);
   void PrintSelf(ostream& os, vtkIndent indent) override;
 
   /**

@@ -745,6 +745,7 @@ Rendering/OpenGL2/vtkOpenGLFluidMapper.h
 Rendering/OpenGL2/vtkOpenGLFXAAPass.h
 Rendering/OpenGL2/vtkOpenGLGlyph3DMapper.h
 Rendering/OpenGL2/vtkOpenGLImageMapper.h
+Rendering/OpenGL2/vtkOpenGLImageProcessingPass.h
 Rendering/OpenGL2/vtkOpenGLImageSliceMapper.h
 Rendering/OpenGL2/vtkOpenGLLabeledContourMapper.h
 Rendering/OpenGL2/vtkOpenGLLight.h

@@ -15,7 +15,7 @@
 #ifndef vtkHexagonalBokehBlurPass_h
 #define vtkHexagonalBokehBlurPass_h
 
-#include "vtkImageProcessingPass.h"
+#include "vtkOpenGLImageProcessingPass.h"
 #include "vtkOpenGLQuadHelper.h"
 #include "vtkSmartPointer.h"
 
@@ -25,11 +25,11 @@ class vtkOpenGLFrameBuffer;
 VTK_ABI_NAMESPACE_BEGIN
 
 class VTKRENDERINGOPENGL2_EXPORT VTK_MARSHALAUTO vtkHexagonalBokehBlurPass
-  : public vtkImageProcessingPass
+  : public vtkOpenGLImageProcessingPass
 {
 public:
   static vtkHexagonalBokehBlurPass* New();
-  vtkTypeMacro(vtkHexagonalBokehBlurPass, vtkImageProcessingPass);
+  vtkTypeMacro(vtkHexagonalBokehBlurPass, vtkOpenGLImageProcessingPass);
   void PrintSelf(ostream& os, vtkIndent indent) override;
 
   /**
