@@ -63,17 +63,20 @@ def global_func(impl, array, axis, controller) -> Union[numpy.ndarray, dsa.VTKNo
             res = impl.serial_composite(array, axis)
         else:
             res = npalgs.apply_ufunc(impl.op(), array, (axis,))
+    elif (axis is None or axis == 0) and not npalgs._has_data(array):
+        res = dsa.NoneArray
     else:
         res = impl.op()(array, axis)
         if res is not dsa.NoneArray:
             res = res.astype(numpy.float64)
 
+    if res is None:
+        # serial_composite() found no blocks with data.
+        res = dsa.NoneArray
+
     if axis is None or axis == 0:
         controller = _mpi_controller(controller)
         if controller is not None and controller.GetNumberOfProcesses() > 1:
-            if res is None:
-                # serial_composite() found no blocks with data on this rank.
-                res = dsa.NoneArray
             max_dims, size = _reduce_dims(res, controller)
 
             # All NoneArrays
@@ -209,7 +212,11 @@ def _global_per_block(impl, array, axis=None, controller=None):
         ds = vtkMultiBlockDataSet()
         ds.SetBlock(0, dataset.VTKObject)
         dataset = ds
-    results = npalgs._apply_func2(impl.op2(), array, (axis,))
+    # A block with no values gets NoneArray, like a block without the array.
+    op2 = impl.op2()
+    results = [] if array is dsa.NoneArray else [
+        op2(a, axis) if npalgs._has_data(a) else dsa.NoneArray
+        for a in array.Arrays]
     controller = _mpi_controller(controller)
     if controller is not None:
 
@@ -602,13 +609,15 @@ def unstructured_from_composite_arrays(points, arrays, controller=None):
     except AttributeError:
         dataset = None
 
-    if dataset is None and points is not dsa.NoneArray:
-        raise ValueError("Expecting a points arrays with an associated dataset.")
-
     if points is dsa.NoneArray:
         cpts = []
     else:
         cpts = points.Arrays
+
+    # A rank without blocks gets points with no dataset from the per-block
+    # functions. It must still take part in the reductions below.
+    if dataset is None and any(pt is not dsa.NoneArray for pt in cpts):
+        raise ValueError("Expecting a points arrays with an associated dataset.")
 
     # Let's first create a map of array index to composite ids.
     ids = []

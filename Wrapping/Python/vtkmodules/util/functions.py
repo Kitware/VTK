@@ -71,6 +71,14 @@ def _to_vtk_array(result, source):
 # Section 3: Composite dispatch utilities
 # ===========================================================================
 
+def _has_data(array):
+    """Return whether ``array`` has values.
+
+    ``NoneArray`` has none, and neither does an array with zero tuples, which
+    is what an empty filter output usually keeps.
+    """
+    return array is not NoneArray and numpy.size(array) > 0
+
 def _apply_func2(func, array, args):
     """Apply *func* to each block of a VTKPartitionedArray. Returns a list."""
     if array is NoneArray:
@@ -249,17 +257,20 @@ def global_func(impl, array, axis, controller):
             res = impl.serial_composite(array, axis)
         else:
             res = apply_ufunc(impl.op(), array, (axis,))
+    elif (axis is None or axis == 0) and not _has_data(array):
+        res = NoneArray
     else:
         res = impl.op()(array, axis)
         if res is not NoneArray:
             res = res.astype(numpy.float64)
 
+    if res is None:
+        # serial_composite() found no blocks with data.
+        res = NoneArray
+
     if axis is None or axis == 0:
         controller = _mpi_controller(controller)
         if controller is not None and controller.GetNumberOfProcesses() > 1:
-            if res is None:
-                # serial_composite() found no blocks with data on this rank.
-                res = NoneArray
             max_dims, size = _reduce_dims(res, controller)
 
             if size == 0:
@@ -866,7 +877,7 @@ def sum(array, axis=None, controller=None):
         def serial_composite(self, array, axis):
             res = None
             for a in array.arrays:
-                if a is not NoneArray:
+                if _has_data(a):
                     if res is None:
                         res = _sum(a, axis).astype(numpy.float64)
                     else:
@@ -887,11 +898,10 @@ def max(array, axis=None, controller=None):
         reduce_op = 'max'
 
         def serial_composite(self, array, axis):
-            res = _apply_func2(_max, array, (axis,))
-            clean_list = [a for a in res if a is not NoneArray]
-            if not clean_list:
+            res = [_max(a, axis) for a in array.arrays if _has_data(a)]
+            if not res:
                 return None
-            return _max(clean_list, axis=0).astype(numpy.float64)
+            return _max(res, axis=0).astype(numpy.float64)
 
         def default(self):
             return -numpy.inf
@@ -907,11 +917,10 @@ def min(array, axis=None, controller=None):
         reduce_op = 'min'
 
         def serial_composite(self, array, axis):
-            res = _apply_func2(_min, array, (axis,))
-            clean_list = [a for a in res if a is not NoneArray]
-            if not clean_list:
+            res = [_min(a, axis) for a in array.arrays if _has_data(a)]
+            if not res:
                 return None
-            return _min(clean_list, axis=0).astype(numpy.float64)
+            return _min(res, axis=0).astype(numpy.float64)
 
         def default(self):
             return numpy.inf
@@ -927,11 +936,10 @@ def all(array, axis=None, controller=None):
         reduce_op = 'and'
 
         def serial_composite(self, array, axis):
-            res = _apply_func2(_all, array, (axis,))
-            clean_list = [a for a in res if a is not NoneArray]
-            if not clean_list:
+            res = [_all(a, axis) for a in array.arrays if _has_data(a)]
+            if not res:
                 return None
-            return _all(clean_list, axis=0)
+            return _all(res, axis=0)
 
         def default(self):
             return True
@@ -1089,7 +1097,10 @@ def _global_per_block(impl, array, axis=None, controller=None):
         ds = vtkMultiBlockDataSet()
         ds.SetBlock(0, dataset)
         dataset = ds
-    results = _apply_func2(impl.op2(), array, (axis,))
+    # A block with no values gets NoneArray, like a block without the array.
+    op2 = impl.op2()
+    results = [] if array is NoneArray else [
+        op2(a, axis) if _has_data(a) else NoneArray for a in array.arrays]
     controller = _mpi_controller(controller)
     if controller is not None:
         res = NoneArray
@@ -1259,13 +1270,15 @@ def unstructured_from_composite_arrays(points, arrays, controller=None):
     except AttributeError:
         dataset = None
 
-    if dataset is None and points is not NoneArray:
-        raise ValueError("Expecting a points arrays with an associated dataset.")
-
     if points is NoneArray:
         cpts = []
     else:
         cpts = points.arrays
+
+    # A rank without blocks gets points with no dataset from the per-block
+    # functions. It must still take part in the reductions below.
+    if dataset is None and any(pt is not NoneArray for pt in cpts):
+        raise ValueError("Expecting a points arrays with an associated dataset.")
 
     ids = []
     if dataset is not None:

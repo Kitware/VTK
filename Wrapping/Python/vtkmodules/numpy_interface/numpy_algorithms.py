@@ -11,6 +11,14 @@ from typing import Optional
 from . import dataset_adapter as dsa
 from . import internal_algorithms as algs
 
+def _has_data(array):
+    """Return whether ``array`` has values.
+
+    ``NoneArray`` has none, and neither does an array with zero tuples, which
+    is what an empty filter output usually keeps.
+    """
+    return array is not dsa.NoneArray and numpy.size(array) > 0
+
 def _apply_func2(func, array, args):
     """Apply a function to each member of a VTKCompositeDataArray.
     Returns a list of arrays.
@@ -173,7 +181,7 @@ def sum(array, axis=None, controller=None):
             res = None
             arrays = array.Arrays
             for a in arrays:
-                if a is not dsa.NoneArray:
+                if _has_data(a):
                     if res is None:
                         res = algs.sum(a, axis).astype(numpy.float64)
                     else:
@@ -210,14 +218,10 @@ def max(array, axis=None, controller=None):
         reduce_op = 'max'
 
         def serial_composite(self, array, axis):
-            res = _apply_func2(algs.max, array, (axis,))
-            clean_list = []
-            for a in res:
-                if a is not dsa.NoneArray:
-                    clean_list.append(a)
-            if not clean_list:
+            res = [algs.max(a, axis) for a in array.Arrays if _has_data(a)]
+            if not res:
                 return None
-            return algs.max(clean_list, axis=0).astype(numpy.float64)
+            return algs.max(res, axis=0).astype(numpy.float64)
 
         def default(self):
             return -numpy.inf
@@ -248,14 +252,10 @@ def min(array, axis=None, controller=None):
         reduce_op = 'min'
 
         def serial_composite(self, array, axis):
-            res = _apply_func2(algs.min, array, (axis,))
-            clean_list = []
-            for a in res:
-                if a is not dsa.NoneArray:
-                    clean_list.append(a)
-            if not clean_list:
+            res = [algs.min(a, axis) for a in array.Arrays if _has_data(a)]
+            if not res:
                 return None
-            return algs.min(clean_list, axis=0).astype(numpy.float64)
+            return algs.min(res, axis=0).astype(numpy.float64)
 
         def default(self):
             return numpy.inf
@@ -279,14 +279,10 @@ def all(array, axis=None, controller=None):
         reduce_op = 'and'
 
         def serial_composite(self, array, axis):
-            res = _apply_func2(algs.all, array, (axis,))
-            clean_list = []
-            for a in res:
-                if a is not dsa.NoneArray:
-                    clean_list.append(a)
-            if not clean_list:
+            res = [algs.all(a, axis) for a in array.Arrays if _has_data(a)]
+            if not res:
                 return None
-            return algs.all(clean_list, axis=0)
+            return algs.all(res, axis=0)
 
         def default(self):
             return True

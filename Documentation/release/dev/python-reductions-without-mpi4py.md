@@ -7,5 +7,7 @@ built with MPI, with or without `VTK::ParallelMPI4Py`. Passing
 `controller=vtkDummyController()` keeps a reduction local.
 
 This also fixes `functions.all()` under MPI, reductions on ranks without
-data, infinite `min()` and `max()` results, and `IndexError`s from
-`unstructured_from_composite_arrays()`.
+data or whose arrays have no tuples, infinite `min()` and `max()` results, and
+errors from `unstructured_from_composite_arrays()`, including on ranks with no
+blocks. A reduction over data with no values now gives `NoneArray`, in serial
+as in parallel.

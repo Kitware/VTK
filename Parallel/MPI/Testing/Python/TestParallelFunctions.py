@@ -5,6 +5,7 @@ the data on all ranks, without needing mpi4py. Every rank can rebuild the
 data of every other rank, so the expected results come from plain numpy.
 """
 import sys
+import warnings
 
 try:
     import numpy
@@ -15,6 +16,7 @@ except ImportError:
 
 from vtkmodules.vtkCommonCore import vtkIntArray
 from vtkmodules.vtkCommonDataModel import (
+    vtkImageData,
     vtkMultiBlockDataSet,
     vtkPartitionedDataSet,
 )
@@ -121,7 +123,6 @@ check("empty blocks off rank 0 max", functions.max(local), numpy.max(whole))
 check("empty blocks off rank 0 all", functions.all(local), numpy.all(whole))
 
 # The same with the legacy algorithms module.
-import warnings
 from vtkmodules.numpy_interface import algorithms, dataset_adapter as dsa
 if rank == 0:
     legacy = dsa.VTKCompositeDataArray(blocks)
@@ -150,6 +151,55 @@ for j in range(2):
 for name in ("RTData", "vec"):
     whole = numpy.concatenate([values(p, name) for p in parts])
     check_reductions(f"{name} two partitions per rank", pds.point_data[name], whole)
+
+# An empty filter output keeps its arrays, with zero tuples. Rank 0 has all
+# the data, the other ranks have such an empty piece.
+def empty_piece():
+    image = vtkImageData()
+    image.point_data["RTData"] = numpy.empty((0,))
+    image.point_data["vec"] = numpy.empty((0, 3))
+    return image
+
+
+full = piece(0, 1)
+mine_piece = full if rank == 0 else empty_piece()
+for name in ("RTData", "vec"):
+    whole = values(full, name)
+    check_reductions(f"{name} empty pieces off rank 0",
+                     mine_piece.point_data[name], whole)
+    epds = vtkPartitionedDataSet()
+    epds.SetPartition(0, empty_piece())
+    if rank == 0:
+        epds.SetPartition(1, full)
+    check_reductions(f"{name} empty partitions off rank 0",
+                     epds.point_data[name], whole)
+rt = values(full, "RTData")
+check("all with empty pieces off rank 0, true",
+      functions.all(mine_piece.point_data["RTData"] > rt.min() - 1), 1)
+check("all with empty pieces off rank 0, false",
+      functions.all(mine_piece.point_data["RTData"] > numpy.median(rt)), 0)
+
+eblocks = [values(full, "RTData")] if rank == 0 else [numpy.empty((0,))]
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore", DeprecationWarning)
+    for op in ("sum", "min", "max", "all"):
+        check(f"legacy empty partitions off rank 0 {op}",
+              getattr(algorithms, op)(dsa.VTKCompositeDataArray(eblocks)),
+              getattr(numpy, op)(values(full, "RTData")))
+
+# One block on every rank, empty on all but rank 0.
+emb = vtkMultiBlockDataSet()
+emb.SetNumberOfBlocks(1)
+emb.SetBlock(0, mine_piece)
+for name in ("RTData", "vec"):
+    whole = values(full, name)
+    array = emb.point_data[name]
+    for axis in (None, 0):
+        tag = f"{name} block empty off rank 0 axis={axis}"
+        for op, f in (("sum", numpy.sum), ("min", numpy.min),
+                      ("max", numpy.max), ("mean", numpy.mean)):
+            result = getattr(functions, f"{op}_per_block")(array, axis=axis)
+            check(f"{tag} {op}", result.arrays[0], f(whole, axis=axis))
 
 # Per-block reductions. Block b is on ranks b % nranks and (b + 1) % nranks,
 # with values that depend on the rank, so the blocks on more than one rank
@@ -245,6 +295,35 @@ check("sparse blocks points", ugrid.GetNumberOfPoints(), 1)
 check("sparse blocks attribute",
       attribute.GetTuple(0) if attribute and attribute.GetNumberOfTuples() else NoneArray,
       [5.0, 5.0])
+
+# More ranks than blocks: only rank 0 has a block.
+fewer = vtkMultiBlockDataSet()
+if rank == 0:
+    fewer.SetNumberOfBlocks(1)
+    fewer.SetBlock(0, mb.GetBlock(mine[0]))
+fmeans = functions.mean_per_block(fewer.point_data["xyz"], axis=0)
+ugrid = functions.unstructured_from_composite_arrays(fmeans, [(fmeans, "mean")])
+check("more ranks than blocks points", ugrid.GetNumberOfPoints(),
+      1 if rank == 0 else 0)
+attribute = ugrid.GetPointData().GetArray("mean")
+check("more ranks than blocks attribute components",
+      attribute.GetNumberOfComponents() if attribute else 0, 3)
+
+# Without data on any rank, the reductions give NoneArray, in serial and in
+# parallel alike.
+nodata = VTKPartitionedArray([NoneArray, NoneArray])
+legacy_nodata = dsa.VTKCompositeDataArray([dsa.NoneArray, dsa.NoneArray])
+for tag, ctrl in (("serial", vtkDummyController()), ("parallel", None)):
+    for op in ("sum", "min", "max", "all", "mean", "var", "std"):
+        check(f"no data {tag} {op}",
+              getattr(functions, op)(nodata, controller=ctrl), NoneArray)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        for op in ("sum", "min", "max", "all", "mean"):
+            result = getattr(algorithms, op)(legacy_nodata, controller=ctrl)
+            if result is not dsa.NoneArray:
+                failures.append(f"legacy no data {tag} {op}")
+                print(f"rank {rank}: legacy no data {tag} {op}: got {result!r}")
 
 nfailed = vtkIntArray()
 nfailed.InsertNextValue(len(failures))
