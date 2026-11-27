@@ -552,6 +552,12 @@ void vtkWebGPURenderer::Clear()
   const char* shaderSource =
     vtkWebGPUSlangInternals::GetPassSource(this, GetBackgroundProgram(), {}, backgroundShaderSource,
       vtkWebGPUSlangInternals::GetGlobalRequest(), this->SlangBackgroundError, "Background");
+  // A transparent renderer (a layer over another) keeps what is below it: the colour by
+  // the blending above, and the ids, which do not blend, by not writing them. Its
+  // background would otherwise replace the scene's selection ids, and what a surface
+  // LIC reads there, with the background's.
+  bkgPipelineDescriptor.cTargets[1].writeMask =
+    this->Transparent() ? WGPUColorWriteMask_None : WGPUColorWriteMask_All;
   const auto pipelineKey =
     wgpuPipelineCache->GetPipelineKey((&bkgPipelineDescriptor), shaderSource);
   if (wgpuPipelineCache->GetRenderPipeline(pipelineKey) == nullptr)
@@ -971,18 +977,19 @@ void vtkWebGPURenderer::RecordRenderCommands()
     const bool clearWithLoadOperations = this->CanClearWithLoadOperations();
     if (clearWithLoadOperations)
     {
-      // The background quad blends to the background color, or keeps the color of a
-      // transparent renderer, writes zero ids and depth 1, and leaves the stencil alone.
+      // The background quad blends to the background color and writes zero ids, or keeps
+      // both for a transparent renderer (see Clear()), writes depth 1, and leaves the stencil
+      // alone.
       if (!this->Transparent())
       {
         auto& color = renderPassDescriptor.ColorAttachments[0];
         color.loadOp = WGPULoadOp_Clear;
         color.clearValue = { this->Background[0], this->Background[1], this->Background[2],
           this->BackgroundAlpha };
+        auto& ids = renderPassDescriptor.ColorAttachments[1];
+        ids.loadOp = WGPULoadOp_Clear;
+        ids.clearValue = { 0.0, 0.0, 0.0, 0.0 };
       }
-      auto& ids = renderPassDescriptor.ColorAttachments[1];
-      ids.loadOp = WGPULoadOp_Clear;
-      ids.clearValue = { 0.0, 0.0, 0.0, 0.0 };
       if (!this->PreserveDepthBuffer)
       {
         renderPassDescriptor.DepthStencilAttachmentInfo.depthLoadOp = WGPULoadOp_Clear;
