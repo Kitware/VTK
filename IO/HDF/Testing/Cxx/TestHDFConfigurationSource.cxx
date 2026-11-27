@@ -6,6 +6,7 @@
 #include "vtkCellData.h"
 #include "vtkCellType.h"
 #include "vtkDataArray.h"
+#include "vtkFieldData.h"
 #include "vtkLogger.h"
 #include "vtkMPIController.h"
 #include "vtkNew.h"
@@ -63,6 +64,13 @@ bool TestSource(int rank)
       ASSERT(
         cellValues->GetComponent(numberOfCells - 1, 0) == identity + 0.25 * (numberOfCells - 1),
         "Unexpected CellValues value at step " << step);
+      auto* fieldValues = grid->GetFieldData()->GetArray("FieldValues");
+      ASSERT(fieldValues && fieldValues->GetNumberOfComponents() == 2 &&
+          fieldValues->GetNumberOfTuples() == step + 1,
+        "Unexpected FieldValues shape at step " << step);
+      ASSERT(fieldValues->GetComponent(step, 0) == identity &&
+          fieldValues->GetComponent(step, 1) == 11.0 * step,
+        "Unexpected FieldValues value at step " << step);
     }
   }
   return true;

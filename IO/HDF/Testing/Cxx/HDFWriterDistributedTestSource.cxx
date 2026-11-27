@@ -10,6 +10,7 @@
 #include "vtkDataSet.h"
 #include "vtkDataSetSurfaceFilter.h"
 #include "vtkDoubleArray.h"
+#include "vtkFieldData.h"
 #include "vtkInformation.h"
 #include "vtkInformationVector.h"
 #include "vtkLogger.h"
@@ -60,6 +61,15 @@ protected:
       cellValues->InsertNextValue(identity + 0.25 * cell);
     }
     grid->GetCellData()->AddArray(cellValues);
+
+    vtkNew<vtkDoubleArray> field;
+    field->SetName("FieldValues");
+    field->SetNumberOfComponents(2);
+    for (uint32_t tuple = 0; tuple <= step; ++tuple)
+    {
+      field->InsertNextTuple2(identity, 10.0 * step + tuple);
+    }
+    grid->GetFieldData()->AddArray(field);
   }
 
   vtkHDFConfigurationSource()

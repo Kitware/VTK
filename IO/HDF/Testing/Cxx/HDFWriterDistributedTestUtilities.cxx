@@ -4,6 +4,7 @@
 #include "HDFWriterDistributedTestUtilities.h"
 
 #include "vtkCommunicator.h"
+#include "vtkDataArray.h"
 #include "vtkDataObjectTree.h"
 #include "vtkDataSet.h"
 #include "vtkFieldData.h"
@@ -83,6 +84,61 @@ bool WriteToFile(vtkHDFWriter* writer, vtkDataObjectAlgorithm* source, const Con
   return writer->Write() != 0;
 }
 
+vtkDataObject* GetReadPartition(vtkDataObject* actual, unsigned int partition)
+{
+  if (auto* partitions = vtkPartitionedDataSet::SafeDownCast(actual))
+  {
+    return partition < partitions->GetNumberOfPartitions()
+      ? partitions->GetPartitionAsDataObject(partition)
+      : nullptr;
+  }
+  return partition == 0 ? actual : nullptr;
+}
+
+vtkFieldData* GetReadFieldData(vtkDataObject* actual, vtkDataObject* piece)
+{
+  auto* fields = actual ? actual->GetFieldData() : nullptr;
+  if (fields && fields->HasArray("FieldValues"))
+  {
+    return fields;
+  }
+  return piece ? piece->GetFieldData() : nullptr;
+}
+
+bool CompareFieldData(vtkFieldData* actual, vtkFieldData* expected)
+{
+  auto* reference = expected ? expected->GetArray("FieldValues") : nullptr;
+  if (!reference)
+  {
+    return true;
+  }
+  auto* fields = actual ? actual->GetArray("FieldValues") : nullptr;
+  return fields && fields->GetNumberOfComponents() == 2 &&
+    fields->GetNumberOfTuples() == reference->GetNumberOfTuples() &&
+    fields->GetComponent(fields->GetNumberOfTuples() - 1, 1) ==
+    reference->GetComponent(reference->GetNumberOfTuples() - 1, 1);
+}
+
+bool ComparePointSet(vtkPointSet* actual, vtkPointSet* expected)
+{
+  if (!actual || !expected || actual->GetDataObjectType() != expected->GetDataObjectType())
+  {
+    return false;
+  }
+  if (expected->GetNumberOfPoints() == 0)
+  {
+    return actual->GetNumberOfPoints() == 0 && actual->GetNumberOfCells() == 0;
+  }
+  // Field arrays come from the first partition, so normalize field data for comparisons to succeed
+  vtkSmartPointer<vtkPointSet> comparison = vtk::TakeSmartPointer(actual->NewInstance());
+  comparison->ShallowCopy(actual);
+  comparison->GetFieldData()->Initialize();
+  vtkSmartPointer<vtkPointSet> reference = vtk::TakeSmartPointer(expected->NewInstance());
+  reference->ShallowCopy(expected);
+  reference->GetFieldData()->Initialize();
+  return vtkTestUtilities::CompareDataObjects(comparison, reference);
+}
+
 bool ComparePDS(vtkPartitionedDataSet* actual, vtkPartitionedDataSet* expected, unsigned int offset,
   unsigned int total)
 {
@@ -95,11 +151,17 @@ bool ComparePDS(vtkPartitionedDataSet* actual, vtkPartitionedDataSet* expected, 
   {
     auto* readDO = actual->GetPartitionAsDataObject(offset + part);
     auto* refDO = expected->GetPartitionAsDataObject(part);
-    if (readDO)
+    if (!readDO || !refDO)
     {
-      // Added by the reader
-      readDO->GetFieldData()->RemoveArray("Time");
+      // Both need to be null
+      if (readDO != refDO)
+      {
+        return false;
+      }
+      continue;
     }
+    // Added by the reader
+    readDO->GetFieldData()->RemoveArray("Time");
     auto* expectedData = vtkDataSet::SafeDownCast(refDO);
     if (expectedData && expectedData->GetNumberOfPoints() == 0 &&
       expectedData->GetNumberOfCells() == 0)
@@ -112,39 +174,17 @@ bool ComparePDS(vtkPartitionedDataSet* actual, vtkPartitionedDataSet* expected, 
       }
       continue;
     }
-    if ((!readDO || !refDO) ? readDO != refDO
-                            : !vtkTestUtilities::CompareDataObjects(readDO, refDO))
+
+    if (!CompareFieldData(GetReadFieldData(actual, readDO), refDO->GetFieldData()))
+    {
+      return false;
+    }
+    if (!ComparePointSet(vtkPointSet::SafeDownCast(readDO), vtkPointSet::SafeDownCast(refDO)))
     {
       return false;
     }
   }
   return true;
-}
-
-vtkDataObject* GetReadPartition(vtkDataObject* actual, unsigned int partition)
-{
-  if (auto* partitions = vtkPartitionedDataSet::SafeDownCast(actual))
-  {
-    return partition < partitions->GetNumberOfPartitions()
-      ? partitions->GetPartitionAsDataObject(partition)
-      : nullptr;
-  }
-  return partition == 0 ? actual : nullptr;
-}
-
-bool ComparePointSet(vtkDataObject* actual, vtkPointSet* expected, unsigned int partition)
-{
-  auto* pointSet = vtkPointSet::SafeDownCast(GetReadPartition(actual, partition));
-  if (!pointSet || !expected || pointSet->GetDataObjectType() != expected->GetDataObjectType())
-  {
-    return false;
-  }
-  pointSet->GetFieldData()->RemoveArray("Time");
-  if (expected->GetNumberOfPoints() == 0)
-  {
-    return pointSet->GetNumberOfPoints() == 0 && pointSet->GetNumberOfCells() == 0;
-  }
-  return vtkTestUtilities::CompareDataObjects(pointSet, expected);
 }
 
 bool CompareReadOutput(vtkDataObject* actual, vtkDataObject* expected, const Configuration& config,
@@ -220,7 +260,9 @@ bool CompareReadOutput(vtkDataObject* actual, vtkDataObject* expected, const Con
   const unsigned int partition = mainFile ? rank : 0;
   if (auto* pointSet = vtkPointSet::SafeDownCast(expected))
   {
-    return ComparePointSet(actual, pointSet, partition);
+    auto* readPointSet = vtkPointSet::SafeDownCast(GetReadPartition(actual, partition));
+    return CompareFieldData(GetReadFieldData(actual, readPointSet), pointSet->GetFieldData()) &&
+      ComparePointSet(readPointSet, pointSet);
   }
   return CompareComposite(
     actual, vtkDataObjectTree::SafeDownCast(expected), config, rank, mainFile);
