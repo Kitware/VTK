@@ -4,7 +4,9 @@
 #include "vtkOpenGLImageProcessingPass.h"
 #include "vtkCamera.h"
 #include "vtkMath.h"
+#include "vtkObjectFactory.h"
 #include "vtkOpenGLFramebufferObject.h"
+#include "vtkOpenGLRenderPass.h"
 #include "vtkOpenGLRenderWindow.h"
 #include "vtkOpenGLRenderer.h"
 #include "vtkOpenGLState.h"
@@ -18,16 +20,144 @@
 #include <cmath>
 
 VTK_ABI_NAMESPACE_BEGIN
-//------------------------------------------------------------------------------
-vtkOpenGLImageProcessingPass::vtkOpenGLImageProcessingPass() = default;
+// The render pass that a vtkOpenGLImageProcessingPass registers with the props: the mappers call
+// the shader hooks of vtkOpenGLRenderPass objects only.
+class vtkOpenGLImageProcessingPass::vtkShaderHooks : public vtkOpenGLRenderPass
+{
+public:
+  static vtkShaderHooks* New();
+  vtkTypeMacro(vtkShaderHooks, vtkOpenGLRenderPass);
+
+  void Render(const vtkRenderState*) override {}
+
+  bool PreReplaceShaderValues(std::string& vertexShader, std::string& geometryShader,
+    std::string& fragmentShader, vtkAbstractMapper* mapper, vtkProp* prop) override
+  {
+    return !this->Owner ||
+      this->Owner->PreReplaceShaderValues(
+        vertexShader, geometryShader, fragmentShader, mapper, prop);
+  }
+
+  bool PostReplaceShaderValues(std::string& vertexShader, std::string& geometryShader,
+    std::string& fragmentShader, vtkAbstractMapper* mapper, vtkProp* prop) override
+  {
+    return !this->Owner ||
+      this->Owner->PostReplaceShaderValues(
+        vertexShader, geometryShader, fragmentShader, mapper, prop);
+  }
+
+  bool SetShaderParameters(vtkShaderProgram* program, vtkAbstractMapper* mapper, vtkProp* prop,
+    vtkOpenGLVertexArrayObject* VAO) override
+  {
+    return !this->Owner || this->Owner->SetShaderParameters(program, mapper, prop, VAO);
+  }
+
+  vtkMTimeType GetShaderStageMTime() override
+  {
+    return this->Owner ? this->Owner->GetShaderStageMTime() : 0;
+  }
+
+  using vtkOpenGLRenderPass::PostRenderProp;
+  using vtkOpenGLRenderPass::PreRenderProp;
+
+  // Not reference counted: the owner clears it when it is destroyed, since the props may still
+  // hold this helper.
+  vtkOpenGLImageProcessingPass* Owner = nullptr;
+};
+vtkStandardNewMacro(vtkOpenGLImageProcessingPass::vtkShaderHooks);
 
 //------------------------------------------------------------------------------
-vtkOpenGLImageProcessingPass::~vtkOpenGLImageProcessingPass() = default;
+vtkOpenGLImageProcessingPass::vtkOpenGLImageProcessingPass()
+  : ShaderHooks(vtkShaderHooks::New())
+{
+  this->ShaderHooks->Owner = this;
+}
+
+//------------------------------------------------------------------------------
+vtkOpenGLImageProcessingPass::~vtkOpenGLImageProcessingPass()
+{
+  this->ShaderHooks->Owner = nullptr;
+  this->ShaderHooks->Delete();
+}
 
 //------------------------------------------------------------------------------
 void vtkOpenGLImageProcessingPass::PrintSelf(ostream& os, vtkIndent indent)
 {
   this->Superclass::PrintSelf(os, indent);
+  os << indent << "ActiveDrawBuffers: " << this->GetActiveDrawBuffers() << endl;
+}
+
+//------------------------------------------------------------------------------
+bool vtkOpenGLImageProcessingPass::PreReplaceShaderValues(
+  std::string&, std::string&, std::string&, vtkAbstractMapper*, vtkProp*)
+{
+  return true;
+}
+
+//------------------------------------------------------------------------------
+bool vtkOpenGLImageProcessingPass::PostReplaceShaderValues(
+  std::string&, std::string&, std::string&, vtkAbstractMapper*, vtkProp*)
+{
+  return true;
+}
+
+//------------------------------------------------------------------------------
+bool vtkOpenGLImageProcessingPass::SetShaderParameters(
+  vtkShaderProgram*, vtkAbstractMapper*, vtkProp*, vtkOpenGLVertexArrayObject*)
+{
+  return true;
+}
+
+//------------------------------------------------------------------------------
+vtkMTimeType vtkOpenGLImageProcessingPass::GetShaderStageMTime()
+{
+  return 0;
+}
+
+//------------------------------------------------------------------------------
+void vtkOpenGLImageProcessingPass::SetActiveDrawBuffers(unsigned int count)
+{
+  this->ShaderHooks->SetActiveDrawBuffers(count);
+}
+
+//------------------------------------------------------------------------------
+unsigned int vtkOpenGLImageProcessingPass::GetActiveDrawBuffers()
+{
+  return this->ShaderHooks->GetActiveDrawBuffers();
+}
+
+//------------------------------------------------------------------------------
+void vtkOpenGLImageProcessingPass::PreRender(const vtkRenderState* s)
+{
+  assert("Render state valid." && s);
+  size_t numProps = s->GetPropArrayCount();
+  for (size_t i = 0; i < numProps; ++i)
+  {
+    this->PreRenderProp(s->GetPropArray()[i]);
+  }
+}
+
+//------------------------------------------------------------------------------
+void vtkOpenGLImageProcessingPass::PreRenderProp(vtkProp* prop)
+{
+  this->ShaderHooks->PreRenderProp(prop);
+}
+
+//------------------------------------------------------------------------------
+void vtkOpenGLImageProcessingPass::PostRender(const vtkRenderState* s)
+{
+  assert("Render state valid." && s);
+  size_t numProps = s->GetPropArrayCount();
+  for (size_t i = 0; i < numProps; ++i)
+  {
+    this->PostRenderProp(s->GetPropArray()[i]);
+  }
+}
+
+//------------------------------------------------------------------------------
+void vtkOpenGLImageProcessingPass::PostRenderProp(vtkProp* prop)
+{
+  this->ShaderHooks->PostRenderProp(prop);
 }
 
 //------------------------------------------------------------------------------

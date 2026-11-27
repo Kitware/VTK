@@ -4,26 +4,27 @@
  * @class   vtkImageProcessingPass
  * @brief   Base class for passes that post-process the image of a delegate pass.
  *
- * Abstract class that holds the delegate pass rendering the image to be processed. The OpenGL
- * passes derive from vtkOpenGLImageProcessingPass, which renders the delegate into a framebuffer
- * object for them.
+ * Abstract class that holds the delegate pass rendering the image to be processed. It does not
+ * depend on a rendering backend, so applications can hold any post-processing pass through it.
+ * The OpenGL passes derive from vtkOpenGLImageProcessingPass, which renders the delegate into a
+ * framebuffer object for them.
  *
  * @sa
- * vtkOpenGLImageProcessingPass vtkGaussianBlurPass vtkSobelGradientMagnitudePass
+ * vtkOpenGLImageProcessingPass vtkCameraPass
  */
 
 #ifndef vtkImageProcessingPass_h
 #define vtkImageProcessingPass_h
 
-#include "vtkOpenGLRenderPass.h"
-#include "vtkRenderingOpenGL2Module.h" // For export macro
-#include "vtkWrappingHints.h"          // For VTK_MARSHALAUTO
+#include "vtkRenderPass.h"
+#include "vtkRenderingCoreModule.h" // For export macro
+#include "vtkWrappingHints.h"       // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
-class VTKRENDERINGOPENGL2_EXPORT VTK_MARSHALAUTO vtkImageProcessingPass : public vtkOpenGLRenderPass
+class VTKRENDERINGCORE_EXPORT VTK_MARSHALAUTO vtkImageProcessingPass : public vtkRenderPass
 {
 public:
-  vtkTypeMacro(vtkImageProcessingPass, vtkOpenGLRenderPass);
+  vtkTypeMacro(vtkImageProcessingPass, vtkRenderPass);
   void PrintSelf(ostream& os, vtkIndent indent) override;
 
   /**
@@ -48,14 +49,14 @@ protected:
   /**
    * Default constructor. DelegatePass is set to NULL.
    */
-  vtkImageProcessingPass();
+  vtkImageProcessingPass() = default;
 
   /**
    * Destructor.
    */
   ~vtkImageProcessingPass() override;
 
-  vtkRenderPass* DelegatePass;
+  vtkRenderPass* DelegatePass = nullptr;
 
 private:
   vtkImageProcessingPass(const vtkImageProcessingPass&) = delete;

@@ -59,6 +59,7 @@ set(classes
   vtkImageActor
   vtkImageMapper
   vtkImageMapper3D
+  vtkImageProcessingPass
   vtkImageProperty
   vtkImageSlice
   vtkImageSliceMapper

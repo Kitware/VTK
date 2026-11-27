@@ -21,7 +21,6 @@ set(classes
   vtkGaussianBlurPass
   vtkGenericOpenGLRenderWindow
   vtkHiddenLineRemovalPass
-  vtkImageProcessingPass
   vtkOSOpenGLRenderWindow
   vtkOpenGLActor
   vtkOpenGLArrayTextureBufferAdapter

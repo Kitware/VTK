@@ -10,12 +10,6 @@ VTK_ABI_NAMESPACE_BEGIN
 vtkCxxSetObjectMacro(vtkImageProcessingPass, DelegatePass, vtkRenderPass);
 
 //------------------------------------------------------------------------------
-vtkImageProcessingPass::vtkImageProcessingPass()
-{
-  this->DelegatePass = nullptr;
-}
-
-//------------------------------------------------------------------------------
 vtkImageProcessingPass::~vtkImageProcessingPass()
 {
   if (this->DelegatePass != nullptr)
