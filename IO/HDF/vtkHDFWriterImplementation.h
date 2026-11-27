@@ -450,6 +450,34 @@ private:
    * Return true iff the operation completed successfully
    */
   bool CreateVirtualDataset(hid_t group, const char* name, hid_t type, int numComp);
+
+  struct VirtualDataset
+  {
+    std::string Path;
+    hid_t Space;
+    hid_t Properties;
+    int Components;
+    bool IsAttribute;
+    bool PadEmptyPolyhedronParts;
+    bool IsPolyData;
+  };
+
+  /**
+   * Build HDF5 virtual dataset mappings from a VirtualDataset description
+   */
+  bool BuildVirtualMappings(const VirtualDataset& dataset);
+
+  /**
+   * Add mappings for the given subfile
+   */
+  bool MapSubfile(const VirtualDataset& dataset, std::size_t file, const SubfilePartRange& range,
+    bool staticMesh, hsize_t& sourceOffset, hsize_t& destinationOffset);
+
+  /**
+   * Add a virtual mapping to the HDF5 space, given size, source & dest offset
+   */
+  bool AddVirtualMapping(const VirtualDataset& dataset, std::size_t file, hsize_t sourceOffset,
+    hsize_t destinationOffset, const std::vector<hsize_t>& size);
   /**
    * Set `totalSize` as the the sum of the subfiles dataset's size given a path to the dataset.
    * If provided, use fallbackPath's row count for missing datasets.

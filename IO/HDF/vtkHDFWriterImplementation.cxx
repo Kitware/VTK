@@ -1795,12 +1795,6 @@ bool vtkHDFWriter::Implementation::CreateVirtualDataset(
   }
   type = sourceType;
 
-  hsize_t numberOfSteps = 1;
-  if (this->Writer->IsTemporal && this->Writer->NbPieces != 1 && !this->SubfilesAreTimeSteps)
-  {
-    numberOfSteps = this->Writer->NumberOfTimeSteps;
-  }
-
   vtkDebugWithObjectMacro(
     this->Writer, "Total Virtual Dataset Size: " << totalSize << "x" << numComp);
 
@@ -1827,6 +1821,26 @@ bool vtkHDFWriter::Implementation::CreateVirtualDataset(
                       // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage): NUL-terminated
                       PATH::PRIMITIVE_TYPES.begin()->data(), H5P_DEFAULT) > 0;
 
+  const VirtualDataset dataset{ datasetPath, destSpace, virtualSourceP, numComp, isAttribute,
+    padEmptyPolyhedronParts, isPolyData };
+  if (!this->BuildVirtualMappings(dataset))
+  {
+    return false;
+  }
+  vtkHDF::ScopedH5DHandle result =
+    H5Dcreate(group, name, type, destSpace, H5P_DEFAULT, virtualSourceP, H5P_DEFAULT);
+  return result != H5I_INVALID_HID;
+}
+
+//------------------------------------------------------------------------------
+bool vtkHDFWriter::Implementation::BuildVirtualMappings(const VirtualDataset& dataset)
+{
+  const std::string basePath =
+    PATH::GetBasePath(dataset.Path.substr(0, dataset.Path.find_last_of('/')));
+  const hsize_t numberOfSteps =
+    this->Writer->IsTemporal && this->Writer->NbPieces != 1 && !this->SubfilesAreTimeSteps
+    ? this->Writer->NumberOfTimeSteps
+    : 1;
   // Keep track of offsets in the destination, and in each of the source datasets.
   hsize_t mappingOffset = 0;
   std::vector<hsize_t> sourceOffsets(this->Subfiles.size(), 0);
@@ -1836,19 +1850,13 @@ bool vtkHDFWriter::Implementation::CreateVirtualDataset(
   {
     for (hsize_t file = 0; file < this->Subfiles.size(); file++)
     {
-      std::stringstream ss;
-      ss << " for file " << file << " for step " << step << " for group " << name;
-      const std::string debugString = ss.str();
-
       SubfilePartRange range;
       if (!this->GetSubfilePartRange(basePath, file, step, range))
       {
-        vtkDebugWithObjectMacro(this->Writer, << "Parts not found, skipping" << debugString);
         continue;
       }
 
-      const hsize_t numParts = range.Temporal ? std::max<hsize_t>(1, range.Count) : range.Count;
-      const hsize_t partOffset = range.Offset;
+      range.Count = range.Temporal ? std::max<hsize_t>(1, range.Count) : range.Count;
 
       // Handle static mesh
       bool isStaticMesh = false;
@@ -1856,125 +1864,105 @@ bool vtkHDFWriter::Implementation::CreateVirtualDataset(
       {
         hsize_t previousPartOffset =
           this->GetSubfileNumberOf(basePath, PATH::STEPS_PART_OFFSETS, file, step - 1);
-        vtkDebugWithObjectMacro(this->Writer, << "Current Part offset:  " << partOffset
-                                              << " Previous part offset: " << previousPartOffset);
-        isStaticMesh = partOffset == previousPartOffset;
+        isStaticMesh = range.Offset == previousPartOffset;
       }
 
-      for (hsize_t part = 0; part < numParts; part++)
+      if (!this->MapSubfile(dataset, file, range, isStaticMesh, sourceOffsets[file], mappingOffset))
       {
-        // Skip datasets not present everywhere
-        if (!vtkHDFUtilities::PathExists(this->Subfiles[file], datasetPath))
-        {
-          if (PATH::ContainsAny(groupPath, { PATH::POINT_DATA, PATH::CELL_DATA }))
-          {
-            // Unmapped regions use HDF5's zero fill, but still occupy the
-            // partition's full point/cell extent in the destination.
-            mappingOffset += this->GetSubfileFieldSize(datasetPath, file, partOffset + part, 1);
-          }
-          else if (name == PATH::OFFSETS || (padEmptyPolyhedronParts && !isStaticMesh))
-          {
-            mappingOffset++; // Offset by 1 the next offset, because even for 0 cells, we need 1
-                             // offset value.
-            vtkDebugWithObjectMacro(
-              this->Writer, "Adding 1 to mapping offset for Offsets : " << mappingOffset);
-          }
-          continue;
-        }
-
-        // Static geometry is already mapped by the previous time step.
-        // Attribute arrays still need a mapping for every step.
-        if (isStaticMesh && !isAttribute)
-        {
-          vtkDebugWithObjectMacro(
-            this->Writer, << "Static mesh, not mapping geometry again" << debugString);
-          continue;
-        }
-
-        // Open the source dataset/dataspace
-        vtkHDF::ScopedH5DHandle sourceDataset =
-          H5Dopen(this->Subfiles[file], datasetPath.c_str(), H5P_DEFAULT);
-        if (sourceDataset == H5I_INVALID_HID)
-        {
-          vtkErrorWithObjectMacro(this->Writer, << "Could not find source dataset " << debugString);
-          return false;
-        }
-        vtkHDF::ScopedH5SHandle sourceDataSpace = H5Dget_space(sourceDataset);
-        if (sourceDataSpace == H5I_INVALID_HID)
-        {
-          vtkErrorWithObjectMacro(
-            this->Writer, << "Could not find source dataspace " << debugString);
-          return false;
-        }
-        auto sourceDims = vtkHDFUtilities::GetDimensions(sourceDataset);
-        sourceDims.resize(std::max<std::size_t>(3, sourceDims.size()), 0);
-
-        vtkDebugWithObjectMacro(this->Writer,
-          << "Extent source " << sourceDims[0] << " " << sourceDims[1] << " " << sourceDims[2]);
-
-        std::vector<hsize_t> mappingSize{ this->GetSubfileDatasetSize(
-          datasetPath, file, part + partOffset, isPolyData, sourceDims[0]) };
-
-        if (mappingSize[0] == 0)
-        {
-          continue;
-        }
-
-        // Select hyperslab in source space of size 1
-        std::vector<hsize_t> sourceOffset{ sourceOffsets[file] };
-
-        if (numDim == 2)
-        {
-          sourceOffset.emplace_back(0);
-          mappingSize.emplace_back(sourceDims[1]); // All components
-        }
-
-        // Select hyperslab in destination space
-        std::vector<hsize_t> destinationOffset{ mappingOffset };
-        if (numDim == 2)
-        {
-          destinationOffset.emplace_back(0);
-        }
-        if (H5Sselect_hyperslab(destSpace, H5S_SELECT_SET, destinationOffset.data(), nullptr,
-              mappingSize.data(), nullptr) < 0)
-        {
-          return false;
-        }
-
-        vtkDebugWithObjectMacro(this->Writer,
-          << "Build mapping of " << name << " from [" << sourceOffset[0] << "+" << mappingSize[0]
-          << "] to [" << destinationOffset[0] << "+" << mappingSize[0] << "]");
-
-        // Create mapping H5S and select Hyperslab
-        vtkHDF::ScopedH5SHandle mappedDataSpace =
-          H5Screate_simple(numDim, mappingSize.data(), nullptr);
-        if (mappedDataSpace == H5I_INVALID_HID)
-        {
-          return false;
-        }
-        if (H5Sselect_hyperslab(mappedDataSpace, H5S_SELECT_SET, sourceOffset.data(), nullptr,
-              mappingSize.data(), nullptr) < 0)
-        {
-          return false;
-        }
-
-        // Build the mapping
-        if (H5Pset_virtual(virtualSourceP, destSpace, this->SubfileNames[file].c_str(),
-              datasetPath.c_str(), mappedDataSpace) < 0)
-        {
-          return false;
-        }
-
-        mappingOffset += mappingSize[0];
-        sourceOffsets[file] += mappingSize[0];
+        return false;
       }
     }
   }
 
-  // Create the virtual dataset using all the mappings
-  vtkHDF::ScopedH5DHandle vdset =
-    H5Dcreate(group, name, type, destSpace, H5P_DEFAULT, virtualSourceP, H5P_DEFAULT);
-  return vdset != H5I_INVALID_HID;
+  return true;
+}
+
+//------------------------------------------------------------------------------
+bool vtkHDFWriter::Implementation::MapSubfile(const VirtualDataset& dataset, std::size_t file,
+  const SubfilePartRange& range, bool staticMesh, hsize_t& sourceOffset, hsize_t& destinationOffset)
+{
+  if (range.Count == 0)
+  {
+    return true;
+  }
+  if (!vtkHDFUtilities::PathExists(this->Subfiles[file], dataset.Path))
+  {
+    if (PATH::ContainsAny(dataset.Path, { PATH::POINT_DATA, PATH::CELL_DATA }))
+    {
+      // Unmapped attributes keep their zero fill and occupy the full partition extent.
+      destinationOffset += this->GetSubfileFieldSize(dataset.Path, file, range.Offset, range.Count);
+    }
+    else if (dataset.Path.substr(dataset.Path.find_last_of('/') + 1) == PATH::OFFSETS ||
+      (dataset.PadEmptyPolyhedronParts && !staticMesh))
+    {
+      destinationOffset += range.Count;
+    }
+    return true;
+  }
+  if (staticMesh && !dataset.IsAttribute)
+  {
+    return true;
+  }
+  vtkHDF::ScopedH5DHandle source = H5Dopen(this->Subfiles[file], dataset.Path.c_str(), H5P_DEFAULT);
+  if (source == H5I_INVALID_HID)
+  {
+    vtkErrorWithObjectMacro(this->Writer, "Could not open source dataset " << dataset.Path);
+    return false;
+  }
+  const auto dimensions = vtkHDFUtilities::GetDimensions(source);
+  if (dimensions.empty() || (dataset.Components > 1 && dimensions.size() < 2))
+  {
+    vtkErrorWithObjectMacro(this->Writer, "Invalid source dimensions for " << dataset.Path);
+    return false;
+  }
+  for (hsize_t part = 0; part < range.Count; ++part)
+  {
+    std::vector<hsize_t> size{ this->GetSubfileDatasetSize(
+      dataset.Path, file, range.Offset + part, dataset.IsPolyData, dimensions[0]) };
+    if (size[0] == 0)
+    {
+      continue;
+    }
+    if (dataset.Components > 1)
+    {
+      size.push_back(dimensions[1]);
+    }
+    if (!this->AddVirtualMapping(dataset, file, sourceOffset, destinationOffset, size))
+    {
+      return false;
+    }
+    sourceOffset += size[0];
+    destinationOffset += size[0];
+  }
+  return true;
+}
+
+//------------------------------------------------------------------------------
+bool vtkHDFWriter::Implementation::AddVirtualMapping(const VirtualDataset& dataset,
+  std::size_t file, hsize_t sourceOffset, hsize_t destinationOffset,
+  const std::vector<hsize_t>& size)
+{
+  std::vector<hsize_t> sourceStart(size.size(), 0), destinationStart(size.size(), 0);
+  sourceStart[0] = sourceOffset;
+  destinationStart[0] = destinationOffset;
+  if (H5Sselect_hyperslab(
+        dataset.Space, H5S_SELECT_SET, destinationStart.data(), nullptr, size.data(), nullptr) < 0)
+  {
+    return false;
+  }
+  vtkHDF::ScopedH5SHandle mappedSpace =
+    H5Screate_simple(static_cast<int>(size.size()), size.data(), nullptr);
+  if (mappedSpace == H5I_INVALID_HID)
+  {
+    return false;
+  }
+  if (H5Sselect_hyperslab(
+        mappedSpace, H5S_SELECT_SET, sourceStart.data(), nullptr, size.data(), nullptr) < 0)
+  {
+    return false;
+  }
+  return H5Pset_virtual(dataset.Properties, dataset.Space, this->SubfileNames[file].c_str(),
+           dataset.Path.c_str(), mappedSpace) >= 0;
 }
 
 //------------------------------------------------------------------------------
