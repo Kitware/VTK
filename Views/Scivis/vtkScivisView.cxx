@@ -179,6 +179,10 @@ vtkScivisView::vtkScivisView()
   this->OrientationMarkerWidget->SetViewport(0.0, 0.0, 0.2, 0.2);
   this->OrientationMarkerWidget->SetEnabled(1);
   this->OrientationMarkerWidget->SetInteractive(false);
+
+  // The first render fits this camera to the scene only if it is still as made.
+  this->UntouchedCamera = this->Renderer->GetActiveCamera();
+  this->UntouchedCameraMTime = this->UntouchedCamera->GetMTime();
 }
 
 //------------------------------------------------------------------------------
@@ -615,7 +619,14 @@ void vtkScivisView::Render()
   if (this->FirstRender)
   {
     this->PrepareForRendering();
-    this->Renderer->ResetCamera();
+    // Fit the camera to the scene, unless the application placed it already (a
+    // saved view, a camera of its own): it is not the camera the view made, or it
+    // was changed since.
+    vtkCamera* camera = this->Renderer->GetActiveCamera();
+    if (camera == this->UntouchedCamera && camera->GetMTime() == this->UntouchedCameraMTime)
+    {
+      this->Renderer->ResetCamera();
+    }
     this->FirstRender = false;
   }
   this->PrepareForRendering();

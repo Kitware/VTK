@@ -412,7 +412,8 @@ public:
 
   /**
    * Bring every representation up to date and draw.  The camera is framed on
-   * the scene the first time, and left alone after that.
+   * the scene the first time, unless the application set it already (changed
+   * the view's camera, or gave the renderer another), and left alone after that.
    */
   virtual void Render();
 
@@ -534,6 +535,10 @@ private:
   vtkSmartPointer<vtkInteractorObserver> CustomStyle;
   bool UseLightKitFlag;
   bool FirstRender;
+  // The camera the view made, and its modification time then: the first render
+  // fits it to the scene only while it is untouched (not owned: compared only).
+  vtkCamera* UntouchedCamera = nullptr;
+  vtkMTimeType UntouchedCameraMTime = 0;
   bool Preparing = false;
   int InteractionMode;
 };

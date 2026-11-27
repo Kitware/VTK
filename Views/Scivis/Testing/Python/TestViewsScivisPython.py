@@ -441,5 +441,30 @@ class TestShow(unittest.TestCase):
         self.assertEqual(representation.scalar_opacity_unit_distance, 1.5)
 
 
+class TestFirstRenderKeepsAPlacedCamera(unittest.TestCase):
+    """The first render frames the scene only with the camera as the view made it."""
+
+    def view(self):
+        sphere, elevation, representation = colored_surface()
+        view = offscreen_view()
+        view.AddRepresentation(representation)
+        self.held = sphere, elevation
+        return view
+
+    def test_an_untouched_camera_is_framed(self):
+        view = self.view()
+        view.Render()
+        self.assertNotEqual(view.GetCamera().GetPosition(), (0.0, 0.0, 1.0))
+
+    def test_a_placed_camera_is_kept(self):
+        view = self.view()
+        camera = view.GetCamera()
+        camera.SetPosition(0.0, 0.0, 40.0)
+        camera.SetViewAngle(20.0)
+        view.Render()
+        self.assertEqual(camera.GetPosition(), (0.0, 0.0, 40.0))
+        self.assertEqual(camera.GetViewAngle(), 20.0)
+
+
 if __name__ == "__main__":
     unittest.main()
