@@ -7,6 +7,7 @@
 
 #include "vtkActor.h"
 #include "vtkCameraPass.h"
+#include "vtkImageProcessingPass.h"
 #include "vtkLight.h"
 #include "vtkLightsPass.h"
 #include "vtkNew.h"
@@ -175,7 +176,9 @@ int TestToneMappingPassOperators(int, char*[])
   vtkNew<vtkCameraPass> camera;
   camera->SetDelegatePass(sequence);
   vtkNew<vtkToneMappingPass> toneMapping;
-  toneMapping->SetDelegatePass(camera);
+  // Applications hold their post-processing pass as a vtkImageProcessingPass.
+  vtkImageProcessingPass* imageProcessing = toneMapping;
+  imageProcessing->SetDelegatePass(camera);
 
   light->SetIntensity(1.0);
   const Color none = CenterColor(window);

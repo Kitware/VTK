@@ -23,44 +23,28 @@
  * The rendering backends provide the implementation through the object factory.
  *
  * @sa
- * vtkRenderPass
+ * vtkImageProcessingPass
  */
 
 #ifndef vtkToneMappingPass_h
 #define vtkToneMappingPass_h
 
-#include "vtkRenderPass.h"
+#include "vtkImageProcessingPass.h"
 #include "vtkRenderingCoreModule.h" // For export macro
 #include "vtkWrappingHints.h"       // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
-class VTKRENDERINGCORE_EXPORT VTK_MARSHALAUTO vtkToneMappingPass : public vtkRenderPass
+class VTKRENDERINGCORE_EXPORT VTK_MARSHALAUTO vtkToneMappingPass : public vtkImageProcessingPass
 {
 public:
   static vtkToneMappingPass* New();
-  vtkTypeMacro(vtkToneMappingPass, vtkRenderPass);
+  vtkTypeMacro(vtkToneMappingPass, vtkImageProcessingPass);
   void PrintSelf(ostream& os, vtkIndent indent) override;
 
   /**
    * Perform rendering according to a render state.
    */
   void Render(const vtkRenderState*) override {}
-
-  /**
-   * Release graphics resources and ask components to release their own resources.
-   */
-  void ReleaseGraphicsResources(vtkWindow* w) override;
-
-  ///@{
-  /**
-   * Delegate for rendering the image to be processed.
-   * If it is NULL, nothing will be rendered and a warning will be emitted.
-   * It is usually set to a vtkCameraPass or to a post-processing pass.
-   * Initial value is a NULL pointer.
-   */
-  vtkGetObjectMacro(DelegatePass, vtkRenderPass);
-  virtual void SetDelegatePass(vtkRenderPass* delegatePass);
-  ///@}
 
   ///@{
   /**
@@ -157,9 +141,7 @@ public:
 
 protected:
   vtkToneMappingPass() = default;
-  ~vtkToneMappingPass() override;
-
-  vtkRenderPass* DelegatePass = nullptr;
+  ~vtkToneMappingPass() override = default;
 
   vtkMTimeType PreComputeMTime = 0;
 

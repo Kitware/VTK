@@ -5,21 +5,10 @@
 #include "vtkObjectFactory.h"
 
 #include <algorithm>
-#include <cassert>
 #include <cmath>
 
 VTK_ABI_NAMESPACE_BEGIN
 vtkObjectFactoryNewMacro(vtkToneMappingPass);
-vtkCxxSetObjectMacro(vtkToneMappingPass, DelegatePass, vtkRenderPass);
-
-//------------------------------------------------------------------------------
-vtkToneMappingPass::~vtkToneMappingPass()
-{
-  if (this->DelegatePass != nullptr)
-  {
-    this->DelegatePass->Delete();
-  }
-}
 
 //------------------------------------------------------------------------------
 void vtkToneMappingPass::PrintSelf(ostream& os, vtkIndent indent)
@@ -34,25 +23,6 @@ void vtkToneMappingPass::PrintSelf(ostream& os, vtkIndent indent)
   os << indent << "MidOut: " << this->MidOut << endl;
   os << indent << "HdrMax: " << this->HdrMax << endl;
   os << indent << "UseACES: " << this->UseACES << endl;
-  os << indent << "DelegatePass:";
-  if (this->DelegatePass != nullptr)
-  {
-    this->DelegatePass->PrintSelf(os, indent);
-  }
-  else
-  {
-    os << "(none)" << endl;
-  }
-}
-
-//------------------------------------------------------------------------------
-void vtkToneMappingPass::ReleaseGraphicsResources(vtkWindow* w)
-{
-  assert("pre: w_exists" && w != nullptr);
-  if (this->DelegatePass != nullptr)
-  {
-    this->DelegatePass->ReleaseGraphicsResources(w);
-  }
 }
 
 //------------------------------------------------------------------------------
