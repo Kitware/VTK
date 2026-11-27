@@ -305,7 +305,7 @@ private:
   char* LibraryVTKVersion;
   char* LibraryPath;
 
-  static std::string Preferences;
+  static std::string& Preferences();
 
   vtkObjectFactory(const vtkObjectFactory&) = delete;
   void operator=(const vtkObjectFactory&) = delete;

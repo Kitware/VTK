@@ -138,8 +138,13 @@ vtkSmartPointer<vtkOverrideInformation> FindFirstOverrideInfoMatch(
 }
 
 vtkObjectFactoryCollection* vtkObjectFactory::RegisteredFactories = nullptr;
-std::string vtkObjectFactory::Preferences;
 static unsigned int vtkObjectFactoryRegistryCleanupCounter = 0;
+
+std::string& vtkObjectFactory::Preferences()
+{
+  static std::string instance;
+  return instance;
+};
 
 vtkObjectFactoryRegistryCleanup::vtkObjectFactoryRegistryCleanup()
 {
@@ -164,12 +169,13 @@ vtkObject* vtkObjectFactory::CreateInstance(const char* className, bool)
     vtkObjectFactory::Init();
   }
 
-  if (!vtkObjectFactory::Preferences.empty())
+  if (!vtkObjectFactory::Preferences().empty())
   {
     vtkNew<vtkOverrideInformationCollection> overrideInfos;
     vtkObjectFactory::GetOverrideInformation(className, overrideInfos);
 
-    std::vector<::PreferenceToken> preferences = ::ParsePreferences(vtkObjectFactory::Preferences);
+    std::vector<::PreferenceToken> preferences =
+      ::ParsePreferences(vtkObjectFactory::Preferences());
 
     int bestScore = 0;
     vtkNew<vtkOverrideInformationCollection> bestOverrideInfos;
@@ -946,11 +952,11 @@ bool vtkObjectFactory::InitializePreferencesFromCommandLineArgs(int& argc, char*
 
 void vtkObjectFactory::SetPreferences(std::string preferences)
 {
-  vtkObjectFactory::Preferences = std::move(preferences);
+  vtkObjectFactory::Preferences() = std::move(preferences);
 }
 
 std::string vtkObjectFactory::GetPreferences()
 {
-  return vtkObjectFactory::Preferences;
+  return vtkObjectFactory::Preferences();
 }
 VTK_ABI_NAMESPACE_END
