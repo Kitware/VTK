@@ -9,6 +9,7 @@
 #include "vtkCompositePolyDataMapper.h"
 #include "vtkDataSetSurfaceFilter.h"
 #include "vtkIdTypeArray.h"
+#include "vtkImageData.h"
 #include "vtkNew.h"
 #include "vtkObjectFactory.h"
 #include "vtkPartitionedDataSet.h"
@@ -28,7 +29,9 @@
 #include "vtkWebGPUPolyDataMapper.h"
 #include "vtkWebGPURenderWindow.h"
 #include "vtkWebGPURenderer.h"
+#include "vtkWindowToImageFilter.h"
 
+#include <algorithm>
 #include <array>
 #include <iostream>
 #include <string>
@@ -141,6 +144,31 @@ vtkSmartPointer<vtkPolyData> MakeQuadraticSurface()
   return recover->GetOutput();
 }
 
+// Degenerate strips add cells without adding fragments.
+vtkSmartPointer<vtkPolyData> MakeStrips(int count)
+{
+  vtkNew<vtkPoints> points;
+  vtkNew<vtkCellArray> strips;
+  for (int i = 0; i < count; ++i)
+  {
+    const vtkIdType ids[] = { points->InsertNextPoint(0, 0, 0), points->InsertNextPoint(0, 0, 0),
+      points->InsertNextPoint(0, 0, 0) };
+    strips->InsertNextCell(3, ids);
+  }
+  vtkNew<vtkPolyData> mesh;
+  mesh->SetPoints(points);
+  mesh->SetStrips(strips);
+  return mesh;
+}
+
+vtkSmartPointer<vtkImageData> Capture(vtkRenderWindow* window)
+{
+  vtkNew<vtkWindowToImageFilter> capture;
+  capture->SetInput(window);
+  capture->Update();
+  return capture->GetOutput();
+}
+
 void SetEdges(vtkActor* actor, double width, double opacity)
 {
   auto* property = actor->GetProperty();
@@ -160,12 +188,14 @@ int TestSurfaceBoundaryEdges(int argc, char* argv[])
   bool fallback = false;
   bool bindings = false;
   bool bindingRecovery = false;
+  bool strips = false;
   for (int i = 1; i < argc; ++i)
   {
     folded |= std::string(argv[i]) == "--folded";
     fallback |= std::string(argv[i]) == "--fallback";
     bindings |= std::string(argv[i]) == "--bindings";
     bindingRecovery |= std::string(argv[i]) == "--binding-recovery";
+    strips |= std::string(argv[i]) == "--strips";
   }
   vtkNew<vtkWebGPUConfiguration> configuration;
   if (!configuration->Initialize())
@@ -180,11 +210,56 @@ int TestSurfaceBoundaryEdges(int argc, char* argv[])
   // Fallback images remain valid on minimum-limit devices. Continuous-coverage
   // images require the reserved layouts, including room for later IBL changes.
   const std::uint32_t requiredBindings = (folded || bindingRecovery) ? 7u : 9u;
-  if (!fallback && !bindings && limits.maxStorageBuffersPerShaderStage < requiredBindings)
+  if (!fallback && !bindings && !strips &&
+    limits.maxStorageBuffersPerShaderStage < requiredBindings)
   {
     std::cout << "Continuous boundary image requires " << requiredBindings
               << " storage buffers per shader stage; use the fallback tests on this device.\n";
     return VTK_SKIP_RETURN_CODE;
+  }
+  if (strips)
+  {
+    // The composite mapper numbers every cell of a block, triangle strips
+    // included. Strip cells in an earlier block must not shift the patches of a
+    // later block.
+    vtkNew<vtkRenderWindow> window;
+    vtkWebGPURenderWindow::SafeDownCast(window)->SetWGPUConfiguration(configuration);
+    window->SetSize(400, 400);
+    window->SetMultiSamples(0);
+    auto stripBlock = MakeStrips(37);
+    vtkNew<vtkPartitionedDataSet> partitions;
+    partitions->SetPartition(0, stripBlock);
+    partitions->SetPartition(1, MakeSurface(32, false));
+    vtkNew<vtkCompositePolyDataMapper> mapper;
+    mapper->SetInputDataObject(partitions);
+    mapper->ScalarVisibilityOff();
+    vtkNew<vtkActor> actor;
+    actor->SetMapper(mapper);
+    SetEdges(actor, 8, 1);
+    vtkNew<vtkWebGPURenderer> renderer;
+    renderer->SetBackground(0.95, 0.96, 0.98);
+    renderer->AddActor(actor);
+    renderer->GetActiveCamera()->ParallelProjectionOn();
+    window->AddRenderer(renderer);
+    renderer->ResetCamera();
+    window->Render();
+    auto withStrips = Capture(window);
+    vtkNew<vtkCellArray> noStrips;
+    stripBlock->SetStrips(noStrips);
+    partitions->Modified();
+    window->Render();
+    auto withoutStrips = Capture(window);
+    auto* a = static_cast<unsigned char*>(withStrips->GetScalarPointer());
+    auto* b = static_cast<unsigned char*>(withoutStrips->GetScalarPointer());
+    const vtkIdType size =
+      withStrips->GetNumberOfPoints() * withStrips->GetNumberOfScalarComponents();
+    if (withoutStrips->GetNumberOfPoints() != withStrips->GetNumberOfPoints() ||
+      !std::equal(a, a + size, b))
+    {
+      std::cerr << "Strip cells in an earlier block changed the boundary edges.\n";
+      return EXIT_FAILURE;
+    }
+    return EXIT_SUCCESS;
   }
   if (fallback || bindings)
   {

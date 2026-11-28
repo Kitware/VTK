@@ -7,6 +7,7 @@ set(TestSurfaceBoundaryEdgesFolded_ARGS --folded)
 set(TestSurfaceBoundaryEdgesFallback_ARGS --fallback)
 set(TestSurfaceBoundaryEdgesBindings_ARGS --bindings)
 set(TestSurfaceBoundaryEdgesBindingRecovery_ARGS --binding-recovery)
+set(TestSurfaceBoundaryEdgesStrips_ARGS --strips)
 # (vtk/vtk#19322): Add baselines for these unit tests
 vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   TestClippingPlaneRemoval.cxx,NO_DATA,NO_VALID
@@ -16,6 +17,7 @@ vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   TestSurfaceBoundaryEdgesFallback,TestSurfaceBoundaryEdges.cxx,NO_DATA,NO_SERDES
   TestSurfaceBoundaryEdgesBindings,TestSurfaceBoundaryEdges.cxx,NO_DATA,NO_SERDES
   TestSurfaceBoundaryEdgesBindingRecovery,TestSurfaceBoundaryEdges.cxx,NO_DATA,NO_SERDES
+  TestSurfaceBoundaryEdgesStrips,TestSurfaceBoundaryEdges.cxx,NO_DATA,NO_SERDES,NO_VALID
   TestComputeDoublePipelineRenderBuffer.cxx,NO_DATA
   TestDeepFramebufferCapacity.cxx,NO_DATA,NO_SERDES
   TestDeepFramebufferTraversalLimit.cxx,NO_DATA,NO_VALID
@@ -109,6 +111,7 @@ set_property(TEST
   VTK::RenderingWebGPUCxx-TestSurfaceBoundaryEdgesFallback
   VTK::RenderingWebGPUCxx-TestSurfaceBoundaryEdgesBindings
   VTK::RenderingWebGPUCxx-TestSurfaceBoundaryEdgesBindingRecovery
+  VTK::RenderingWebGPUCxx-TestSurfaceBoundaryEdgesStrips
   VTK::RenderingWebGPUCxx-TestDeepFramebufferImageBasedLighting
   VTK::RenderingWebGPUCxx-TestDeepFramebufferOpaqueOcclusion
   VTK::RenderingWebGPUCxx-TestEdgeFlagsTriangleStrips

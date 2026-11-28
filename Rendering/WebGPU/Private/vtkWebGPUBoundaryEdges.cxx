@@ -144,7 +144,10 @@ bool vtkWebGPUBoundaryEdges::UpdateTopology(const std::vector<vtkPolyData*>& mes
   for (auto* mesh : meshes)
   {
     const std::size_t cellOffset = cellOwners.size();
-    if (cellOffset + mesh->GetNumberOfCells() >= std::numeric_limits<std::uint32_t>::max() ||
+    // Match the cell ids of the mappers, which number every cell of a mesh: its
+    // vertices, lines, polygons and triangle strips. Strips keep owner zero.
+    const vtkIdType numberOfCells = mesh->GetNumberOfCells();
+    if (cellOffset + numberOfCells >= std::numeric_limits<std::uint32_t>::max() ||
       pointOffset + mesh->GetNumberOfPoints() >= std::numeric_limits<std::uint32_t>::max())
     {
       vtkGenericWarningMacro(
@@ -152,7 +155,7 @@ bool vtkWebGPUBoundaryEdges::UpdateTopology(const std::vector<vtkPolyData*>& mes
       this->Valid = false;
       return true;
     }
-    cellOwners.resize(cellOffset + mesh->GetNumberOfCells(), 0);
+    cellOwners.resize(cellOffset + numberOfCells, 0);
     auto* flags = GetFlags(mesh);
     auto* originals = GetOriginalPoints(mesh, flags);
     auto* polygons = mesh->GetPolys();
