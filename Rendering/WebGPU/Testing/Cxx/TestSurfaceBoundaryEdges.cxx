@@ -16,7 +16,6 @@
 #include "vtkPointData.h"
 #include "vtkPoints.h"
 #include "vtkPolyData.h"
-#include "vtkPolyDataMapper.h"
 #include "vtkProperty.h"
 #include "vtkRecoverGeometryWireframe.h"
 #include "vtkRegressionTestImage.h"
@@ -55,8 +54,22 @@ public:
       this->BoundaryEdges->SetMaximumStorageBuffersPerShaderStage(count);
     }
   }
+  // An image comparison cannot tell continuous coverage from its fallback
+  // when the two differ by few pixels, so tests also check the active path.
+  bool UsesContinuousBoundaries() const { return this->HasBoundaryEdges(); }
 };
 vtkStandardNewMacro(vtkBoundaryBudgetMapper);
+
+bool CheckContinuousBoundaries(vtkBoundaryBudgetMapper* mapper, bool expected, const char* what)
+{
+  if (mapper->UsesContinuousBoundaries() == expected)
+  {
+    return true;
+  }
+  std::cerr << what << ": expected " << (expected ? "continuous" : "triangle-local")
+            << " boundary edges.\n";
+  return false;
+}
 
 vtkSmartPointer<vtkPolyData> MakeSurface(int resolution, bool curved)
 {
@@ -204,6 +217,9 @@ int TestSurfaceBoundaryEdges(int argc, char* argv[])
       renderer->GetActiveCamera()->Zoom(1.2);
     }
     window->Render();
+    // The right surface exceeds the per-patch search limit from the first frame.
+    bool pathsValid = CheckContinuousBoundaries(mappers[0], true, "Before the limit") &&
+      CheckContinuousBoundaries(mappers[1], false, "Dense patches");
     if (bindings)
     {
       // Adding a plane exhausts the binding budget without clipping the image.
@@ -230,12 +246,13 @@ int TestSurfaceBoundaryEdges(int argc, char* argv[])
       window->Render();
     }
     window->Render();
+    pathsValid &= CheckContinuousBoundaries(mappers[0], false, "After the limit");
     const int result = vtkRegressionTestImageThreshold(window, 0.005);
     if (result == vtkRegressionTester::DO_INTERACTOR)
     {
       interactor->Start();
     }
-    return !result;
+    return !result || !pathsValid;
   }
   if (folded || bindingRecovery)
   {
@@ -268,6 +285,7 @@ int TestSurfaceBoundaryEdges(int argc, char* argv[])
       renderer->GetActiveCamera()->Zoom(1.3);
     }
     window->Render();
+    bool pathsValid = true;
     if (bindingRecovery)
     {
       mapper->LimitStorageBindings(7);
@@ -276,17 +294,19 @@ int TestSurfaceBoundaryEdges(int argc, char* argv[])
       plane->SetNormal(1, 0, 0);
       mapper->AddClippingPlane(plane);
       window->Render();
+      pathsValid = CheckContinuousBoundaries(mapper, false, "Clipped layout");
       // Both shared views must regain continuous coverage when the layout fits.
       mapper->RemoveAllClippingPlanes();
       window->Render();
     }
     window->Render();
+    pathsValid &= CheckContinuousBoundaries(mapper, true, "Final layout");
     const int result = vtkRegressionTestImageThreshold(window, 0.005);
     if (result == vtkRegressionTester::DO_INTERACTOR)
     {
       interactor->Start();
     }
-    return !result;
+    return !result || !pathsValid;
   }
   vtkNew<vtkRenderWindow> window;
   vtkWebGPURenderWindow::SafeDownCast(window)->SetWGPUConfiguration(configuration);
@@ -306,7 +326,7 @@ int TestSurfaceBoundaryEdges(int argc, char* argv[])
     renderer->GetActiveCamera()->ParallelProjectionOn();
   }
 
-  vtkNew<vtkPolyDataMapper> sharedMapper;
+  vtkNew<vtkBoundaryBudgetMapper> sharedMapper;
   sharedMapper->SetInputData(MakeSurface(64, false));
   sharedMapper->ScalarVisibilityOff();
   vtkNew<vtkActor> flat;
@@ -333,7 +353,7 @@ int TestSurfaceBoundaryEdges(int argc, char* argv[])
   renderers[1]->GetActiveCamera()->ParallelProjectionOff();
 
   // Real higher-order tessellation, including interior triangles with mask zero.
-  vtkNew<vtkPolyDataMapper> quadraticMapper;
+  vtkNew<vtkBoundaryBudgetMapper> quadraticMapper;
   quadraticMapper->SetInputData(MakeQuadraticSurface());
   quadraticMapper->ScalarVisibilityOff();
   vtkNew<vtkActor> quadratic;
@@ -381,10 +401,12 @@ int TestSurfaceBoundaryEdges(int argc, char* argv[])
 
   // Missing wedges cover relatively few pixels; the default 0.05 threshold
   // accepts the old, visibly discontinuous result (error 0.0326).
+  const bool pathsValid = CheckContinuousBoundaries(sharedMapper, true, "Shared mapper") &&
+    CheckContinuousBoundaries(quadraticMapper, true, "Quadratic mapper");
   const int result = vtkRegressionTestImageThreshold(window, 0.01);
   if (result == vtkRegressionTester::DO_INTERACTOR)
   {
     interactor->Start();
   }
-  return !result;
+  return !result || !pathsValid;
 }
