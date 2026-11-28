@@ -3475,11 +3475,12 @@ bool vtkWebGPUPolyDataMapper::UpdateBoundaryEdges(vtkRenderer* renderer, vtkActo
 WGPUBindGroup vtkWebGPUPolyDataMapper::GetMeshAttributeBindGroup(
   vtkRenderer* renderer, vtkActor* actor)
 {
-  if (!this->HasBoundaryEdges())
+  // Without a synchronized view there are no projected segments to bind. The
+  // shared bind group has the same layout, so the draw remains valid.
+  if (!this->HasBoundaryEdges() || !this->BoundaryEdges->SelectView(renderer, actor))
   {
     return this->MeshAttributeBindGroup;
   }
-  this->BoundaryEdges->SelectView(renderer, actor);
   if (!this->BoundaryEdges->GetRenderBindGroup())
   {
     auto* window = vtkWebGPURenderWindow::SafeDownCast(renderer->GetRenderWindow());

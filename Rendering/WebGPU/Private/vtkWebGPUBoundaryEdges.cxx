@@ -339,10 +339,11 @@ bool vtkWebGPUBoundaryEdges::Initialize()
   return this->ClearPipeline && this->ProjectPipeline;
 }
 
-void vtkWebGPUBoundaryEdges::SelectView(vtkRenderer* renderer, vtkActor* actor)
+bool vtkWebGPUBoundaryEdges::SelectView(vtkRenderer* renderer, vtkActor* actor)
 {
   auto found = this->Views.find({ renderer, actor });
   this->CurrentView = found == this->Views.end() ? nullptr : &found->second;
+  return this->CurrentView != nullptr;
 }
 
 bool vtkWebGPUBoundaryEdges::Update(vtkRenderer* renderer, vtkActor* actor, WGPUBuffer positions,
