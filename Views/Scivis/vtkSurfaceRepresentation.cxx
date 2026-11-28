@@ -713,13 +713,13 @@ vtkSelection* vtkSurfaceRepresentation::ConvertSelection(
         }
       }
 
-      vtkIdTypeArray* origIds = nullptr;
+      // Any data array: the geometry filter gives implicit ones for a polydata passed
+      // through.
+      vtkDataArray* origIds = nullptr;
       if (leafSurface)
       {
-        origIds = isPoint ? vtkIdTypeArray::SafeDownCast(
-                              leafSurface->GetPointData()->GetArray("vtkOriginalPointIds"))
-                          : vtkIdTypeArray::SafeDownCast(
-                              leafSurface->GetCellData()->GetArray("vtkOriginalCellIds"));
+        origIds = isPoint ? leafSurface->GetPointData()->GetArray("vtkOriginalPointIds")
+                          : leafSurface->GetCellData()->GetArray("vtkOriginalCellIds");
       }
 
       if (origIds)
@@ -732,7 +732,7 @@ vtkSelection* vtkSurfaceRepresentation::ConvertSelection(
           vtkIdType surfaceId = selList->GetValue(j);
           if (surfaceId >= 0 && surfaceId < origIds->GetNumberOfTuples())
           {
-            mappedIds->InsertNextValue(origIds->GetValue(surfaceId));
+            mappedIds->InsertNextValue(static_cast<vtkIdType>(origIds->GetComponent(surfaceId, 0)));
           }
         }
         if (mappedIds->GetNumberOfTuples() > 0)

@@ -1545,7 +1545,20 @@ void vtkGeometryFilterDispatcher::PolyDataExecute(
   {
     this->OutlineFlag = false;
     output->ShallowCopy(input);
-    if (this->PassThroughCellIds)
+    // A polydata passed through unchanged: its original ids are 0, 1, 2, ..., given as
+    // implicit (affine) arrays, no memory and nothing written (44 M points' ids were 350
+    // MB written per update, and the cells' twice that). Triangulated, the face ids go
+    // through filters that copy them: written out then.
+    if (this->PassThroughCellIds && !this->Triangulate)
+    {
+      vtkNew<vtkAffineArray<vtkIdType>> originalCellIds;
+      originalCellIds->ConstructBackend(1, 0);
+      originalCellIds->SetName("vtkOriginalCellIds");
+      originalCellIds->SetNumberOfComponents(1);
+      originalCellIds->SetNumberOfTuples(output->GetNumberOfCells());
+      output->GetCellData()->AddArray(originalCellIds);
+    }
+    else if (this->PassThroughCellIds)
     {
       vtkNew<vtkIdTypeArray> originalCellIds;
       originalCellIds->SetName("vtkOriginalCellIds");
@@ -1567,14 +1580,12 @@ void vtkGeometryFilterDispatcher::PolyDataExecute(
     }
     if (this->PassThroughPointIds)
     {
-      vtkNew<vtkIdTypeArray> originalPointIds;
+      vtkNew<vtkAffineArray<vtkIdType>> originalPointIds;
+      originalPointIds->ConstructBackend(1, 0);
       originalPointIds->SetName("vtkOriginalPointIds");
       originalPointIds->SetNumberOfComponents(1);
-      vtkPointData* outputPD = output->GetPointData();
-      outputPD->AddArray(originalPointIds.Get());
-      const vtkIdType numberOfPoints = output->GetNumberOfPoints();
-      originalPointIds->SetNumberOfValues(numberOfPoints);
-      std::iota(originalPointIds->GetPointer(0), originalPointIds->GetPointer(numberOfPoints), 0);
+      originalPointIds->SetNumberOfTuples(output->GetNumberOfPoints());
+      output->GetPointData()->AddArray(originalPointIds);
     }
 
     if (this->Triangulate)
