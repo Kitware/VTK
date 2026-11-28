@@ -15,9 +15,11 @@ segments, enough for a quad through six levels of subdivision. Larger patches
 retain their existing triangle-local edges. If buffer sizes or per-stage storage
 bindings exceed device limits, the mapper warns once for that geometry and
 layout and falls back to triangle-local edges while continuing to render the
-surface. The binding check reserves room for image-based lighting and for the
-largest topology layout. A layout change that fits the device can restore
-continuous coverage.
+surface. Continuous boundaries add one storage buffer to the vertex stage and
+one to the fragment stage, so a mapper without clipping planes fits the eight
+storage buffers per stage that WebGPU guarantees. The binding check reserves room
+for image-based lighting and for the largest topology layout. A layout change
+that fits the device can restore continuous coverage.
 
 `vtkRecoverGeometryWireframe` now preserves original point identity through
 `vtkDataSetAttributes::EDGEFLAG_ORIGINAL_POINT_IDS()` information on its edge-flag

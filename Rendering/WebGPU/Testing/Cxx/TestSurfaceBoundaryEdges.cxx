@@ -166,7 +166,7 @@ int TestSurfaceBoundaryEdges(int argc, char* argv[])
   }
   // Fallback images remain valid on minimum-limit devices. Continuous-coverage
   // images require the reserved layouts, including room for later IBL changes.
-  const std::uint32_t requiredBindings = (folded || bindingRecovery) ? 9u : 11u;
+  const std::uint32_t requiredBindings = (folded || bindingRecovery) ? 7u : 9u;
   if (!fallback && !bindings && limits.maxStorageBuffersPerShaderStage < requiredBindings)
   {
     std::cout << "Continuous boundary image requires " << requiredBindings
@@ -207,7 +207,7 @@ int TestSurfaceBoundaryEdges(int argc, char* argv[])
     if (bindings)
     {
       // Adding a plane exhausts the binding budget without clipping the image.
-      mappers[0]->LimitStorageBindings(9);
+      mappers[0]->LimitStorageBindings(7);
       vtkNew<vtkPlane> plane;
       plane->SetOrigin(-2, 0, 0);
       plane->SetNormal(1, 0, 0);
@@ -225,7 +225,7 @@ int TestSurfaceBoundaryEdges(int argc, char* argv[])
       window->Render();
       // Stay in fallback while removing the plane: the smaller layout still
       // cannot fit this budget, but must stop referencing the old plane buffer.
-      mappers[0]->LimitStorageBindings(8);
+      mappers[0]->LimitStorageBindings(6);
       mappers[0]->RemoveAllClippingPlanes();
       window->Render();
     }
@@ -270,7 +270,7 @@ int TestSurfaceBoundaryEdges(int argc, char* argv[])
     window->Render();
     if (bindingRecovery)
     {
-      mapper->LimitStorageBindings(9);
+      mapper->LimitStorageBindings(7);
       vtkNew<vtkPlane> plane;
       plane->SetOrigin(-2, 0, 0);
       plane->SetNormal(1, 0, 0);

@@ -268,6 +268,14 @@ bool vtkWebGPUBoundaryEdges::UpdateTopology(const std::vector<vtkPolyData*>& mes
   {
     return true;
   }
+  // Projected segments keep their facing in the two high bits of the owner.
+  if (nextOwner >= (1u << 30))
+  {
+    vtkGenericWarningMacro(
+      "Boundary patches exceed 30-bit indexing limits; using triangle-local edges.");
+    this->Valid = false;
+    return true;
+  }
   const std::uint64_t rangesOffset = 4 + cellOwners.size();
   const std::uint64_t segmentsOffset = rangesOffset + 2ull * nextOwner;
   if (segmentsOffset + 4ull * segments.size() >= std::numeric_limits<std::uint32_t>::max())
@@ -298,13 +306,8 @@ bool vtkWebGPUBoundaryEdges::UpdateTopology(const std::vector<vtkPolyData*>& mes
   return true;
 }
 
-bool vtkWebGPUBoundaryEdges::Initialize(vtkWebGPUConfiguration* configuration)
+bool vtkWebGPUBoundaryEdges::Initialize()
 {
-  if (this->Device.Get() != configuration->GetDevice())
-  {
-    this->ReleaseGraphicsResources();
-    this->Device = vtkWebGPU::Device::Reference(configuration->GetDevice());
-  }
   if (this->ComputeLayout)
   {
     return true;
@@ -314,8 +317,7 @@ bool vtkWebGPUBoundaryEdges::Initialize(vtkWebGPUConfiguration* configuration)
       { { 0, WGPUShaderStage_Compute, WGPUBufferBindingType_ReadOnlyStorage },
         { 1, WGPUShaderStage_Compute, WGPUBufferBindingType_ReadOnlyStorage },
         { 2, WGPUShaderStage_Compute, WGPUBufferBindingType_Storage },
-        { 3, WGPUShaderStage_Compute, WGPUBufferBindingType_Storage },
-        { 4, WGPUShaderStage_Compute, WGPUBufferBindingType_Uniform } },
+        { 3, WGPUShaderStage_Compute, WGPUBufferBindingType_Uniform } },
       "BoundaryEdgesLayout"));
   auto layout =
     vtkWebGPU::PipelineLayout::Acquire(vtkWebGPUPipelineLayoutInternals::MakePipelineLayout(
@@ -361,9 +363,17 @@ bool vtkWebGPUBoundaryEdges::Update(vtkRenderer* renderer, vtkActor* actor, WGPU
   }
   auto* window = vtkWebGPURenderWindow::SafeDownCast(renderer->GetRenderWindow());
   auto* configuration = window->GetWGPUConfiguration();
+  if (this->Device.Get() != configuration->GetDevice())
+  {
+    this->ReleaseGraphicsResources();
+    this->Device = vtkWebGPU::Device::Reference(configuration->GetDevice());
+    wgpuDeviceGetLimits(this->Device, &this->Limits);
+  }
+  const auto& limits = this->Limits;
+  // Match the view buffer layout in BoundaryEdgesProject.wgsl.
   constexpr std::uint32_t capacity = 32;
-  WGPULimits limits = WGPU_LIMITS_INIT;
-  wgpuDeviceGetLimits(configuration->GetDevice(), &limits);
+  constexpr std::uint64_t headerWords = 8;
+  constexpr std::uint64_t segmentWords = 5;
   const auto maximumStorageBuffers =
     std::min(limits.maxStorageBuffersPerShaderStage, this->MaximumStorageBuffersPerShaderStage);
   if (storageBufferCounts[0] > maximumStorageBuffers ||
@@ -375,12 +385,14 @@ bool vtkWebGPUBoundaryEdges::Update(vtkRenderer* renderer, vtkActor* actor, WGPU
     this->ResourcesValid = false;
     return true;
   }
+  // Shaders index the view buffer with 32-bit word offsets.
   const std::uint64_t maximumBufferSize =
-    std::min({ limits.maxBufferSize, limits.maxStorageBufferBindingSize, this->MaximumBufferSize });
+    std::min<std::uint64_t>({ limits.maxBufferSize, limits.maxStorageBufferBindingSize,
+      this->MaximumBufferSize, 4ull * std::numeric_limits<std::uint32_t>::max() });
   const std::uint64_t topologyBytes = this->Topology.size() * sizeof(std::uint32_t);
-  const std::uint64_t projectedBytes = 32 + 32ull * this->SegmentCount;
-  if (topologyBytes > maximumBufferSize || projectedBytes > maximumBufferSize ||
-    4ull * (capacity + 1) > maximumBufferSize)
+  const std::uint64_t segmentBytes = 4 * (headerWords + segmentWords * this->SegmentCount);
+  // The smallest view buffer has a single tile.
+  if (topologyBytes > maximumBufferSize || segmentBytes + 4ull * (capacity + 1) > maximumBufferSize)
   {
     vtkGenericWarningMacro(
       "Boundary edge buffers exceed the storage-buffer limit; using triangle-local edges.");
@@ -388,7 +400,7 @@ bool vtkWebGPUBoundaryEdges::Update(vtkRenderer* renderer, vtkActor* actor, WGPU
     this->ResourcesValid = false;
     return true;
   }
-  if (!this->Initialize(configuration))
+  if (!this->Initialize())
   {
     vtkGenericWarningMacro("Cannot initialize boundary projection; using triangle-local edges.");
     this->ReleaseGraphicsResources();
@@ -457,29 +469,23 @@ bool vtkWebGPUBoundaryEdges::Update(vtkRenderer* renderer, vtkActor* actor, WGPU
   parameters.Counts[2] = this->Topology[1];
   parameters.Counts[3] = this->Topology[2];
   std::uint32_t tileSize = 16;
-  std::uint64_t tileBytes;
+  std::uint64_t viewBytes;
   do
   {
     parameters.Grid[0] = (width + tileSize - 1) / tileSize;
     parameters.Grid[1] = (height + tileSize - 1) / tileSize;
     parameters.Grid[2] = tileSize;
     parameters.Grid[3] = capacity;
-    tileBytes = 4ull * parameters.Grid[0] * parameters.Grid[1] * (capacity + 1);
+    viewBytes = segmentBytes + 4ull * parameters.Grid[0] * parameters.Grid[1] * (capacity + 1);
     tileSize *= 2;
-  } while (tileBytes > maximumBufferSize);
+  } while (viewBytes > maximumBufferSize);
 
   bool resourcesChanged = false;
-  if (view.Generation != this->Generation || !view.Projected)
+  if (view.Generation != this->Generation || !view.Buffer || view.BufferBytes != viewBytes)
   {
-    view.Projected =
-      MakeBuffer(configuration, projectedBytes, WGPUBufferUsage_Storage, "ProjectedBoundaryEdges");
+    view.Buffer = MakeBuffer(configuration, viewBytes, WGPUBufferUsage_Storage, "BoundaryEdgeView");
     view.Generation = this->Generation;
-    resourcesChanged = true;
-  }
-  if (!view.Tiles || view.TileBytes != tileBytes)
-  {
-    view.Tiles = MakeBuffer(configuration, tileBytes, WGPUBufferUsage_Storage, "BoundaryEdgeTiles");
-    view.TileBytes = tileBytes;
+    view.BufferBytes = viewBytes;
     resourcesChanged = true;
   }
   if (!view.Uniforms)
@@ -492,8 +498,8 @@ bool vtkWebGPUBoundaryEdges::Update(vtkRenderer* renderer, vtkActor* actor, WGPU
   {
     view.ComputeBindGroup = vtkWebGPU::BindGroup::Acquire(
       vtkWebGPUBindGroupInternals::MakeBindGroup(this->Device, this->ComputeLayout,
-        { { 0, positions }, { 1, this->TopologyBuffer.Get() }, { 2, view.Projected.Get() },
-          { 3, view.Tiles.Get() }, { 4, view.Uniforms.Get() } },
+        { { 0, positions }, { 1, this->TopologyBuffer.Get() }, { 2, view.Buffer.Get() },
+          { 3, view.Uniforms.Get() } },
         "BoundaryEdgesCompute"));
     view.LastPositions = positions;
     view.ProjectedValid = false;
@@ -567,13 +573,9 @@ void vtkWebGPUBoundaryEdges::ReleaseGraphicsResources()
   this->TopologyDirty = true;
 }
 
-WGPUBuffer vtkWebGPUBoundaryEdges::GetProjectedBuffer() const
+WGPUBuffer vtkWebGPUBoundaryEdges::GetViewBuffer() const
 {
-  return this->CurrentView ? this->CurrentView->Projected.Get() : nullptr;
-}
-WGPUBuffer vtkWebGPUBoundaryEdges::GetTileBuffer() const
-{
-  return this->CurrentView ? this->CurrentView->Tiles.Get() : nullptr;
+  return this->CurrentView ? this->CurrentView->Buffer.Get() : nullptr;
 }
 WGPUBindGroup vtkWebGPUBoundaryEdges::GetRenderBindGroup() const
 {

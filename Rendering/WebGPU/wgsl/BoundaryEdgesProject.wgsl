@@ -13,23 +13,21 @@ struct Parameters {
   padding: vec2u,
   clipping_planes: array<vec4f, 6>,
 }
-struct Segment {
-  endpoints: vec4f,
-  owner: u32,
-  side: u32,
-  padding1: u32,
-  padding2: u32,
-}
-struct Projected {
-  viewport: vec4f,
-  grid: vec4u,
-  segments: array<Segment>,
-}
 @group(0) @binding(0) var<storage, read> positions: array<f32>;
 @group(0) @binding(1) var<storage, read> topology: array<u32>;
-@group(0) @binding(2) var<storage, read_write> projected: Projected;
-@group(0) @binding(3) var<storage, read_write> tiles: array<atomic<u32>>;
-@group(0) @binding(4) var<uniform> params: Parameters;
+// One buffer per view, so that the fragment stage binds a single storage buffer:
+//   [0, 8)             viewport origin (f32 bits), grid, tile offset
+//   [8, 8 + 5 * n)     n segments: endpoints (f32 bits), owner | side << 30
+//   [tile offset, ...) per tile: a count followed by grid.w segment ids
+// Keep this layout in sync with BoundaryEdgesDistance.wgsl.
+@group(0) @binding(2) var<storage, read_write> view: array<atomic<u32>>;
+@group(0) @binding(3) var<uniform> params: Parameters;
+
+const HEADER_SIZE = 8u;
+const SEGMENT_SIZE = 5u;
+fn tile_offset(tile: u32) -> u32 {
+  return HEADER_SIZE + SEGMENT_SIZE * params.counts.x + tile * (params.grid.w + 1u);
+}
 
 // A two-dimensional dispatch also handles buffers larger than 65535 workgroups.
 fn index(id: vec3u, groups: vec3u) -> u32 {
@@ -40,7 +38,7 @@ fn clear_tiles(@builtin(global_invocation_id) id: vec3u,
   @builtin(num_workgroups) groups: vec3u) {
   let tile = index(id, groups);
   if (tile < params.grid.x * params.grid.y) {
-    atomicStore(&tiles[tile * (params.grid.w + 1u)], 0u);
+    atomicStore(&view[tile_offset(tile)], 0u);
   }
 }
 
@@ -65,10 +63,17 @@ fn project_edges(@builtin(global_invocation_id) id: vec3u,
   let segment_id = index(id, groups);
   if (segment_id >= params.counts.x) { return; }
   if (segment_id == 0u) {
-    projected.viewport = params.viewport;
-    projected.grid = params.grid;
+    atomicStore(&view[0], bitcast<u32>(params.viewport.x));
+    atomicStore(&view[1], bitcast<u32>(params.viewport.y));
+    atomicStore(&view[2], params.grid.x);
+    atomicStore(&view[3], params.grid.y);
+    atomicStore(&view[4], params.grid.z);
+    atomicStore(&view[5], params.grid.w);
+    atomicStore(&view[6], tile_offset(0u));
   }
-  projected.segments[segment_id].owner = 0u;
+  // Owner zero marks a culled segment: no fragment searches for it.
+  let segment = HEADER_SIZE + SEGMENT_SIZE * segment_id;
+  atomicStore(&view[segment + 4u], 0u);
   let offset = params.counts.w + 4u * segment_id;
   let a = point(topology[offset]);
   let b = point(topology[offset + 1u]);
@@ -94,17 +99,20 @@ fn project_edges(@builtin(global_invocation_id) id: vec3u,
   if (clipped_a.w <= 0.0 || clipped_b.w <= 0.0) { return; }
   let pa = pixel(clipped_a);
   let pb = pixel(clipped_b);
-  projected.segments[segment_id].endpoints = vec4f(pa, pb);
-  projected.segments[segment_id].owner = topology[offset + 2u];
-  projected.segments[segment_id].side = 0u;
+  atomicStore(&view[segment], bitcast<u32>(pa.x));
+  atomicStore(&view[segment + 1u], bitcast<u32>(pa.y));
+  atomicStore(&view[segment + 2u], bitcast<u32>(pb.x));
+  atomicStore(&view[segment + 3u], bitcast<u32>(pb.y));
+  var side = 0u;
   let third = topology[offset + 3u];
   if (third != 0xffffffffu) {
     let cc = transform * point(third);
     // Homogeneous coordinates preserve winding even when clipping crosses w=0.
     let orientation = dot(vec3f(ca.xy, ca.w),
       cross(vec3f(cb.xy, cb.w), vec3f(cc.xy, cc.w)));
-    projected.segments[segment_id].side = select(2u, 1u, orientation >= 0.0);
+    side = select(2u, 1u, orientation >= 0.0);
   }
+  atomicStore(&view[segment + 4u], topology[offset + 2u] | (side << 30u));
   let lo = min(pa, pb) - params.radius - params.viewport.xy;
   let hi = max(pa, pb) + params.radius - params.viewport.xy;
   if (any(hi < vec2f(0.0)) || any(lo > params.viewport.zw)) { return; }
@@ -112,10 +120,10 @@ fn project_edges(@builtin(global_invocation_id) id: vec3u,
   let last = min(vec2u(max(hi, vec2f(0.0))) / params.grid.z, params.grid.xy - 1u);
   for (var y = first.y; y <= last.y; y++) {
     for (var x = first.x; x <= last.x; x++) {
-      let tile = (y * params.grid.x + x) * (params.grid.w + 1u);
-      let slot = atomicAdd(&tiles[tile], 1u);
+      let tile = tile_offset(y * params.grid.x + x);
+      let slot = atomicAdd(&view[tile], 1u);
       if (slot < params.grid.w) {
-        atomicStore(&tiles[tile + 1u + slot], segment_id);
+        atomicStore(&view[tile + 1u + slot], segment_id);
       }
     }
   }

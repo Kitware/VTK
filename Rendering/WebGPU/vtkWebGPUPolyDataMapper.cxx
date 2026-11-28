@@ -1502,10 +1502,10 @@ std::vector<WGPUBindGroupLayoutEntry> vtkWebGPUPolyDataMapper::GetMeshBindGroupL
   }
   if (this->HasBoundaryEdges())
   {
-    addBufferEntry({ bindingId++, WGPUShaderStage_Vertex | WGPUShaderStage_Fragment,
-      WGPUBufferBindingType_ReadOnlyStorage });
-    addBufferEntry(
-      { bindingId++, WGPUShaderStage_Fragment, WGPUBufferBindingType_ReadOnlyStorage });
+    // One storage buffer per stage. The vertex stage reads the patch owner and
+    // its segment range from the topology and passes them on; the fragment
+    // stage reads the view's projected segments and tiles.
+    addBufferEntry({ bindingId++, WGPUShaderStage_Vertex, WGPUBufferBindingType_ReadOnlyStorage });
     addBufferEntry(
       { bindingId++, WGPUShaderStage_Fragment, WGPUBufferBindingType_ReadOnlyStorage });
   }
@@ -1611,8 +1611,7 @@ std::vector<WGPUBindGroupEntry> vtkWebGPUPolyDataMapper::GetMeshBindGroupEntries
   if (this->HasBoundaryEdges())
   {
     addBufferEntry(bindingId++, this->BoundaryEdges->GetTopologyBuffer());
-    addBufferEntry(bindingId++, this->BoundaryEdges->GetProjectedBuffer());
-    addBufferEntry(bindingId++, this->BoundaryEdges->GetTileBuffer());
+    addBufferEntry(bindingId++, this->BoundaryEdges->GetViewBuffer());
   }
   return entries;
 }
@@ -3449,7 +3448,7 @@ bool vtkWebGPUPolyDataMapper::UpdateBoundaryEdges(vtkRenderer* renderer, vtkActo
       // Count the candidate boundary bindings even while a prior layout is in
       // fallback, so an unchanged failure does not oscillate between paths.
       storageBufferCounts[0] += 1;
-      storageBufferCounts[1] += 3;
+      storageBufferCounts[1] += 1;
     }
   }
   const bool resourcesChanged = this->BoundaryEdges->Update(renderer, actor,
@@ -3502,24 +3501,8 @@ void vtkWebGPUPolyDataMapper::ReplaceShaderBoundaryBindings(
   vertexCode << "@group(" << GROUP_MESH << ") @binding(" << binding++
              << ") var<storage, read> boundary_topology: array<u32>;\n";
   std::ostringstream fragmentCode;
-  fragmentCode << vertexCode.str() << R"(
-struct BoundarySegment {
-  endpoints: vec4f,
-  owner: u32,
-  side: u32,
-  padding1: u32,
-  padding2: u32,
-}
-struct BoundaryProjected {
-  viewport: vec4f,
-  grid: vec4u,
-  segments: array<BoundarySegment>,
-}
-)";
   fragmentCode << "@group(" << GROUP_MESH << ") @binding(" << binding++
-               << ") var<storage, read> boundary_projected: BoundaryProjected;\n";
-  fragmentCode << "@group(" << GROUP_MESH << ") @binding(" << binding++
-               << ") var<storage, read> boundary_tiles: array<u32>;\n";
+               << ") var<storage, read> boundary_view: array<u32>;\n";
   if (pipelineType == GFX_PIPELINE_TRIANGLES ||
     pipelineType == GFX_PIPELINE_TRIANGLES_HOMOGENEOUS_CELL_SIZE)
   {
@@ -3685,7 +3668,8 @@ void vtkWebGPUPolyDataMapper::ReplaceShaderVertexOutputDef(GraphicsPipelineType 
     case GFX_PIPELINE_TRIANGLES_HOMOGENEOUS_CELL_SIZE:
       if (this->HasBoundaryEdges())
       {
-        codeStream << "  @location(" << id++ << ") @interpolate(flat) boundary_owner: u32,\n";
+        // Patch owner, then the first segment and the size of its range.
+        codeStream << "  @location(" << id++ << ") @interpolate(flat) boundary: vec3<u32>,\n";
       }
       codeStream << "  @location(" << id++ << ") edge_dists: vec3<f32>,\n";
       codeStream << "  @location(" << id++ << ") @interpolate(flat) hide_edge: f32,\n";
@@ -4322,8 +4306,12 @@ void vtkWebGPUPolyDataMapper::ReplaceVertexShaderEdges(GraphicsPipelineType pipe
     std::stringstream codeStream;
     if (this->HasBoundaryEdges())
     {
-      codeStream << "output.boundary_owner = boundary_topology[4u + cell_id];\n";
-      codeStream << "if (output.boundary_owner == 0u) {\n";
+      codeStream << R"(let boundary_owner = boundary_topology[4u + cell_id];
+  let boundary_range = boundary_topology[1] + 2u * boundary_owner;
+  output.boundary = vec3<u32>(boundary_owner, boundary_topology[boundary_range],
+    boundary_topology[boundary_range + 1u]);
+  if (boundary_owner == 0u) {
+)";
     }
     codeStream << R"(// Representation: VTK_SURFACE + Edge visibility turned on
   let representation = getRepresentation(actor.render_options.flags);
@@ -4968,8 +4956,8 @@ void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderEdges(GraphicsPipelineType pi
     if (this->HasBoundaryEdges())
     {
       vtkWebGPURenderPipelineCache::Substitute(fss, "//VTK::BoundaryEdges::Distance",
-        "if (vertex.boundary_owner != 0u) {\n"
-        "  d = boundary_distance(vertex.position.xy, vertex.boundary_owner, is_front_facing);\n"
+        "if (vertex.boundary.x != 0u) {\n"
+        "  d = boundary_distance(vertex.position.xy, vertex.boundary, is_front_facing);\n"
         "} else ",
         /*all=*/true);
     }

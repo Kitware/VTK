@@ -18,7 +18,6 @@ VTK_ABI_NAMESPACE_BEGIN
 class vtkActor;
 class vtkPolyData;
 class vtkRenderer;
-class vtkWebGPUConfiguration;
 
 /**
  * Cached cell-boundary topology and per-actor, per-renderer screen-space bins.
@@ -47,8 +46,8 @@ public:
   // Select an already synchronized view when recording an actor's draw commands.
   void SelectView(vtkRenderer* renderer, vtkActor* actor);
   WGPUBuffer GetTopologyBuffer() const { return this->TopologyBuffer; }
-  WGPUBuffer GetProjectedBuffer() const;
-  WGPUBuffer GetTileBuffer() const;
+  // Projected segments and screen tiles of the selected view, in one buffer.
+  WGPUBuffer GetViewBuffer() const;
   WGPUBindGroup GetRenderBindGroup() const;
   void SetRenderBindGroup(WGPUBindGroup group);
 
@@ -89,19 +88,18 @@ private:
     vtkWeakPointer<vtkRenderer> Renderer;
     vtkWeakPointer<vtkActor> Actor;
     vtkWebGPU::Buffer Uniforms;
-    vtkWebGPU::Buffer Projected;
-    vtkWebGPU::Buffer Tiles;
+    vtkWebGPU::Buffer Buffer;
     vtkWebGPU::BindGroup ComputeBindGroup;
     vtkWebGPU::BindGroup RenderBindGroup;
     Parameters LastParameters{};
     WGPUBuffer LastPositions = nullptr;
     vtkMTimeType LastPointsTime = 0;
     std::uint64_t Generation = 0;
-    std::uint64_t TileBytes = 0;
+    std::uint64_t BufferBytes = 0;
     bool ProjectedValid = false;
   };
 
-  bool Initialize(vtkWebGPUConfiguration* configuration);
+  bool Initialize();
   std::vector<InputState> Inputs;
   std::uint32_t SegmentCount = 0;
   std::vector<std::uint32_t> Topology;
@@ -114,6 +112,7 @@ private:
   bool ResourcesValid = true;
   bool TopologyDirty = false;
   vtkWebGPU::Device Device;
+  WGPULimits Limits = WGPU_LIMITS_INIT;
   vtkWebGPU::Buffer TopologyBuffer;
   vtkWebGPU::BindGroupLayout ComputeLayout;
   vtkWebGPU::ComputePipeline ClearPipeline;
