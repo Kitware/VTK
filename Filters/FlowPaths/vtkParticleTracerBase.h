@@ -73,7 +73,7 @@ struct ParticleInformation_t
   int TimeStepAge; // amount of time steps the particle has advanced
   int InjectedPointId;
   int InjectedStepId;   // time step the particle was injected
-  int UniqueParticleId; // monotonically increasing id, unique across reinjections
+  int UniqueParticleId; // unique among the particles of a run, across reinjections
   double SimulationTime;
   // These are useful to track for debugging etc
   int ErrorCode;
@@ -420,7 +420,7 @@ protected:
    * of the main loop as particles leave each processor domain. Returns
    * true if particles were migrated to any new process.
    */
-  bool SendReceiveParticles(std::vector<vtkIdType>&);
+  bool SendReceiveParticles(std::vector<vtkIdType>& newReceivedParticleIds);
 
   /**
    * and sending between processors, into a list, which is used as the master
@@ -540,7 +540,9 @@ protected:
 
   // A counter to keep track of how many times we reinjected
   int ReinjectionCounter;
-  vtkIdType UniqueIdCounter; // counter to provide unique particle ids across reinjections
+  // The UniqueParticleId of the next injected particle. Reset in Initialize(), so that a run
+  // numbers its particles the same way every time.
+  int UniqueIdCounter;
 
   // Important for Caching of Cells/Ids/Weights etc
   vtkTypeBool AllFixedGeometry;
@@ -574,9 +576,8 @@ protected:
   /**
    * Storage of the particles we received. After `Execute` terminates, it stores
    * the set of particles that were not present at the beginning of the execution.
-   * The received particles are indexed using `InjectedPointId`, which
-   * is a unique identifier. There are no 2 particles across ranks that have the same
-   * `InjectedPointId`.
+   * The received particles are indexed using `UniqueParticleId`. `InjectedPointId` is not
+   * unique: it is the index of the seed, which reinjected particles share.
    */
   std::unordered_map<vtkIdType, vtkParticleTracerBaseNamespace::ParticleInformation> MPIRecvList;
 
