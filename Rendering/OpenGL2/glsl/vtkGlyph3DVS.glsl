@@ -41,6 +41,8 @@ in vec4 vertexMC;
 //VTK::LineWidthGLES30::Dec
 void main()
 {
+  //VTK::CustomBegin::Impl
+
   //VTK::Glyph::Impl
 
   //VTK::Clip::Impl
@@ -57,4 +59,6 @@ void main()
   //VTK::PointSizeGLES30::Impl
 
   //VTK::LineWidthGLES30::Impl
+
+  //VTK::CustomEnd::Endl
 }
