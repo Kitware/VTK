@@ -2702,7 +2702,7 @@ std::vector<std::pair<std::string, std::string>> vtkWebGPUPolyDataMapper::GetSla
   {
     defines.emplace_back("VTK_HAS_VERTEX_COLORS", "1");
   }
-  auto* texture = vtkWebGPUTexture::SafeDownCast(wgpuActor->GetTexture());
+  auto* texture = vtkWebGPUActorInternals::GetActorTexture(wgpuActor);
   if (texture && texture->GetDeviceResource())
   {
     defines.emplace_back(
