@@ -13,6 +13,25 @@
 
 #include <string_view>
 
+namespace
+{
+bool SameTexture(const WGPUTextureDescriptor& a, const WGPUTextureDescriptor& b)
+{
+  return a.dimension == b.dimension && a.size.width == b.size.width &&
+    a.size.height == b.size.height && a.size.depthOrArrayLayers == b.size.depthOrArrayLayers &&
+    a.format == b.format && a.mipLevelCount == b.mipLevelCount && a.sampleCount == b.sampleCount &&
+    a.usage == b.usage;
+}
+
+bool SameSampler(const WGPUSamplerDescriptor& a, const WGPUSamplerDescriptor& b)
+{
+  return a.addressModeU == b.addressModeU && a.addressModeV == b.addressModeV &&
+    a.addressModeW == b.addressModeW && a.magFilter == b.magFilter && a.minFilter == b.minFilter &&
+    a.mipmapFilter == b.mipmapFilter && a.lodMinClamp == b.lodMinClamp &&
+    a.lodMaxClamp == b.lodMaxClamp && a.compare == b.compare && a.maxAnisotropy == b.maxAnisotropy;
+}
+}
+
 VTK_ABI_NAMESPACE_BEGIN
 
 //------------------------------------------------------------------------------
@@ -228,19 +247,19 @@ void vtkWebGPURenderTextureDeviceResource::SendToWebGPUDevice(std::vector<void*>
     return;
   }
   // create texture.
-  this->TextureDescriptor = {};
-  this->TextureDescriptor.label.data = this->Label.c_str();
-  this->TextureDescriptor.label.length = this->Label.size();
-  this->TextureDescriptor.dimension = static_cast<WGPUTextureDimension>(
+  WGPUTextureDescriptor textureDescriptor = {};
+  textureDescriptor.label.data = this->Label.c_str();
+  textureDescriptor.label.length = this->Label.size();
+  textureDescriptor.dimension = static_cast<WGPUTextureDimension>(
     vtkWebGPUComputePassTextureStorageInternals::ComputeTextureDimensionToWebGPU(
       this->GetDimension()));
-  this->TextureDescriptor.size.width = this->GetWidth();
-  this->TextureDescriptor.size.height = this->GetHeight();
-  this->TextureDescriptor.size.depthOrArrayLayers = cubeMap ? 6 : this->GetDepth();
-  this->TextureDescriptor.format = static_cast<WGPUTextureFormat>(
+  textureDescriptor.size.width = this->GetWidth();
+  textureDescriptor.size.height = this->GetHeight();
+  textureDescriptor.size.depthOrArrayLayers = cubeMap ? 6 : this->GetDepth();
+  textureDescriptor.format = static_cast<WGPUTextureFormat>(
     vtkWebGPUComputePassTextureStorageInternals::ComputeTextureFormatToWebGPU(this->GetFormat()));
-  this->TextureDescriptor.mipLevelCount = this->GetMipLevelCount();
-  this->TextureDescriptor.sampleCount = this->SampleCount;
+  textureDescriptor.mipLevelCount = this->GetMipLevelCount();
+  textureDescriptor.sampleCount = this->SampleCount;
   WGPUTextureUsage usage = vtkWebGPUComputePassTextureStorageInternals::ComputeTextureModeToUsage(
     this->GetMode(), this->Label.empty() ? std::string("Unnamed Texture") : this->Label);
   if (this->GetFormat() == RGBA8_UNORM_SRGB)
@@ -252,8 +271,17 @@ void vtkWebGPURenderTextureDeviceResource::SendToWebGPUDevice(std::vector<void*>
   {
     usage |= WGPUTextureUsage_TextureBinding | WGPUTextureUsage_RenderAttachment;
   }
-  this->TextureDescriptor.usage = usage;
-  this->Texture = wgpuConfiguration->CreateTexture(this->TextureDescriptor);
+  textureDescriptor.usage = usage;
+  // Write into the current texture when only its contents change, so that its view and the bind
+  // groups that use it stay valid. Bind groups that still hold a replaced texture keep it alive.
+  const bool newTexture =
+    this->Texture == nullptr || !::SameTexture(this->TextureDescriptor, textureDescriptor);
+  this->TextureDescriptor = textureDescriptor;
+  if (newTexture)
+  {
+    vtkWebGPU::ReleaseAndNull(this->Texture, wgpuTextureRelease);
+    this->Texture = wgpuConfiguration->CreateTexture(this->TextureDescriptor);
+  }
   // upload data
   const auto bytesPerRow = this->GetWidth() * this->GetBytesPerPixel();
   const auto sizeBytes = bytesPerRow * this->GetHeight() * this->GetDepth();
@@ -274,35 +302,52 @@ void vtkWebGPURenderTextureDeviceResource::SendToWebGPUDevice(std::vector<void*>
   }
   if (generateMipmaps)
   {
-    vtkWebGPUMipmapGenerator::Generate(wgpuConfiguration, this->Texture,
-      this->TextureDescriptor.format, this->GetMipLevelCount(), cubeMap ? 6 : 1);
+    vtkWebGPUMipmapGenerator::Generate(wgpuConfiguration, this->Texture, textureDescriptor.format,
+      this->GetMipLevelCount(), cubeMap ? 6 : 1);
   }
-  this->SamplerDescriptor = {};
-  this->SamplerDescriptor.addressModeU = this->GetWebGPUAddressMode(this->AddressModeU);
-  this->SamplerDescriptor.addressModeV = this->GetWebGPUAddressMode(this->AddressModeV);
-  this->SamplerDescriptor.addressModeW = this->GetWebGPUAddressMode(this->AddressModeW);
-  this->SamplerDescriptor.magFilter = this->GetWebGPUFilterMode(this->MagFilter);
-  this->SamplerDescriptor.minFilter = this->GetWebGPUFilterMode(this->MinFilter);
-  this->SamplerDescriptor.mipmapFilter = this->GetWGPUMipMapFilterMode(this->MipmapFilter);
-  this->SamplerDescriptor.lodMinClamp = this->LODMinClamp;
-  this->SamplerDescriptor.lodMaxClamp = this->LODMaxClamp;
-  this->SamplerDescriptor.compare = this->GetWebGPUCompareFunction(this->CompareFunc);
-  this->SamplerDescriptor.maxAnisotropy = this->MaxAnisotropy;
-  vtkWebGPU::ReleaseAndNull(this->Sampler, wgpuSamplerRelease);
-  this->Sampler = wgpuDeviceCreateSampler(wgpuConfiguration->GetDevice(), &this->SamplerDescriptor);
+  WGPUSamplerDescriptor samplerDescriptor = {};
+  samplerDescriptor.addressModeU = this->GetWebGPUAddressMode(this->AddressModeU);
+  samplerDescriptor.addressModeV = this->GetWebGPUAddressMode(this->AddressModeV);
+  samplerDescriptor.addressModeW = this->GetWebGPUAddressMode(this->AddressModeW);
+  samplerDescriptor.magFilter = this->GetWebGPUFilterMode(this->MagFilter);
+  samplerDescriptor.minFilter = this->GetWebGPUFilterMode(this->MinFilter);
+  samplerDescriptor.mipmapFilter = this->GetWGPUMipMapFilterMode(this->MipmapFilter);
+  samplerDescriptor.lodMinClamp = this->LODMinClamp;
+  samplerDescriptor.lodMaxClamp = this->LODMaxClamp;
+  samplerDescriptor.compare = this->GetWebGPUCompareFunction(this->CompareFunc);
+  samplerDescriptor.maxAnisotropy = this->MaxAnisotropy;
+  const bool newSampler =
+    this->Sampler == nullptr || !::SameSampler(this->SamplerDescriptor, samplerDescriptor);
+  this->SamplerDescriptor = samplerDescriptor;
+  if (newSampler)
+  {
+    vtkWebGPU::ReleaseAndNull(this->Sampler, wgpuSamplerRelease);
+    this->Sampler =
+      wgpuDeviceCreateSampler(wgpuConfiguration->GetDevice(), &this->SamplerDescriptor);
+  }
   // The INIT macro carries the defaults an empty initializer would drop, notably
   // the "undefined" mip/layer sentinels that let the implementation resolve them
   // to the texture's full counts.
-  this->TextureViewDescriptor = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
+  WGPUTextureViewDescriptor viewDescriptor = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
   if (cubeMap)
   {
-    this->TextureViewDescriptor.dimension =
-      static_cast<WGPUTextureViewDimension>(WGPUTextureViewDimension_Cube);
-    this->TextureViewDescriptor.arrayLayerCount = 6;
+    viewDescriptor.dimension = static_cast<WGPUTextureViewDimension>(WGPUTextureViewDimension_Cube);
+    viewDescriptor.arrayLayerCount = 6;
   }
-  vtkWebGPU::ReleaseAndNull(this->TextureView, wgpuTextureViewRelease);
-  this->TextureView = wgpuTextureCreateView(this->Texture, &this->TextureViewDescriptor);
-  this->Modified();
+  const bool newView = newTexture || this->TextureView == nullptr ||
+    viewDescriptor.dimension != this->TextureViewDescriptor.dimension ||
+    viewDescriptor.arrayLayerCount != this->TextureViewDescriptor.arrayLayerCount;
+  this->TextureViewDescriptor = viewDescriptor;
+  if (newView)
+  {
+    vtkWebGPU::ReleaseAndNull(this->TextureView, wgpuTextureViewRelease);
+    this->TextureView = wgpuTextureCreateView(this->Texture, &this->TextureViewDescriptor);
+  }
+  // Only new handles make bind groups created from this resource out of date.
+  if (newTexture || newSampler || newView)
+  {
+    this->Modified();
+  }
 }
 
 //------------------------------------------------------------------------------

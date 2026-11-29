@@ -344,7 +344,9 @@ void vtkWebGPUTexture::Load(vtkRenderer* renderer)
       format = vtkWebGPURenderTextureDeviceResource::RGBA8_UNORM_SRGB;
     }
     deviceResource->SetFormat(format);
-    deviceResource->SetMipLevelCount(1);
+    // Set the mip level count once below. A temporary value would modify the resource on every
+    // reload, which makes its users rebuild their bind groups.
+    unsigned int mipLevelCount = 1;
     // float32 texture formats can only be sampled with a filtering sampler when the device
     // supports `float32-filterable`, which is optional and absent on many devices. Without it,
     // WebGPU only allows a non-filtering sampler for these formats, so fall back to
@@ -390,7 +392,7 @@ void vtkWebGPUTexture::Load(vtkRenderer* renderer)
       {
         deviceResource->SetMinFilter(vtkWebGPURenderTextureDeviceResource::FilterMode::LINEAR);
         deviceResource->SetMipmapFilter(vtkWebGPURenderTextureDeviceResource::FilterMode::LINEAR);
-        deviceResource->SetMipLevelCount(levels);
+        mipLevelCount = static_cast<unsigned int>(levels);
         deviceResource->SetMaxAnisotropy(this->MaximumAnisotropicFiltering);
       }
       else
@@ -405,6 +407,7 @@ void vtkWebGPUTexture::Load(vtkRenderer* renderer)
       deviceResource->SetMagFilter(vtkWebGPURenderTextureDeviceResource::FilterMode::NEAREST);
       deviceResource->SetMinFilter(vtkWebGPURenderTextureDeviceResource::FilterMode::NEAREST);
     }
+    deviceResource->SetMipLevelCount(mipLevelCount);
     switch (this->GetWrap())
     {
       case ClampToEdge:

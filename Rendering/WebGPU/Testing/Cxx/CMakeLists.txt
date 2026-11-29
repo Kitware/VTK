@@ -40,6 +40,7 @@ vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   TestPBRDumpTextures.cxx,NO_DATA,NO_VALID
   TestReportWebGPUCapabilities.cxx,NO_DATA,NO_VALID
   TestRenderWindowChangeDeviceLater.cxx,NO_DATA,NO_SERDES
+  TestWebGPUTextureDataUpdates.cxx,NO_DATA,NO_VALID
   TestWebGPUUniforms.cxx,NO_DATA,NO_VALID
   TestWebGPUContextDevice2DLines.cxx
   TestWebGPUContextDevice2DPolygons.cxx

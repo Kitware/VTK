@@ -29,6 +29,30 @@
 #include <algorithm>
 #include <cstring>
 
+namespace
+{
+// Whether the texture, or the GPU texture it loaded, changed after `time`. Reloading an image
+// that was modified in place can replace the GPU texture without modifying the vtkTexture.
+bool TextureChangedSince(vtkTexture* texture, vtkMTimeType time)
+{
+  if (!texture)
+  {
+    return false;
+  }
+  if (texture->GetMTime() > time)
+  {
+    return true;
+  }
+  auto* wgpuTexture = vtkWebGPUTexture::SafeDownCast(texture);
+  if (!wgpuTexture)
+  {
+    return false;
+  }
+  auto deviceResource = wgpuTexture->GetDeviceResource();
+  return deviceResource && deviceResource->GetMTime() > time;
+}
+}
+
 VTK_ABI_NAMESPACE_BEGIN
 
 //------------------------------------------------------------------------------
@@ -493,12 +517,9 @@ bool vtkWebGPUActor::NeedToRecreateBindGroups()
   {
     return true;
   }
-  if (texture)
+  if (::TextureChangedSince(texture, internals.DeviceResourcesBuildTimestamp))
   {
-    if (texture->GetMTime() > internals.DeviceResourcesBuildTimestamp)
-    {
-      return true;
-    }
+    return true;
   }
   const auto pbrTextures = vtkWebGPUActorInternals::GetPBRTextures(this);
   if (pbrTextures != internals.BoundPBRTextures)
@@ -507,7 +528,7 @@ bool vtkWebGPUActor::NeedToRecreateBindGroups()
   }
   for (auto* pbrTexture : pbrTextures)
   {
-    if (pbrTexture && pbrTexture->GetMTime() > internals.DeviceResourcesBuildTimestamp)
+    if (::TextureChangedSince(pbrTexture, internals.DeviceResourcesBuildTimestamp))
     {
       return true;
     }
