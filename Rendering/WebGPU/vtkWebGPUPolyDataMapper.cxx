@@ -2332,6 +2332,10 @@ void vtkWebGPUPolyDataMapper::UpdateClippingPlanesBuffer(
       wgpuBufferDestroy(this->ClippingPlanesBuffer);
       vtkWebGPU::ReleaseAndNull(this->ClippingPlanesBuffer, wgpuBufferRelease);
     }
+    // The pipelines and bind groups are rebuilt without the planes when the count changes,
+    // and a plane that comes back unmodified has to be written to a new buffer.
+    this->ClippingPlanesData.PlaneCount = 0;
+    this->ClippingPlanesBuildTimestamp = vtkTimeStamp();
     return;
   }
   if (this->GetNumberOfClippingPlanes() > 6)
