@@ -27,5 +27,6 @@ array. This lets the renderer recover adjacency after point duplication without
 joining coincident but unrelated surfaces.
 
 Coverage remains inside the rasterized surface. Glyph instances continue to use
-their existing edge rendering path. This change does not provide a general
+their existing edge rendering path, and so do actors shaded with the Slang
+surface shader, which draws triangle-local edges. This change does not provide a general
 visibility solution for overlapping portions of one cell with the same facing.
