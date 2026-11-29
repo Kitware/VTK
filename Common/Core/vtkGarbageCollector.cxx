@@ -200,6 +200,11 @@ public:
   vtkGarbageCollectorImpl();
   ~vtkGarbageCollectorImpl() override;
 
+  // The objects of the leaked components, disconnected, each held only by the
+  // reference the collector took (CollectComponent). vtkGarbageCollector::Collect
+  // deletes them once it has released the collection mutex.
+  std::vector<vtkObjectBase*> Doomed;
+
   // Perform a collection check.
   void CollectInternal(vtkObjectBase* root);
 
@@ -683,12 +688,15 @@ void vtkGarbageCollectorImpl::CollectComponent(ComponentType* c)
     this->FlushEntryReferences(*e);
   }
 
-  // Only our extra reference to each object remains.  Delete the
-  // objects.
+  // Only our extra reference to each object remains. The objects are deleted by
+  // vtkGarbageCollector::Collect after it releases the collection mutex: deleting
+  // them runs their finalizers (DeleteEvent observers, which may be Python), and
+  // Python run with the mutex held deadlocks a thread that holds the GIL and waits
+  // for the mutex.
   for (e = c->begin(), eend = c->end(); e != eend; ++e)
   {
     assert((*e)->Object->GetReferenceCount() == 1);
-    vtkGarbageCollectorToObjectBaseFriendship::UnRegister((*e)->Object, this);
+    this->Doomed.push_back((*e)->Object);
   }
 }
 
@@ -904,34 +912,68 @@ void vtkGarbageCollector::Collect(vtkObjectBase* root)
 {
   static size_t CollectRecursionCount = 0;
 
-  // Ensure that only one thread is collecting at a time.
-  std::scoped_lock<std::recursive_mutex> guard(*vtkGarbageCollectorCollectionMutex);
-  (void)guard;
-  // How many times are we recursing?
-  ++CollectRecursionCount;
-
-  if (CollectRecursionCount == 1)
+  // What the collection found and disconnected, deleted below once the mutexes are
+  // released: deleting an object runs its finalizers (DeleteEvent observers, ghost
+  // callbacks), which may run Python, and Python must not run with the collection
+  // mutex held. Python code gives the GIL to other threads every switch interval, and
+  // a thread that holds the GIL and drops or makes an object that takes part in
+  // garbage collection waits for this mutex: the collecting thread would never get
+  // the GIL back.
+  std::vector<vtkObjectBase*> doomed;
   {
-    // Lock the WeakPtrMutexInstance if it's the first time we're collecting on
-    // this thread.
-    vtkGarbageCollectorWeakPtrMutex->lock();
+    // Ensure that only one thread is collecting at a time.
+    std::scoped_lock<std::recursive_mutex> guard(*vtkGarbageCollectorCollectionMutex);
+    (void)guard;
+    // How many times are we recursing?
+    ++CollectRecursionCount;
+
+    if (CollectRecursionCount == 1)
+    {
+      // Lock the WeakPtrMutexInstance if it's the first time we're collecting on
+      // this thread.
+      vtkGarbageCollectorWeakPtrMutex->lock();
+    }
+
+    {
+      // Create a collector instance.
+      vtkGarbageCollectorImpl collector;
+
+      vtkDebugWithObjectMacro((&collector), "Starting collection check.");
+
+      // Collect leaked objects.
+      collector.CollectInternal(root);
+
+      vtkDebugWithObjectMacro((&collector), "Finished collection check.");
+
+      doomed.swap(collector.Doomed);
+    }
+
+    // A doomed object is held only by the collector's reference: no vtkWeakPtr may
+    // make a strong reference to it once the weak pointer mutex is released. Cleared
+    // here as vtkObjectBase::UnRegisterInternal clears it when a count reaches zero.
+    for (vtkObjectBase* obj : doomed)
+    {
+      if (auto block = obj->WeakBlock.lock())
+      {
+        std::scoped_lock<std::mutex> block_guard(block->Mutex);
+        (void)block_guard;
+        block->Object = nullptr;
+      }
+    }
+
+    --CollectRecursionCount;
+    if (CollectRecursionCount == 0)
+    {
+      // Release the WeakPtrMutexInstance lock if we're done on this thread.
+      vtkGarbageCollectorWeakPtrMutex->unlock();
+    }
   }
 
-  // Create a collector instance.
-  vtkGarbageCollectorImpl collector;
-
-  vtkDebugWithObjectMacro((&collector), "Starting collection check.");
-
-  // Collect leaked objects.
-  collector.CollectInternal(root);
-
-  vtkDebugWithObjectMacro((&collector), "Finished collection check.");
-
-  --CollectRecursionCount;
-  if (CollectRecursionCount == 0)
+  // Delete the collected objects, no lock held. A destructor that releases another
+  // object taking part in garbage collection starts a collection of its own.
+  for (vtkObjectBase* obj : doomed)
   {
-    // Release the WeakPtrMutexInstance lock if we're done on this thread.
-    vtkGarbageCollectorWeakPtrMutex->unlock();
+    vtkGarbageCollectorToObjectBaseFriendship::UnRegister(obj, nullptr);
   }
 }
 
