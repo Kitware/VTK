@@ -580,16 +580,10 @@ bool vtkParticleTracerBase::SendReceiveParticles(std::vector<vtkIdType>& newRece
 
   // if any value in realOwningProcess array is not -1 then we know
   // that a particle was moved to another process and probably needs
-  // to be integrated further
-  bool particlesMoved = false; // assume no particles moved
-
-  for (int i = 0; i < numParticles; ++i)
-  {
-    if (realOwningProcess[i] != -1)
-    {
-      particlesMoved = true;
-    }
-  }
+  // to be integrated further. realOwningProcess holds the particles sent by all ranks and is the
+  // same on every rank, so every rank takes the same decision and calls the same collectives.
+  bool particlesMoved = std::any_of(realOwningProcess.begin(), realOwningProcess.end(),
+    [](vtkIdType owner) { return owner != -1; });
 
   // owningProcess is used to make sure that particles that are sent aren't added
   // on multiple processes
