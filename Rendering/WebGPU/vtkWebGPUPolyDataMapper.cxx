@@ -2594,8 +2594,12 @@ void vtkWebGPUPolyDataMapper::SetupGraphicsPipelines(
   std::vector<WGPUBindGroupLayout> basicBGLayoutEntries;
   wgpuRenderer->PopulateBindgroupLayouts(basicBGLayoutEntries);
   wgpuActor->Internals->PopulateBindgroupLayouts(basicBGLayoutEntries);
-  basicBGLayoutEntries.emplace_back(this->CreateMeshAttributeBindGroupLayout(
-    device, this->GetObjectDescription() + "MeshAttributeBindGroupLayout"));
+  // The renderer and the actor own their layouts. The ones this mapper creates are held in
+  // locals, because the vectors store only the raw handles.
+  const vtkWebGPU::BindGroupLayout meshAttributeLayout =
+    vtkWebGPU::BindGroupLayout::Acquire(this->CreateMeshAttributeBindGroupLayout(
+      device, this->GetObjectDescription() + "MeshAttributeBindGroupLayout"));
+  basicBGLayoutEntries.emplace_back(meshAttributeLayout.Get());
 
   auto* displayProperty = actor->GetProperty();
   const float pointSize = displayProperty->GetPointSize();
@@ -2657,9 +2661,11 @@ void vtkWebGPUPolyDataMapper::SetupGraphicsPipelines(
     const bool homogeneousCellSize = IsPipelineForHomogeneousCellSize(pipelineType);
     const bool useEdgeArrray = pipelineType == GFX_PIPELINE_TRIANGLES ||
       pipelineType == GFX_PIPELINE_TRIANGLES_HOMOGENEOUS_CELL_SIZE;
-    bgls.emplace_back(this->CreateTopologyBindGroupLayout(device,
-      this->GetObjectDescription() + "TopologyBindGroupLayout", homogeneousCellSize,
-      useEdgeArrray));
+    const vtkWebGPU::BindGroupLayout topologyLayout =
+      vtkWebGPU::BindGroupLayout::Acquire(this->CreateTopologyBindGroupLayout(device,
+        this->GetObjectDescription() + "TopologyBindGroupLayout", homogeneousCellSize,
+        useEdgeArrray));
+    bgls.emplace_back(topologyLayout.Get());
 
     // Held in a local: the descriptor stores only the raw handle, so the
     // reference has to outlive the CreateRenderPipeline call below.
