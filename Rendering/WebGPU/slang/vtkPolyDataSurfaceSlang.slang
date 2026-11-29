@@ -596,7 +596,7 @@ struct VtkSurface : ISurfaceSource
     }
 
     // Edges drawn as tubes are shaded by the lights. Other edges keep their color whatever the
-    // lighting, so fragmentMain() blends them in after shading.
+    // lighting, so opacity() blends them in after it.
     bool hasLitEdges()
     {
         return getRenderLinesAsTubes(actor.render_options.flags) && sceneLightCount() > 0u;
@@ -786,6 +786,15 @@ struct VtkSurface : ISurfaceSource
 
     float3 ambientRadiance(SurfaceSample s) { return float3(1.f); }
 
+#ifdef VTK_TRIANGLES_PIPELINE
+    // Runs after lighting and before the lit() hook.
+    override bool opacity(MaterialSample m, inout float4 color)
+    {
+        color.rgb = lerp(color.rgb, actor.color_options.edge_color, unlitEdgeWeight());
+        return true;
+    }
+#endif
+
     override float depth(FragmentContext f, SurfaceSample s)
     {
 #if defined(VTK_POINTS_PIPELINE)
@@ -843,10 +852,6 @@ FragmentOutput fragmentMain(VertexOutput vertex, bool is_front_facing : SV_IsFro
 
     VtkSurface source = { vertex, actor_buffer[0] };
     shadeSurface(shading, hookBlock.hooks, source, f);
-#ifdef VTK_TRIANGLES_PIPELINE
-    f.color.rgb =
-        lerp(f.color.rgb, source.actor.color_options.edge_color, source.unlitEdgeWeight());
-#endif
 #ifdef VTK_POINT_SELECTION_DEPTH_PASS
     f.ids   = uint4(0u);
     f.depth = min(f.depth + 0.0005f, 1.f);
