@@ -246,6 +246,24 @@ int TestSlangSurfaceShadingParity(int, char*[])
         a->GetProperty()->EdgeVisibilityOn();
         a->GetProperty()->SetEdgeColor(0.1, 0.9, 0.1);
       } },
+    { "wide edges with opacity",
+      [](vtkPolyDataMapper* m, vtkActor* a)
+      {
+        m->SetInputData(Sphere(true));
+        a->GetProperty()->EdgeVisibilityOn();
+        a->GetProperty()->SetEdgeColor(0.1, 0.9, 0.1);
+        a->GetProperty()->SetEdgeWidth(4);
+        a->GetProperty()->SetEdgeOpacity(0.4);
+      } },
+    { "edges as tubes",
+      [](vtkPolyDataMapper* m, vtkActor* a)
+      {
+        m->SetInputData(Sphere(true));
+        a->GetProperty()->EdgeVisibilityOn();
+        a->GetProperty()->SetEdgeColor(0.1, 0.9, 0.1);
+        a->GetProperty()->SetEdgeWidth(6);
+        a->GetProperty()->RenderLinesAsTubesOn();
+      } },
     { "clipping planes",
       [](vtkPolyDataMapper* m, vtkActor*)
       {
