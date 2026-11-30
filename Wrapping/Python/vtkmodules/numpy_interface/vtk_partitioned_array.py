@@ -244,6 +244,29 @@ class VTKPartitionedArray(object):
     def __setitem__(self, index, value) -> None:
         """Setter overwritten to defer indexing to underlying VTKArrays.
         For the most part, this will behave like Numpy."""
+        if _is_block_index(index):
+            self._set_block_index(index, value)
+            return
+        # A scalar block can't be written in place: write a one-element
+        # array in its place, then make it a scalar again.
+        scalars = [k for k, a in enumerate(self._arrays)
+                   if a is not NoneArray and _block_shape(a) == ()]
+        if not scalars:
+            self._set_item(index, value)
+            return
+        saved = list(self._arrays)
+        for k in scalars:
+            self._arrays[k] = numpy.atleast_1d(numpy.asarray(saved[k])).copy()
+        try:
+            self._set_item(index, value)
+        except BaseException:
+            self._arrays[:] = saved
+            raise
+        for k in scalars:
+            self._arrays[k] = self._arrays[k][0]
+
+    def _set_item(self, index, value):
+        """__setitem__() for blocks that are arrays."""
         partition_sizes = [_block_len(a) for a in self._arrays]
         offsets = numpy.cumsum([0] + partition_sizes)
         total_size = offsets[-1]
@@ -252,8 +275,6 @@ class VTKPartitionedArray(object):
             for array, idx in zip(self._arrays, index._arrays):
                 if array is not NoneArray:
                     array[idx] = value
-        elif _is_block_index(index):
-            self._set_block_index(index, value)
         elif isinstance(index, (numpy.ndarray, list)):
             index = numpy.asarray(index)
             if index.dtype == bool and index.shape == self.shape:
@@ -284,7 +305,11 @@ class VTKPartitionedArray(object):
 
           if isinstance(global_index, int):
               chunk_idx, local_idx = self._global_to_local_id(global_index, total_size, offsets)
-              self._arrays[chunk_idx][local_idx][tuple(remaining_indices)] = value
+              # In one step: block[local_idx] of a 1-D block is a copy.
+              if remaining_indices:
+                  self._arrays[chunk_idx][(local_idx,) + tuple(remaining_indices)] = value
+              else:
+                  self._arrays[chunk_idx][local_idx] = value
           elif isinstance(global_index, slice):
               for array, offset, size in zip(self._arrays, offsets, partition_sizes):
                   if array is NoneArray:

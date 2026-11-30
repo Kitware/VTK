@@ -707,6 +707,43 @@ def test_size_of_python_scalar_blocks():
     check(q.size == 5, f"size of mixed blocks is {q.size}")
 
 
+def test_setitem_scalar_and_1d_blocks():
+    """The ordinary setters write scalar blocks, which stay scalars, and
+    integer indices write 1-D blocks."""
+    def scalars():
+        return VTKPartitionedArray([numpy.float64(2), numpy.float64(3)])
+    for label, assign, expected in (
+            ("p[0] = 9", lambda p: p.__setitem__(0, 9), [9, 3]),
+            ("p[-1] = 9", lambda p: p.__setitem__(-1, 9), [2, 9]),
+            ("p[:] = 9", lambda p: p.__setitem__(slice(None), 9), [9, 9]),
+            ("p[[1]] = 9", lambda p: p.__setitem__([1], 9), [2, 9]),
+            ("p[mask] = 9", lambda p: p.__setitem__(numpy.array([True, False]), 9), [9, 3]),
+            ("p[p > 2] = 9", lambda p: p.__setitem__(p > 2, 9), [2, 9])):
+        p = scalars()
+        assign(p)
+        check([float(b) for b in p.arrays] == expected
+              and all(numpy.ndim(b) == 0 for b in p.arrays),
+              f"{label} on scalar blocks gives {p.arrays}")
+    p = scalars()
+    try:
+        p[5] = 9
+        check(False, "p[5] = 9 on 2 scalar blocks didn't raise")
+    except IndexError:
+        pass
+    check([float(b) for b in p.arrays] == [2, 3] and numpy.ndim(p.arrays[0]) == 0,
+          f"a failed assignment changed the scalar blocks: {p.arrays}")
+
+    from vtkmodules.util.numpy_support import numpy_to_vtk
+    p = VTKPartitionedArray([numpy.array([1.0, 2.0]), numpy_to_vtk(numpy.array([3.0, 4.0]))])
+    p[0] = 9
+    p[3] = 7
+    assert_array_equal(numpy.asarray(p), [9, 2, 3, 7])
+    p = VTKPartitionedArray([numpy.array([[1, 2], [3, 4]]), numpy.array([[5, 6]])])
+    p[2, 1] = 0
+    p[0] = 9
+    assert_array_equal(numpy.asarray(p), [[9, 9], [3, 4], [5, 0]])
+
+
 def test_implicit_blocks_stay_implicit():
     """shape, len and scalar indexing don't compute an implicit block's values."""
     from vtkmodules.vtkCommonCore import vtkConstantArray
@@ -762,6 +799,7 @@ test_implicit_blocks_stay_implicit()
 test_failed_assignment_restores_soa_block()
 test_assign_partitioned_masked_value()
 test_size_of_python_scalar_blocks()
+test_setitem_scalar_and_1d_blocks()
 
 if errors:
     print(f"\n{errors} error(s) found!")
