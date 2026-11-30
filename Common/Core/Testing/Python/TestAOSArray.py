@@ -803,6 +803,30 @@ test_view_follows_size()
 
 
 # -------------------------------------------------------------------
+# Views of memory a numpy array owns stay valid when VTK reallocates
+# -------------------------------------------------------------------
+def test_numpy_owned_memory_no_warning():
+    import warnings
+
+    def warned(arr, tuples):
+        view = arr.to_numpy()  # noqa: F841 (holds the view)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            arr.ReserveTuples(tuples)
+        return any(issubclass(w.category, RuntimeWarning) for w in caught)
+
+    owner = np.arange(5.0)
+    arr = numpy_to_vtk(owner)
+    check(not warned(arr, 100000), "warning for a view of memory that a numpy array owns")
+    # After the reallocation, the memory is VTK's.
+    check(warned(arr, 1000000), "no warning for a view of VTK's memory after a reallocation")
+
+    print("  test_numpy_owned_memory_no_warning PASSED")
+
+test_numpy_owned_memory_no_warning()
+
+
+# -------------------------------------------------------------------
 # Done
 # -------------------------------------------------------------------
 if errors:

@@ -22,6 +22,19 @@ STALE_VIEW_WARNING = (
     "retrieve a fresh view from the array.")
 
 
+def numpy_owns(view, owner):
+    """Whether view starts in the memory of owner, a numpy array given to VTK.
+
+    VTK does not free memory it was given, so views of it stay valid when
+    VTK reallocates.
+    """
+    if owner is None:
+        return False
+    owner = numpy.asarray(owner)
+    return (owner.size > 0 and view.__array_interface__['data'][0]
+            == owner.__array_interface__['data'][0])
+
+
 def root_array(array):
     """The ndarray at the end of array's chain of bases.
 

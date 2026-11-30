@@ -16,7 +16,7 @@ from ..vtkCommonCore import vtkCommand
 from ..util import numpy_support
 from ._vtk_array_mixin import (
     STALE_VIEW_WARNING, VTKDataArrayMixin, make_override_registry,
-    register_template_overrides, root_array,
+    numpy_owns, register_template_overrides, root_array,
 )
 
 _UNINITIALIZED = object()
@@ -140,9 +140,9 @@ class VTKSOAArray(VTKDataArrayMixin):
     _components_cache = _UNINITIALIZED
     _observer_id = None
     _buffers = ()
-    # Whether the cached views are views of VTK's memory, which VTK frees
-    # when it reallocates. The views from _from_components() are numpy's.
-    _views_of_vtk_memory = False
+    # For each cached view, whether it is a view of VTK's memory, which VTK
+    # frees when it reallocates, rather than of memory a numpy array owns.
+    _views_of_vtk_memory = ()
     # The dtype of the values when it isn't the storage's: bool for masks,
     # stored as int8. Kept here as the views come and go.
     _logical_dtype = None
@@ -236,18 +236,21 @@ class VTKSOAArray(VTKDataArrayMixin):
     @_component_arrays.setter
     def _component_arrays(self, value):
         self._components_cache = value
-        self._views_of_vtk_memory = False
+        self._views_of_vtk_memory = [False] * len(value)
 
     def _retire_views(self):
         """Drop the cached views. Keep weak references to those of VTK's
         memory, so that a reallocation can warn if they are still in use."""
         cache = self._components_cache
         self._components_cache = _UNINITIALIZED
-        if cache is _UNINITIALIZED or not self._views_of_vtk_memory:
+        if cache is _UNINITIALIZED:
             return
-        self._retired_views = (
-            [r for r in self._retired_views if r() is not None]
-            + [weakref.ref(root_array(c)) for c in cache])
+        of_vtk_memory = [c for c, vtk_memory in zip(cache, self._views_of_vtk_memory)
+                         if vtk_memory]
+        if of_vtk_memory:
+            self._retired_views = (
+                [r for r in self._retired_views if r() is not None]
+                + [weakref.ref(root_array(c)) for c in of_vtk_memory])
 
     def _init_components(self):
         """Extract per-component numpy arrays from VTK buffers."""
@@ -255,10 +258,13 @@ class VTKSOAArray(VTKDataArrayMixin):
             # Don't cache — array may be populated later
             return
         views = numpy_support.vtk_soa_to_numpy(self)
+        # Memory that numpy arrays own stays valid when VTK reallocates.
+        owners = self._numpy_references or {}
+        self._views_of_vtk_memory = [
+            not numpy_owns(v, owners.get(c)) for c, v in enumerate(views)]
         if self._logical_dtype is not None:
             views = [v.view(self._logical_dtype) for v in views]
         self._components_cache = views
-        self._views_of_vtk_memory = True
         self._setup_observer()
 
     def _setup_observer(self):

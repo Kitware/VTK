@@ -172,13 +172,14 @@ def test_materialisation_copies():
               f"np.allclose on {arr!r:.40}: warned={warned}, expected {warns}")
 
 
-def reallocation_warned(array, keep):
-    """Whether reallocating array warns, while keep() holds a numpy view."""
+def reallocation_warned(array, keep, tuples=100000):
+    """Whether reallocating array to tuples tuples warns, while keep() holds
+    a numpy view."""
     import warnings
     held = keep()  # noqa: F841 (holds the view)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        array.ReserveTuples(100000)
+        array.ReserveTuples(tuples)
     return any(issubclass(w.category, RuntimeWarning) for w in caught)
 
 
@@ -288,6 +289,18 @@ def test_emptied_mask_keeps_dtype():
           f"refilled mask dtype is {np.asarray(mask).dtype}")
     selected = np.array([10, 11])[np.asarray(mask)]
     check(np.array_equal(selected, [10]), f"indexing with the refilled mask gives {selected}")
+
+
+def test_numpy_owned_memory_no_warning():
+    """VTK doesn't free the memory of the numpy arrays it was given, so a
+    view of it stays valid when VTK reallocates: no warning. Once VTK has
+    reallocated, the memory is VTK's and views of it get the warning."""
+    owner = np.arange(5.0)
+    soa = numpy_to_vtk_soa([owner])
+    check(not reallocation_warned(soa, lambda: np.asarray(soa)),
+          "warning for a view of memory that a numpy array owns")
+    check(reallocation_warned(soa, lambda: np.asarray(soa), 1000000),
+          "no warning for a view of VTK's memory after a reallocation")
 
 
 # -------------------------------------------------------------------
@@ -707,6 +720,7 @@ test_views_are_separate()
 test_empty_keeps_components()
 test_components_follow_size()
 test_emptied_mask_keeps_dtype()
+test_numpy_owned_memory_no_warning()
 test_refresh_keeps_dtype_and_warning()
 test_arithmetic_scalar()
 test_arithmetic_soa_soa()

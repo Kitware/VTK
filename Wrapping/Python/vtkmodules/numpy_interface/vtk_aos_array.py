@@ -14,8 +14,8 @@ import numpy
 from ..vtkCommonCore import vtkCommand
 from ..util import numpy_support
 from ._vtk_array_mixin import (
-    STALE_VIEW_WARNING, VTKDataArrayMixin, register_template_overrides,
-    root_array,
+    STALE_VIEW_WARNING, VTKDataArrayMixin, numpy_owns,
+    register_template_overrides, root_array,
 )
 
 _UNINITIALIZED = object()
@@ -143,6 +143,9 @@ class VTKAOSArray(VTKDataArrayMixin):
     _buffer_ref = None
     # Weak references to views dropped while they could still be in use.
     _retired_views = ()
+    # Whether the cached view is a view of VTK's memory, which VTK frees when
+    # it reallocates, rather than of memory a numpy array owns.
+    _view_of_vtk_memory = False
 
     # ---- construction -------------------------------------------------------
     def __init__(self, *args, **kwargs):
@@ -198,13 +201,14 @@ class VTKAOSArray(VTKDataArrayMixin):
     @_array_view.setter
     def _array_view(self, value):
         self._array_cache = value
+        self._view_of_vtk_memory = False
 
     def _retire_view(self):
         """Drop the cached view. Keep a weak reference to it, so that a
         reallocation can warn if it is still in use."""
         cache = self._array_cache
         self._array_cache = _UNINITIALIZED
-        if cache is not _UNINITIALIZED:
+        if cache is not _UNINITIALIZED and self._view_of_vtk_memory:
             self._retired_views = (
                 [r for r in self._retired_views if r() is not None]
                 + [weakref.ref(root_array(cache))])
@@ -226,6 +230,9 @@ class VTKAOSArray(VTKDataArrayMixin):
         nc = self.GetNumberOfComponents()
         dtype = numpy_support.get_numpy_array_type(self.GetDataType())
         flat = numpy.frombuffer(buf, dtype=dtype, count=nt * nc)
+        # Memory that a numpy array owns stays valid when VTK reallocates.
+        self._view_of_vtk_memory = not numpy_owns(
+            flat, getattr(buf, '_numpy_reference', None))
         self._array_cache = flat if nc == 1 else flat.reshape(nt, nc)
         self._setup_observer()
 
