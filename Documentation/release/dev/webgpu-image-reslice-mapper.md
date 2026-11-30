@@ -68,8 +68,9 @@ the device.
   is about to render, and `vtkDefaultPass` does. A render pass of your own that
   calls the props itself should do the same.
 - `vtkWebGPURenderer::GetCurrentPropId()` is new. It gives the mapper of a prop
-  inside a `vtkImageStack` or an assembly the id of the prop the renderer, or
-  its render pass, is drawing, which is the prop a selection names.
+  inside a `vtkImageStack`, an assembly or a `vtkLODProp3D` the id of the prop
+  the renderer, or its render pass, is drawing, which is the prop a selection
+  names.
 - `vtkWebGPUHardwareSelector` returned point ids as cell ids when a selection
   of cells followed a selection of points with no frame in between. It now
   draws an ordinary frame first in that case.

@@ -174,6 +174,12 @@ bool Holds(vtkProp* container, vtkProp* target)
   {
     return container == target;
   }
+  // A prop that draws through others registers itself as their consumer. That covers the ones
+  // that keep no collection of parts, as vtkLODProp3D with its levels of detail.
+  if (target != nullptr && target->IsConsumer(container))
+  {
+    return true;
+  }
   if (auto* stack = vtkImageStack::SafeDownCast(container))
   {
     return stack->HasImage(vtkImageSlice::SafeDownCast(target)) != 0;

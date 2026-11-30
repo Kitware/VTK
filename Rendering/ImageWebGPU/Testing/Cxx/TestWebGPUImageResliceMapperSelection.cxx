@@ -16,6 +16,7 @@
 #include "vtkImageSlice.h"
 #include "vtkImageStack.h"
 #include "vtkInformation.h"
+#include "vtkLODProp3D.h"
 #include "vtkNew.h"
 #include "vtkPlane.h"
 #include "vtkPolyDataMapper.h"
@@ -300,6 +301,34 @@ int TestWebGPUImageResliceMapperSelection(int, char*[])
   // stack that draws it. Only one of them can be picked here. A mapper that follows the camera
   // refuses a prop that is reached in more than one way, so this one has a fixed slice plane.
   renderer->RemoveViewProp(assembly);
+
+  // vtkLODProp3D draws an image through a vtkImageSlice it keeps to itself. The renderer knows
+  // the vtkLODProp3D, which is what the selection names. It keeps no collection of its levels
+  // of detail to look the slice up in, and is the consumer of each instead.
+  vtkNew<vtkImageResliceMapper> lodCreated;
+  auto* lodMapper = vtkWebGPUImageResliceMapper::SafeDownCast(lodCreated);
+  lodMapper->SetInputData(image);
+  lodMapper->SliceFacesCameraOn();
+  lodMapper->SliceAtFocalPointOn();
+  lodMapper->JumpToNearestSliceOn();
+  vtkNew<vtkImageProperty> lodProperty;
+  lodProperty->SetInterpolationTypeToNearest();
+  vtkNew<vtkLODProp3D> lod;
+  lod->AddLOD(lodMapper, lodProperty, 0.0);
+  renderer->AddViewProp(lod);
+  window->Render();
+  if (!lodMapper->GetGPUResliceActive())
+  {
+    std::cout << "FAILED: the image in a vtkLODProp3D was not sliced on the GPU\n";
+    passed = false;
+  }
+  passed &= SelectAt(renderer, lod, vtkDataObject::FIELD_ASSOCIATION_CELLS, 12.5, 9.5, 4.0, cellId,
+    "a cell of an image in a vtkLODProp3D");
+  passed &= SelectAt(renderer, lod, vtkDataObject::FIELD_ASSOCIATION_POINTS, 7.0, 5.0, 4.0, pointId,
+    "a point of an image in a vtkLODProp3D");
+  window->Render();
+  renderer->RemoveViewProp(lod);
+
   vtkNew<vtkImageResliceMapper> fixedMapper;
   fixedMapper->SetInputData(image);
   fixedMapper->SliceFacesCameraOff();

@@ -160,11 +160,14 @@ them may do anything, so it goes to the CPU.
 The fragment shader writes what `vtkWebGPUHardwareSelector` reads: the id of
 the point or of the cell of the image in the middle of the slab, and the id of
 the prop. The prop is the one the renderer holds. For an image in a
-`vtkImageStack` or in an assembly that is the stack or the assembly, and the
-mapper asks `vtkWebGPURenderer::GetCurrentPropId()` which of its props the
-renderer is drawing. A stack is selected through its active image, so the other
-images write no ids. Neither do the background around the image, the backing,
-and a voxel without any opacity.
+`vtkImageStack`, in an assembly or in a `vtkLODProp3D` that is the stack, the
+assembly or the `vtkLODProp3D`, and the mapper asks
+`vtkWebGPURenderer::GetCurrentPropId()` which of its props the renderer is
+drawing. The mapper accepts that prop when it holds the slice among its images
+or parts, or is registered as a consumer of the slice, which is how a
+`vtkLODProp3D` keeps its levels of detail. A stack is selected through its
+active image, so the other images write no ids. Neither do the background
+around the image, the backing, and a voxel without any opacity.
 
 The ids are 32 bit integers that the selector reads as `int`. An image with
 more points than that, which `Streaming` makes possible, can only be selected
