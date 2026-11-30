@@ -682,6 +682,20 @@ def test_failed_assignment_restores_soa_block():
     assert_array_equal(numpy.asarray(soa), [[1.0, 0.0], [0.0, 2.0]])
 
 
+def test_assign_partitioned_masked_value():
+    """A partitioned value keeps the masks of its blocks, as the same
+    masked array would."""
+    for value in (numpy.ma.array([9.0, 8.0], mask=[True, False]),
+                  VTKPartitionedArray([numpy.ma.array([9.0], mask=[True]),
+                                       numpy.ma.array([8.0])])):
+        p = VTKPartitionedArray([numpy.ma.array([1.0, 2.0])])
+        p[numpy.nonzero(p)] = value
+        block = p.arrays[0]
+        check(numpy.ma.getmaskarray(block).tolist() == [True, False]
+              and block[1] == 8.0,
+              f"assigning {type(value).__name__}: {block!r}")
+
+
 def test_implicit_blocks_stay_implicit():
     """shape, len and scalar indexing don't compute an implicit block's values."""
     from vtkmodules.vtkCommonCore import vtkConstantArray
@@ -735,6 +749,7 @@ test_where_mixed_dtypes()
 test_assign_through_nonzero_like_numpy()
 test_implicit_blocks_stay_implicit()
 test_failed_assignment_restores_soa_block()
+test_assign_partitioned_masked_value()
 
 if errors:
     print(f"\n{errors} error(s) found!")

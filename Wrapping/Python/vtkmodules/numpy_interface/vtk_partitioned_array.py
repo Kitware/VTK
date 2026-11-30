@@ -68,6 +68,15 @@ def _broadcast_value(value, shape):
     return numpy.broadcast_to(value, shape)
 
 
+def _join_blocks(array):
+    """The values of a partitioned array as one array. Keeps the masks of
+    masked blocks, which numpy.asarray() drops."""
+    blocks = [b for b in array.arrays if b is not NoneArray]
+    if _builtin_any(isinstance(b, numpy.ma.MaskedArray) for b in blocks):
+        return numpy.ma.concatenate([numpy.ma.atleast_1d(b) for b in blocks])
+    return numpy.asarray(array)
+
+
 def _write_block(array, bi, value):
     """array[bi] = value for a block and a tuple of index arrays. The setter
     of SOA arrays takes rows and one component, so write those one by one."""
@@ -300,7 +309,7 @@ class VTKPartitionedArray(object):
         trailing = () if reference is None else _block_shape(reference)[len(index):]
         shape = (_builtin_sum(counts),) + trailing
         # Copy the value, which can be a view of a block written below.
-        value = numpy.array(numpy.asarray(value) if isinstance(value, VTKPartitionedArray)
+        value = numpy.array(_join_blocks(value) if isinstance(value, VTKPartitionedArray)
                             else value, subok=True)
         # As in numpy, the value can have extra leading dimensions of length 1.
         while value.ndim > len(shape) and value.shape[0] == 1:
