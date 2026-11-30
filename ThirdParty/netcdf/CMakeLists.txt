@@ -6,6 +6,14 @@ vtk_third_party_extract(
   VERSION_FROM_TAG
     tag  netcdf_version "^for/vtk-[0-9]*-([0-9\\.]+)$")
 
+# The bundled netcdf_meta.h.in expects these. They are used by the Exodus
+# library, through vtk_netcdf.h, to check the netcdf version and features.
+if (netcdf_version MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)")
+  set(netCDF_VERSION_MAJOR "${CMAKE_MATCH_1}")
+  set(netCDF_VERSION_MINOR "${CMAKE_MATCH_2}")
+  set(netCDF_VERSION_PATCH "${CMAKE_MATCH_3}")
+endif ()
+
 vtk_module_third_party(
   INTERNAL
     LICENSE_FILES
