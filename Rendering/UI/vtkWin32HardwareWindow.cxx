@@ -416,6 +416,18 @@ void vtkWin32HardwareWindow::SetCurrentCursor(int shape)
       cursorName = IDC_ARROW;
 #endif
       break;
+    case VTK_CURSOR_IBEAM:
+      cursorName = IDC_IBEAM;
+      break;
+    case VTK_CURSOR_WAIT:
+      cursorName = IDC_WAIT;
+      break;
+    case VTK_CURSOR_PROGRESS:
+      cursorName = IDC_APPSTARTING;
+      break;
+    case VTK_CURSOR_NOTALLOWED:
+      cursorName = IDC_NO;
+      break;
     case VTK_CURSOR_CROSSHAIR:
       cursorName = IDC_CROSS;
       break;

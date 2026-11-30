@@ -100,6 +100,7 @@ DEFINE_POINTER_TO_FUNCTION(vtkXrmDestroyDatabase);
 #if VTK_HAVE_XCURSOR
 static void* libXcursor = nullptr;
 DEFINE_POINTER_TO_FUNCTION(vtkXcursorFilenameLoadCursor);
+DEFINE_POINTER_TO_FUNCTION(vtkXcursorLibraryLoadCursor);
 #endif
 
 #define LOAD_POINTER_TO_FUNCTION(lib, symbol, name)                                                \
@@ -219,6 +220,7 @@ extern "C"
         return;
       }
       LOAD_POINTER_TO_FUNCTION(libXcursor, XcursorFilenameLoadCursor, vtkXcursorFilenameLoadCursor);
+      LOAD_POINTER_TO_FUNCTION(libXcursor, XcursorLibraryLoadCursor, vtkXcursorLibraryLoadCursor);
 #endif
     }
   }
@@ -305,6 +307,7 @@ extern "C"
 // Xcursor API
 #if VTK_HAVE_XCURSOR
       NULLIFY_POINTER_TO_FUNCTION(vtkXcursorFilenameLoadCursor);
+      NULLIFY_POINTER_TO_FUNCTION(vtkXcursorLibraryLoadCursor);
 #endif
       if (libX11)
       {

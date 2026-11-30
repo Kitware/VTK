@@ -174,6 +174,10 @@ protected:
   Cursor XCSizeSE;
   Cursor XCSizeSW;
   Cursor XCHand;
+  Cursor XCIbeam;
+  Cursor XCWait;
+  Cursor XCProgress;
+  Cursor XCNotAllowed;
   Cursor XCCustom;
 
 private:

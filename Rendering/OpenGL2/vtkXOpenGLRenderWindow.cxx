@@ -314,6 +314,10 @@ vtkXOpenGLRenderWindow::vtkXOpenGLRenderWindow()
   this->XCSizeSE = 0;
   this->XCSizeSW = 0;
   this->XCHand = 0;
+  this->XCIbeam = 0;
+  this->XCWait = 0;
+  this->XCProgress = 0;
+  this->XCNotAllowed = 0;
   this->XCCustom = 0;
 
   auto loadFunc = [](void*, const char* name) -> VTKOpenGLAPIProc
@@ -822,6 +826,22 @@ void vtkXOpenGLRenderWindow::DestroyWindow()
     {
       vtkXFreeCursor(this->DisplayId, this->XCHand);
     }
+    if (this->XCIbeam)
+    {
+      vtkXFreeCursor(this->DisplayId, this->XCIbeam);
+    }
+    if (this->XCWait)
+    {
+      vtkXFreeCursor(this->DisplayId, this->XCWait);
+    }
+    if (this->XCProgress)
+    {
+      vtkXFreeCursor(this->DisplayId, this->XCProgress);
+    }
+    if (this->XCNotAllowed)
+    {
+      vtkXFreeCursor(this->DisplayId, this->XCNotAllowed);
+    }
     if (this->XCCustom)
     {
       vtkXFreeCursor(this->DisplayId, this->XCCustom);
@@ -838,6 +858,10 @@ void vtkXOpenGLRenderWindow::DestroyWindow()
   this->XCSizeSE = 0;
   this->XCSizeSW = 0;
   this->XCHand = 0;
+  this->XCIbeam = 0;
+  this->XCWait = 0;
+  this->XCProgress = 0;
+  this->XCNotAllowed = 0;
   this->XCCustom = 0;
 
   if (this->OwnContext && this->Internal->ContextId)
@@ -1958,6 +1982,68 @@ void vtkXOpenGLRenderWindow::SetCurrentCursor(int shape)
         this->XCHand = vtkXCreateFontCursor(this->DisplayId, XC_hand1);
       }
       vtkXDefineCursor(this->DisplayId, this->WindowId, this->XCHand);
+      break;
+    case VTK_CURSOR_IBEAM:
+      if (!this->XCIbeam)
+      {
+        this->XCIbeam = vtkXCreateFontCursor(this->DisplayId, XC_xterm);
+      }
+      vtkXDefineCursor(this->DisplayId, this->WindowId, this->XCIbeam);
+      break;
+    case VTK_CURSOR_WAIT:
+      if (!this->XCWait)
+      {
+        this->XCWait = vtkXCreateFontCursor(this->DisplayId, XC_watch);
+      }
+      vtkXDefineCursor(this->DisplayId, this->WindowId, this->XCWait);
+      break;
+    case VTK_CURSOR_PROGRESS:
+    {
+      Cursor cursor = this->XCProgress;
+      if (!cursor)
+      {
+#if VTK_HAVE_XCURSOR
+        if (vtkXcursorLibraryLoadCursor)
+        {
+          cursor = vtkXcursorLibraryLoadCursor(this->DisplayId, "left_ptr_watch");
+          if (!cursor)
+          {
+            cursor = vtkXcursorLibraryLoadCursor(this->DisplayId, "progress");
+          }
+          this->XCProgress = cursor;
+        }
+#endif
+      }
+      if (!cursor)
+      {
+        if (!this->XCWait)
+        {
+          this->XCWait = vtkXCreateFontCursor(this->DisplayId, XC_watch);
+        }
+        cursor = this->XCWait;
+      }
+      vtkXDefineCursor(this->DisplayId, this->WindowId, cursor);
+      break;
+    }
+    case VTK_CURSOR_NOTALLOWED:
+      if (!this->XCNotAllowed)
+      {
+#if VTK_HAVE_XCURSOR
+        if (vtkXcursorLibraryLoadCursor)
+        {
+          this->XCNotAllowed = vtkXcursorLibraryLoadCursor(this->DisplayId, "not-allowed");
+          if (!this->XCNotAllowed)
+          {
+            this->XCNotAllowed = vtkXcursorLibraryLoadCursor(this->DisplayId, "crossed_circle");
+          }
+        }
+#endif
+        if (!this->XCNotAllowed)
+        {
+          this->XCNotAllowed = vtkXCreateFontCursor(this->DisplayId, XC_X_cursor);
+        }
+      }
+      vtkXDefineCursor(this->DisplayId, this->WindowId, this->XCNotAllowed);
       break;
     case VTK_CURSOR_CUSTOM:
 #if VTK_HAVE_XCURSOR

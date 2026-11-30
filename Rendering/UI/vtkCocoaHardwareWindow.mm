@@ -345,6 +345,16 @@ void vtkCocoaHardwareWindow::SetCurrentCursor(int shape)
     case VTK_CURSOR_HAND:
       cursor = [NSCursor pointingHandCursor];
       break;
+    case VTK_CURSOR_IBEAM:
+      cursor = [NSCursor IBeamCursor];
+      break;
+    case VTK_CURSOR_WAIT:
+    case VTK_CURSOR_PROGRESS:
+      cursor = [NSCursor arrowCursor];
+      break;
+    case VTK_CURSOR_NOTALLOWED:
+      cursor = [NSCursor operationNotAllowedCursor];
+      break;
     case VTK_CURSOR_CROSSHAIR:
       cursor = [NSCursor crosshairCursor];
       break;
