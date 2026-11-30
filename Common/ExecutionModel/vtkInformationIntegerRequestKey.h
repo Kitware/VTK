@@ -14,8 +14,11 @@
  * value matched the value in the data object's information. If not, it will ask
  * the pipeline to execute.
  *
- * The best way to use this class is to subclass it to set the DataKey data member.
- * This is usually done in the subclass' constructor.
+ * The value is stored in the data object's information under the request key
+ * itself, unless a subclass sets the DataKey data member to another key (usually
+ * in its constructor), as vtkEnsembleSource and vtkExtentTranslator do. So a key
+ * made with MakeKey (from Python, say) runs its producer again only when the
+ * request changes.
  */
 
 #ifndef vtkInformationIntegerRequestKey_h
