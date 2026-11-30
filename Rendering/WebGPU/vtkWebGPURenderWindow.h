@@ -406,6 +406,17 @@ protected:
    */
   virtual std::string MakeDefaultWindowNameWithBackend();
 
+  /**
+   * Finish and submit the current command encoder, if any.
+   */
+  void SubmitCommandEncoder();
+
+  /**
+   * Submit the eye's raster passes and run its post-render compute and post-raster props.
+   * Leaves a command encoder open.
+   */
+  void CompleteEye();
+
 private:
   // For accessing SubmitCommandBuffer to submit custom prop render work
   friend class vtkWebGPUComputeOcclusionCuller;

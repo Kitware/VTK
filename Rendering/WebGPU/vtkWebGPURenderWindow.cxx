@@ -1586,33 +1586,38 @@ void vtkWebGPURenderWindow::Start()
 }
 
 //------------------------------------------------------------------------------
+void vtkWebGPURenderWindow::SubmitCommandEncoder()
+{
+  if (this->CommandEncoder == nullptr)
+  {
+    return;
+  }
+  WGPUCommandBufferDescriptor cmdBufDesc = WGPU_COMMAND_BUFFER_DESCRIPTOR_INIT;
+  // Keep the command buffer alive until it has been submitted.
+  vtkWebGPU::CommandBuffer wrapper =
+    vtkWebGPU::CommandBuffer::Acquire(wgpuCommandEncoderFinish(this->CommandEncoder, &cmdBufDesc));
+  WGPUCommandBuffer cmdBuffer = wrapper;
+  vtkWebGPU::ReleaseAndNull(this->CommandEncoder, wgpuCommandEncoderRelease);
+  this->FlushCommandBuffers(1, &cmdBuffer);
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPURenderWindow::CompleteEye()
+{
+  this->SubmitCommandEncoder();
+  this->PostRenderComputePipelines();
+  this->CreateCommandEncoder();
+  this->PostRasterizationRender();
+}
+
+//------------------------------------------------------------------------------
 void vtkWebGPURenderWindow::Frame()
 {
   vtkDebugMacro(<< __func__);
   vtkWebGPUCheckUnconfigured(this);
   this->Superclass::Frame();
 
-  WGPUCommandBufferDescriptor cmdBufDesc = WGPU_COMMAND_BUFFER_DESCRIPTOR_INIT;
-  // Flushing the commands for the props to be rendered
-  if (this->CommandEncoder != nullptr)
-  {
-    // Keep the C++ wrapper alive for the duration of the flush so the command buffer is not
-    // released before it is submitted.
-    vtkWebGPU::CommandBuffer cmdBufferWrapper = vtkWebGPU::CommandBuffer::Acquire(
-      wgpuCommandEncoderFinish(this->CommandEncoder, &cmdBufDesc));
-    WGPUCommandBuffer cmdBuffer = cmdBufferWrapper;
-
-    vtkWebGPU::ReleaseAndNull(this->CommandEncoder, wgpuCommandEncoderRelease);
-    this->FlushCommandBuffers(1, &cmdBuffer);
-  }
-
-  this->PostRenderComputePipelines();
-
-  // New command encoder for the post rasterization props and the FSQ pass. It is created up front
-  // so that post rasterization mappers can open a render pass on it, now that the attachments of
-  // the main pass have been flushed and are free to be sampled.
-  this->CreateCommandEncoder();
-  this->PostRasterizationRender();
+  this->CompleteEye();
 
   // The full-screen-quad pass copies the offscreen attachment to the surface. Without a surface
   // the attachment is already the final image, and GetPixelData() reads it from there.
@@ -1621,13 +1626,7 @@ void vtkWebGPURenderWindow::Frame()
     this->RenderOffscreenTexture();
   }
 
-  // Flushing the post rasterization and FSQ render passes
-  vtkWebGPU::CommandBuffer fsqCmdBufferWrapper =
-    vtkWebGPU::CommandBuffer::Acquire(wgpuCommandEncoderFinish(this->CommandEncoder, &cmdBufDesc));
-  WGPUCommandBuffer cmdBuffer = fsqCmdBufferWrapper;
-
-  vtkWebGPU::ReleaseAndNull(this->CommandEncoder, wgpuCommandEncoderRelease);
-  this->FlushCommandBuffers(1, &cmdBuffer);
+  this->SubmitCommandEncoder();
 
   if (this->Surface != nullptr)
   {
