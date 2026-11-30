@@ -3,6 +3,8 @@
 #include "vtkInformationVariantKey.h"
 
 #include "vtkInformation.h"
+#include "vtkInformationKeyText.h"
+#include "vtkStringFormatter.h"
 #include "vtkVariant.h"
 
 //------------------------------------------------------------------------------
@@ -101,4 +103,23 @@ vtkVariant* vtkInformationVariantKey::GetWatchAddress(vtkInformation* info)
   }
   return nullptr;
 }
+
+//------------------------------------------------------------------------------
+bool vtkInformationVariantKey::GetValueAsString(vtkInformation* info, std::string& text)
+{
+  if (!this->Has(info))
+  {
+    return false;
+  }
+  text = vtkInformationKeyText::GetTypedVariantText(this->Get(info));
+  return true;
+}
+
+//------------------------------------------------------------------------------
+bool vtkInformationVariantKey::SetValueFromString(vtkInformation* info, const std::string& text)
+{
+  this->Set(info, vtkInformationKeyText::GetTypedVariant(text));
+  return true;
+}
+
 VTK_ABI_NAMESPACE_END

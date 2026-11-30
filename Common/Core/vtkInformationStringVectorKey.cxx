@@ -3,6 +3,8 @@
 #include "vtkInformationStringVectorKey.h"
 
 #include "vtkInformation.h" // For vtkErrorWithObjectMacro
+#include "vtkInformationKeyText.h"
+#include "vtkStringFormatter.h"
 
 #include <algorithm>
 #include <vector>
@@ -140,4 +142,35 @@ void vtkInformationStringVectorKey::Print(ostream& os, vtkInformation* info)
     }
   }
 }
+
+//------------------------------------------------------------------------------
+bool vtkInformationStringVectorKey::GetValueAsString(vtkInformation* info, std::string& text)
+{
+  if (!this->Has(info))
+  {
+    return false;
+  }
+  // The count first, so that an empty vector differs from one empty string.
+  const int length = this->Length(info);
+  text = vtk::to_string(length);
+  for (int i = 0; i < length; ++i)
+  {
+    text += " " + vtkInformationKeyText::Encode(this->Get(info, i));
+  }
+  return true;
+}
+
+//------------------------------------------------------------------------------
+bool vtkInformationStringVectorKey::SetValueFromString(
+  vtkInformation* info, const std::string& text)
+{
+  this->Remove(info);
+  const std::vector<std::string> values = vtkInformationKeyText::Split(text);
+  for (size_t i = 1; i < values.size(); ++i)
+  {
+    this->Append(info, vtkInformationKeyText::Decode(values[i]));
+  }
+  return true;
+}
+
 VTK_ABI_NAMESPACE_END

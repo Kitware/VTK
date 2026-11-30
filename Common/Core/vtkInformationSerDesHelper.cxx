@@ -191,6 +191,11 @@ static nlohmann::json Serialize_vtkInformation(vtkObjectBase* object, vtkSeriali
       keyState["Value"] = serializer->SerializeJSON(reinterpret_cast<vtkObjectBase*>(
         information->Get(static_cast<vtkInformationDataObjectKey*>(key))));
     }
+    else if (std::string text; key->GetValueAsString(information, text))
+    {
+      // A key of another class that can write its value as text.
+      keyState["Value"] = text;
+    }
     dst.push_back(keyState);
     iter->GoToNextItem();
   }
@@ -344,6 +349,11 @@ static bool Deserialize_vtkInformation(
       success &= deserializer->DeserializeJSON(keyState["Value"]["Id"], obj);
       information->Set(static_cast<vtkInformationDataObjectKey*>(key),
         reinterpret_cast<vtkDataObject*>(obj.GetPointer()));
+    }
+    else if (keyState.contains("Value") && keyState["Value"].is_string())
+    {
+      // A key of another class that can read its value from text.
+      key->SetValueFromString(information, keyState["Value"].get<std::string>());
     }
   }
   return success;

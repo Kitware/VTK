@@ -140,6 +140,20 @@ void vtkInformationKey::Print(ostream& os, vtkInformation* info)
 }
 
 //------------------------------------------------------------------------------
+bool vtkInformationKey::GetValueAsString(
+  vtkInformation* vtkNotUsed(info), std::string& vtkNotUsed(text))
+{
+  return false;
+}
+
+//------------------------------------------------------------------------------
+bool vtkInformationKey::SetValueFromString(
+  vtkInformation* vtkNotUsed(info), const std::string& vtkNotUsed(text))
+{
+  return false;
+}
+
+//------------------------------------------------------------------------------
 void vtkInformationKey::ReportAsObjectBase(vtkInformation* info, vtkGarbageCollector* collector)
 {
   vtkInformationKeyToInformationFriendship::ReportAsObjectBase(info, this, collector);

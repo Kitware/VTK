@@ -416,6 +416,7 @@ endif ()
 set(sources
   vtkArrayIteratorTemplateInstantiate.cxx
   vtkGenericDataArray.cxx
+  vtkInformationKeyText.cxx
   vtkStringFormatter.cxx
   vtkValueFromString.cxx
 
@@ -629,6 +630,7 @@ set(nowrap_headers
   vtkGenericDataArrayLookupHelper.h
   vtkHashCombiner.h
   vtkImplicitArrayTraits.h
+  vtkInformationKeyText.h
   vtkInherits.h
   vtkKeys.h
   vtkKeysTraits.h

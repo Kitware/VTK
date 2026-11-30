@@ -64,6 +64,14 @@ public:
    */
   void Print(ostream& os, vtkInformation* info) override;
 
+  ///@{
+  /**
+   * Write the value as text, and read it back. See vtkInformationKey.
+   */
+  bool GetValueAsString(vtkInformation* info, std::string& text) override;
+  bool SetValueFromString(vtkInformation* info, const std::string& text) override;
+  ///@}
+
 protected:
   // The required length of the vector value (-1 is no restriction).
   int RequiredLength;

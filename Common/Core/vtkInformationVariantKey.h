@@ -59,6 +59,14 @@ public:
    */
   void Print(ostream& os, vtkInformation* info) override;
 
+  ///@{
+  /**
+   * Write the value as text, and read it back. See vtkInformationKey.
+   */
+  bool GetValueAsString(vtkInformation* info, std::string& text) override;
+  bool SetValueFromString(vtkInformation* info, const std::string& text) override;
+  ///@}
+
 protected:
   /**
    * Get the address at which the actual value is stored.  This is

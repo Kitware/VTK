@@ -3,6 +3,8 @@
 #include "vtkInformationDoubleKey.h"
 
 #include "vtkInformation.h"
+#include "vtkInformationKeyText.h"
+#include "vtkStringFormatter.h"
 
 //------------------------------------------------------------------------------
 VTK_ABI_NAMESPACE_BEGIN
@@ -97,4 +99,23 @@ double* vtkInformationDoubleKey::GetWatchAddress(vtkInformation* info)
   }
   return nullptr;
 }
+
+//------------------------------------------------------------------------------
+bool vtkInformationDoubleKey::GetValueAsString(vtkInformation* info, std::string& text)
+{
+  if (!this->Has(info))
+  {
+    return false;
+  }
+  text = vtk::to_string(this->Get(info));
+  return true;
+}
+
+//------------------------------------------------------------------------------
+bool vtkInformationDoubleKey::SetValueFromString(vtkInformation* info, const std::string& text)
+{
+  this->Set(info, vtkInformationKeyText::ParseValue<double>(text));
+  return true;
+}
+
 VTK_ABI_NAMESPACE_END
