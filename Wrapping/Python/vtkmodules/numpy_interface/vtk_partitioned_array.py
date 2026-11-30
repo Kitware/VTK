@@ -289,7 +289,8 @@ class VTKPartitionedArray(object):
     def _set_block_index(self, index, value):
         """Assign through per-block indices, as numpy.nonzero() returns them.
         The value broadcasts against the whole selection, as in numpy. If a
-        block can't be written, the blocks written before it are restored."""
+        block can't be written, it and the blocks written before it are
+        restored."""
         block_indices = [tuple(i._arrays[k] for i in index)
                          for k in range(len(self._arrays))]
         counts = [0 if array is NoneArray or _builtin_any(i is NoneArray for i in bi)
@@ -320,12 +321,20 @@ class VTKPartitionedArray(object):
                     self._arrays[k] = block[0]
                     undo.append(lambda k=k, old=array: self._arrays.__setitem__(k, old))
                 else:
+                    # Before writing: an SOA block is written one component
+                    # at a time, and can fail after some are written.
                     old = _block_values(array)[bi]
-                    _write_block(array, bi, v)
                     undo.append(lambda a=array, bi=bi, old=old: _write_block(a, bi, old))
+                    _write_block(array, bi, v)
         except BaseException:
             for restore in reversed(undo):
-                restore()
+                # A block that couldn't be written at all, such as an
+                # implicit array, can't be restored either. The other
+                # blocks still are, and the original error is raised.
+                try:
+                    restore()
+                except Exception:
+                    pass
             raise
 
     def __getitem__(self, index) -> Union[List, "VTKPartitionedArray", numpy.ndarray]:

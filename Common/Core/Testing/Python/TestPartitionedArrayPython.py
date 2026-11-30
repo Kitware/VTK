@@ -668,6 +668,20 @@ def test_assign_through_nonzero_like_numpy():
           == [[True, False, True], [True, False]], "assigning numpy.ma.masked")
 
 
+def test_failed_assignment_restores_soa_block():
+    """A value that fails to convert partway through an SOA block, written
+    one component at a time, leaves the block as it was."""
+    from vtkmodules.util.numpy_support import numpy_to_vtk_soa
+    soa = numpy_to_vtk_soa([numpy.array([1.0, 0.0]), numpy.array([0.0, 2.0])])
+    p = VTKPartitionedArray([soa])
+    try:
+        p[numpy.nonzero(p)] = [7, "invalid"]
+        check(False, "assigning [7, 'invalid'] didn't raise")
+    except ValueError:
+        pass
+    assert_array_equal(numpy.asarray(soa), [[1.0, 0.0], [0.0, 2.0]])
+
+
 def test_implicit_blocks_stay_implicit():
     """shape, len and scalar indexing don't compute an implicit block's values."""
     from vtkmodules.vtkCommonCore import vtkConstantArray
@@ -720,6 +734,7 @@ test_where_like_one_array()
 test_where_mixed_dtypes()
 test_assign_through_nonzero_like_numpy()
 test_implicit_blocks_stay_implicit()
+test_failed_assignment_restores_soa_block()
 
 if errors:
     print(f"\n{errors} error(s) found!")
