@@ -40,6 +40,7 @@ vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   TestPBRDumpTextures.cxx,NO_DATA,NO_VALID
   TestReportWebGPUCapabilities.cxx,NO_DATA,NO_VALID
   TestRenderWindowChangeDeviceLater.cxx,NO_DATA,NO_SERDES
+  TestStereoEyeCompletion.cxx,NO_DATA,NO_VALID
   TestWebGPUTextureDataUpdates.cxx,NO_DATA,NO_VALID
   TestWebGPUUniforms.cxx,NO_DATA,NO_VALID
   TestWebGPUContextDevice2DLines.cxx
@@ -67,6 +68,7 @@ set_property(TEST
   VTK::RenderingWebGPUCxx-TestDeepFramebufferImageBasedLighting
   VTK::RenderingWebGPUCxx-TestDeepFramebufferOpaqueOcclusion
   VTK::RenderingWebGPUCxx-TestTriangleStrips
+  VTK::RenderingWebGPUCxx-TestStereoEyeCompletion
   APPEND PROPERTY FAIL_REGULAR_EXPRESSION "Validation error")
 
 # The test compiles a broken shader on purpose and checks the error it logs.

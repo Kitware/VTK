@@ -1651,6 +1651,7 @@ void vtkWebGPURenderWindow::Frame()
 
   // Geometry and resolve commands have been submitted. Read back only the small
   // diagnostics buffer, without waiting for it on the interactive render path.
+  // For two-eye stereo, these statistics describe only the right eye.
   for (auto renderer : vtk::Range(this->Renderers))
   {
     if (auto* webgpu = vtkWebGPURenderer::SafeDownCast(renderer); webgpu && webgpu->GetDraw())
@@ -1700,7 +1701,36 @@ void vtkWebGPURenderWindow::End()
 }
 
 //------------------------------------------------------------------------------
-void vtkWebGPURenderWindow::StereoMidpoint() {}
+void vtkWebGPURenderWindow::StereoMidpoint()
+{
+  if (this->StereoType == VTK_STEREO_CRYSTAL_EYES && !this->WarnedCrystalEyes)
+  {
+    vtkWarningMacro(
+      << "Quad-buffer stereo is not supported by the WebGPU backend; the right eye is shown.");
+    this->WarnedCrystalEyes = true;
+  }
+  const bool twoEyes = this->StereoType != VTK_STEREO_LEFT && this->StereoType != VTK_STEREO_RIGHT;
+  if (twoEyes)
+  {
+    this->CompleteEye();
+  }
+  for (auto renderer : vtk::Range(this->Renderers))
+  {
+    renderer->StereoMidpoint();
+  }
+  if (twoEyes)
+  {
+    // Submit all consumers of the left eye's buffers before the right eye writes them.
+    this->SubmitCommandEncoder();
+    this->CreateCommandEncoder();
+  }
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPURenderWindow::StereoRenderComplete()
+{
+  // The inherited implementation composites on the CPU from pixels read back at the midpoint.
+}
 
 //------------------------------------------------------------------------------
 const char* vtkWebGPURenderWindow::GetRenderingBackend()

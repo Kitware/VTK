@@ -110,10 +110,11 @@ public:
   VTK_MAYSUSPEND bool RenderWithCheckedDeepFramebuffer(int maxFrames = 4);
 
   /**
-   * Intermediate method performs operations required between the rendering
-   * of the left and right eye.
+   * Complete and submit the left eye before preparing the right eye, and forward
+   * renderer midpoint callbacks. Single-eye types only forward the callbacks.
    */
   void StereoMidpoint() override;
+  void StereoRenderComplete() override;
   void Frame() override;
 
   const char* GetRenderingBackend() override;
@@ -643,6 +644,7 @@ private:
   virtual void SyncWithHardware();
 
   bool RenderTexturesSetup = false;
+  bool WarnedCrystalEyes = false;
 
   WGPUSurface Surface = nullptr;
   WGPUTexture SurfaceTexture = nullptr;
