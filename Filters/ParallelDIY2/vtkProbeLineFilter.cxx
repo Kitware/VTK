@@ -21,11 +21,11 @@
 #include "vtkLineSource.h"
 #include "vtkMath.h"
 #include "vtkMathUtilities.h"
-#include "vtkMultiBlockDataSet.h"
 #include "vtkMultiProcessController.h"
 #include "vtkNew.h"
 #include "vtkObjectFactory.h"
 #include "vtkPProbeFilter.h"
+#include "vtkPartitionedDataSetCollection.h"
 #include "vtkPointData.h"
 #include "vtkPointSet.h"
 #include "vtkPoints.h"
@@ -878,7 +878,7 @@ int vtkProbeLineFilter::RequestData(
   auto* output = outInfo->Get(vtkDataObject::DATA_OBJECT());
   bool outputIsValid = this->AggregateAsPolyData
     ? vtkPolyData::SafeDownCast(output) != nullptr
-    : vtkMultiBlockDataSet::SafeDownCast(output) != nullptr;
+    : vtkPartitionedDataSetCollection::SafeDownCast(output) != nullptr;
   if (!output || !input || !samplerLocal || !outputIsValid)
   {
     vtkErrorMacro("Missing input or output");
@@ -922,9 +922,9 @@ int vtkProbeLineFilter::RequestData(
   }
   this->Internal->UpdateLocators(input, tolerance);
 
-  // For each cell create the line that probe all data and add it to the resulting multiblock
+  // For each cell create the line that probe all data and add it as an entry of the collection
   auto samplerCellsIt = vtkSmartPointer<vtkCellIterator>::Take(sampler->NewCellIterator());
-  vtkNew<vtkMultiBlockDataSet> multiBlockOutput;
+  vtkNew<vtkPartitionedDataSetCollection> lines;
   for (samplerCellsIt->InitTraversal(); !samplerCellsIt->IsDoneWithTraversal();
        samplerCellsIt->GoToNextCell())
   {
@@ -932,9 +932,7 @@ int vtkProbeLineFilter::RequestData(
     {
       auto polyline = this->CreateSamplingPolyLine(
         sampler->GetPoints(), samplerCellsIt->GetPointIds(), input, tolerance);
-      const unsigned int block = multiBlockOutput->GetNumberOfBlocks();
-      multiBlockOutput->SetNumberOfBlocks(block + 1);
-      multiBlockOutput->SetBlock(block, polyline);
+      lines->SetPartition(lines->GetNumberOfPartitionedDataSets(), 0, polyline);
     }
   }
 
@@ -943,16 +941,16 @@ int vtkProbeLineFilter::RequestData(
     vtkNew<vtkAppendDataSets> appender;
     appender->SetMergePoints(false);
     appender->SetOutputDataSetType(VTK_POLY_DATA);
-    for (unsigned int i = 0; i < multiBlockOutput->GetNumberOfBlocks(); ++i)
+    for (unsigned int i = 0; i < lines->GetNumberOfPartitionedDataSets(); ++i)
     {
-      appender->AddInputData(multiBlockOutput->GetBlock(i));
+      appender->AddInputData(lines->GetPartition(i, 0));
     }
     appender->Update();
     output->ShallowCopy(appender->GetOutputDataObject(0));
   }
   else
   {
-    output->ShallowCopy(multiBlockOutput);
+    output->ShallowCopy(lines);
   }
 
   return 1;
@@ -1362,10 +1360,10 @@ int vtkProbeLineFilter::RequestDataObject(vtkInformation* vtkNotUsed(request),
   }
   else
   {
-    vtkMultiBlockDataSet* output = vtkMultiBlockDataSet::GetData(outInfo);
+    vtkPartitionedDataSetCollection* output = vtkPartitionedDataSetCollection::GetData(outInfo);
     if (!output)
     {
-      auto newOutput = vtkSmartPointer<vtkMultiBlockDataSet>::New();
+      auto newOutput = vtkSmartPointer<vtkPartitionedDataSetCollection>::New();
       outInfo->Set(vtkDataObject::DATA_OBJECT(), newOutput);
     }
   }

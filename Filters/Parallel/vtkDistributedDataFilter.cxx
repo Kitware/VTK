@@ -6,12 +6,16 @@
 
 #include "vtkAppendFilter.h"
 #include "vtkBSPCuts.h"
+#include "vtkCompositeDataSet.h"
+#include "vtkDataObjectTypes.h"
 #include "vtkInformation.h"
 #include "vtkInformationVector.h"
-#include "vtkMultiBlockDataSet.h"
 #include "vtkMultiProcessController.h"
+#include "vtkNew.h"
 #include "vtkObjectFactory.h"
 #include "vtkPKdTree.h"
+#include "vtkPartitionedDataSet.h"
+#include "vtkPartitionedDataSetCollection.h"
 #include "vtkStreamingDemandDrivenPipeline.h"
 #include "vtkUnstructuredGrid.h"
 
@@ -258,7 +262,16 @@ int vtkDistributedDataFilter::RequestData(vtkInformation* vtkNotUsed(request),
     return 0;
   }
 
-  if (outputCD)
+  auto outputPDC = vtkPartitionedDataSetCollection::SafeDownCast(outputCD);
+  if (auto inputPDS = vtkPartitionedDataSet::SafeDownCast(input); inputPDS && outputPDC)
+  {
+    // A vtkPartitionedDataSet becomes the only entry of the collection.
+    vtkNew<vtkPartitionedDataSet> entry;
+    entry->CompositeShallowCopy(inputPDS);
+    outputPDC->SetNumberOfPartitionedDataSets(1);
+    outputPDC->SetPartitionedDataSet(0, entry);
+  }
+  else if (outputCD)
   {
     outputCD->CompositeShallowCopy(vtkCompositeDataSet::SafeDownCast(input));
   }
@@ -291,16 +304,22 @@ int vtkDistributedDataFilter::RequestDataObject(
   if (input)
   {
     vtkDataObject* output = vtkDataObject::GetData(outInfo);
-    // If input is composite dataset, output is a vtkMultiBlockDataSet of
-    // unstructrued grids.
+    // If input is a vtkMultiBlockDataSet, output is a vtkMultiBlockDataSet of
+    // unstructured grids.
+    // If input is another composite dataset, output is a vtkPartitionedDataSetCollection
+    // of unstructured grids.
     // If input is a dataset, output is an unstructured grid.
-    if (!output || (input->IsA("vtkCompositeDataSet") && !output->IsA("vtkMultiBlockDataSet")) ||
+    const int compositeType = input->GetDataObjectType() == VTK_MULTIBLOCK_DATA_SET
+      ? VTK_MULTIBLOCK_DATA_SET
+      : VTK_PARTITIONED_DATA_SET_COLLECTION;
+    if (!output ||
+      (input->IsA("vtkCompositeDataSet") && output->GetDataObjectType() != compositeType) ||
       (input->IsA("vtkDataSet") && !output->IsA("vtkUnstructuredGrid")))
     {
       vtkDataObject* newOutput = nullptr;
       if (input->IsA("vtkCompositeDataSet"))
       {
-        newOutput = vtkMultiBlockDataSet::New();
+        newOutput = vtkDataObjectTypes::NewDataObject(compositeType);
       }
       else // if (input->IsA("vtkDataSet"))
       {

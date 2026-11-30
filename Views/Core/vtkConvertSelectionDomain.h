@@ -8,11 +8,12 @@
  *
  * vtkConvertSelectionDomain converts a selection from one domain to another
  * using known domain mappings. The domain mappings are described by a
- * vtkMultiBlockDataSet containing one or more vtkTables.
+ * vtkDataObjectTree, such as a vtkMultiBlockDataSet or a
+ * vtkPartitionedDataSetCollection, whose leaves are one or more vtkTables.
  *
  * The first input port is for the input selection (or collection of annotations
  * in a vtkAnnotationLayers object), while the second port
- * is for the multi-block of mappings, and the third port is for the
+ * is for the tree of mappings, and the third port is for the
  * data that is being selected on.
  *
  * If the second or third port is not set, this filter will pass the

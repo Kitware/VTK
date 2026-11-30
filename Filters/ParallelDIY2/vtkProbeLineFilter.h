@@ -5,11 +5,11 @@
  * @brief   probe dataset along a line in parallel
  *
  * This filter probes the input data set along an source dataset composed of `vtkLine` and/or
- * `vtkPolyLine` cells. It outputs a `vtkPolyData`, or a `vtkMultiBlockDataSet` if asked. In
- * the case of a multiblock, each block contains the probe result for a single cell of the
- * source. In the case of a polydata output and multiple input lines, only the first line
+ * `vtkPolyLine` cells. It outputs a `vtkPolyData`, or a `vtkPartitionedDataSetCollection` if
+ * asked. In the case of a collection, each entry contains the probe result for a single cell of
+ * the source. In the case of a polydata output and multiple input lines, only the first line
  * results are returned. Points are sorted along the line or the polyline. Cells are outputted
- * in the same order they were defined in the input (i.e. cells 0 is block 0 of the output).
+ * in the same order they were defined in the input (i.e. cell 0 is entry 0 of the output).
  *
  * The probing can have different sampling patterns. Three are available:
  * * `SAMPLE_LINE_AT_CELL_BOUNDARIES`: The intersection between the input line and the input
@@ -173,8 +173,8 @@ public:
 
   ///@{
   /**
-   * If false then each result from an input line to probe results in a block in a
-   * vtkMultiBlockDataSet. If true then each block is aggregated as a cell in a
+   * If false then each result from an input line to probe results in an entry in a
+   * vtkPartitionedDataSetCollection. If true then each entry is aggregated as a cell in a
    * single dataset and the output type of the filter becomes a vtkPolyData.
    *
    * Default is true.

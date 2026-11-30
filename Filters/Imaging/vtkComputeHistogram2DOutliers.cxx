@@ -5,6 +5,8 @@
 //------------------------------------------------------------------------------
 #include "vtkCollection.h"
 #include "vtkDataArray.h"
+#include "vtkDataObjectTree.h"
+#include "vtkDataObjectTreeRange.h"
 #include "vtkDoubleArray.h"
 #include "vtkIdList.h"
 #include "vtkIdTypeArray.h"
@@ -13,7 +15,6 @@
 #include "vtkImageMedian3D.h"
 #include "vtkInformation.h"
 #include "vtkInformationVector.h"
-#include "vtkMultiBlockDataSet.h"
 #include "vtkObjectFactory.h"
 #include "vtkPointData.h"
 #include "vtkSelectionNode.h"
@@ -81,22 +82,23 @@ int vtkComputeHistogram2DOutliers::RequestData(vtkInformation* vtkNotUsed(reques
       histograms->AddItem(im);
     }
   }
-  // if there wasn't anything on that port, try the vtkMultiBlockDataSet port
+  // if there wasn't anything on that port, try the vtkDataObjectTree port
   else
   {
     vtkInformation* inHistogramInfo =
       inputVector[INPUT_HISTOGRAMS_MULTIBLOCK]->GetInformationObject(0);
     if (inHistogramInfo)
     {
-      vtkMultiBlockDataSet* ds =
-        vtkMultiBlockDataSet::SafeDownCast(inHistogramInfo->Get(vtkDataObject::DATA_OBJECT()));
+      vtkDataObjectTree* tree =
+        vtkDataObjectTree::SafeDownCast(inHistogramInfo->Get(vtkDataObject::DATA_OBJECT()));
 
-      if (ds)
+      if (tree)
       {
-        for (int i = 0; i < (int)ds->GetNumberOfBlocks(); i++)
+        using Opts = vtk::DataObjectTreeOptions;
+        for (vtkDataObject* leaf :
+          vtk::Range(tree, Opts::SkipEmptyNodes | Opts::VisitOnlyLeaves | Opts::TraverseSubTree))
         {
-          vtkImageData* im = vtkImageData::SafeDownCast(ds->GetBlock(i));
-          if (im)
+          if (vtkImageData* im = vtkImageData::SafeDownCast(leaf))
           {
             histograms->AddItem(im);
           }
@@ -167,7 +169,7 @@ int vtkComputeHistogram2DOutliers::FillInputPortInformation(int port, vtkInforma
   }
   else if (port == vtkComputeHistogram2DOutliers::INPUT_HISTOGRAMS_MULTIBLOCK)
   {
-    info->Set(vtkAlgorithm::INPUT_REQUIRED_DATA_TYPE(), "vtkMultiBlockDataSet");
+    info->Set(vtkAlgorithm::INPUT_REQUIRED_DATA_TYPE(), "vtkDataObjectTree");
     info->Set(vtkAlgorithm::INPUT_IS_OPTIONAL(), 1);
     return 1;
   }

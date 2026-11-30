@@ -27,6 +27,7 @@ vtk_add_test_cxx(vtkFiltersCoreCxxTests tests
   TestConvertToMultiBlock.cxx,NO_VALID
   TestConvexHull.cxx,NO_VALID
   TestCutter.cxx,NO_VALID
+  TestDataObjectGenerator.cxx,NO_VALID
   TestDataObjectToPartitionedDataSetCollection.cxx,NO_VALID
   TestDecimatePolylineFilter.cxx
   TestDecimatePro.cxx,NO_VALID

@@ -23,10 +23,10 @@
 #include "vtkMath.h"
 #include "vtkMathUtilities.h"
 #include "vtkModifiedBSPTree.h"
-#include "vtkMultiBlockDataSet.h"
 #include "vtkNew.h"
 #include "vtkObjectFactory.h"
 #include "vtkOverlappingAMR.h"
+#include "vtkPartitionedDataSetCollection.h"
 #include "vtkPointData.h"
 #include "vtkPointSet.h"
 #include "vtkPolyData.h"
@@ -595,11 +595,11 @@ int vtkEvenlySpacedStreamlines2D::SetupOutput(vtkInformation* inInfo, vtkInforma
   }
   else if (dsInput)
   {
-    auto mb = vtkSmartPointer<vtkMultiBlockDataSet>::New();
-    mb->SetNumberOfBlocks(numPieces);
-    mb->SetBlock(piece, dsInput);
-    this->InputData = mb;
-    mb->Register(this);
+    auto pdc = vtkSmartPointer<vtkPartitionedDataSetCollection>::New();
+    pdc->SetNumberOfPartitions(0, numPieces);
+    pdc->SetPartition(0, piece, dsInput);
+    this->InputData = pdc;
+    pdc->Register(this);
     return 1;
   }
   else

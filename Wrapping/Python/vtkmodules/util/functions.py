@@ -1092,10 +1092,10 @@ def _global_per_block(impl, array, axis=None, controller=None):
     except AttributeError:
         dataset = None
     if not isinstance(array, VTKPartitionedArray) and (isinstance(array, numpy.ndarray) or hasattr(array, '__array__')):
-        from ..vtkCommonDataModel import vtkMultiBlockDataSet
+        from ..vtkCommonDataModel import vtkPartitionedDataSetCollection
         array = VTKPartitionedArray([array])
-        ds = vtkMultiBlockDataSet()
-        ds.SetBlock(0, dataset)
+        ds = vtkPartitionedDataSetCollection()
+        ds.SetPartition(0, 0, dataset)
         dataset = ds
     # A block with no values gets NoneArray, like a block without the array.
     op2 = impl.op2()

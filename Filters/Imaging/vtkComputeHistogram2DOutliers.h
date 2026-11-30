@@ -16,7 +16,8 @@
  *
  *  The image data input can come either as a multiple vtkImageData via the
  *  repeatable INPUT_HISTOGRAM_IMAGE_DATA port, or as a single
- *  vtkMultiBlockDataSet containing vtkImageData objects as blocks.  One
+ *  vtkDataObjectTree, such as a vtkMultiBlockDataSet or a
+ *  vtkPartitionedDataSetCollection, whose leaves are vtkImageData.  One
  *  or the other must be set, not both (or neither).
  *
  *  The output can be retrieved as a set of row ids in a vtkSelection or
@@ -86,8 +87,9 @@ public:
   }
 
   /**
-   * Set the input histogram data as a vtkMultiBlockData set
-   * containing multiple vtkImageData objects.
+   * Set the input histogram data as a vtkDataObjectTree, such as a
+   * vtkMultiBlockDataSet or a vtkPartitionedDataSetCollection, whose leaves
+   * are vtkImageData.
    */
   void SetInputHistogramMultiBlockConnection(vtkAlgorithmOutput* cxn)
   {

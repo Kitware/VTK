@@ -8,9 +8,9 @@
 #include "vtkImageData.h"
 #include "vtkInformation.h"
 #include "vtkInformationVector.h"
-#include "vtkMultiBlockDataSet.h"
 #include "vtkNew.h"
 #include "vtkObjectFactory.h"
+#include "vtkPartitionedDataSetCollection.h"
 #include "vtkPointData.h"
 #include "vtkSMPTools.h"
 #include "vtkSmartPointer.h"
@@ -172,11 +172,10 @@ int vtkGaussianSplatter::RequestData(vtkInformation* vtkNotUsed(request),
   vtkInformation* inInfo = inputVector[0]->GetInformationObject(0);
   vtkDataSet* inputDS = vtkDataSet::GetData(inInfo);
   vtkCompositeDataSet* inputComposite = vtkCompositeDataSet::GetData(inInfo);
-  vtkNew<vtkMultiBlockDataSet> tempComposite;
+  vtkNew<vtkPartitionedDataSetCollection> tempComposite;
   if (inputComposite == nullptr)
   {
-    tempComposite->SetNumberOfBlocks(1);
-    tempComposite->SetBlock(0, inputDS);
+    tempComposite->SetPartition(0, 0, inputDS);
     inputComposite = tempComposite;
   }
 

@@ -1310,6 +1310,8 @@ int vtkCommunicator::GatherV(
     case VTK_MULTIBLOCK_DATA_SET:
     case VTK_UNIFORM_GRID_AMR:
     case VTK_OVERLAPPING_AMR:
+    case VTK_PARTITIONED_DATA_SET:
+    case VTK_PARTITIONED_DATA_SET_COLLECTION:
 
     case -1:
       return this->GatherVElementalDataObject(sendData, receiveData, destProcessId);

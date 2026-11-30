@@ -18,6 +18,7 @@
 #include "vtkAMRBox.h"
 #include "vtkMultiBlockDataSet.h"
 #include "vtkOverlappingAMR.h"
+#include "vtkPartitionedDataSetCollection.h"
 
 #include "vtkCell.h"
 #include "vtkCellData.h"
@@ -53,10 +54,11 @@ enum vtkDataObjectGeneratorTokenCodes
   HBE,
   MBS,
   MBE,
+  PDCS,
   NUMTOKENS
 };
 
-constexpr char vtkDataObjectGeneratorTokenStrings[NUMTOKENS][4] = {
+constexpr char vtkDataObjectGeneratorTokenStrings[NUMTOKENS][5] = {
   "ID1",
   "ID2",
   "UF1",
@@ -74,9 +76,10 @@ constexpr char vtkDataObjectGeneratorTokenStrings[NUMTOKENS][4] = {
   "]",
   "MB{",
   "}",
+  "PDC{",
 };
 
-constexpr char vtkDataObjectGeneratorTypeStrings[NUMTOKENS][30] = {
+constexpr char vtkDataObjectGeneratorTypeStrings[NUMTOKENS][32] = {
   "vtkImageData",
   "vtkImageData",
   "vtkUniformGrid",
@@ -94,6 +97,7 @@ constexpr char vtkDataObjectGeneratorTypeStrings[NUMTOKENS][30] = {
   "NA",
   "vtkMultiBlockDataSet",
   "NA",
+  "vtkPartitionedDataSetCollection",
 };
 
 //============================================================================
@@ -142,7 +146,7 @@ public:
     {
       (*it)->print(level + 1);
     }
-    if (type == GS || type == HBS || type == MBS)
+    if (type == GS || type == HBS || type == MBS || type == PDCS)
     {
       for (int i = 0; i < level; i++)
       {
@@ -157,6 +161,7 @@ public:
           std::cerr << vtkDataObjectGeneratorTokenStrings[HBE] << std::endl;
           break;
         case MBS:
+        case PDCS:
           std::cerr << vtkDataObjectGeneratorTokenStrings[MBE] << std::endl;
           break;
       }
@@ -259,6 +264,12 @@ static vtkInternalStructureCache* vtkDataObjectGeneratorParseStructure(char* Pro
       case MBS:
       {
         vtkInternalStructureCache* cptr = sptr->add_dataset(MBS);
+        sptr = cptr;
+        break;
+      }
+      case PDCS:
+      {
+        vtkInternalStructureCache* cptr = sptr->add_dataset(PDCS);
         sptr = cptr;
         break;
       }
@@ -367,6 +378,7 @@ vtkDataObject* vtkDataObjectGenerator::CreateOutputDataObjects(vtkInternalStruct
     }
     case HBS:
     case MBS:
+    case PDCS:
     {
       // only create top level struct in RequestDataObject, do not recurse
       // the contents of the structure is cleared before RequestData anyway
@@ -801,6 +813,58 @@ vtkDataObject* vtkDataObjectGenerator::FillOutputDataObjects(
         gcnt++;
       }
       this->ZOffset -= gcnt;
+
+      this->YOffset -= 1.0;
+
+      return outData;
+    }
+    case PDCS:
+    {
+      auto pdco = vtkPartitionedDataSetCollection::SafeDownCast(outData);
+
+      this->YOffset += 1.0;
+      // each child is an entry: a group gives one partition per data set in
+      // it, any other data set a single partition
+      unsigned int entry = 0;
+      for (vtkInternalStructureCache* child : structure->children)
+      {
+        if (this->CheckAbort())
+        {
+          break;
+        }
+        this->ZOffset += 1.0;
+        std::vector<vtkInternalStructureCache*> partitions;
+        if (child->type == GS)
+        {
+          partitions = child->children;
+        }
+        else
+        {
+          partitions.push_back(child);
+        }
+        pdco->SetNumberOfPartitions(entry, static_cast<unsigned int>(partitions.size()));
+        for (unsigned int partition = 0; partition < partitions.size(); ++partition)
+        {
+          const int type = partitions[partition]->type;
+          if (type == GS || type == HBS || type == MBS || type == PDCS)
+          {
+            vtkErrorMacro("A partition must be a data set");
+          }
+          else
+          {
+            vtkDataObject* dobj = this->FillOutputDataObjects(partitions[partition], level + 1, 0);
+            pdco->SetPartition(entry, partition, dobj);
+            if (dobj)
+            {
+              dobj->Delete();
+            }
+          }
+          this->XOffset += 1.0;
+        }
+        this->XOffset -= partitions.size();
+        entry++;
+      }
+      this->ZOffset -= entry;
 
       this->YOffset -= 1.0;
 

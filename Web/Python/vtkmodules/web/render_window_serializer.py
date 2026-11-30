@@ -240,6 +240,8 @@ def initializeSerializers():
     registerInstanceSerializer("vtkImageData", imagedataSerializer)
     registerInstanceSerializer("vtkUnstructuredGrid", mergeToPolydataSerializer)
     registerInstanceSerializer("vtkMultiBlockDataSet", mergeToPolydataSerializer)
+    registerInstanceSerializer("vtkPartitionedDataSet", mergeToPolydataSerializer)
+    registerInstanceSerializer("vtkPartitionedDataSetCollection", mergeToPolydataSerializer)
     registerInstanceSerializer("vtkStructuredPoints", imagedataSerializer)
     registerJSClass("vtkStructuredPoints", "vtkImageData")
 

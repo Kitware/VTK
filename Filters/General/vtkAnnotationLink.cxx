@@ -9,8 +9,8 @@
 #include "vtkIdTypeArray.h"
 #include "vtkInformation.h"
 #include "vtkInformationVector.h"
-#include "vtkMultiBlockDataSet.h"
 #include "vtkObjectFactory.h"
+#include "vtkPartitionedDataSetCollection.h"
 #include "vtkSelection.h"
 #include "vtkSmartPointer.h"
 #include "vtkTable.h"
@@ -184,8 +184,8 @@ int vtkAnnotationLink::RequestData(vtkInformation* vtkNotUsed(info),
     vtkAnnotationLayers::SafeDownCast(outInfo->Get(vtkDataObject::DATA_OBJECT()));
 
   vtkInformation* mapInfo = outVector->GetInformationObject(1);
-  vtkMultiBlockDataSet* maps =
-    vtkMultiBlockDataSet::SafeDownCast(mapInfo->Get(vtkDataObject::DATA_OBJECT()));
+  vtkPartitionedDataSetCollection* maps =
+    vtkPartitionedDataSetCollection::SafeDownCast(mapInfo->Get(vtkDataObject::DATA_OBJECT()));
 
   vtkInformation* selInfo = outVector->GetInformationObject(2);
   vtkSelection* sel = vtkSelection::SafeDownCast(selInfo->Get(vtkDataObject::DATA_OBJECT()));
@@ -212,17 +212,17 @@ int vtkAnnotationLink::RequestData(vtkInformation* vtkNotUsed(info),
   {
     vtkSmartPointer<vtkTable> outMap = vtkSmartPointer<vtkTable>::New();
     outMap->ShallowCopy(inputMap);
-    maps->SetBlock(0, outMap);
+    maps->SetPartition(0, 0, outMap);
   }
   else
   {
     unsigned int numMaps = static_cast<unsigned int>(this->DomainMaps->GetNumberOfItems());
-    maps->SetNumberOfBlocks(numMaps);
+    maps->SetNumberOfPartitionedDataSets(numMaps);
     for (unsigned int i = 0; i < numMaps; ++i)
     {
       vtkSmartPointer<vtkTable> map = vtkSmartPointer<vtkTable>::New();
       map->ShallowCopy(this->DomainMaps->GetItem(i));
-      maps->SetBlock(i, map);
+      maps->SetPartition(i, 0, map);
     }
   }
 
@@ -273,7 +273,7 @@ int vtkAnnotationLink::FillOutputPortInformation(int port, vtkInformation* info)
   }
   else if (port == 1)
   {
-    info->Set(vtkDataObject::DATA_TYPE_NAME(), "vtkMultiBlockDataSet");
+    info->Set(vtkDataObject::DATA_TYPE_NAME(), "vtkPartitionedDataSetCollection");
     return 1;
   }
   else if (port == 2)

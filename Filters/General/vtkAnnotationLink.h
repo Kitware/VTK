@@ -16,7 +16,8 @@
  * vtkAnnotationLink can also store a set of domain maps. A domain map is
  * simply a table associating values between domains. The domain of each
  * column is defined by the array name of the column. The domain maps are
- * sent to a multi-block dataset in output port 1.
+ * sent to output port 1 as a vtkPartitionedDataSetCollection, one map per
+ * entry.
  *
  * Output ports 0 and 1 can be set as input ports 0 and 1 to
  * vtkConvertSelectionDomain, which can use the domain maps to convert the

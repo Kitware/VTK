@@ -1,11 +1,17 @@
 // SPDX-FileCopyrightText: Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
 // SPDX-License-Identifier: BSD-3-Clause
+
+// Hide VTK_DEPRECATED_IN_9_8_0() warnings for this class.
+#define VTK_DEPRECATION_LEVEL 0
+
 #include "vtkPLagrangianParticleTracker.h"
 
 #include "vtkAppendFilter.h"
 #include "vtkBoundingBox.h"
 #include "vtkCellData.h"
 #include "vtkCompositeDataIterator.h"
+#include "vtkCompositeDataSet.h"
+#include "vtkDataObjectTypes.h"
 #include "vtkGenericCell.h"
 #include "vtkInformation.h"
 #include "vtkInformationVector.h"
@@ -1059,7 +1065,7 @@ bool vtkPLagrangianParticleTracker::UpdateSurfaceCacheIfNeeded(vtkDataObject*& s
       }
       else // if (vtkCompositeDataSet::SafeDownCast(surfaces))
       {
-        surfaces = this->TmpSurfaceInputMB;
+        surfaces = this->TmpSurfaceInputComposite;
       }
       return false;
     }
@@ -1096,14 +1102,24 @@ bool vtkPLagrangianParticleTracker::UpdateSurfaceCacheIfNeeded(vtkDataObject*& s
     }
 
     // Composite case
-    else if (vtkCompositeDataSet::SafeDownCast(surfaces))
+    else if (auto composite = vtkCompositeDataSet::SafeDownCast(surfaces))
     {
+      // A vtkMultiBlockDataSet gives a vtkMultiBlockDataSet, any other composite a
+      // vtkPartitionedDataSetCollection, so that the surfaces keep their structure.
+      const int type = composite->GetDataObjectType() == VTK_MULTIBLOCK_DATA_SET
+        ? VTK_MULTIBLOCK_DATA_SET
+        : VTK_PARTITIONED_DATA_SET_COLLECTION;
+      if (!this->TmpSurfaceInputComposite ||
+        this->TmpSurfaceInputComposite->GetDataObjectType() != type)
+      {
+        this->TmpSurfaceInputComposite.TakeReference(
+          vtkCompositeDataSet::SafeDownCast(vtkDataObjectTypes::NewDataObject(type)));
+      }
       if (this->Controller->GetLocalProcessId() == 0)
       {
         // Rank 0 reconstruct Composite tree
-        vtkCompositeDataSet* mb = vtkCompositeDataSet::SafeDownCast(surfaces);
-        this->TmpSurfaceInputMB->CompositeShallowCopy(mb);
-        vtkCompositeDataIterator* iter = mb->NewIterator();
+        this->TmpSurfaceInputComposite->CompositeShallowCopy(composite);
+        vtkCompositeDataIterator* iter = composite->NewIterator();
         iter->SkipEmptyNodesOff();
         for (iter->InitTraversal(); !iter->IsDoneWithTraversal(); iter->GoToNextItem())
         {
@@ -1119,13 +1135,13 @@ bool vtkPLagrangianParticleTracker::UpdateSurfaceCacheIfNeeded(vtkDataObject*& s
             }
           }
           append->Update();
-          this->TmpSurfaceInputMB->SetDataSet(iter, append->GetOutput());
+          this->TmpSurfaceInputComposite->SetDataSet(iter, append->GetOutput());
         }
         iter->Delete();
       }
       // Broadcast resulting Composite
-      this->Controller->Broadcast(this->TmpSurfaceInputMB, 0);
-      surfaces = this->TmpSurfaceInputMB;
+      this->Controller->Broadcast(this->TmpSurfaceInputComposite, 0);
+      surfaces = this->TmpSurfaceInputComposite;
     }
     else
     {

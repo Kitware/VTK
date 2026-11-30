@@ -2,6 +2,7 @@ vtk_add_test_cxx(vtkViewsInfovisCxxTests tests
   TestConeLayoutStrategy.cxx
   TestCoincidentGraphLayoutView.cxx
   TestColumnTree.cxx
+  TestCompositeSideInputs.cxx,NO_VALID
   TestDendrogramItem.cxx
   TestGraphLayoutView.cxx
   TestHeatmapCategoryLegend.cxx

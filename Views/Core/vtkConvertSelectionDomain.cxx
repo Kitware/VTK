@@ -7,6 +7,8 @@
 #include "vtkAnnotation.h"
 #include "vtkAnnotationLayers.h"
 #include "vtkCellData.h"
+#include "vtkDataObjectTree.h"
+#include "vtkDataObjectTreeRange.h"
 #include "vtkDataSet.h"
 #include "vtkDataSetAttributes.h"
 #include "vtkGraph.h"
@@ -14,7 +16,6 @@
 #include "vtkIdTypeArray.h"
 #include "vtkInformation.h"
 #include "vtkInformationVector.h"
-#include "vtkMultiBlockDataSet.h"
 #include "vtkObjectFactory.h"
 #include "vtkPointData.h"
 #include "vtkSelection.h"
@@ -67,7 +68,7 @@ static void vtkConvertSelectionDomainFindDomains(
 static void vtkConvertSelectionDomainConvertAnnotationDomain(vtkAnnotation* annIn,
   vtkAnnotation* annOut, std::set<std::string>& domains1, std::set<std::string>& domains2,
   vtkDataSetAttributes* dsa1, vtkDataSetAttributes* dsa2, int fieldType1, int fieldType2,
-  vtkMultiBlockDataSet* maps)
+  vtkDataObjectTree* maps)
 {
   vtkSelection* inputSel = annIn->GetSelection();
   vtkSmartPointer<vtkSelection> outputSel = vtkSmartPointer<vtkSelection>::New();
@@ -106,12 +107,20 @@ static void vtkConvertSelectionDomainConvertAnnotationDomain(vtkAnnotation* annI
     // Select the correct source and destination mapping arrays.
     vtkAbstractArray* fromArr = nullptr;
     vtkAbstractArray* toArr = nullptr;
-    unsigned int numMaps = maps->GetNumberOfBlocks();
-    for (unsigned int i = 0; i < numMaps; ++i)
+    // The maps are the blocks of a multiblock, and the partitions of the
+    // entries of a collection.
+    using Opts = vtk::DataObjectTreeOptions;
+    auto options = Opts::SkipEmptyNodes | Opts::VisitOnlyLeaves;
+    // VTK_MULTI_BLOCK_DEPRECATION
+    if (maps->GetDataObjectType() != VTK_MULTIBLOCK_DATA_SET)
+    {
+      options = options | Opts::TraverseSubTree;
+    }
+    for (vtkDataObject* map : vtk::Range(maps, options))
     {
       fromArr = nullptr;
       toArr = nullptr;
-      vtkTable* table = vtkTable::SafeDownCast(maps->GetBlock(i));
+      vtkTable* table = vtkTable::SafeDownCast(map);
       if (table)
       {
         fromArr = table->GetColumnByName(inArr->GetName());
@@ -231,8 +240,8 @@ int vtkConvertSelectionDomain::RequestData(vtkInformation* vtkNotUsed(request),
     createdInput = true;
   }
 
-  vtkMultiBlockDataSet* maps =
-    vtkMultiBlockDataSet::SafeDownCast(mapInfo->Get(vtkDataObject::DATA_OBJECT()));
+  vtkDataObjectTree* maps =
+    vtkDataObjectTree::SafeDownCast(mapInfo->Get(vtkDataObject::DATA_OBJECT()));
   vtkDataObject* data = dataInfo->Get(vtkDataObject::DATA_OBJECT());
 
   vtkDataSetAttributes* dsa1 = nullptr;
@@ -315,7 +324,7 @@ int vtkConvertSelectionDomain::FillInputPortInformation(int port, vtkInformation
   }
   else if (port == 1)
   {
-    info->Set(vtkAlgorithm::INPUT_REQUIRED_DATA_TYPE(), "vtkMultiBlockDataSet");
+    info->Set(vtkAlgorithm::INPUT_REQUIRED_DATA_TYPE(), "vtkDataObjectTree");
   }
   else if (port == 2)
   {
