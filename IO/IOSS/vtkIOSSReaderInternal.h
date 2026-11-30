@@ -32,6 +32,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 VTK_ABI_NAMESPACE_BEGIN
@@ -59,8 +60,25 @@ struct DatabasePartitionInfo
   }
 };
 
+/**
+ * Identifies a database to read. A database with dynamic topology has several topology epochs
+ * (change sets), each with its own mesh and times. Each epoch is read as if it was a database of
+ * its own, so it has its own key, with the name of the epoch. The epoch is empty for the other
+ * databases.
+ */
+struct DatabaseKey
+{
+  std::string Name;
+  std::string Epoch;
+
+  bool operator<(const DatabaseKey& other) const
+  {
+    return std::tie(this->Name, this->Epoch) < std::tie(other.Name, other.Epoch);
+  }
+};
+
 // Opaque handle used to identify a specific Region
-using DatabaseHandle = std::pair<std::string, int>;
+using DatabaseHandle = std::pair<DatabaseKey, int>;
 
 /**
  * @class vtkIOSSReaderInternal
@@ -84,7 +102,11 @@ protected:
   DatabaseNamesType DatabaseNames;
   vtkTimeStamp DatabaseNamesMTime;
 
-  std::map<std::string, std::vector<std::pair<int, double>>> DatabaseTimes;
+  // Times (state index, time) of each database. A database with dynamic topology has an entry for
+  // each of its epochs.
+  std::map<DatabaseKey, std::vector<std::pair<int, double>>> DatabaseTimes;
+  // Names of the topology epochs of the databases with dynamic topology.
+  std::map<std::string, std::vector<std::string>> DatabaseEpochs;
   std::vector<double> TimestepValues;
   vtkTimeStamp TimestepValuesMTime;
 
@@ -240,26 +262,37 @@ public:
   std::vector<DatabaseHandle> GetDatabaseHandles(int piece, int npieces, int timestep) const;
 
   /**
+   * Returns the keys of the databases to read, which are the databases found, or their epochs
+   * for the databases with dynamic topology.
+   */
+  std::vector<DatabaseKey> GetDatabaseKeys() const;
+
+  /**
    * Useful for printing error messages etc.
    */
   std::string GetRawFileName(const DatabaseHandle& handle, bool shortname = false) const
   {
-    auto iter = this->DatabaseNames.find(handle.first);
+    auto iter = this->DatabaseNames.find(handle.first.Name);
     if (iter == this->DatabaseNames.end())
     {
       throw std::runtime_error("bad database handle!");
     }
 
     const int& fileid = handle.second;
-    auto dbasename = shortname ? vtksys::SystemTools::GetFilenameName(handle.first) : handle.first;
+    auto dbasename = handle.first.Name;
+    if (shortname)
+    {
+      dbasename = vtksys::SystemTools::GetFilenameName(dbasename);
+    }
 
     auto& dinfo = iter->second;
     if (dinfo.ProcessCount > 0)
     {
-      return Ioss::Utils::decode_filename(
+      dbasename = Ioss::Utils::decode_filename(
         dbasename, dinfo.ProcessCount, *std::next(dinfo.Ranks.begin(), fileid));
     }
-    return dbasename;
+    const auto& epoch = handle.first.Epoch;
+    return epoch.empty() ? dbasename : dbasename + " [" + epoch + "]";
   }
 
   /**
@@ -268,7 +301,7 @@ public:
    */
   int GetFileProcessor(const DatabaseHandle& handle) const
   {
-    auto iter = this->DatabaseNames.find(handle.first);
+    auto iter = this->DatabaseNames.find(handle.first.Name);
     if (iter == this->DatabaseNames.end())
     {
       throw std::runtime_error("bad database handle!");
@@ -306,9 +339,19 @@ public:
   {
     // RegionMap is where all the handles are kept. All we need to do is release
     // them.
-    for (const auto& pair : this->RegionMap)
+    for (auto iter = this->RegionMap.begin(); iter != this->RegionMap.end();)
     {
-      pair.second->get_database()->closeDatabase();
+      if (!iter->first.first.Epoch.empty())
+      {
+        // Ioss opens the first topology epoch of a database when it reopens a closed database, so
+        // a region of another epoch cannot be closed. It is released, and created again if needed.
+        iter = this->RegionMap.erase(iter);
+      }
+      else
+      {
+        iter->second->get_database()->closeDatabase();
+        ++iter;
+      }
     }
   }
 
@@ -327,6 +370,7 @@ public:
     this->Cache.Clear();
     this->RegionMap.clear();
     this->DatabaseNames.clear();
+    this->DatabaseEpochs.clear();
     this->IOSSReader->RemoveAllSelections();
     this->DatabaseNamesMTime = vtkTimeStamp();
     this->SelectionsMTime = vtkTimeStamp();
@@ -338,7 +382,7 @@ public:
 protected:
   std::vector<int> GetFileIds(const std::string& dbasename, int myrank, int numRanks) const;
   Ioss::Region* GetRegion(
-    const std::string& dbasename, int fileid, Ioss::DatabaseUsage dbUsage = Ioss::READ_RESTART);
+    const DatabaseKey& key, int fileid, Ioss::DatabaseUsage dbUsage = Ioss::READ_RESTART);
   Ioss::Region* GetRegion(const DatabaseHandle& handle)
   {
     return this->GetRegion(handle.first, handle.second);

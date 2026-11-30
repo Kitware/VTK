@@ -30,6 +30,7 @@
 // Ioss includes
 #include <vtk_ioss.h>
 // clang-format off
+#include VTK_IOSS(Ioss_DatabaseIO.h)
 #include VTK_IOSS(Ioss_ElementTopology.h)
 #include VTK_IOSS(Ioss_Field.h)
 #include VTK_IOSS(Ioss_SideBlock.h)
@@ -73,6 +74,8 @@ public:
     }
     stream << ":"
            << vtksys::SystemTools::GetFilenameName(entity->get_database()->decoded_filename());
+    // The same entity can have different data in each topology epoch of a database.
+    stream << ":" << entity->get_database()->get_internal_change_set_name();
     return stream.str();
   }
 };
@@ -171,6 +174,18 @@ CaptureNonErrorMessages::~CaptureNonErrorMessages()
 std::string CaptureNonErrorMessages::GetMessages() const
 {
   return this->Stream.str();
+}
+
+//----------------------------------------------------------------------------
+std::vector<std::string> GetTopologyEpochs(const Ioss::Region* region)
+{
+  auto database = region->get_database();
+  // Every netcdf-4 file supports change sets, but only the files with dynamic topology have some.
+  if (!database->supports_internal_change_set() || database->num_internal_change_set() <= 0)
+  {
+    return {};
+  }
+  return database->internal_change_set_describe(/*return_full_names=*/false);
 }
 
 //----------------------------------------------------------------------------
