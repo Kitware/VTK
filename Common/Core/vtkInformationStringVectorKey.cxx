@@ -120,11 +120,21 @@ int vtkInformationStringVectorKey::Length(vtkInformation* info)
 //------------------------------------------------------------------------------
 void vtkInformationStringVectorKey::ShallowCopy(vtkInformation* from, vtkInformation* to)
 {
-  int length = this->Length(from);
-  for (int i = 0; i < length; ++i)
+  // The whole value, or none, as the integer and double vector keys copy: setting the
+  // strings one by one kept the extra strings of a longer value in toInfo, and kept
+  // its value where fromInfo had none.
+  vtkInformationStringVectorValue* fromv =
+    static_cast<vtkInformationStringVectorValue*>(this->GetAsObjectBase(from));
+  if (!fromv)
   {
-    this->Set(to, this->Get(from, i), i);
+    this->SetAsObjectBase(to, nullptr);
+    return;
   }
+  vtkInformationStringVectorValue* v = new vtkInformationStringVectorValue;
+  v->InitializeObjectBase();
+  v->Value = fromv->Value;
+  this->SetAsObjectBase(to, v);
+  v->Delete();
 }
 
 //------------------------------------------------------------------------------

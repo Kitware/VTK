@@ -6,6 +6,7 @@ produced for in the data object's information). A meta-data key copies itself
 downstream in REQUEST_INFORMATION.
 """
 from vtkmodules.util import keys
+from vtkmodules.vtkCommonCore import vtkInformation
 from vtkmodules.util.vtkAlgorithm import VTKPythonAlgorithmBase
 from vtkmodules.vtkCommonDataModel import vtkPolyData
 from vtkmodules.test import Testing
@@ -84,6 +85,16 @@ def update(algorithm, number=None, requested=None):
 
 
 class TestRequestKeys(Testing.vtkTest):
+    def test_a_string_vector_copies_whole(self):
+        longer, shorter, none = vtkInformation(), vtkInformation(), vtkInformation()
+        for name in ("x", "y"):
+            NAMES.Append(longer, name)
+        NAMES.Append(shorter, "x")
+        NAMES.ShallowCopy(shorter, longer)
+        self.assertEqual(names(longer), ["x"])
+        NAMES.ShallowCopy(none, longer)
+        self.assertFalse(longer.Has(NAMES))
+
     def test_an_integer_request_runs_again_only_when_it_changes(self):
         source = Source()
         middle = PassThrough()
