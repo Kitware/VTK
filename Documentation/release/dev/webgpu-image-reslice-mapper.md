@@ -73,6 +73,9 @@ the device.
 - `vtkWebGPUHardwareSelector` returned point ids as cell ids when a selection
   of cells followed a selection of points with no frame in between. It now
   draws an ordinary frame first in that case.
+- `vtkWebGPUPolyDataMapper::ReleaseGraphicsResources()` followed the pointer of
+  every renderer the mapper had drawn in, and crashed when one of them had been
+  destroyed first. It now keeps weak pointers to them.
 
 ## Porting
 

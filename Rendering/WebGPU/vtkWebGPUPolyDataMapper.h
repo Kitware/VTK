@@ -804,6 +804,8 @@ private:
     PipelineKeys PointSelectionDepthKeys = {};
     // When the actor last synchronized this mapper, compared with the renderer's sync time.
     vtkTimeStamp SyncTime;
+    // The renderer of the key, which may be destroyed while the state is kept.
+    vtkWeakPointer<vtkRenderer> Renderer;
   };
   std::map<std::pair<vtkActor*, vtkRenderer*>, ActorState> CachedActorRendererProperties;
 
