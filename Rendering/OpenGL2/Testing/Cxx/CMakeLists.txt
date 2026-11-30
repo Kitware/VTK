@@ -1,4 +1,5 @@
 vtk_module_test_data(
+  Data/GaussianSplatting/bonsai_small.ply
   Data/pen_1.cur
   Data/pen_1.xcursor
   Data/overlap_faces.vtm
@@ -123,6 +124,22 @@ vtk_add_test_cxx(vtkRenderingOpenGL2CxxTests tests
   TestWindowDPI.cxx,NO_DATA,NO_VALID,NO_OUTPUT
   UnitTestOpenGLUniforms.cxx,NO_DATA,NO_VALID,NO_OUTPUT
   )
+
+# Compare sorted PLY rendering with SH in both rendering paths. The default
+# PLY case separately checks rendering without higher-order SH or sorting.
+# The non-instanced path uses geometry shaders, which are unavailable on
+# OpenGL ES/WebGL2.
+if (NOT VTK_OPENGL_USE_GLES)
+  vtk_add_test_cxx(vtkRenderingOpenGL2CxxTests tests
+    TestPointGaussianMapperPLY.cxx)
+  vtk_add_test_cxx(vtkRenderingOpenGL2CxxTests tests
+    TestPointGaussianMapperPLYSphericalHarmonics,TestPointGaussianMapperPLY.cxx
+    --sh --depth-sorting)
+endif ()
+vtk_add_test_cxx(vtkRenderingOpenGL2CxxTests tests
+  TestPointGaussianMapperPLYInstancingDepthSorting,TestPointGaussianMapperPLY.cxx,NO_VALID,NO_SERDES
+  --instancing --sh --depth-sorting
+  -V "DATA{../Data/Baseline/TestPointGaussianMapperPLYSphericalHarmonics.png}")
 
 # Reuse the selection baselines to check the instanced geometry path.
 vtk_add_test_cxx(vtkRenderingOpenGL2CxxTests tests
