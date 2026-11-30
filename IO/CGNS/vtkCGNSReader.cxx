@@ -2523,8 +2523,8 @@ int vtkCGNSReader::GetUnstructuredZone(
 
   std::vector<int> sections;
   std::vector<int> bndSec;
-  std::vector<int> sizeElemSec;
-  std::vector<int> startElemSec;
+  std::vector<cgsize_t> sizeElemSec;
+  std::vector<cgsize_t> startElemSec;
 
   for (int sec = 0; sec < nsections; ++sec)
   {
@@ -2816,7 +2816,7 @@ int vtkCGNSReader::GetUnstructuredZone(
 
       for (std::size_t idx : indices)
       {
-        int curStart = startElemSec[idx];
+        cgsize_t curStart = startElemSec[idx];
         vtkIdType curArrayStart = 0;
 
         for (std::size_t secondIdx : indices)
@@ -2839,7 +2839,7 @@ int vtkCGNSReader::GetUnstructuredZone(
         return 1;
       }
 
-      int cellTypeOffset = 0;
+      vtkIdType cellTypeOffset = 0;
       int* cellTypesPointer = cellTypes->GetPointer(0);
 
       if (!cellTypesPointer)
@@ -3043,15 +3043,15 @@ int vtkCGNSReader::GetUnstructuredZone(
 
       for (std::size_t sec = 0; sec < ngonSec.size(); sec++)
       {
-        int curSec = ngonSec[sec];
-        int curStart = sectionInfoList[curSec].range[0] - 1;
+        std::size_t curSec = ngonSec[sec];
+        cgsize_t curStart = sectionInfoList[curSec].range[0] - 1;
         numFaces += 1 + sectionInfoList[curSec].range[1] - sectionInfoList[curSec].range[0];
         vtkIdType curArrayStart = 0;
         vtkIdType curRangeStart = 0;
 
         for (std::size_t lse = 0; lse < ngonSec.size(); lse++)
         {
-          int lseSec = ngonSec[lse];
+          std::size_t lseSec = ngonSec[lse];
           if (sectionInfoList[lseSec].range[0] - 1 < curStart)
           {
             curArrayStart += sectionInfoList[lseSec].elemDataSize;
@@ -3180,15 +3180,15 @@ int vtkCGNSReader::GetUnstructuredZone(
 
         for (std::size_t sec = 0; sec < nfaceSec.size(); sec++)
         {
-          int curSec = nfaceSec[sec];
-          int curStart = sectionInfoList[curSec].range[0] - 1;
+          std::size_t curSec = nfaceSec[sec];
+          cgsize_t curStart = sectionInfoList[curSec].range[0] - 1;
           numCells += 1 + sectionInfoList[curSec].range[1] - sectionInfoList[curSec].range[0];
           vtkIdType curNFaceArrayStart = 0;
           vtkIdType curRangeStart = 0;
 
           for (std::size_t lse = 0; lse < nfaceSec.size(); lse++)
           {
-            int lseSec = nfaceSec[lse];
+            std::size_t lseSec = nfaceSec[lse];
             if (sectionInfoList[lseSec].range[0] - 1 < curStart)
             {
               curNFaceArrayStart += sectionInfoList[lseSec].elemDataSize;
@@ -3343,8 +3343,8 @@ int vtkCGNSReader::GetUnstructuredZone(
           cellElementsIdx.resize(numCells + 1);
 
           // First pass : count the number of faces for each cell and allocate
-          std::vector<int> counts(numCells, 0);
-          for (int iface = 0; iface < 2 * numFaces; ++iface)
+          std::vector<vtkIdType> counts(numCells, 0);
+          for (vtkIdType iface = 0; iface < 2 * numFaces; ++iface)
           {
             if (faceElementsPE[iface] > 0)
             {
@@ -3360,17 +3360,17 @@ int vtkCGNSReader::GetUnstructuredZone(
 
           // Second pass : fill cellElementsArr
           std::fill(counts.begin(), counts.end(), 0);
-          for (int iface = 0; iface < numFaces; ++iface)
+          for (vtkIdType iface = 0; iface < numFaces; ++iface)
           { // Left cells
-            int icell = faceElementsPE[iface] - (numFaces + 1);
+            vtkIdType icell = faceElementsPE[iface] - (numFaces + 1);
             if (icell >= 0)
             {
               cellElementsArr[cellElementsIdx[icell] + counts[icell]++] = iface + 1;
             }
           }
-          for (int iface = 0; iface < numFaces; ++iface)
+          for (vtkIdType iface = 0; iface < numFaces; ++iface)
           { // Right cells
-            int icell = faceElementsPE[numFaces + iface] - (numFaces + 1);
+            vtkIdType icell = faceElementsPE[numFaces + iface] - (numFaces + 1);
             if (icell >= 0)
             {
               cellElementsArr[cellElementsIdx[icell] + counts[icell]++] = -(iface + 1);
@@ -3417,7 +3417,7 @@ int vtkCGNSReader::GetUnstructuredZone(
         std::vector<vtkIdType> cellPointIds;
         for (vtkIdType nc = 0; nc < numCells; nc++)
         {
-          int numCellFaces = cellElementsIdx[nc + 1] - cellElementsIdx[nc];
+          vtkIdType numCellFaces = cellElementsIdx[nc + 1] - cellElementsIdx[nc];
           cellFaces.clear();
           cellFacesReversed.clear();
           cellFaceIds.clear();
@@ -3434,7 +3434,7 @@ int vtkCGNSReader::GetUnstructuredZone(
             // must be done.
             for (std::size_t sec = 0; sec < ngonSec.size(); sec++)
             {
-              int curSec = ngonSec[sec];
+              std::size_t curSec = ngonSec[sec];
 
               if (faceId <= sectionInfoList[curSec].range[1] &&
                 faceId >= sectionInfoList[curSec].range[0])
