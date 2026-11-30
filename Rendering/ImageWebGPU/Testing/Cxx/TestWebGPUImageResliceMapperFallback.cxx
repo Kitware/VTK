@@ -16,18 +16,23 @@
 #include "vtkImageResliceToColors.h"
 #include "vtkImageSincInterpolator.h"
 #include "vtkImageSlice.h"
+#include "vtkImageStack.h"
 #include "vtkLookupTable.h"
 #include "vtkNew.h"
 #include "vtkObjectFactory.h"
 #include "vtkRenderWindow.h"
 #include "vtkRenderer.h"
 #include "vtkSmartPointer.h"
+#include "vtkUnsignedCharArray.h"
+#include "vtkWeakPointer.h"
 #include "vtkWebGPUImageResliceMapper.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <string>
+#include <vector>
 
 namespace
 {
@@ -54,6 +59,141 @@ bool Expect(bool condition, const std::string& what)
     std::cerr << "FAILED: " << what << "\n";
   }
   return condition;
+}
+
+// The red of the pixel in the middle of the frame.
+int MiddleOf(vtkRenderWindow* window)
+{
+  const int* size = window->GetSize();
+  vtkNew<vtkUnsignedCharArray> pixels;
+  window->GetPixelData(0, 0, size[0] - 1, size[1] - 1, /*front=*/1, pixels);
+  return pixels->GetTypedComponent(static_cast<vtkIdType>(size[1] / 2) * size[0] + size[0] / 2, 0);
+}
+
+// A slice is drawn on the CPU and taken out of its vtkImageStack, and then its renderer is
+// destroyed. Nothing tells the mapper, which keeps what it noted about that renderer, and so
+// does the mapper that draws the CPU slice. The slice then goes to another renderer, which may
+// get the address of the first one, and is drawn on the GPU there. That frame has to be drawn.
+// A slice that is hidden afterwards has to be gone from the frame, which takes the observer
+// the mapper sets on each renderer it draws in. Both are asked for a second renderer that has
+// the address of the first, and for one that does not. A renderer that joins a window releases
+// what its props hold, so the slice is given to the second renderer before that, or after it.
+bool TestRendererReplaced(bool withInterpolator, bool sameAddress, bool windowFirst)
+{
+  const std::string name = std::string("a renderer replaced after ") +
+    (withInterpolator ? "a custom interpolator" : "UseGPUResliceOff()") + ", at " +
+    (sameAddress ? "the same address" : "another address") + ", slice added " +
+    (windowFirst ? "after" : "before") + " the window";
+  const int level = 128;
+  const int background = 51;
+  vtkNew<vtkImageData> image;
+  image->SetDimensions(8, 8, 8);
+  image->SetOrigin(-3.5, -3.5, -3.5);
+  image->AllocateScalars(VTK_UNSIGNED_CHAR, 1);
+  auto* values = static_cast<unsigned char*>(image->GetScalarPointer());
+  std::fill(values, values + image->GetNumberOfPoints(), static_cast<unsigned char>(level));
+
+  vtkNew<vtkImageResliceMapper> created;
+  auto* mapper = vtkWebGPUImageResliceMapper::SafeDownCast(created);
+  if (!Expect(mapper != nullptr, name + ": the factory returns the WebGPU mapper"))
+  {
+    return false;
+  }
+  mapper->SetInputData(image);
+  vtkNew<vtkImageSlice> slice;
+  slice->SetMapper(mapper);
+  slice->GetProperty()->SetColorWindow(255.0);
+  slice->GetProperty()->SetColorLevel(127.5);
+
+  vtkNew<vtkRenderWindow> window;
+  window->SetMultiSamples(0);
+  window->SetSize(100, 100);
+  const auto setUp = [&](vtkRenderer* renderer, vtkImageStack* stack)
+  {
+    renderer->SetBackground(background / 255.0, 102.0 / 255.0, 153.0 / 255.0);
+    if (windowFirst)
+    {
+      window->AddRenderer(renderer);
+    }
+    stack->AddImage(slice);
+    renderer->AddViewProp(stack);
+    vtkCamera* camera = renderer->GetActiveCamera();
+    camera->ParallelProjectionOn();
+    camera->SetFocalPoint(0.0, 0.0, 0.0);
+    camera->SetPosition(0.0, 0.0, 20.0);
+    camera->SetViewUp(0.0, 1.0, 0.0);
+    camera->SetParallelScale(2.0);
+    camera->SetClippingRange(1.0, 40.0);
+    if (!windowFirst)
+    {
+      window->AddRenderer(renderer);
+    }
+  };
+
+  auto renderer = vtkSmartPointer<vtkRenderer>::New();
+  auto stack = vtkSmartPointer<vtkImageStack>::New();
+  setUp(renderer, stack);
+  vtkNew<vtkImageSincInterpolator> sinc;
+  if (withInterpolator)
+  {
+    mapper->SetInterpolator(sinc);
+  }
+  else
+  {
+    mapper->UseGPUResliceOff();
+  }
+  window->Render();
+  bool ok = Expect(!mapper->GetGPUResliceActive(), name + ": the first renderer draws on the CPU");
+
+  // The renderer goes while the slice is out of its reach.
+  stack->RemoveImage(slice);
+  window->RemoveRenderer(renderer);
+  vtkWeakPointer<vtkRenderer> first = renderer.Get();
+  const void* firstAddress = renderer.Get();
+  stack = nullptr;
+  renderer = nullptr;
+  ok &= Expect(first == nullptr, name + ": the first renderer is destroyed");
+  renderer = vtkSmartPointer<vtkRenderer>::New();
+  // Whether the allocator hands the address out again is up to it. Asking a few times makes
+  // that likely, and the frames below have to be right either way.
+  std::vector<vtkSmartPointer<vtkRenderer>> others;
+  while ((renderer.Get() == firstAddress) != sameAddress && others.size() < 64)
+  {
+    others.push_back(renderer);
+    renderer = vtkSmartPointer<vtkRenderer>::New();
+  }
+  others.clear();
+  std::cout << name << ": the second renderer has "
+            << (renderer.Get() == firstAddress ? "the address of the first"
+                                               : "an address of its own")
+            << "\n";
+  stack = vtkSmartPointer<vtkImageStack>::New();
+  setUp(renderer, stack);
+  if (withInterpolator)
+  {
+    mapper->SetInterpolator(nullptr);
+  }
+  else
+  {
+    mapper->UseGPUResliceOn();
+  }
+  window->Render();
+  ok &= Expect(mapper->GetGPUResliceActive(), name + ": the second renderer draws on the GPU");
+  int middle = MiddleOf(window);
+  ok &= Expect(std::abs(middle - level) <= 1,
+    name + ": the slice is drawn, " + std::to_string(middle) + " for " + std::to_string(level));
+
+  // The renderer does not look into a vtkImageStack, so it replays its render bundle.
+  slice->VisibilityOff();
+  for (int frame = 0; frame < 3; ++frame)
+  {
+    window->Render();
+    middle = MiddleOf(window);
+    ok &= Expect(std::abs(middle - background) <= 1,
+      name + ": the hidden slice is gone in frame " + std::to_string(frame) + ", " +
+        std::to_string(middle) + " for " + std::to_string(background));
+  }
+  return ok;
 }
 }
 
@@ -309,6 +449,17 @@ int TestWebGPUImageResliceMapperFallback(int, char*[])
       " times");
   mapper->RemoveObservers(vtkCommand::WarningEvent);
   renderer->RemoveViewProp(second);
+
+  for (const bool withInterpolator : { false, true })
+  {
+    for (const bool sameAddress : { false, true })
+    {
+      for (const bool windowFirst : { false, true })
+      {
+        ok &= TestRendererReplaced(withInterpolator, sameAddress, windowFirst);
+      }
+    }
+  }
 
   return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

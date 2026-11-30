@@ -484,7 +484,13 @@ bool vtkWebGPUImageResliceMapper::vtkInternals::AnyInactive() const
 void vtkWebGPUImageResliceMapper::vtkInternals::ObserveRenderer(vtkRenderer* renderer)
 {
   RendererState& state = this->Renderers[renderer];
-  state.Renderer = renderer;
+  if (state.Renderer != renderer)
+  {
+    // Either there was no state, or it is what a renderer left behind that was destroyed and
+    // whose address this one got. Its observer went with it, and so did what it had drawn.
+    state = RendererState();
+    state.Renderer = renderer;
+  }
   if (state.ObserverTag == 0)
   {
     state.ObserverTag = renderer->AddObserver(vtkCommand::StartEvent, this->RendererObserver);

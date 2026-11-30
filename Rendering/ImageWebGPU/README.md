@@ -100,6 +100,13 @@ its `vtkImageStack` or out of the renderer just then. The mapper therefore
 keeps the device its resources were made with, and drops them when the window
 has another one, before it writes a buffer or prepares a draw call.
 
+A renderer can be destroyed while a slice it drew lives on, as when the slice
+was taken out of its `vtkImageStack` first. Nothing tells the mapper then. It
+keeps what it noted about a renderer under the address of the renderer together
+with a weak pointer, and starts over when the two no longer agree, since a new
+renderer may get the address of the one that is gone. `vtkWebGPUPolyDataMapper`,
+which draws the CPU slice, does the same for the renderers it has drawn in.
+
 When the image changes its size or its type, the texture is replaced. The old
 one goes first, so that the two need not fit the device side by side: the mapper
 invalidates every render bundle that recorded a draw call with it, which
