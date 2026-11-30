@@ -418,6 +418,12 @@ protected:
    */
   void CompleteEye();
 
+  bool IsCompositedStereo();
+  bool EnsureStereoResources();
+  void ReleaseStereoResources();
+  void SnapshotEye(int eye);
+  void ComposeStereo();
+
 private:
   // For accessing SubmitCommandBuffer to submit custom prop render work
   friend class vtkWebGPUComputeOcclusionCuller;
@@ -689,6 +695,18 @@ private:
     WGPUBindGroup BindGroup = nullptr;
   };
   vtkWGPUFullScreenQuad ColorCopyRenderPipeline;
+
+  struct vtkWGPUStereoCompositor
+  {
+    vtkWGPUAttachment Eyes[2];
+    std::string Key;
+    WGPUBindGroup BindGroup = nullptr;
+    WGPUBuffer OptionsBuffer = nullptr;
+    int WrittenMode = -1;
+    int WrittenMask[2] = { -1, -1 };
+    float WrittenSaturation = -1.0f;
+  };
+  vtkWGPUStereoCompositor StereoCompositing;
 
   vtkSmartPointer<vtkWebGPUConfiguration> WGPUConfiguration;
   vtkNew<vtkWebGPUShaderDatabase> WGPUShaderDatabase;

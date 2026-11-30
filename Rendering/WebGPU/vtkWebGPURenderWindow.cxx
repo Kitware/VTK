@@ -46,7 +46,9 @@
 #include "vtksys/SystemTools.hxx"
 
 #include "CopyDepthTextureToBuffer.h"
+#include "StereoCompositor.h"
 
+#include <cstdint>
 #include <future> // for std::async
 #include <sstream>
 
@@ -90,6 +92,17 @@ vtkWebGPURenderWindow::vtkWGPUUserStagingPixelData::vtkWGPUUserStagingPixelData(
 
 namespace
 {
+// Match the WGSL uniform layout, including the vec4 stride of the lookup table.
+struct StereoOptions
+{
+  std::uint32_t Mode;
+  std::uint32_t LeftMask;
+  std::uint32_t RightMask;
+  std::uint32_t Padding;
+  std::uint32_t Anaglyph[256][4];
+};
+static_assert(sizeof(StereoOptions) == 4112);
+
 struct InternalMapTextureAsyncData
 {
   // Buffer currently being mapped
@@ -1566,6 +1579,7 @@ void vtkWebGPURenderWindow::Start()
     this->Size[1] != this->SurfaceConfiguredSize[1])
   {
     // Window's size changed, need to recreate the swap chain, textures, ...
+    this->ReleaseStereoResources();
     this->DestroyColorCopyPipeline();
     this->DestroyDepthStencilAttachment();
     this->DestroyIdsAttachment();
@@ -1698,6 +1712,211 @@ void vtkWebGPURenderWindow::End()
     wgpuCommandEncoderCopyBufferToTexture(
       this->CommandEncoder, &source, &destination, &this->StagingPixelData.Extent);
   }
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPURenderWindow::IsCompositedStereo()
+{
+  if (!this->StereoRender)
+  {
+    return false;
+  }
+  switch (this->StereoType)
+  {
+    case VTK_STEREO_RED_BLUE:
+    case VTK_STEREO_ANAGLYPH:
+    case VTK_STEREO_INTERLACED:
+    case VTK_STEREO_DRESDEN:
+    case VTK_STEREO_CHECKERBOARD:
+    case VTK_STEREO_SPLITVIEWPORT_HORIZONTAL:
+      return true;
+    default:
+      return false;
+  }
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPURenderWindow::EnsureStereoResources()
+{
+  if (this->StereoCompositing.Eyes[0].Texture)
+  {
+    return true;
+  }
+  auto failed = [&]()
+  {
+    vtkErrorMacro(<< "Failed to create stereo compositing resources; the right "
+                     "eye is shown.");
+    this->ReleaseStereoResources();
+    return false;
+  };
+  const auto device = this->GetDevice();
+  if (!device)
+  {
+    return failed();
+  }
+  for (int eye = 0; eye < 2; ++eye)
+  {
+    auto& attachment = this->StereoCompositing.Eyes[eye];
+    const std::string label =
+      std::string(eye == 0 ? "StereoEyeLeft-" : "StereoEyeRight-") + this->GetObjectDescription();
+    WGPUTextureDescriptor descriptor = WGPU_TEXTURE_DESCRIPTOR_INIT;
+    descriptor.label = vtkWebGPUMakeStringView(label);
+    descriptor.size = { static_cast<uint32_t>(this->SurfaceConfiguredSize[0]),
+      static_cast<uint32_t>(this->SurfaceConfiguredSize[1]), 1 };
+    descriptor.dimension = WGPUTextureDimension_2D;
+    descriptor.format = this->ColorAttachment.Format;
+    descriptor.mipLevelCount = 1;
+    descriptor.sampleCount = 1;
+    descriptor.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+    attachment.Texture = this->WGPUConfiguration->CreateTexture(descriptor);
+    if (!attachment.Texture)
+    {
+      return failed();
+    }
+    WGPUTextureViewDescriptor viewDescriptor = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
+    viewDescriptor.format = descriptor.format;
+    viewDescriptor.dimension = WGPUTextureViewDimension_2D;
+    viewDescriptor.mipLevelCount = 1;
+    viewDescriptor.arrayLayerCount = 1;
+    attachment.View = this->WGPUConfiguration->CreateView(attachment.Texture, viewDescriptor);
+    attachment.Format = descriptor.format;
+    if (!attachment.View)
+    {
+      return failed();
+    }
+  }
+
+  const std::string label = "StereoCompositor-" + this->GetObjectDescription();
+  this->StereoCompositing.OptionsBuffer = this->WGPUConfiguration->CreateBuffer(
+    sizeof(StereoOptions), WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst, false, label.c_str());
+  if (!this->StereoCompositing.OptionsBuffer)
+  {
+    return failed();
+  }
+  vtkWebGPU::BindGroupLayout layout = vtkWebGPU::BindGroupLayout::Acquire(
+    vtkWebGPUBindGroupLayoutInternals::MakeBindGroupLayout(device,
+      { { 0, WGPUShaderStage_Fragment, WGPUBufferBindingType_Uniform, false,
+          sizeof(StereoOptions) },
+        { 1, WGPUShaderStage_Fragment, WGPUTextureSampleType_Float, WGPUTextureViewDimension_2D },
+        { 2, WGPUShaderStage_Fragment, WGPUTextureSampleType_Float, WGPUTextureViewDimension_2D } },
+      label));
+  if (!layout)
+  {
+    return failed();
+  }
+  WGPUBindGroupLayout rawLayout = layout;
+  vtkWebGPU::PipelineLayout pipelineLayout = vtkWebGPU::PipelineLayout::Acquire(
+    vtkWebGPUPipelineLayoutInternals::MakeBasicPipelineLayout(device, &rawLayout));
+  if (!pipelineLayout)
+  {
+    return failed();
+  }
+  this->StereoCompositing.BindGroup = vtkWebGPUBindGroupInternals::MakeBindGroup(device, layout,
+    { { 0, this->StereoCompositing.OptionsBuffer, 0, sizeof(StereoOptions) },
+      { 1, this->StereoCompositing.Eyes[0].View }, { 2, this->StereoCompositing.Eyes[1].View } },
+    label);
+  if (!this->StereoCompositing.BindGroup)
+  {
+    return failed();
+  }
+
+  vtkWebGPURenderPipelineDescriptorInternals descriptor;
+  descriptor.label = vtkWebGPUMakeStringView(label);
+  descriptor.layout = pipelineLayout;
+  descriptor.vertex.entryPoint = WGPUStringView{ "vertexMain", WGPU_STRLEN };
+  descriptor.cFragment.entryPoint = WGPUStringView{ "fragmentMain", WGPU_STRLEN };
+  descriptor.cTargets[0].format = this->GetOffscreenColorTextureFormat();
+  descriptor.cTargets[0].blend = nullptr;
+  descriptor.DisableDepthStencil();
+  descriptor.primitive.topology = WGPUPrimitiveTopology_TriangleStrip;
+  this->StereoCompositing.Key =
+    this->WGPUPipelineCache->GetPipelineKey(&descriptor, ::StereoCompositor);
+  this->WGPUPipelineCache->CreateRenderPipeline(&descriptor, this, ::StereoCompositor);
+  if (!this->WGPUPipelineCache->GetRenderPipeline(this->StereoCompositing.Key))
+  {
+    return failed();
+  }
+  this->StereoCompositing.WrittenMode = -1;
+  return true;
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPURenderWindow::ReleaseStereoResources()
+{
+  vtkWebGPU::ReleaseAndNull(this->StereoCompositing.BindGroup, wgpuBindGroupRelease);
+  for (auto& eye : this->StereoCompositing.Eyes)
+  {
+    vtkWebGPU::ReleaseAndNull(eye.View, wgpuTextureViewRelease);
+    vtkWebGPU::ReleaseAndNull(eye.Texture, wgpuTextureRelease);
+  }
+  vtkWebGPU::ReleaseAndNull(this->StereoCompositing.OptionsBuffer, wgpuBufferRelease);
+  this->WGPUPipelineCache->DestroyRenderPipeline(this->StereoCompositing.Key);
+  this->StereoCompositing.Key.clear();
+  this->StereoCompositing.WrittenMode = -1;
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPURenderWindow::SnapshotEye(int eye)
+{
+  vtkScopedEncoderDebugGroup(this->CommandEncoder, "Snapshot stereo eye");
+  WGPUTexelCopyTextureInfo source = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+  source.texture = this->ColorAttachment.Texture;
+  WGPUTexelCopyTextureInfo destination = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+  destination.texture = this->StereoCompositing.Eyes[eye].Texture;
+  WGPUExtent3D extent = WGPU_EXTENT_3D_INIT;
+  extent.width = this->SurfaceConfiguredSize[0];
+  extent.height = this->SurfaceConfiguredSize[1];
+  extent.depthOrArrayLayers = 1;
+  wgpuCommandEncoderCopyTextureToTexture(this->CommandEncoder, &source, &destination, &extent);
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPURenderWindow::ComposeStereo()
+{
+  auto& resources = this->StereoCompositing;
+  if (resources.WrittenMode != this->StereoType ||
+    resources.WrittenMask[0] != this->AnaglyphColorMask[0] ||
+    resources.WrittenMask[1] != this->AnaglyphColorMask[1] ||
+    resources.WrittenSaturation != this->AnaglyphColorSaturation)
+  {
+    StereoOptions options{};
+    options.Mode = this->StereoType;
+    options.LeftMask = this->AnaglyphColorMask[0];
+    options.RightMask = this->AnaglyphColorMask[1];
+    const float a = this->AnaglyphColorSaturation;
+    for (int x = 0; x < 256; ++x)
+    {
+      options.Anaglyph[x][0] = static_cast<std::uint32_t>(int((1.0 - a) * x * 0.3086));
+      options.Anaglyph[x][1] = static_cast<std::uint32_t>(int((1.0 - a) * x * 0.6094));
+      options.Anaglyph[x][2] = static_cast<std::uint32_t>(int((1.0 - a) * x * 0.0820));
+      options.Anaglyph[x][3] = static_cast<std::uint32_t>(int(a * x));
+    }
+    this->WGPUConfiguration->WriteBuffer(
+      resources.OptionsBuffer, 0, &options, sizeof(options), "StereoOptions");
+    resources.WrittenMode = this->StereoType;
+    resources.WrittenMask[0] = this->AnaglyphColorMask[0];
+    resources.WrittenMask[1] = this->AnaglyphColorMask[1];
+    resources.WrittenSaturation = this->AnaglyphColorSaturation;
+  }
+
+  vtkWebGPURenderPassDescriptorInternals descriptor({ this->ColorAttachment.View });
+  descriptor.label = WGPUStringView{ "Stereo composition", WGPU_STRLEN };
+  descriptor.ColorAttachments[0].clearValue = { 0.0, 0.0, 0.0, 1.0 };
+  vtkWebGPU::RenderPassEncoder pass =
+    vtkWebGPU::RenderPassEncoder::Acquire(this->NewRenderPass(descriptor));
+  if (!pass)
+  {
+    vtkErrorMacro(<< "Failed to create the stereo composition render pass.");
+    return;
+  }
+  wgpuRenderPassEncoderSetViewport(
+    pass, 0, 0, this->SurfaceConfiguredSize[0], this->SurfaceConfiguredSize[1], 0.0f, 1.0f);
+  wgpuRenderPassEncoderSetScissorRect(
+    pass, 0, 0, this->SurfaceConfiguredSize[0], this->SurfaceConfiguredSize[1]);
+  wgpuRenderPassEncoderSetPipeline(pass, this->WGPUPipelineCache->GetRenderPipeline(resources.Key));
+  wgpuRenderPassEncoderSetBindGroup(pass, 0, resources.BindGroup, 0, nullptr);
+  wgpuRenderPassEncoderDraw(pass, 4, 1, 0, 0);
+  wgpuRenderPassEncoderEnd(pass);
 }
 
 //------------------------------------------------------------------------------
@@ -2432,6 +2651,7 @@ void vtkWebGPURenderWindow::ReleaseGraphicsResources(vtkWindow* w)
   this->DepthCopyPass = nullptr;
   this->DepthCopyPipeline = nullptr;
 
+  this->ReleaseStereoResources();
   this->WGPUPipelineCache->ReleaseGraphicsResources(w);
   this->WGPUTextureCache->ReleaseGraphicsResources(w);
   this->DestroyColorCopyPipeline();

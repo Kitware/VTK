@@ -180,6 +180,7 @@ set(private_shader_files
   wgsl/ComputeAMRVolume.wgsl
   wgsl/SceneLight.wgsl
   wgsl/SceneTransform.wgsl
+  wgsl/StereoCompositor.wgsl
   wgsl/Utilities.wgsl
   wgsl/VTKCellToGraphicsPrimitive.wgsl
   wgsl/vtkPolyData2DVSWGSL.wgsl
