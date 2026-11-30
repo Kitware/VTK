@@ -110,10 +110,19 @@ public:
   VTK_MAYSUSPEND bool RenderWithCheckedDeepFramebuffer(int maxFrames = 4);
 
   /**
+   * Prepare or release the resources needed to composite stereo eye images.
+   */
+  void StereoUpdate() override;
+
+  /**
    * Complete and submit the left eye before preparing the right eye, and forward
    * renderer midpoint callbacks. Single-eye types only forward the callbacks.
    */
   void StereoMidpoint() override;
+
+  /**
+   * Complete the right eye and compose supported stereo modes on the GPU.
+   */
   void StereoRenderComplete() override;
   void Frame() override;
 
@@ -707,6 +716,7 @@ private:
     float WrittenSaturation = -1.0f;
   };
   vtkWGPUStereoCompositor StereoCompositing;
+  bool EyeCompleted = false;
 
   vtkSmartPointer<vtkWebGPUConfiguration> WGPUConfiguration;
   vtkNew<vtkWebGPUShaderDatabase> WGPUShaderDatabase;

@@ -1631,7 +1631,10 @@ void vtkWebGPURenderWindow::Frame()
   vtkWebGPUCheckUnconfigured(this);
   this->Superclass::Frame();
 
-  this->CompleteEye();
+  if (!this->EyeCompleted)
+  {
+    this->CompleteEye();
+  }
 
   // The full-screen-quad pass copies the offscreen attachment to the surface. Without a surface
   // the attachment is already the final image, and GetPixelData() reads it from there.
@@ -1679,6 +1682,7 @@ void vtkWebGPURenderWindow::Frame()
   // the console.
   this->WGPUConfiguration->ProcessEvents();
 #endif
+  this->EyeCompleted = false;
 }
 
 //------------------------------------------------------------------------------
@@ -1920,6 +1924,21 @@ void vtkWebGPURenderWindow::ComposeStereo()
 }
 
 //------------------------------------------------------------------------------
+void vtkWebGPURenderWindow::StereoUpdate()
+{
+  this->EyeCompleted = false;
+  this->Superclass::StereoUpdate();
+  if (this->IsCompositedStereo())
+  {
+    this->EnsureStereoResources();
+  }
+  else
+  {
+    this->ReleaseStereoResources();
+  }
+}
+
+//------------------------------------------------------------------------------
 void vtkWebGPURenderWindow::StereoMidpoint()
 {
   if (this->StereoType == VTK_STEREO_CRYSTAL_EYES && !this->WarnedCrystalEyes)
@@ -1939,6 +1958,10 @@ void vtkWebGPURenderWindow::StereoMidpoint()
   }
   if (twoEyes)
   {
+    if (this->StereoCompositing.Eyes[0].Texture)
+    {
+      this->SnapshotEye(0);
+    }
     // Submit the left eye's remaining commands before right-eye preparation can enqueue
     // WriteBuffer updates to shared uniforms. Encoding commands does not order them ahead
     // of queue writes; submission establishes that order without waiting for GPU completion.
@@ -1950,7 +1973,20 @@ void vtkWebGPURenderWindow::StereoMidpoint()
 //------------------------------------------------------------------------------
 void vtkWebGPURenderWindow::StereoRenderComplete()
 {
-  // The inherited implementation composites on the CPU from pixels read back at the midpoint.
+  if (!this->IsCompositedStereo() || this->StereoCompositing.Eyes[0].Texture == nullptr)
+  {
+    return;
+  }
+  // Composited frames complete post-render compute and post-raster props before End() and
+  // RenderEvent. Mono and non-composited stereo complete them later, inside Frame().
+  this->CompleteEye();
+  this->SnapshotEye(1);
+  this->ComposeStereo();
+  // Submit before End() and RenderEvent so staged SetPixelData or an observer cannot discard
+  // the composition, and a RenderEvent readback sees the result.
+  this->SubmitCommandEncoder();
+  this->CreateCommandEncoder();
+  this->EyeCompleted = true;
 }
 
 //------------------------------------------------------------------------------
