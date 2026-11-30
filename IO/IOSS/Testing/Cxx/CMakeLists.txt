@@ -5,6 +5,7 @@ vtk_add_test_cxx(vtkIOIOSSCxxTests tests
   TestIOSSCGNS.cxx
   TestIOSSExodus2DVector.cxx,NO_VALID
   TestIOSSExodus.cxx,NO_VALID
+  TestIOSSExodusDynamicTopology.cxx,NO_VALID
   TestIOSSExodusFilters.cxx,NO_VALID
   TestIOSSExodusMergeEntityBlocks.cxx,NO_VALID
   TestIOSSExodusParallelWriter.cxx,NO_SERDES
@@ -39,6 +40,7 @@ endif()
 if (TARGET VTK::FiltersParallel AND TARGET VTK::RenderingParallel AND TARGET VTK::mpi)
   set (vtkIOIOSSCxxTests_NUMPROCS 4)
   vtk_add_test_mpi(vtkIOIOSSCxxTests tests
+    TestIOSSExodusDynamicTopology.cxx,NO_VALID,TESTING_DATA
     TestIOSSExodusParallelWriter.cxx,TESTING_DATA
     TestIOSSExodusPartitionedFiles.cxx,TESTING_DATA
     TestIOSSExodusRanksWithoutCells.cxx,NO_VALID,TESTING_DATA

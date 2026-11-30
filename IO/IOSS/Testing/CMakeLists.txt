@@ -14,6 +14,14 @@ set(datasets
   Data/Exodus/can.e.4/can.e.4.2
   Data/Exodus/can.e.4/can.e.4.3
   Data/Exodus/different_topologies.ex2
+  Data/Exodus/DynamicTopology/dtio_cyclic.g-A
+  Data/Exodus/DynamicTopology/dtio_cyclic.g-C
+  Data/Exodus/DynamicTopology/dtio_cyclic.g-D
+  Data/Exodus/DynamicTopology/dtio_groups.g
+  Data/Exodus/DynamicTopology/dtio_linear.g
+  Data/Exodus/DynamicTopology/dtio_linear.g-s0002
+  Data/Exodus/DynamicTopology/dtio_linear.g-s0003
+  Data/Exodus/DynamicTopology/dtio_linear.g-s0004
   Data/Exodus/exo_cell_vec2.e
   Data/Exodus/ExRestarts/blow.e
   Data/Exodus/ExRestarts/blow.e-s.001
