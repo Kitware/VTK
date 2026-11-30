@@ -4,10 +4,12 @@
 #include "vtkCellArray.h"
 #include "vtkCellData.h"
 #include "vtkCellQuality.h"
+#include "vtkDataSet.h"
 #include "vtkDoubleArray.h"
 #include "vtkLogger.h"
 #include "vtkNew.h"
 #include "vtkPixel.h"
+#include "vtkPolyData.h"
 #include "vtkRectilinearGrid.h"
 #include "vtkSmartPointer.h"
 #include "vtkTestUtilities.h"
@@ -243,6 +245,34 @@ bool CheckUnsupportedCell()
   return unsupportedMetricIsValid;
 }
 
+//-----------------------------------------------------------------------------
+// Check that an input without cells gives an empty quality array
+bool CheckEmptyInput()
+{
+  vtkLog(INFO, "CheckEmptyInput");
+  bool emptyIsValid = true;
+
+  vtkNew<vtkPolyData> polyData;
+  vtkNew<vtkUnstructuredGrid> unstructuredGrid;
+  for (vtkDataSet* input : std::array<vtkDataSet*, 2>{ polyData, unstructuredGrid })
+  {
+    vtkNew<vtkCellQuality> cellQualityFilter;
+    cellQualityFilter->SetInputData(input);
+    cellQualityFilter->SetQualityMeasureToArea();
+    cellQualityFilter->Update();
+
+    auto* output = vtkDataSet::SafeDownCast(cellQualityFilter->GetOutputDataObject(0));
+    auto* qualities = vtkDoubleArray::SafeDownCast(output->GetCellData()->GetArray("CellQuality"));
+    if (!qualities || qualities->GetNumberOfValues() != 0)
+    {
+      vtkLog(ERROR, "Expected an empty CellQuality array for an empty " << input->GetClassName());
+      emptyIsValid = false;
+    }
+  }
+
+  return emptyIsValid;
+}
+
 }
 
 //-----------------------------------------------------------------------------
@@ -253,6 +283,7 @@ int TestCellQuality(int vtkNotUsed(argc), char* vtkNotUsed(argv)[])
   succeed &= ::CheckUnsupportedQuality();
   succeed &= ::CheckAreaMetricForTriangleStrip();
   succeed &= ::CheckUnsupportedCell();
+  succeed &= ::CheckEmptyInput();
 
   if (succeed)
   {
