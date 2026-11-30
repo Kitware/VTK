@@ -36,6 +36,11 @@
  * Note: array sizes should not exceed INT_MAX
  *
  * Supported extensions:
+ * - KHR_gaussian_splatting :
+ *   Gaussian primitives use vtkPointGaussianMapper, including view-dependent colors
+ *   from spherical harmonic degrees one through three. The importer groups each
+ *   degree into an encoded sh_degree_1, sh_degree_2, or sh_degree_3 point-data array
+ *   and selects these arrays on the mapper.
  * - KHR_lights_punctual :
  *   The importer supports the KHR_lights_punctual extension except for this feature:
  *   - VTK does not support changing the falloff of the cone with innerConeAngle and outerConeAngle.

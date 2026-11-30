@@ -21,6 +21,7 @@
 #include "vtkInformation.h"
 #include "vtkLight.h"
 #include "vtkLightCollection.h"
+#include "vtkMath.h"
 #include "vtkMathUtilities.h"
 #include "vtkPlane.h"
 #include "vtkPointData.h"
@@ -38,13 +39,16 @@
 #include "vtkTransform.h"
 #include "vtkTransform2D.h"
 #include "vtkUniforms.h"
+#include "vtkUnsignedCharArray.h"
 
 #include "vtksys/SystemTools.hxx"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <set>
 #include <stack>
+#include <string>
 
 VTK_ABI_NAMESPACE_BEGIN
 vtkStandardNewMacro(vtkGLTFImporter);
@@ -286,7 +290,7 @@ vtkSmartPointer<vtkTransform2D> GetTextureTransform(const vtkGLTFDocumentLoader:
 }
 
 //------------------------------------------------------------------------------
-void FixGaussianSplattingArrays(vtkPointData* pointData)
+void FixGaussianSplattingArrays(vtkPointData* pointData, vtkPointGaussianMapper* mapper)
 {
   // Match VTK quaternion order
   vtkDataArray* rotation = pointData->GetArray("KHR_gaussian_splatting:ROTATION");
@@ -304,7 +308,7 @@ void FixGaussianSplattingArrays(vtkPointData* pointData)
     }
   }
 
-  // Create color array with SH first degree coefficient
+  // Create base colors from the degree-zero spherical harmonic coefficient.
   vtkFloatArray* sh0 =
     vtkFloatArray::SafeDownCast(pointData->GetArray("KHR_gaussian_splatting:SH_DEGREE_0_COEF_0"));
   if (sh0)
@@ -324,12 +328,64 @@ void FixGaussianSplattingArrays(vtkPointData* pointData)
         // It is assumed the color space specified in the file is srgb_rec709_display
         // A conversion might be needed if the color space differs.
         rgb[j] = static_cast<unsigned char>(
-          std::clamp(0.5 + value[j] * 0.2820947917738781, 0.0, 1.0) * 255.0);
+          std::clamp(0.5 + value[j] / std::sqrt(4.0 * vtkMath::Pi()), 0.0, 1.0) * 255.0);
       }
       colorArray->SetTypedTuple(i, rgb);
     }
 
     pointData->SetScalars(colorArray);
+  }
+
+  // glTF stores one RGB array per coefficient. Pack each complete degree into
+  // the mapper's RGB-interleaved unsigned-char layout, ordered by m = -l,...,+l.
+  const char* names[] = { "sh_degree_1", "sh_degree_2", "sh_degree_3" };
+  for (int degree = 1; degree <= 3; ++degree)
+  {
+    const int count = 2 * degree + 1;
+    std::array<vtkDataArray*, 7> coefficients{};
+    for (int coefficient = 0; coefficient < count; ++coefficient)
+    {
+      const std::string name = "KHR_gaussian_splatting:SH_DEGREE_" + std::to_string(degree) +
+        "_COEF_" + std::to_string(coefficient);
+      auto* array = pointData->GetArray(name.c_str());
+      if (!array || array->GetNumberOfComponents() != 3 ||
+        array->GetNumberOfTuples() != pointData->GetNumberOfTuples())
+      {
+        // Higher degrees require every coefficient in the preceding degrees.
+        return;
+      }
+      coefficients[coefficient] = array;
+    }
+
+    vtkNew<vtkUnsignedCharArray> encoded;
+    encoded->SetName(names[degree - 1]);
+    encoded->SetNumberOfComponents(3 * count);
+    encoded->SetNumberOfTuples(pointData->GetNumberOfTuples());
+    for (vtkIdType point = 0; point < encoded->GetNumberOfTuples(); ++point)
+    {
+      for (int coefficient = 0; coefficient < count; ++coefficient)
+      {
+        for (int channel = 0; channel < 3; ++channel)
+        {
+          const double value = coefficients[coefficient]->GetComponent(point, channel);
+          encoded->SetTypedComponent(point, 3 * coefficient + channel,
+            static_cast<unsigned char>(127.5 * (std::clamp(value, -1.0, 1.0) + 1.0)));
+        }
+      }
+    }
+    pointData->AddArray(encoded);
+    switch (degree)
+    {
+      case 1:
+        mapper->SetSHDegree1Array(names[0]);
+        break;
+      case 2:
+        mapper->SetSHDegree2Array(names[1]);
+        break;
+      case 3:
+        mapper->SetSHDegree3Array(names[2]);
+        break;
+    }
   }
 }
 
@@ -790,9 +846,8 @@ void vtkGLTFImporter::ImportActors(vtkRenderer* renderer)
 
         if (!primitive.ExtensionMetaData.KHRGaussianSplattingMetaData.Kernel.empty())
         {
-          ::FixGaussianSplattingArrays(pointData);
-
           vtkNew<vtkPointGaussianMapper> mapper;
+          ::FixGaussianSplattingArrays(pointData, mapper);
           mapper->SetInputData(primitive.Geometry);
           mapper->AnisotropicOn();
           mapper->SetRotationArray("KHR_gaussian_splatting:ROTATION");

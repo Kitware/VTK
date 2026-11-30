@@ -333,6 +333,11 @@ set_tests_properties(VTK::IOImportCxx-TestImportGLFT
       "VTK::IOImportCxx-TestImportGLFTExportOBJ"
 )
 
+vtk_add_test_cxx(vtkIOImportCxxTests tests
+  TestGLTFImporterGaussianSphericalHarmonics.cxx
+  DATA{../../../../Testing/Data/GaussianSplatting/hornedlizard_small_d3.glb}
+)
+
 vtk_test_cxx_executable(vtkIOImportCxxTests tests
   DISABLE_FLOATING_POINT_EXCEPTIONS
   RENDERING_FACTORY)
