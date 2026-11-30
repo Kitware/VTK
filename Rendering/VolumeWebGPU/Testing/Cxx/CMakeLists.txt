@@ -10,6 +10,7 @@ vtk_add_test_cxx(vtkRenderingVolumeWebGPUCxxTests tests
   TestWebGPUVolumeOverlap.cxx,NO_DATA,NO_VALID
   TestWebGPUVolumeRayCast.cxx,NO_DATA,NO_VALID
   TestWebGPUVolumeSeparateProps.cxx,NO_DATA,NO_VALID
+  TestWebGPUVolumeStereoEyes.cxx,NO_DATA,NO_VALID
   TestWebGPUVolumeStreaming.cxx,NO_DATA,NO_VALID)
 
 vtk_test_cxx_executable(vtkRenderingVolumeWebGPUCxxTests tests
