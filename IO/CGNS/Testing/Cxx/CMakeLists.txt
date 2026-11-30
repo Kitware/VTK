@@ -11,6 +11,7 @@ vtk_add_test_cxx(vtkIOCGNSReaderCxxTests tests
   TestCGNSReaderMissingBase.cxx
   TestCGNSReaderMixedElementNodes.cxx
   TestCGNSReaderUserDefinedData.cxx
+  TestCGNSReaderZonePointers.cxx
   TestCGNSUnsteadyFields.cxx
   TestCGNSUnsteadyGrid.cxx
   TestCGNSUnsteadyTemporalSolution.cxx
@@ -21,3 +22,10 @@ vtk_add_test_cxx(vtkIOCGNSReaderCxxTests tests
   TestCGNSReaderLibVersionFree.cxx
   TestCONVERGECFDCGNSReader.cxx)
 vtk_test_cxx_executable(vtkIOCGNSReaderCxxTests tests)
+
+if (TARGET VTK::ParallelMPI)
+  set(TestCGNSReaderZonePointersMPI_NUMPROCS 2)
+  vtk_add_test_mpi(vtkIOCGNSReaderCxxTests-MPI mpiTests TESTING_DATA NO_VALID
+    TestCGNSReaderZonePointersMPI.cxx)
+  vtk_test_cxx_executable(vtkIOCGNSReaderCxxTests-MPI mpiTests)
+endif()

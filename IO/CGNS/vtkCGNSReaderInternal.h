@@ -288,6 +288,15 @@ public:
   bool useGridPointers; // for unsteady mesh
   bool useFlowPointers; // for unsteady flow
 
+  // For time-dependent zone lists (e.g. remeshing or moving interfaces):
+  // BaseIterativeData_t/ZonePointers gives, for each step, the names of the
+  // zones that are active at this step. zonePointers[step] holds the names
+  // read from the file, activeZones[step] the matching indices in `zones`.
+  // Both are empty when the base has no (valid) ZonePointers, in which case
+  // all zones are read at every step.
+  std::vector<std::vector<std::string>> zonePointers;
+  std::vector<std::vector<int>> activeZones;
+
   std::vector<CGNSRead::FamilyInformation> family;
   std::map<std::string, double> referenceState;
 
@@ -299,6 +308,16 @@ public:
   vtkCGNSArraySelection PointDataArraySelection;
   vtkCGNSArraySelection CellDataArraySelection;
   vtkCGNSArraySelection FaceDataArraySelection;
+
+  /**
+   * Return true if the set of zones depends on the time step (ZonePointers).
+   */
+  bool useZonePointers() const { return !this->activeZones.empty(); }
+
+  /**
+   * Return the indices (in `zones`) of the zones to read at the given step.
+   */
+  std::vector<int> getActiveZones(int step) const;
 };
 
 //==============================================================================

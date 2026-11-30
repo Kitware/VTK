@@ -10,6 +10,8 @@
 #include "vtkMultiProcessStream.h"
 
 #include <algorithm>
+#include <map>
+#include <numeric>
 
 #include <iostream>
 
@@ -891,6 +893,54 @@ void fillVectorsFromVars(std::vector<CGNSRead::CGNSVariable>& vars,
 }
 
 //------------------------------------------------------------------------------
+std::vector<int> BaseInformation::getActiveZones(int step) const
+{
+  if (this->useZonePointers() && step >= 0 && step < static_cast<int>(this->activeZones.size()))
+  {
+    return this->activeZones[step];
+  }
+  std::vector<int> all(this->nzones);
+  std::iota(all.begin(), all.end(), 0);
+  return all;
+}
+
+//------------------------------------------------------------------------------
+// Convert zone names read from BaseIterativeData_t/ZonePointers into indices
+// in baseInfo.zones. If any name cannot be matched, ZonePointers are ignored.
+static void resolveZonePointers(BaseInformation& baseInfo)
+{
+  baseInfo.activeZones.clear();
+  if (baseInfo.zonePointers.empty())
+  {
+    return;
+  }
+
+  std::map<std::string, int> zoneIndices;
+  for (std::size_t z = 0; z < baseInfo.zones.size(); ++z)
+  {
+    zoneIndices.emplace(baseInfo.zones[z].name, static_cast<int>(z));
+  }
+
+  std::vector<std::vector<int>> activeZones(baseInfo.zonePointers.size());
+  for (std::size_t step = 0; step < baseInfo.zonePointers.size(); ++step)
+  {
+    for (const std::string& zname : baseInfo.zonePointers[step])
+    {
+      auto iter = zoneIndices.find(zname);
+      if (iter == zoneIndices.end() || iter->second >= baseInfo.nzones)
+      {
+        vtkGenericWarningMacro("Zone '" << zname << "' referenced in ZonePointers of base '"
+                                        << baseInfo.name
+                                        << "' does not exist. ZonePointers will be ignored.");
+        return;
+      }
+      activeZones[step].push_back(iter->second);
+    }
+  }
+  baseInfo.activeZones.swap(activeZones);
+}
+
+//------------------------------------------------------------------------------
 bool vtkCGNSMetaData::Parse(const char* cgnsFileName)
 {
   if (!cgnsFileName)
@@ -989,6 +1039,7 @@ bool vtkCGNSMetaData::Parse(const char* cgnsFileName)
       }
     }
     this->baseList[numBase].nzones = static_cast<int>(nzones);
+    resolveZonePointers(this->baseList[numBase]);
 
     if (this->baseList[numBase].times.empty())
     {
@@ -1048,6 +1099,7 @@ void vtkCGNSMetaData::PrintSelf(std::ostream& os)
     os << "    number of time steps: " << this->baseList[b].times.size() << std::endl;
     os << "    use unsteady grid: " << this->baseList[b].useGridPointers << std::endl;
     os << "    use unsteady flow: " << this->baseList[b].useFlowPointers << std::endl;
+    os << "    use zone pointers: " << this->baseList[b].useZonePointers() << std::endl;
 
     for (int i = 0; i < this->baseList[b].PointDataArraySelection.GetNumberOfArrays(); ++i)
     {
@@ -1290,6 +1342,41 @@ static void BroadcastZones(
 }
 
 //------------------------------------------------------------------------------
+static void BroadcastActiveZones(
+  vtkMultiProcessController* controller, std::vector<std::vector<int>>& activeZones, int rank)
+{
+  vtkMultiProcessStream stream;
+  if (rank == 0)
+  {
+    stream << static_cast<unsigned int>(activeZones.size());
+    for (const auto& stepZones : activeZones)
+    {
+      stream << static_cast<unsigned int>(stepZones.size());
+      for (int zone : stepZones)
+      {
+        stream << zone;
+      }
+    }
+  }
+  controller->Broadcast(stream, 0);
+  if (rank != 0)
+  {
+    unsigned int count;
+    stream >> count;
+    activeZones.resize(count);
+    for (auto& stepZones : activeZones)
+    {
+      stream >> count;
+      stepZones.resize(count);
+      for (int& zone : stepZones)
+      {
+        stream >> zone;
+      }
+    }
+  }
+}
+
+//------------------------------------------------------------------------------
 void vtkCGNSMetaData::Broadcast(vtkMultiProcessController* controller, int rank)
 {
   unsigned long len = static_cast<unsigned long>(this->baseList.size());
@@ -1335,6 +1422,7 @@ void vtkCGNSMetaData::Broadcast(vtkMultiProcessController* controller, int rank)
     CGNSRead::BroadcastRefState(controller, ite.referenceState, rank);
     CGNSRead::BroadcastFamilies(controller, ite.family, rank);
     CGNSRead::BroadcastZones(controller, ite.zones, rank);
+    CGNSRead::BroadcastActiveZones(controller, ite.activeZones, rank);
 
     CGNSRead::BroadcastSelection(controller, ite.PointDataArraySelection, rank);
     CGNSRead::BroadcastSelection(controller, ite.CellDataArraySelection, rank);
