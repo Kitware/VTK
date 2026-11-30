@@ -93,6 +93,17 @@ void vtkPythonCommand::Execute(vtkObject* ptr, unsigned long eventtype, void* ca
   }
 #endif
 
+  // The event may be invoked while a Python exception is pending, as when VTK reports
+  // a Python algorithm's failure (vtkErrorMacro: ErrorEvent, the output window's
+  // MessageEvent) before printing the exception. Python code must not run with an
+  // exception set: it would be cleared below, or taken by whatever Python code first
+  // checks for one (a weak reference's callback in a garbage collection), and never
+  // printed. It is set aside while the observer runs, and set again after it.
+  PyObject* pendingType = nullptr;
+  PyObject* pendingValue = nullptr;
+  PyObject* pendingTraceback = nullptr;
+  PyErr_Fetch(&pendingType, &pendingValue, &pendingTraceback);
+
   PyObject* obj2 = nullptr;
   if (eventtype != vtkCommand::DeleteEvent && ptr && ptr->GetReferenceCount() > 0)
   {
@@ -236,6 +247,8 @@ void vtkPythonCommand::Execute(vtkObject* ptr, unsigned long eventtype, void* ca
     }
     PyErr_Print();
   }
+
+  PyErr_Restore(pendingType, pendingValue, pendingTraceback);
 
 #ifndef VTK_PYTHON_HAS_GIL
   // If we did the swap near the top of this function then swap back now.
