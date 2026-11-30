@@ -1,0 +1,29 @@
+NAME
+  VTK::IOGaussianSplatting
+LIBRARY_NAME
+  vtkIOGaussianSplatting
+KIT
+  VTK::IO
+GROUPS
+  StandAlone
+DESCRIPTION
+  Readers for Gaussian splatting SPZ and SPLAT files.
+SPDX_LICENSE_IDENTIFIER
+  BSD-3-Clause
+SPDX_COPYRIGHT_TEXT
+  Copyright (c) 2019-2021 Kitware SAS
+  Copyright (c) 2021-2025 Michael Migliore, Mathieu Westphal
+  Copyright (c) 2025 F3D-APP Foundation
+LICENSE_FILES
+  LICENSE
+DEPENDS
+  VTK::CommonCore
+  VTK::CommonDataModel
+  VTK::CommonExecutionModel
+  VTK::IOCore
+PRIVATE_DEPENDS
+  VTK::CommonMisc
+  VTK::zlib
+TEST_DEPENDS
+  VTK::TestingCore
+  VTK::zlib

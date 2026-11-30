@@ -1,0 +1,112 @@
+// SPDX-FileCopyrightText: Copyright (c) 2019-2021 Kitware SAS
+// SPDX-FileCopyrightText: Copyright (c) 2021-2025 Michael Migliore, Mathieu Westphal
+// SPDX-FileCopyrightText: Copyright (c) 2025 F3D-APP Foundation
+// SPDX-License-Identifier: BSD-3-Clause
+#include "GaussianSplattingTestUtilities.h"
+#include "vtkCommand.h"
+#include "vtkExecutive.h"
+#include "vtkFileResourceStream.h"
+#include "vtkMemoryResourceStream.h"
+#include "vtkNew.h"
+#include "vtkSplatReader.h"
+#include "vtkTestErrorObserver.h"
+#include "vtkTestUtilities.h"
+#include <cstdlib>
+#include <memory>
+#include <string>
+
+#define CHECK(condition)                                                                           \
+  do                                                                                               \
+  {                                                                                                \
+    if (!(condition))                                                                              \
+    {                                                                                              \
+      std::cerr << "Line " << __LINE__ << ": check failed: " #condition << std::endl;              \
+      return EXIT_FAILURE;                                                                         \
+    }                                                                                              \
+  } while (false)
+
+namespace
+{
+/**
+ * Check SPLAT file and stream loading, decoded arrays and the first record,
+ * stream precedence, and preservation of the stream position when probing.
+ */
+int TestFileAndStreamInput(int argc, char* argv[])
+{
+  auto name = std::unique_ptr<char[]>(
+    vtkTestUtilities::ExpandDataFileName(argc, argv, "Data/GaussianSplatting/bicycle_small.splat"));
+  vtkNew<vtkFileResourceStream> stream;
+  CHECK(stream->Open(name.get()));
+  stream->Seek(7, vtkResourceStream::SeekDirection::Begin);
+  CHECK(vtkSplatReader::CanReadFile(stream));
+  CHECK(stream->Tell() == 7);
+  CHECK(!vtkSplatReader::CanReadFile(nullptr));
+  vtkNew<vtkSplatReader> reader;
+  // A valid stream must take precedence over an invalid filename.
+  reader->SetFileName("does-not-exist.splat");
+  reader->SetStream(stream);
+  reader->Update();
+  CHECK(CheckGaussianArrays(reader->GetOutput(), 52293, 0) == EXIT_SUCCESS);
+  double point[3];
+  reader->GetOutput()->GetPoint(0, point);
+  auto* arrays = reader->GetOutput()->GetPointData();
+  CHECK(std::abs(point[0] - (-0.0727400556)) <= 1.e-7);
+  CHECK(std::abs(point[1] - 0.7072473764) <= 1.e-7);
+  CHECK(std::abs(point[2] - 0.6646610498) <= 1.e-7);
+  CHECK(std::abs(arrays->GetArray("scale")->GetComponent(0, 0) - 0.000501643226) <= 1.e-9);
+  CHECK(arrays->GetScalars()->GetComponent(0, 3) == 186);
+  CHECK(arrays->GetArray("rotation")->GetComponent(0, 0) == (231.f - 128.f) / 128.f);
+  reader->SetStream(nullptr);
+  reader->SetFileName(name.get());
+  reader->Update();
+  CHECK(CheckGaussianArrays(reader->GetOutput(), 52293, 0) == EXIT_SUCCESS);
+  return EXIT_SUCCESS;
+}
+
+/**
+ * Reject malformed, empty, and missing files and records with invalid scales.
+ */
+int TestInvalidInput(int argc, char* argv[])
+{
+  vtkNew<vtkSplatReader> reader;
+  vtkNew<vtkFileResourceStream> stream;
+  vtkNew<vtkTest::ErrorObserver> errors;
+  vtkNew<vtkTest::ErrorObserver> executiveErrors;
+  reader->AddObserver(vtkCommand::ErrorEvent, errors);
+  reader->GetExecutive()->AddObserver(vtkCommand::ErrorEvent, executiveErrors);
+  for (const char* file : { "invalid.splat", "empty.splat" })
+  {
+    const std::string relative = std::string("Data/GaussianSplatting/") + file;
+    auto name =
+      std::unique_ptr<char[]>(vtkTestUtilities::ExpandDataFileName(argc, argv, relative.c_str()));
+    CHECK(stream->Open(name.get()));
+    CHECK(!vtkSplatReader::CanReadFile(stream));
+    reader->SetFileName(name.get());
+    reader->Update();
+    CHECK(errors->CheckErrorMessage("Invalid SPLAT size") == 0);
+    CHECK(reader->GetOutput()->GetNumberOfPoints() == 0);
+  }
+  reader->SetFileName("does-not-exist.splat");
+  reader->Update();
+  CHECK(errors->CheckErrorMessage("Cannot open file") == 0);
+  reader->SetFileName(nullptr);
+  reader->Update();
+  CHECK(errors->CheckErrorMessage("No file name or stream") == 0);
+  // A complete record with zero scales must fail both probing and decoding.
+  unsigned char invalid[32] = {};
+  vtkNew<vtkMemoryResourceStream> memory;
+  memory->SetBuffer(invalid, sizeof(invalid));
+  reader->SetStream(memory);
+  reader->Update();
+  CHECK(!vtkSplatReader::CanReadFile(memory));
+  CHECK(errors->CheckErrorMessage("invalid SPLAT record") == 0);
+  return EXIT_SUCCESS;
+}
+}
+
+int TestSplatReader(int argc, char* argv[])
+{
+  CHECK(TestFileAndStreamInput(argc, argv) == EXIT_SUCCESS);
+  CHECK(TestInvalidInput(argc, argv) == EXIT_SUCCESS);
+  return EXIT_SUCCESS;
+}

@@ -1,0 +1,421 @@
+// SPDX-FileCopyrightText: Copyright (c) 2019-2021 Kitware SAS
+// SPDX-FileCopyrightText: Copyright (c) 2021-2025 Michael Migliore, Mathieu Westphal
+// SPDX-FileCopyrightText: Copyright (c) 2025 F3D-APP Foundation
+// SPDX-License-Identifier: BSD-3-Clause
+#include "vtkSPZReader.h"
+
+#include "vtkByteSwap.h"
+#include "vtkErrorCode.h"
+#include "vtkFileResourceStream.h"
+#include "vtkFloatArray.h"
+#include "vtkInformationVector.h"
+#include "vtkMath.h"
+#include "vtkNew.h"
+#include "vtkObjectFactory.h"
+#include "vtkPointData.h"
+#include "vtkPoints.h"
+#include "vtkPolyData.h"
+#include "vtkResourceStream.h"
+#include "vtkUnsignedCharArray.h"
+#include "vtk_zlib.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <string>
+#include <vector>
+
+VTK_ABI_NAMESPACE_BEGIN
+namespace
+{
+//----------------------------------------------------------------------------
+bool UncompressGzip(
+  const std::vector<unsigned char>& compressed, std::vector<unsigned char>& uncompressed)
+{
+  std::vector<uint8_t> buffer(8192);
+
+  z_stream stream = {};
+  stream.next_in = const_cast<Bytef*>(compressed.data());
+  stream.avail_in = static_cast<unsigned int>(compressed.size());
+
+  if (inflateInit2(&stream, 16 | MAX_WBITS) != Z_OK)
+  {
+    return false;
+  }
+
+  int32_t res = Z_OK;
+
+  while (res != Z_STREAM_END)
+  {
+    stream.next_out = buffer.data();
+    stream.avail_out = static_cast<unsigned int>(buffer.size());
+
+    res = inflate(&stream, Z_NO_FLUSH);
+    if (!(res == Z_OK || res == Z_STREAM_END))
+    {
+      inflateEnd(&stream);
+      return false;
+    }
+
+    uncompressed.insert(
+      uncompressed.end(), buffer.data(), buffer.data() + buffer.size() - stream.avail_out);
+  }
+  inflateEnd(&stream);
+  return true;
+}
+
+//----------------------------------------------------------------------------
+struct Header
+{
+  uint32_t magic;
+  uint32_t version;
+  uint32_t numPoints;
+  uint8_t shDegree;
+  uint8_t fractionalBits;
+  uint8_t flags;
+  uint8_t reserved;
+};
+
+//----------------------------------------------------------------------------
+struct PackedCoordinate
+{
+  uint8_t packed[3]; // 24-bits
+
+  float decode(float scale) const
+  {
+    int32_t fixed32 = packed[0];
+    fixed32 |= packed[1] << 8;
+    fixed32 |= packed[2] << 16;
+    if (fixed32 & 0x800000)
+    {
+      fixed32 -= 1 << 24; // Sign-extend the 24-bit coordinate.
+    }
+    return static_cast<float>(fixed32) * scale;
+  }
+};
+
+//----------------------------------------------------------------------------
+struct ColorChannel
+{
+  uint8_t channel;
+
+  uint8_t decode() const
+  {
+    constexpr float colorScale = 0.15f;
+    // Degree-zero spherical harmonic normalization, Y_0^0 = 1/sqrt(4*pi).
+    const float SH_C0 = static_cast<float>(1.0 / std::sqrt(4.0 * vtkMath::Pi()));
+
+    float fcolor = ((channel / 255.0f) - 0.5f) / colorScale;
+    fcolor = std::clamp(fcolor * SH_C0 + 0.5f, 0.0f, 1.0f);
+
+    return static_cast<uint8_t>(fcolor * 255.0f);
+  }
+};
+
+//----------------------------------------------------------------------------
+struct LogScale
+{
+  uint8_t scale;
+
+  float decode() const { return std::exp((scale / 16.0f - 10.0f)); }
+};
+
+//----------------------------------------------------------------------------
+struct PackedRotationV2
+{
+  uint8_t packed[3]; // 24-bits
+
+  std::array<float, 4> decode() const
+  {
+    float xyz[3] = { static_cast<float>(packed[0]) / 127.5f - 1.f,
+      static_cast<float>(packed[1]) / 127.5f - 1.f, static_cast<float>(packed[2]) / 127.5f - 1.f };
+
+    const float w = std::sqrt(std::max(0.0f, 1.0f - vtkMath::Dot(xyz, xyz)));
+
+    return { w, xyz[0], xyz[1], xyz[2] };
+  }
+};
+
+//----------------------------------------------------------------------------
+struct PackedRotationV3
+{
+  uint8_t packed[4]; // 32-bits
+
+  std::array<float, 4> decode() const
+  {
+    float rotation[4];
+    const float sqrt12 = 1.0f / std::sqrt(2.0f);
+    constexpr uint32_t compMask = (1u << 9u) - 1u;
+
+    uint32_t comp = static_cast<uint32_t>(packed[0]) | (static_cast<uint32_t>(packed[1]) << 8) |
+      (static_cast<uint32_t>(packed[2]) << 16) | (static_cast<uint32_t>(packed[3]) << 24);
+
+    const int largestCompIndex = comp >> 30;
+    float sumSquares = 0;
+    for (int i = 3; i >= 0; --i)
+    {
+      if (i != largestCompIndex)
+      {
+        const float mag = comp & compMask;
+        const uint32_t isNegative = (comp >> 9u) & 0x1u;
+        comp = comp >> 10u;
+        rotation[i] = sqrt12 * (mag / static_cast<float>(compMask));
+        if (isNegative == 1)
+        {
+          rotation[i] = -rotation[i];
+        }
+        sumSquares += rotation[i] * rotation[i];
+      }
+    }
+    rotation[largestCompIndex] = std::sqrt(std::max(0.0f, 1.0f - sumSquares));
+
+    // SPZ v3 indexes the packed components as XYZW; expose WXYZ like v2.
+    return { rotation[3], rotation[0], rotation[1], rotation[2] };
+  }
+};
+
+//----------------------------------------------------------------------------
+// Store one RGB-interleaved tuple per Gaussian and degree, ordered by m=-l..l.
+template <int Degree>
+void AddSphericalHarmonics(vtkIdType nbSplats, const unsigned char* buffer, vtkPointData* pointData)
+{
+  constexpr int stride = 3 * Degree * (Degree + 2);
+  for (int degree = 1; degree <= Degree; ++degree)
+  {
+    const int components = 3 * (2 * degree + 1);
+    const int offset = 3 * (degree * degree - 1);
+    vtkNew<vtkUnsignedCharArray> array;
+    array->SetName((std::string("sh_degree_") + std::to_string(degree)).c_str());
+    array->SetNumberOfComponents(components);
+    array->SetNumberOfTuples(nbSplats);
+    for (vtkIdType id = 0; id < nbSplats; ++id)
+    {
+      array->SetTypedTuple(id, buffer + id * stride + offset);
+    }
+    pointData->AddArray(array);
+  }
+}
+}
+
+//----------------------------------------------------------------------------
+vtkStandardNewMacro(vtkSPZReader);
+
+//----------------------------------------------------------------------------
+int vtkSPZReader::RequestData(
+  vtkInformation*, vtkInformationVector**, vtkInformationVector* outputVector)
+{
+  vtkPolyData* output = vtkPolyData::GetData(outputVector);
+  output->Initialize();
+  this->SetErrorCode(vtkErrorCode::NoError);
+  vtkSmartPointer<vtkResourceStream> stream = this->Stream;
+  if (!stream)
+  {
+    if (!this->FileName)
+    {
+      this->SetErrorCode(vtkErrorCode::NoFileNameError);
+      vtkErrorMacro("No file name or stream specified.");
+      return 0;
+    }
+    vtkNew<vtkFileResourceStream> file;
+    if (!file->Open(this->FileName))
+    {
+      this->SetErrorCode(vtkErrorCode::CannotOpenFileError);
+      vtkErrorMacro("Cannot open file: " << this->FileName);
+      return 0;
+    }
+    stream = file;
+  }
+  if (!stream->SupportSeek())
+  {
+    vtkErrorMacro("The SPZ reader requires a seekable stream.");
+    return 0;
+  }
+  const auto length = stream->Seek(0, vtkResourceStream::SeekDirection::End);
+  // A gzip member needs a header and trailer; zlib's input count is an unsigned int.
+  if (length < 18 || static_cast<vtkTypeUInt64>(length) > std::numeric_limits<unsigned int>::max())
+  {
+    vtkErrorMacro("Invalid GZIP file size.");
+    return 0;
+  }
+  stream->Seek(0, vtkResourceStream::SeekDirection::Begin);
+  std::vector<unsigned char> compressed(static_cast<size_t>(length));
+  if (stream->Read(compressed.data(), compressed.size()) != compressed.size())
+  {
+    vtkErrorMacro("Truncated GZIP file.");
+    return 0;
+  }
+  std::vector<unsigned char> uncompressed;
+  if (!UncompressGzip(compressed, uncompressed))
+  {
+    vtkErrorMacro("Invalid GZIP file");
+    return 0;
+  }
+  if (uncompressed.size() < sizeof(Header))
+  {
+    vtkErrorMacro("Truncated SPZ header.");
+    return 0;
+  }
+  Header decodedHeader;
+  static_assert(sizeof(Header) == 16);
+  std::memcpy(&decodedHeader, uncompressed.data(), sizeof(Header));
+  vtkByteSwap::Swap4LE(&decodedHeader.magic);
+  vtkByteSwap::Swap4LE(&decodedHeader.version);
+  vtkByteSwap::Swap4LE(&decodedHeader.numPoints);
+  const Header* header = &decodedHeader;
+  if (header->magic != 0x5053474e)
+  {
+    vtkErrorMacro("Incompatible SPZ header");
+    return 0;
+  }
+  if (header->version < 2 || header->version > 3)
+  {
+    vtkErrorMacro("Incompatible SPZ version. Only 2 and 3 are supported");
+    return 0;
+  }
+  if (header->shDegree > 3 || header->fractionalBits > 24)
+  {
+    vtkErrorMacro("Invalid SPZ SH degree or fractional-bit count.");
+    return 0;
+  }
+  // v2 stores three rotation bytes per Gaussian; v3 stores four. SH data
+  // follows the complete rotation block, so its offset depends on the version.
+  const uint64_t count = header->numPoints;
+  const uint64_t rotationBytes = header->version == 2 ? 3 : 4;
+  const uint64_t shOffset = 16 + (9 + 4 + 3 + rotationBytes) * count;
+  const uint64_t shComponents = 3 * header->shDegree * (header->shDegree + 2);
+  const uint64_t expectedSize = shOffset + shComponents * count;
+  if (count > static_cast<uint64_t>(std::numeric_limits<vtkIdType>::max()) / 4 ||
+    expectedSize != uncompressed.size())
+  {
+    vtkErrorMacro("Invalid SPZ payload size.");
+    return 0;
+  }
+  const vtkIdType nbSplats = static_cast<vtkIdType>(count);
+  vtkNew<vtkPoints> points;
+  vtkNew<vtkFloatArray> positionArray;
+  positionArray->SetNumberOfComponents(3);
+  positionArray->SetNumberOfTuples(nbSplats);
+  positionArray->SetName("position");
+
+  // position is stored just after the 16-bytes header
+  const PackedCoordinate* position = reinterpret_cast<PackedCoordinate*>(uncompressed.data() + 16);
+
+  const float positionScale = std::ldexp(1.0f, -static_cast<int>(header->fractionalBits));
+
+  for (vtkIdType splatIndex = 0; splatIndex < static_cast<vtkIdType>(nbSplats); splatIndex++)
+  {
+    for (int c = 0; c < 3; c++)
+    {
+      positionArray->SetTypedComponent(splatIndex, c, (position++)->decode(positionScale));
+    }
+  }
+
+  points->SetData(positionArray);
+
+  vtkNew<vtkUnsignedCharArray> colorArray;
+  colorArray->SetNumberOfComponents(4);
+  colorArray->SetNumberOfTuples(nbSplats);
+  colorArray->SetName("color");
+
+  // alpha is stored just after the 16-bytes header and the positions
+  const unsigned char* alpha = uncompressed.data() + 16 + 9 * nbSplats;
+
+  // color is stored just after the 16-bytes header and alphas
+  const ColorChannel* color =
+    reinterpret_cast<ColorChannel*>(uncompressed.data() + 16 + (9 + 1) * nbSplats);
+
+  for (vtkIdType splatIndex = 0; splatIndex < static_cast<vtkIdType>(nbSplats); splatIndex++)
+  {
+    for (int c = 0; c < 3; c++)
+    {
+      colorArray->SetTypedComponent(splatIndex, c, (color++)->decode());
+    }
+
+    colorArray->SetTypedComponent(splatIndex, 3, *alpha++);
+  }
+
+  vtkNew<vtkFloatArray> scaleArray;
+  scaleArray->SetNumberOfComponents(3);
+  scaleArray->SetNumberOfTuples(nbSplats);
+  scaleArray->SetName("scale");
+
+  // scale is stored just after the 16-bytes header, positions, colors and alphas
+  const LogScale* scale =
+    reinterpret_cast<LogScale*>(uncompressed.data() + 16 + (9 + 4) * nbSplats);
+
+  for (vtkIdType splatIndex = 0; splatIndex < static_cast<vtkIdType>(nbSplats); splatIndex++)
+  {
+    for (int c = 0; c < 3; c++)
+    {
+      scaleArray->SetTypedComponent(splatIndex, c, (scale++)->decode());
+    }
+  }
+
+  vtkNew<vtkFloatArray> rotationArray;
+  rotationArray->SetNumberOfComponents(4);
+  rotationArray->SetNumberOfTuples(nbSplats);
+  rotationArray->SetName("rotation");
+
+  // rotation is stored just after the 16-bytes header, positions, colors, alphas and scales
+  const size_t rotationShift = 16 + (9 + 4 + 3) * static_cast<size_t>(nbSplats);
+
+  if (header->version == 2)
+  {
+    const PackedRotationV2* rotation =
+      reinterpret_cast<PackedRotationV2*>(uncompressed.data() + rotationShift);
+    for (vtkIdType splatIndex = 0; splatIndex < static_cast<vtkIdType>(nbSplats); splatIndex++)
+    {
+      rotationArray->SetTypedTuple(splatIndex, (rotation++)->decode().data());
+    }
+  }
+  else if (header->version == 3)
+  {
+    const PackedRotationV3* rotation =
+      reinterpret_cast<PackedRotationV3*>(uncompressed.data() + rotationShift);
+    for (vtkIdType splatIndex = 0; splatIndex < static_cast<vtkIdType>(nbSplats); splatIndex++)
+    {
+      rotationArray->SetTypedTuple(splatIndex, (rotation++)->decode().data());
+    }
+  }
+
+  output->GetPointData()->SetScalars(colorArray);
+  output->GetPointData()->AddArray(scaleArray);
+  output->GetPointData()->AddArray(rotationArray);
+
+  switch (header->shDegree)
+  {
+    case 1:
+      AddSphericalHarmonics<1>(nbSplats, uncompressed.data() + shOffset, output->GetPointData());
+      break;
+    case 2:
+      AddSphericalHarmonics<2>(nbSplats, uncompressed.data() + shOffset, output->GetPointData());
+      break;
+    case 3:
+      AddSphericalHarmonics<3>(nbSplats, uncompressed.data() + shOffset, output->GetPointData());
+      break;
+    default: // nothing to add
+      break;
+  }
+
+  output->SetPoints(points);
+  return 1;
+}
+
+//------------------------------------------------------------------------------
+bool vtkSPZReader::CanReadFile(vtkResourceStream* stream)
+{
+  if (!stream || !stream->SupportSeek())
+  {
+    return false;
+  }
+  const auto originalPosition = stream->Tell();
+  stream->Seek(0, vtkResourceStream::SeekDirection::Begin);
+  unsigned char magic[2];
+  const bool readable = stream->Read(magic, 2) == 2 && magic[0] == 0x1f && magic[1] == 0x8b;
+  stream->Seek(originalPosition, vtkResourceStream::SeekDirection::Begin);
+  return readable;
+}
+VTK_ABI_NAMESPACE_END
