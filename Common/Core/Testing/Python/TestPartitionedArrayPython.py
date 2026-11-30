@@ -696,6 +696,17 @@ def test_assign_partitioned_masked_value():
               f"assigning {type(value).__name__}: {block!r}")
 
 
+def test_size_of_python_scalar_blocks():
+    """Python numbers count as one element each, like numpy scalars."""
+    from vtkmodules.util import functions
+    p = VTKPartitionedArray([2, 3])
+    check(p.size == 2, f"size of [2, 3] is {p.size}")
+    check(numpy.mean(p) == 2.5, f"numpy.mean of [2, 3] is {numpy.mean(p)}")
+    check(functions.mean(p) == 2.5, f"functions.mean of [2, 3] is {functions.mean(p)}")
+    q = VTKPartitionedArray([numpy.array([[1, 2], [3, 4]]), 5.0, NoneArray])
+    check(q.size == 5, f"size of mixed blocks is {q.size}")
+
+
 def test_implicit_blocks_stay_implicit():
     """shape, len and scalar indexing don't compute an implicit block's values."""
     from vtkmodules.vtkCommonCore import vtkConstantArray
@@ -750,6 +761,7 @@ test_assign_through_nonzero_like_numpy()
 test_implicit_blocks_stay_implicit()
 test_failed_assignment_restores_soa_block()
 test_assign_partitioned_masked_value()
+test_size_of_python_scalar_blocks()
 
 if errors:
     print(f"\n{errors} error(s) found!")

@@ -224,14 +224,14 @@ class VTKPartitionedArray(object):
             self._arrays.append(dsa[self.name])
 
     def _get_size(self):
-        "Returns the number of elements in the array."
+        """Returns the number of elements in the array. A scalar block, such
+        as a Python number, is one element. Uses the blocks' shapes, so
+        implicit arrays don't compute their values."""
         size = 0
         for a in self._arrays:
-            try:
-                size += a.size
-            except AttributeError:
-                pass
-        return int(size)
+            if a is not NoneArray:
+                size += int(numpy.prod(_block_shape(a)))
+        return size
 
     size = property(_get_size)
 
