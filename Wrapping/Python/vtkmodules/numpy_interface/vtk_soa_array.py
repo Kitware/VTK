@@ -143,6 +143,9 @@ class VTKSOAArray(VTKDataArrayMixin):
     # Whether the cached views are views of VTK's memory, which VTK frees
     # when it reallocates. The views from _from_components() are numpy's.
     _views_of_vtk_memory = False
+    # The dtype of the values when it isn't the storage's: bool for masks,
+    # stored as int8. Kept here as the views come and go.
+    _logical_dtype = None
     # Weak references to views dropped while they could still be in use.
     _retired_views = ()
     _numpy_references = None
@@ -224,14 +227,6 @@ class VTKSOAArray(VTKDataArrayMixin):
                 len(cache) != self.GetNumberOfComponents()
                 or (cache and len(cache[0]) != self.GetNumberOfTuples())):
             self._retire_views()
-            self._init_components()
-            # Keep the dtype of the old views: a mask from a comparison is a
-            # bool view of int8 storage.
-            new = self._components_cache
-            if (new is not _UNINITIALIZED and cache and new
-                    and new[0].dtype != cache[0].dtype
-                    and new[0].itemsize == cache[0].itemsize):
-                self._components_cache = [c.view(cache[0].dtype) for c in new]
         if self._components_cache is _UNINITIALIZED:
             self._init_components()
         if self._components_cache is _UNINITIALIZED:
@@ -259,7 +254,10 @@ class VTKSOAArray(VTKDataArrayMixin):
         if self.GetNumberOfTuples() == 0:
             # Don't cache — array may be populated later
             return
-        self._components_cache = numpy_support.vtk_soa_to_numpy(self)
+        views = numpy_support.vtk_soa_to_numpy(self)
+        if self._logical_dtype is not None:
+            views = [v.view(self._logical_dtype) for v in views]
+        self._components_cache = views
         self._views_of_vtk_memory = True
         self._setup_observer()
 
@@ -307,6 +305,8 @@ class VTKSOAArray(VTKDataArrayMixin):
         comps = self._component_arrays
         if comps is not None and len(comps) > 0:
             return comps[0].dtype
+        if self._logical_dtype is not None:
+            return self._logical_dtype
         # Empty array — derive dtype from VTK data type
         return numpy_support.get_numpy_array_type(self.GetDataType())
 
@@ -344,6 +344,8 @@ class VTKSOAArray(VTKDataArrayMixin):
             vtk_components = components
 
         vtk_array = numpy_support.numpy_to_vtk_soa(vtk_components)
+        if actual_dtype == numpy.bool_:
+            vtk_array._logical_dtype = numpy.dtype(numpy.bool_)
         # Set components directly (bypass lazy init since we already have them)
         vtk_array._component_arrays = list(components)
         vtk_array._setup_observer()

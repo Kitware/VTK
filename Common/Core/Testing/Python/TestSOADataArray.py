@@ -274,6 +274,22 @@ def test_refresh_keeps_dtype_and_warning():
           f"array shrunk to 0 tuples is {a.shape} {a.dtype}")
 
 
+def test_emptied_mask_keeps_dtype():
+    """A mask emptied and filled again is still a mask: it has no views
+    while it is empty to keep the dtype from."""
+    mask = numpy_to_vtk_soa([np.array([1.0, 2.0, 3.0])]) > 1.5
+    mask.SetNumberOfTuples(0)
+    check(mask.dtype == np.bool_ and np.asarray(mask).dtype == np.bool_,
+          f"empty mask dtype is {mask.dtype}, {np.asarray(mask).dtype}")
+    mask.SetNumberOfTuples(2)
+    mask.SetValue(0, 1)
+    mask.SetValue(1, 0)
+    check(np.asarray(mask).dtype == np.bool_,
+          f"refilled mask dtype is {np.asarray(mask).dtype}")
+    selected = np.array([10, 11])[np.asarray(mask)]
+    check(np.array_equal(selected, [10]), f"indexing with the refilled mask gives {selected}")
+
+
 # -------------------------------------------------------------------
 # Test arithmetic: scalar ops, SOA+SOA, SOA+numpy
 # -------------------------------------------------------------------
@@ -690,6 +706,7 @@ test_reallocation_warning()
 test_views_are_separate()
 test_empty_keeps_components()
 test_components_follow_size()
+test_emptied_mask_keeps_dtype()
 test_refresh_keeps_dtype_and_warning()
 test_arithmetic_scalar()
 test_arithmetic_soa_soa()
