@@ -9,12 +9,15 @@
 #include "vtkActor.h"
 #include "vtkCamera.h"
 #include "vtkCityGMLReader.h"
+#include "vtkCompositeDataIterator.h"
 #include "vtkFieldData.h"
 #include "vtkGLTFImporter.h"
 #include "vtkGLTFWriter.h"
 #include "vtkLogger.h"
 #include "vtkMultiBlockDataSet.h"
 #include "vtkOBJReader.h"
+#include "vtkPartitionedDataSet.h"
+#include "vtkPartitionedDataSetCollection.h"
 #include "vtkPolyDataMapper.h"
 #include "vtkRegressionTestImage.h"
 #include "vtkRenderWindow.h"
@@ -106,6 +109,26 @@ vtkSmartPointer<vtkMultiBlockDataSet> ReadOBJFiles(int numberOfBuildings, int vt
   return root;
 }
 
+//------------------------------------------------------------------------------
+// One partitioned dataset per building, with the parts of the building as partitions.
+vtkSmartPointer<vtkPartitionedDataSetCollection> ToPartitionedDataSetCollection(
+  vtkMultiBlockDataSet* root)
+{
+  auto pdc = vtkSmartPointer<vtkPartitionedDataSetCollection>::New();
+  for (unsigned int i = 0; i < root->GetNumberOfBlocks(); ++i)
+  {
+    vtkNew<vtkPartitionedDataSet> building;
+    auto parts =
+      vtk::TakeSmartPointer(vtkCompositeDataSet::SafeDownCast(root->GetBlock(i))->NewIterator());
+    for (parts->InitTraversal(); !parts->IsDoneWithTraversal(); parts->GoToNextItem())
+    {
+      building->SetPartition(building->GetNumberOfPartitions(), parts->GetCurrentDataObject());
+    }
+    pdc->SetPartitionedDataSet(i, building);
+  }
+  return pdc;
+}
+
 int TestGLTFWriter(int argc, char* argv[])
 {
   std::string fileName = argv[1];
@@ -113,6 +136,11 @@ int TestGLTFWriter(int argc, char* argv[])
   if (argc > 2 && std::string(argv[2]) == "binary")
   {
     binary = true;
+  }
+  bool partitioned = false;
+  if (argc > 2 && std::string(argv[2]) == "partitioned")
+  {
+    partitioned = true;
   }
   int lod = 3;
   if (argc > 3)
@@ -167,13 +195,20 @@ int TestGLTFWriter(int argc, char* argv[])
     vtkTestUtilities::GetArgOrEnvOrDefault("-T", argc, argv, "VTK_TEMP_DIR", "Testing/Temporary");
   std::string tmpDir(tname);
   delete[] tname;
-  std::string outputName =
-    tmpDir + "/TestGLTFWriter" + (cityGML ? "CityGML" : "Obj") + (binary ? "Binary.glb" : ".gltf");
+  std::string outputName = tmpDir + "/TestGLTFWriter" + (cityGML ? "CityGML" : "Obj") +
+    (partitioned ? "Partitioned" : "") + (binary ? "Binary.glb" : ".gltf");
 
   vtkNew<vtkGLTFWriter> writer;
   writer->SetFileName(outputName.c_str());
   writer->SetTextureBaseDirectory((filePath).c_str());
-  writer->SetInputDataObject(data);
+  if (partitioned)
+  {
+    writer->SetInputDataObject(ToPartitionedDataSetCollection(data));
+  }
+  else
+  {
+    writer->SetInputDataObject(data);
+  }
   writer->Write();
 
   vtkNew<vtkGLTFImporter> importer;

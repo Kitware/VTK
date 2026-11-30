@@ -5,13 +5,14 @@
 
 #include "vtkCellArray.h"
 #include "vtkCellCenters.h"
+#include "vtkDataObjectTree.h"
 #include "vtkDirectory.h"
 #include "vtkImageReader2.h"
 #include "vtkInformation.h"
 #include "vtkLookupTable.h"
 #include "vtkMath.h"
-#include "vtkMultiBlockDataSet.h"
 #include "vtkObjectFactory.h"
+#include "vtkPartitionedDataSet.h"
 #include "vtkPointData.h"
 #include "vtkPolyData.h"
 #include "vtkPolyDataNormals.h"
@@ -103,8 +104,8 @@ vtkSmartPointer<vtkIncrementalOctreePointLocator> BuildOctreeMesh(
 }
 
 //------------------------------------------------------------------------------
-std::array<double, 6> TranslateBuildings(vtkMultiBlockDataSet* rootBuildings,
-  const double* fileOffset, std::vector<vtkSmartPointer<vtkCompositeDataSet>>& buildings)
+std::array<double, 6> TranslateBuildings(vtkDataObjectTree* rootBuildings, const double* fileOffset,
+  std::vector<vtkSmartPointer<vtkCompositeDataSet>>& buildings)
 {
   std::array<double, 6> wholeBB;
   rootBuildings->GetBounds(wholeBB.data());
@@ -116,30 +117,29 @@ std::array<double, 6> TranslateBuildings(vtkMultiBlockDataSet* rootBuildings,
   f->SetTransform(t);
   f->SetInputData(rootBuildings);
   f->Update();
-  vtkMultiBlockDataSet* tr = vtkMultiBlockDataSet::SafeDownCast(f->GetOutputDataObject(0));
+  vtkDataObjectTree* tr = vtkDataObjectTree::SafeDownCast(f->GetOutputDataObject(0));
   tr->GetBounds(wholeBB.data());
 
   // generate normals - these are needed in Cesium if there are no textures
   vtkNew<vtkPolyDataNormals> normals;
   normals->SetInputDataObject(tr);
   normals->Update();
-  vtkMultiBlockDataSet* mb = vtkMultiBlockDataSet::SafeDownCast(normals->GetOutputDataObject(0));
+  vtkDataObjectTree* tree = vtkDataObjectTree::SafeDownCast(normals->GetOutputDataObject(0));
 
-  auto buildingIt = vtk::TakeSmartPointer(mb->NewTreeIterator());
+  auto buildingIt = vtk::TakeSmartPointer(tree->NewTreeIterator());
   buildingIt->VisitOnlyLeavesOff();
   buildingIt->TraverseSubTreeOff();
   for (buildingIt->InitTraversal(); !buildingIt->IsDoneWithTraversal(); buildingIt->GoToNextItem())
   {
-    auto mbBuilding = vtkMultiBlockDataSet::SafeDownCast(buildingIt->GetCurrentDataObject());
+    auto compositeBuilding = vtkCompositeDataSet::SafeDownCast(buildingIt->GetCurrentDataObject());
     auto polyBuilding = vtkPolyData::SafeDownCast(buildingIt->GetCurrentDataObject());
-    if (!mbBuilding)
+    if (!compositeBuilding)
     {
       if (polyBuilding)
       {
-        auto newMbBuilding = vtkSmartPointer<vtkMultiBlockDataSet>::New();
-        newMbBuilding->SetNumberOfBlocks(1);
-        newMbBuilding->SetBlock(0, polyBuilding);
-        buildings.emplace_back(newMbBuilding);
+        auto newBuilding = vtkSmartPointer<vtkPartitionedDataSet>::New();
+        newBuilding->SetPartition(0, polyBuilding);
+        buildings.emplace_back(newBuilding);
       }
       else
       {
@@ -149,7 +149,7 @@ std::array<double, 6> TranslateBuildings(vtkMultiBlockDataSet* rootBuildings,
     }
     else
     {
-      buildings.emplace_back(mbBuilding);
+      buildings.emplace_back(compositeBuilding);
     }
   }
   return wholeBB;
@@ -173,13 +173,13 @@ vtkSmartPointer<T> TranslateMeshOrPoints(T* rootPoints, const double* fileOffset
   return ret;
 }
 
-vtkPolyData* GetMesh(vtkMultiBlockDataSet* mbMesh)
+vtkPolyData* GetMesh(vtkDataObjectTree* treeMesh)
 {
-  auto buildingIt = vtk::TakeSmartPointer(mbMesh->NewTreeIterator());
+  auto buildingIt = vtk::TakeSmartPointer(treeMesh->NewTreeIterator());
   buildingIt->VisitOnlyLeavesOff();
   buildingIt->TraverseSubTreeOff();
   buildingIt->InitTraversal();
-  auto building = vtkMultiBlockDataSet::SafeDownCast(buildingIt->GetCurrentDataObject());
+  auto building = vtkCompositeDataSet::SafeDownCast(buildingIt->GetCurrentDataObject());
   auto it = vtk::TakeSmartPointer(building->NewIterator());
   it->InitTraversal();
   auto pd = vtkPolyData::SafeDownCast(it->GetCurrentDataObject());
@@ -229,7 +229,7 @@ int vtkCesium3DTilesWriter::FillInputPortInformation(int vtkNotUsed(port), vtkIn
 {
   if (this->InputType == Buildings)
   {
-    info->Set(vtkAlgorithm::INPUT_REQUIRED_DATA_TYPE(), "vtkMultiBlockDataSet");
+    info->Set(vtkAlgorithm::INPUT_REQUIRED_DATA_TYPE(), "vtkDataObjectTree");
   }
   else if (this->InputType == Points)
   {
@@ -237,7 +237,7 @@ int vtkCesium3DTilesWriter::FillInputPortInformation(int vtkNotUsed(port), vtkIn
   }
   else if (this->InputType == Mesh)
   {
-    info->Set(vtkAlgorithm::INPUT_REQUIRED_DATA_TYPE(), "vtkMultiBlockDataSet");
+    info->Set(vtkAlgorithm::INPUT_REQUIRED_DATA_TYPE(), "vtkDataObjectTree");
   }
   else
   {
@@ -251,9 +251,9 @@ int vtkCesium3DTilesWriter::FillInputPortInformation(int vtkNotUsed(port), vtkIn
 bool vtkCesium3DTilesWriter::WriteDataAndReturn()
 {
   auto root = this->GetInput(0);
-  auto rootBuildings = vtkMultiBlockDataSet::SafeDownCast(root);
+  auto rootBuildings = vtkDataObjectTree::SafeDownCast(root);
   auto rootPoints = vtkPointSet::SafeDownCast(root);
-  auto mbMesh = vtkMultiBlockDataSet::SafeDownCast(root);
+  auto treeMesh = vtkDataObjectTree::SafeDownCast(root);
   switch (this->InputType)
   {
     case Buildings:
@@ -261,7 +261,7 @@ bool vtkCesium3DTilesWriter::WriteDataAndReturn()
       if (!rootBuildings)
       {
         vtkLog(ERROR,
-          "Expecting vtkMultiBlockDataSet but got " << (root ? root->GetClassName() : "nullptr"));
+          "Expecting vtkDataObjectTree but got " << (root ? root->GetClassName() : "nullptr"));
         return false;
       }
       std::vector<vtkSmartPointer<vtkCompositeDataSet>> buildings;
@@ -318,14 +318,14 @@ bool vtkCesium3DTilesWriter::WriteDataAndReturn()
     }
     case Mesh:
     {
-      if (!mbMesh)
+      if (!treeMesh)
       {
         vtkLog(ERROR,
-          "Expecting vtkMultiBlockDataSet but got " << (root ? root->GetClassName() : "nullptr"));
+          "Expecting vtkDataObjectTree but got " << (root ? root->GetClassName() : "nullptr"));
         return false;
       }
 
-      vtkPolyData* rootMesh = GetMesh(mbMesh);
+      vtkPolyData* rootMesh = GetMesh(treeMesh);
       vtkDirectory::MakeDirectory(this->DirectoryName);
       vtkSmartPointer<vtkPolyData> pc = TranslateMeshOrPoints(rootMesh, this->Offset);
       vtkSmartPointer<vtkIncrementalOctreePointLocator> octree =

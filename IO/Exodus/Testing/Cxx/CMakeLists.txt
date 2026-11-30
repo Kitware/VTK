@@ -14,6 +14,7 @@ vtk_add_test_cxx(vtkIOExodusCxxTests tests
   TestExodusTetra15.cxx
   TestExodusWedge18.cxx
   TestExodusWedge21.cxx
+  TestExodusWriterPartitioned.cxx,NO_VALID
   ${extra_tests}
   )
 

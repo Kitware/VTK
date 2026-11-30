@@ -5,7 +5,8 @@
  * @brief   Writes a dataset into 3D Tiles format.
  *
  *
- * Valid inputs include the vtkMultiBlockDataSet of vtkPolyData (with material
+ * Valid inputs include a vtkDataObjectTree, such as a vtkMultiBlockDataSet or
+ * a vtkPartitionedDataSetCollection, of vtkPolyData (with material
  * specification as fields: see vtkPolyDataMaterial) storing 3D buildings,
  * vtkPointSet storing a point cloud or vtkPolyData for storing a
  * mesh.
@@ -13,7 +14,7 @@
  * @sa
  * vtkPolyDataMaterial
  * vtkCityGMLReader
- * vtkMultiBlockDataSet
+ * vtkDataObjectTree
  * vtkPolyData
  */
 
@@ -167,7 +168,7 @@ protected:
   vtkCesium3DTilesWriter();
   ~vtkCesium3DTilesWriter() override;
 
-  // Only accepts vtkMultiBlockData
+  // Only accepts vtkDataObjectTree
   int FillInputPortInformation(int port, vtkInformation* info) override;
 
   // Implementation of Write()

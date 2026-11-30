@@ -19,6 +19,8 @@
 #include "vtkMultiBlockDataSet.h"
 #include "vtkNew.h"
 #include "vtkOBJReader.h"
+#include "vtkPartitionedDataSet.h"
+#include "vtkPartitionedDataSetCollection.h"
 #include "vtkPointData.h"
 #include "vtkPoints.h"
 #include "vtkRegressionTestImage.h"
@@ -220,10 +222,31 @@ std::vector<std::string> getFiles(const std::vector<std::string>& input)
 
 //------------------------------------------------------------------------------
 
+//------------------------------------------------------------------------------
+// One partitioned dataset per building, with the parts of the building as partitions.
+vtkSmartPointer<vtkPartitionedDataSetCollection> ToPartitionedDataSetCollection(
+  vtkMultiBlockDataSet* root)
+{
+  auto pdc = vtkSmartPointer<vtkPartitionedDataSetCollection>::New();
+  for (unsigned int i = 0; i < root->GetNumberOfBlocks(); ++i)
+  {
+    vtkNew<vtkPartitionedDataSet> building;
+    auto parts =
+      vtk::TakeSmartPointer(vtkCompositeDataSet::SafeDownCast(root->GetBlock(i))->NewIterator());
+    for (parts->InitTraversal(); !parts->IsDoneWithTraversal(); parts->GoToNextItem())
+    {
+      building->SetPartition(building->GetNumberOfPartitions(), parts->GetCurrentDataObject());
+    }
+    pdc->SetPartitionedDataSet(i, building);
+  }
+  return pdc;
+}
+
 vtkSmartPointer<vtkMultiBlockDataSet> tiler(const std::vector<std::string>& input, int inputType,
   bool addColor, const std::string& output, bool contentGLTF, int numberOfBuildings,
   int buildingsPerTile, int lod, const std::vector<double>& inputOffset, bool saveTiles,
-  bool saveTextures, std::string crs, const int utmZone, char utmHemisphere)
+  bool saveTextures, std::string crs, const int utmZone, char utmHemisphere,
+  bool partitioned = false)
 {
   vtkSmartPointer<vtkMultiBlockDataSet> mbData;
   vtkSmartPointer<vtkPolyData> polyData;
@@ -264,7 +287,12 @@ vtkSmartPointer<vtkMultiBlockDataSet> tiler(const std::vector<std::string>& inpu
   std::string textureBaseDirectory = SystemTools::GetFilenamePath(files[0]);
 
   vtkNew<vtkCesium3DTilesWriter> writer;
-  if (inputType == vtkCesium3DTilesWriter::Buildings || inputType == vtkCesium3DTilesWriter::Mesh)
+  if (partitioned)
+  {
+    writer->SetInputDataObject(ToPartitionedDataSetCollection(mbData));
+  }
+  else if (inputType == vtkCesium3DTilesWriter::Buildings ||
+    inputType == vtkCesium3DTilesWriter::Mesh)
   {
     writer->SetInputDataObject(mbData);
   }
@@ -422,20 +450,23 @@ nlohmann::json ReadTileset(const std::string& fileName)
   return tilesetJson;
 }
 
-void TestJacksonvilleBuildings(const std::string& dataRoot, const std::string& tempDirectory)
+void TestJacksonvilleBuildings(
+  const std::string& dataRoot, const std::string& tempDirectory, bool partitioned)
 {
-  std::cout << "Test jacksonville buildings" << std::endl;
+  std::cout << "Test jacksonville buildings" << (partitioned ? " partitioned" : "") << std::endl;
+  std::string destDir =
+    tempDirectory + "/jacksonville-3dtiles" + (partitioned ? "-partitioned" : "");
   tiler(std::vector<std::string>{ { dataRoot + "/Data/3DTiles/jacksonville-triangle.obj" } },
-    vtkCesium3DTilesWriter::Buildings, false /*addColor*/, tempDirectory + "/jacksonville-3dtiles",
-    true /*contentGLTF*/, 1, 1, 2, std::vector<double>{ { 0, 0, 0 } }, true /*saveTiles*/,
-    false /*saveTextures*/, "", 17, 'N');
-  std::string gltfFile = tempDirectory + "/jacksonville-3dtiles/0/0.gltf";
+    vtkCesium3DTilesWriter::Buildings, false /*addColor*/, destDir, true /*contentGLTF*/, 1, 1, 2,
+    std::vector<double>{ { 0, 0, 0 } }, true /*saveTiles*/, false /*saveTextures*/, "", 17, 'N',
+    partitioned);
+  std::string gltfFile = destDir + "/0/0.gltf";
   if (TrianglesDiffer(triangleJacksonville, gltfFile))
   {
     throw std::runtime_error("Triangles differ: " + gltfFile);
   }
   std::string baselineFile = dataRoot + "/Data/3DTiles/jacksonville-tileset.json";
-  std::string testFile = tempDirectory + "/jacksonville-3dtiles/tileset.json";
+  std::string testFile = destDir + "/tileset.json";
   nlohmann::json baseline = ReadTileset(baselineFile);
   nlohmann::json test = ReadTileset(testFile);
   if (!JsonEqual(baseline, test))
@@ -480,14 +511,17 @@ void TestJacksonvilleColorPoints(
   }
 }
 
-void TestJacksonvilleMesh(const std::string& dataRoot, const std::string& tempDirectory)
+void TestJacksonvilleMesh(
+  const std::string& dataRoot, const std::string& tempDirectory, bool partitioned)
 {
-  std::string destDir = tempDirectory + "/jacksonville-3dtiles-mesh";
-  std::cout << "Test jacksonville mesh" << std::endl;
+  std::string destDir =
+    tempDirectory + "/jacksonville-3dtiles-mesh" + (partitioned ? "-partitioned" : "");
+  std::cout << "Test jacksonville mesh" << (partitioned ? " partitioned" : "") << std::endl;
   tiler(std::vector<std::string>{ { dataRoot + "/Data/3DTiles/jacksonville-triangle.obj" } },
     vtkCesium3DTilesWriter::Mesh, false /*addColor*/, destDir, true /*contentGLTF*/, 3, 3, 2,
-    std::vector<double>{ { 0, 0, 0 } }, true /*saveTiles*/, false /*saveTextures*/, "", 17, 'N');
-  std::string gltfFile = tempDirectory + "/jacksonville-3dtiles-mesh/0/0.gltf";
+    std::vector<double>{ { 0, 0, 0 } }, true /*saveTiles*/, false /*saveTextures*/, "", 17, 'N',
+    partitioned);
+  std::string gltfFile = destDir + "/0/0.gltf";
   if (TrianglesDiffer(triangleJacksonville, gltfFile))
   {
     throw std::runtime_error("Triangles differ: " + gltfFile);
@@ -558,14 +592,16 @@ int TestCesium3DTilesWriter(int argc, char* argv[])
   int retVal = 0;
   try
   {
-    TestJacksonvilleBuildings(dataRoot, tempDirectory);
+    TestJacksonvilleBuildings(dataRoot, tempDirectory, false /*partitioned*/);
+    TestJacksonvilleBuildings(dataRoot, tempDirectory, true /*partitioned*/);
     TestBerlinBuildings(dataRoot, tempDirectory);
 
     TestJacksonvillePoints(dataRoot, tempDirectory, false /*contentGLTF*/);
     TestJacksonvillePoints(dataRoot, tempDirectory, true /*contentGLTF*/);
     TestJacksonvilleColorPoints(dataRoot, tempDirectory, false /*contentGLTF*/);
     TestJacksonvilleColorPoints(dataRoot, tempDirectory, true /*contentGLTF*/);
-    TestJacksonvilleMesh(dataRoot, tempDirectory);
+    TestJacksonvilleMesh(dataRoot, tempDirectory, false /*partitioned*/);
+    TestJacksonvilleMesh(dataRoot, tempDirectory, true /*partitioned*/);
 
     vtkNew<vtkRenderer> renderer;
     renderer->SetBackground(0.5, 0.7, 0.7);
