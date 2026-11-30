@@ -9,6 +9,7 @@
 #include "vtkInformation.h"
 #include "vtkMultiBlockDataSet.h"
 #include "vtkNew.h"
+#include "vtkOpenGLPointGaussianMapper.h"
 #include "vtkPointGaussianMapper.h"
 #include "vtkProperty.h"
 #include "vtkRenderWindow.h"
@@ -24,8 +25,16 @@
 
 #include "vtkCylinderSource.h"
 
+#include <cstring>
 #include <iostream>
 
+/**
+ * Select splats across nested multiblock leaves, including empty leaves, and
+ * check the selected actor, composite indices, and point IDs against expectations.
+ * Compare the rendered image with its baseline. The --instancing variant checks
+ * the same selection results and image using depth-sorted instanced quads for
+ * each leaf. Sorting must preserve the original point IDs and composite indices.
+ */
 int TestCompositeDataPointGaussianSelection(int argc, char* argv[])
 {
   vtkNew<vtkRenderWindow> win;
@@ -35,6 +44,16 @@ int TestCompositeDataPointGaussianSelection(int argc, char* argv[])
   win->SetInteractor(iren);
 
   vtkNew<vtkPointGaussianMapper> mapper;
+  for (int i = 1; i < argc; ++i)
+  {
+    if (std::strcmp(argv[i], "--instancing") == 0)
+    {
+      auto* glMapper = vtkOpenGLPointGaussianMapper::SafeDownCast(mapper);
+      glMapper->UseInstancingOn();
+      glMapper->UseDepthSortingOn();
+    }
+  }
+
   mapper->SetScaleFactor(0.01);
 
   int resolution = 18;

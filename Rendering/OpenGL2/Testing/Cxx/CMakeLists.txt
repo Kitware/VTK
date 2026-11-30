@@ -69,7 +69,11 @@ vtk_add_test_cxx(vtkRenderingOpenGL2CxxTests tests
 
   TestPointGaussianMapper.cxx
   TestPointGaussianMapperAnisotropic.cxx
+  TestPointGaussianMapperDepthSorting.cxx,NO_DATA,NO_VALID,NO_SERDES
+  TestPointGaussianMapperInstancedDepthSorting.cxx,NO_DATA,NO_VALID,NO_SERDES
   TestPointGaussianMapperOpacity.cxx
+  TestPointGaussianMapperPLYInput.cxx,NO_DATA,NO_VALID,NO_SERDES
+  TestPointGaussianMapperSphericalHarmonics.cxx,NO_DATA,NO_VALID,NO_SERDES
   TestPointGaussianSelection.cxx,NO_DATA
   TestProgramPointSize.cxx
   TestPropPicker2Renderers.cxx,NO_DATA
@@ -120,6 +124,14 @@ vtk_add_test_cxx(vtkRenderingOpenGL2CxxTests tests
   TestWindowDPI.cxx,NO_DATA,NO_VALID,NO_OUTPUT
   UnitTestOpenGLUniforms.cxx,NO_DATA,NO_VALID,NO_OUTPUT
   )
+
+# Reuse the selection baselines to check the instanced geometry path.
+vtk_add_test_cxx(vtkRenderingOpenGL2CxxTests tests
+  TestPointGaussianSelectionInstanced,TestPointGaussianSelection.cxx,NO_DATA,NO_VALID,NO_SERDES
+  --instancing -V "DATA{../Data/Baseline/TestPointGaussianSelection.png}")
+vtk_add_test_cxx(vtkRenderingOpenGL2CxxTests tests
+  TestCompositeDataPointGaussianSelectionInstanced,TestCompositeDataPointGaussianSelection.cxx,NO_DATA,NO_VALID,NO_SERDES
+  --instancing -V "DATA{../Data/Baseline/TestCompositeDataPointGaussianSelection.png}")
 
 # Allow local customization of timeout for this test.
 if(NOT VTK_TEST_TIMEOUT_TestFramebufferHDR)
