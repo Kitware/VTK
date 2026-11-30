@@ -245,7 +245,7 @@ void vtkPythonCommand::Execute(vtkObject* ptr, unsigned long eventtype, void* ca
       std::cerr << "Caught a Ctrl-C within python, exiting program.\n";
       Py_Exit(1);
     }
-    PyErr_Print();
+    PyErr_PrintEx(0); // not kept in sys.last_exc: it would keep the frames alive
   }
 
   PyErr_Restore(pendingType, pendingValue, pendingTraceback);

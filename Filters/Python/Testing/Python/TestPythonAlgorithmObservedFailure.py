@@ -4,13 +4,17 @@ When a Python algorithm's method raises, vtkPythonAlgorithm reports the failure 
 vtkErrorMacro, which invokes ErrorEvent observers and the output window, and then prints
 the exception. A Python observer run there must not lose the exception: an observer
 without a CallDataType used to clear it, and Python code that collected garbage with a
-weak reference's callback pending had the callback take it.
+weak reference's callback pending had the callback take it. Printed, the exception is
+not kept in sys.last_exc, whose traceback held the failed method's frames, and every
+object they referenced, until another error replaced it.
 """
 
 import gc
 import io
 import sys
 import weakref
+
+import numpy
 
 from vtkmodules.vtkCommonCore import vtkCommand, vtkOutputWindow
 from vtkmodules.util.vtkAlgorithm import VTKPythonAlgorithmBase
@@ -28,6 +32,20 @@ class Failing(VTKPythonAlgorithmBase):
 
 class Node:
     pass
+
+
+class Temporary:
+    def __init__(self):
+        self.values = numpy.zeros(1000)
+
+
+class FailingWithTemporary(Failing):
+    made = []
+
+    def RequestData(self, request, inInfo, outInfo):
+        temporary = Temporary()
+        FailingWithTemporary.made.append(weakref.ref(temporary))
+        raise MemoryError("out of memory")
 
 
 def ignoring(caller, event):
@@ -70,6 +88,16 @@ class TestPythonAlgorithmObservedFailure(Testing.vtkTest):
 
     def testObserverThatCollects(self):
         self.assertIn("no file named missing", self.printed(collecting))
+
+    def testTheFailedMethodsObjectsAreFreed(self):
+        algorithm = FailingWithTemporary()
+        stderr, sys.stderr = sys.stderr, io.StringIO()
+        try:
+            algorithm.Update()
+        finally:
+            sys.stderr = stderr
+        gc.collect()
+        self.assertIsNone(FailingWithTemporary.made[0](), "the traceback kept it")
 
 
 if __name__ == "__main__":

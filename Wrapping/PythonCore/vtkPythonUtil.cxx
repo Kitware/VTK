@@ -1424,7 +1424,7 @@ void vtkPythonVoidFunc(void* arg)
       std::cerr << "Caught a Ctrl-C within python, exiting program.\n";
       Py_Exit(1);
     }
-    PyErr_Print();
+    PyErr_PrintEx(0); // not kept in sys.last_exc: it would keep the frames alive
   }
 }
 
