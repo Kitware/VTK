@@ -5,6 +5,7 @@
 // module and picks a type for an interface with vtkWebGPUShaderProperty::SetSlangSpecialization().
 module custom_shading;
 
+import slangkit_core;    // PI, from SlangKit
 import slangkit_hooks;   // IShaderHooks, from SlangKit
 import slangkit_shading; // ILightingModel, from SlangKit
 import custom_palette;   // next to this file
@@ -25,7 +26,7 @@ public struct Toon : ILightingModel
     public float3 direct(MaterialSample m, SurfaceSample s, LightSample light)
     {
         float d = max(dot(s.normal, light.direction), 0.f);
-        return m.baseColor * light.radiance * (floor(d * kToonBands) / kToonBands);
+        return m.baseColor / PI * light.irradiance * (floor(d * kToonBands) / kToonBands);
     }
 
     public float3 ambient(MaterialSample m, SurfaceSample s, float3 ambientRadiance)

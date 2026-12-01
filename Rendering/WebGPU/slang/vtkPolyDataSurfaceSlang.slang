@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
 // SPDX-License-Identifier: BSD-3-Clause
 
+import slangkit_core;
 import slangkit_surface;
 
 #if defined(VTK_PIPELINE_POINTS) || defined(VTK_PIPELINE_POINTS_SHAPED)
@@ -730,7 +731,7 @@ struct VtkSurface : ISurfaceSource
     {
         SceneLight  sl    = loadSceneLight(scene_lights, i);
         LightSample light = LightSample();
-        light.radiance    = sl.color;
+        light.irradiance  = PI * sl.color;
         if (sl.light_type == VTK_LIGHT_TYPE_HEADLIGHT) {
             light.direction = float3(0.f, 0.f, 1.f);
         } else if (sl.positional == 0u) {
@@ -740,8 +741,8 @@ struct VtkSurface : ISurfaceSource
             light.direction = lvec;
             if (sl.cone_angle < 90.f) {
                 float spot_cos = dot(-lvec, normalize(sl.direction_vc));
-                light.radiance = spot_cos > cos(radians(sl.cone_angle))
-                    ? sl.color * pow(spot_cos, sl.exponent)
+                light.irradiance = spot_cos > cos(radians(sl.cone_angle))
+                    ? PI * sl.color * pow(spot_cos, sl.exponent)
                     : float3(0.f);
             }
         }
