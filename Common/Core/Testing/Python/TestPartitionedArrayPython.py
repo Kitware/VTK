@@ -487,6 +487,282 @@ def test_reductions_are_block_wise():
               f"numpy.{name}() value should match numpy")
 
 
+
+def test_per_block_scalars():
+    """A partitioned array of per-block scalars (e.g. max_per_block results)."""
+    p = VTKPartitionedArray([numpy.float64(7.0), numpy.float64(17.0)])
+    check(p.shape == (2,), f"per-block scalars: shape {p.shape}")
+    check(len(p) == 2, "per-block scalars: len")
+    check("shape=(2,)" in repr(p), f"per-block scalars: repr {p!r}")
+    assert_array_equal(numpy.asarray(p), [7.0, 17.0])
+    check(p[1] == 17.0, "per-block scalars: p[1]")
+    assert_array_equal(numpy.asarray(p[::-1]), [17.0, 7.0])
+    check(p.arrays[0] == 7.0 and numpy.ndim(p.arrays[0]) == 0,
+          "per-block scalars: blocks stay scalars")
+    q = VTKPartitionedArray([numpy.float64(1.0), NoneArray])
+    check(q.shape == (1,), f"per-block scalars with NoneArray: shape {q.shape}")
+
+
+def _blocks(p):
+    return [b if b is NoneArray else numpy.asarray(b).tolist() for b in p.arrays]
+
+
+def test_nonzero_is_block_wise():
+    """nonzero/where give one partitioned array of local indices per dimension."""
+    a = make_partitioned()          # [-1, 2, -3], [4, -5]
+    for label, result in (("nonzero", numpy.nonzero(a > 0)),
+                          ("where", numpy.where(a > 0)),
+                          ("method", (a > 0).nonzero())):
+        check(isinstance(result, tuple) and len(result) == 1,
+              f"{label}: a tuple with one entry per dimension")
+        check(isinstance(result[0], VTKPartitionedArray), f"{label}: partitioned")
+        check(_blocks(result[0]) == [[1], [0]], f"{label}: {_blocks(result[0])}")
+        check(_blocks(a[result]) == [[2.0], [4.0]], f"{label}: a[...] {_blocks(a[result])}")
+
+    b = VTKPartitionedArray([make_aos_array(BLOCK0), NoneArray])
+    idx = numpy.nonzero(b > 0)
+    check(_blocks(idx[0]) == [[1], NoneArray], f"nonzero with NoneArray: {_blocks(idx[0])}")
+    check(_blocks(b[idx]) == [[2.0], NoneArray], "indexing with NoneArray")
+
+
+def test_nonzero_two_dimensional():
+    """nonzero of a 2-D partitioned array: rows and columns, per block."""
+    v = make_blocks([[1.0, -2.0, 3.0, -4.0], [-5.0, 6.0]], ncomps=2)
+    rows, cols = numpy.nonzero(v > 0)
+    check(_blocks(rows) == [[0, 1], [0]], f"2-D rows: {_blocks(rows)}")
+    check(_blocks(cols) == [[0, 0], [1]], f"2-D cols: {_blocks(cols)}")
+    check(_blocks(v[rows, cols]) == [[1.0, 3.0], [6.0]], f"2-D values: {_blocks(v[rows, cols])}")
+
+
+def test_where_three_arguments():
+    """where(condition, x, y) works block by block and stays partitioned."""
+    a = make_partitioned()
+    expected = numpy.where(FLAT > 0, FLAT, 0)
+    result, n = call_and_count(lambda: numpy.where(a > 0, a, 0))
+    check(isinstance(result, VTKPartitionedArray) and len(result.arrays) == 2,
+          "where(c, x, y): partitioned like the input")
+    check(n == 0, f"where(c, x, y) materialized the blocks {n} time(s)")
+    assert_array_equal(numpy.asarray(result), expected)
+    # x or y one value per tuple, as a plain array: cut at the block boundaries.
+    other = numpy.arange(5.0) * 10
+    assert_array_equal(numpy.asarray(numpy.where(a > 0, a, other)),
+                       numpy.where(FLAT > 0, FLAT, other))
+    # The condition as a plain array, x partitioned.
+    assert_array_equal(numpy.asarray(numpy.where(FLAT > 0, a, -1.0)),
+                       numpy.where(FLAT > 0, FLAT, -1.0))
+
+
+def test_assign_through_nonzero():
+    """a[nonzero(a)] = value assigns block by block, as on one array."""
+    from vtkmodules.util.numpy_support import numpy_to_vtk
+    for blocks in ([numpy_to_vtk(numpy.array([0, 2])), numpy_to_vtk(numpy.array([3, 0]))],
+                   [numpy.array([0, 2]), numpy.array([3, 0])]):
+        a = VTKPartitionedArray(blocks)
+        a[numpy.nonzero(a)] = 9
+        assert_array_equal(numpy.asarray(a), [0, 9, 9, 0])
+        # One value per selected element, split between the blocks.
+        a[numpy.where(a)] = [7, 8]
+        assert_array_equal(numpy.asarray(a), [0, 7, 8, 0])
+        # A partitioned value broadcasts like an array.
+        a[numpy.nonzero(a)] = VTKPartitionedArray([numpy.array([5])])
+        assert_array_equal(numpy.asarray(a), [0, 5, 5, 0])
+        try:
+            a[numpy.nonzero(a)] = [1, 2, 3]
+        except ValueError:
+            pass
+        else:
+            check(False, "assigning 3 values to 2 selected elements was accepted")
+        # Selecting rows of a 2-D array, a value per component goes along
+        # each row.
+        v = VTKPartitionedArray([convert(numpy.array([[1, 2]])) for convert in
+                                 (lambda x: x, numpy_to_vtk)])
+        rows = VTKPartitionedArray([numpy.array([True]), numpy.array([True])])
+        v[numpy.nonzero(rows)] = [7, 8]
+        assert_array_equal(numpy.asarray(v), [[7, 8], [7, 8]])
+    # Scalar blocks, such as per-block results, are replaced.
+    from vtkmodules.util import functions
+    s = functions.max_per_block(VTKPartitionedArray([numpy.array([1, 2]),
+                                                     numpy.array([3, 4])]))
+    s[numpy.nonzero(s)] = 0
+    assert_array_equal(numpy.asarray(s), [0, 0])
+
+
+def test_nonzero_masked_and_scalar_blocks():
+    """nonzero leaves out masked values, and takes scalar blocks as one value."""
+    m = VTKPartitionedArray([numpy.ma.array([3, 4], mask=[True, False])])
+    check(_blocks(numpy.nonzero(m)[0]) == [[1]], "nonzero of a masked block")
+    from vtkmodules.util import functions
+    s = functions.max_per_block(VTKPartitionedArray([numpy.array([0, 2]),
+                                                     numpy.array([3, 0])]))
+    idx = numpy.nonzero(s)
+    check(_blocks(idx[0]) == [[0], [0]], f"nonzero of scalar blocks: {_blocks(idx[0])}")
+    assert_array_equal(numpy.asarray(s[idx]), [2, 3])
+    # Blocks of Python numbers, and arrays without data.
+    p = VTKPartitionedArray([1, 2])
+    check(p[0] == 1, "p[0] of Python numbers")
+    assert_array_equal(numpy.asarray(p[numpy.nonzero(p)]), [1, 2])
+    for empty in (VTKPartitionedArray([]), VTKPartitionedArray([NoneArray])):
+        check(numpy.asarray(empty[numpy.nonzero(empty)]).size == 0,
+              "nonzero selection of an array without data")
+        indices = numpy.asarray(numpy.nonzero(empty)[0])
+        check(indices.dtype == numpy.intp, f"empty nonzero indices: {indices.dtype}")
+
+
+def test_where_like_one_array():
+    """where gives numpy's result for the whole arrays, also when the blocks
+    don't line up or the condition doesn't run along the tuples."""
+    c = VTKPartitionedArray([numpy.array([True]), numpy.array([False, True])])
+    v = VTKPartitionedArray([numpy.array([7, 8]), numpy.array([9])])
+    assert_array_equal(numpy.asarray(numpy.where(c, v, 0)), [7, 0, 9])
+    c = VTKPartitionedArray([numpy.array([True]), numpy.array([False])])
+    v = VTKPartitionedArray([numpy.array([7, 8])])
+    assert_array_equal(numpy.asarray(numpy.where(c, v, 0)), [7, 0])
+    # A 1-D condition chooses columns of a 2-D array.
+    x = numpy.array([[1, 2], [3, 4]])
+    assert_array_equal(numpy.asarray(numpy.where(c, x, 0)), [[1, 0], [3, 0]])
+
+
+def test_where_mixed_dtypes():
+    """where takes its result dtype from the whole arrays, not each block."""
+    a = VTKPartitionedArray([numpy.array([0], numpy.int8), numpy.array([0], numpy.int64)])
+    flat = numpy.concatenate([numpy.array([0], numpy.int8), numpy.array([0], numpy.int64)])
+    for result, expected in ((numpy.where(False, a, 300), numpy.where(False, flat, 300)),
+                             (numpy.where(a == 0, 300, a), numpy.where(flat == 0, 300, flat))):
+        assert_array_equal(numpy.asarray(result), expected)
+
+
+def test_assign_through_nonzero_like_numpy():
+    """Assigning through nonzero() matches numpy on the concatenated blocks."""
+    from vtkmodules.util.numpy_support import numpy_to_vtk_soa
+    from vtkmodules.vtkCommonCore import vtkConstantArray
+    # A numpy block followed by an SOA block.
+    a = VTKPartitionedArray([numpy.array([1, 0]), numpy_to_vtk_soa([numpy.array([0, 2])])])
+    a[numpy.nonzero(a)] = 9
+    assert_array_equal(numpy.asarray(a), [9, 0, 0, 9])
+    # Elements of a 2-D SOA block.
+    soa = numpy_to_vtk_soa([numpy.array([1.0, 0.0]), numpy.array([0.0, 5.0])])
+    v = VTKPartitionedArray([numpy.array([[0.0, 2.0]]), soa])
+    v[numpy.nonzero(v)] = -1
+    assert_array_equal(numpy.asarray(v), [[0, -1], [-1, 0], [0, -1]])
+    # A block that can't be written leaves the others as they were.
+    a = VTKPartitionedArray([numpy.array([1, 0, 2]), vtkConstantArray['int64']((2, 1), 3)])
+    try:
+        a[numpy.nonzero(a)] = 9
+    except TypeError:
+        pass
+    else:
+        check(False, "assigning into a constant array was accepted")
+    assert_array_equal(a.arrays[0], [1, 0, 2])
+    # The value is read before any block is written, even if it is a block.
+    a = VTKPartitionedArray([numpy.array([0, 2]), numpy.array([0, 3])])
+    a[numpy.nonzero(a)] = a.arrays[0]
+    assert_array_equal(numpy.asarray(a), [0, 0, 0, 2])
+    # Extra leading dimensions of length 1, as numpy accepts them.
+    a = VTKPartitionedArray([numpy.array([0, 2]), numpy.array([3, 0])])
+    a[numpy.nonzero(a)] = [[7, 8]]
+    assert_array_equal(numpy.asarray(a), [0, 7, 8, 0])
+    # Masked values stay masked.
+    m = VTKPartitionedArray([numpy.ma.array([1, 0, 2]), numpy.ma.array([3, 0])])
+    m[numpy.nonzero(m)] = numpy.ma.masked
+    check([numpy.ma.getmaskarray(b).tolist() for b in m.arrays]
+          == [[True, False, True], [True, False]], "assigning numpy.ma.masked")
+
+
+def test_failed_assignment_restores_soa_block():
+    """A value that fails to convert partway through an SOA block, written
+    one component at a time, leaves the block as it was."""
+    from vtkmodules.util.numpy_support import numpy_to_vtk_soa
+    soa = numpy_to_vtk_soa([numpy.array([1.0, 0.0]), numpy.array([0.0, 2.0])])
+    p = VTKPartitionedArray([soa])
+    try:
+        p[numpy.nonzero(p)] = [7, "invalid"]
+        check(False, "assigning [7, 'invalid'] didn't raise")
+    except ValueError:
+        pass
+    assert_array_equal(numpy.asarray(soa), [[1.0, 0.0], [0.0, 2.0]])
+
+
+def test_assign_partitioned_masked_value():
+    """A partitioned value keeps the masks of its blocks, as the same
+    masked array would."""
+    for value in (numpy.ma.array([9.0, 8.0], mask=[True, False]),
+                  VTKPartitionedArray([numpy.ma.array([9.0], mask=[True]),
+                                       numpy.ma.array([8.0])])):
+        p = VTKPartitionedArray([numpy.ma.array([1.0, 2.0])])
+        p[numpy.nonzero(p)] = value
+        block = p.arrays[0]
+        check(numpy.ma.getmaskarray(block).tolist() == [True, False]
+              and block[1] == 8.0,
+              f"assigning {type(value).__name__}: {block!r}")
+
+
+def test_size_of_python_scalar_blocks():
+    """Python numbers count as one element each, like numpy scalars."""
+    from vtkmodules.util import functions
+    p = VTKPartitionedArray([2, 3])
+    check(p.size == 2, f"size of [2, 3] is {p.size}")
+    check(numpy.mean(p) == 2.5, f"numpy.mean of [2, 3] is {numpy.mean(p)}")
+    check(functions.mean(p) == 2.5, f"functions.mean of [2, 3] is {functions.mean(p)}")
+    q = VTKPartitionedArray([numpy.array([[1, 2], [3, 4]]), 5.0, NoneArray])
+    check(q.size == 5, f"size of mixed blocks is {q.size}")
+
+
+def test_setitem_scalar_and_1d_blocks():
+    """The ordinary setters write scalar blocks, which stay scalars, and
+    integer indices write 1-D blocks."""
+    def scalars():
+        return VTKPartitionedArray([numpy.float64(2), numpy.float64(3)])
+    for label, assign, expected in (
+            ("p[0] = 9", lambda p: p.__setitem__(0, 9), [9, 3]),
+            ("p[-1] = 9", lambda p: p.__setitem__(-1, 9), [2, 9]),
+            ("p[:] = 9", lambda p: p.__setitem__(slice(None), 9), [9, 9]),
+            ("p[[1]] = 9", lambda p: p.__setitem__([1], 9), [2, 9]),
+            ("p[mask] = 9", lambda p: p.__setitem__(numpy.array([True, False]), 9), [9, 3]),
+            ("p[p > 2] = 9", lambda p: p.__setitem__(p > 2, 9), [2, 9])):
+        p = scalars()
+        assign(p)
+        check([float(b) for b in p.arrays] == expected
+              and all(numpy.ndim(b) == 0 for b in p.arrays),
+              f"{label} on scalar blocks gives {p.arrays}")
+    p = scalars()
+    try:
+        p[5] = 9
+        check(False, "p[5] = 9 on 2 scalar blocks didn't raise")
+    except IndexError:
+        pass
+    check([float(b) for b in p.arrays] == [2, 3] and numpy.ndim(p.arrays[0]) == 0,
+          f"a failed assignment changed the scalar blocks: {p.arrays}")
+
+    from vtkmodules.util.numpy_support import numpy_to_vtk
+    p = VTKPartitionedArray([numpy.array([1.0, 2.0]), numpy_to_vtk(numpy.array([3.0, 4.0]))])
+    p[0] = 9
+    p[3] = 7
+    assert_array_equal(numpy.asarray(p), [9, 2, 3, 7])
+    p = VTKPartitionedArray([numpy.array([[1, 2], [3, 4]]), numpy.array([[5, 6]])])
+    p[2, 1] = 0
+    p[0] = 9
+    assert_array_equal(numpy.asarray(p), [[9, 9], [3, 4], [5, 0]])
+
+
+def test_implicit_blocks_stay_implicit():
+    """shape, len and scalar indexing don't compute an implicit block's values."""
+    from vtkmodules.vtkCommonCore import vtkConstantArray
+    from vtkmodules.numpy_interface.vtk_constant_array import VTKConstantArray
+    calls = [0]
+    original = VTKConstantArray.__array__
+
+    def counting(self, *args, **kwargs):
+        calls[0] += 1
+        return original(self, *args, **kwargs)
+
+    VTKConstantArray.__array__ = counting
+    try:
+        p = VTKPartitionedArray([vtkConstantArray['float64']((8, 1), 3)])
+        check(p.shape == (8,) and len(p) == 8 and p[0] == 3, "implicit block values")
+    finally:
+        VTKConstantArray.__array__ = original
+    check(calls[0] == 0, f"implicit block computed {calls[0]} time(s)")
+
 test_to_numpy()
 test_unary_operators()
 test_unary_operators_with_none_array()
@@ -510,6 +786,20 @@ test_cumulative_with_none_array()
 test_dot_is_block_wise()
 test_norm_is_block_wise()
 test_reductions_are_block_wise()
+test_per_block_scalars()
+test_nonzero_is_block_wise()
+test_nonzero_two_dimensional()
+test_where_three_arguments()
+test_assign_through_nonzero()
+test_nonzero_masked_and_scalar_blocks()
+test_where_like_one_array()
+test_where_mixed_dtypes()
+test_assign_through_nonzero_like_numpy()
+test_implicit_blocks_stay_implicit()
+test_failed_assignment_restores_soa_block()
+test_assign_partitioned_masked_value()
+test_size_of_python_scalar_blocks()
+test_setitem_scalar_and_1d_blocks()
 
 if errors:
     print(f"\n{errors} error(s) found!")
