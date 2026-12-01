@@ -612,7 +612,7 @@ if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "macos")
       "^VTK::RenderingVolumeOpenGL2Cxx-TestGPURayCastDepthTextureFormat$"
       "^VTK::RenderingVolumeCxx-OpenGL-TestGPURayCastIsosurface$"
       "^VTK::RenderingVolumeOpenGL2Cxx-TestGPURayCastJittering$"
-      "^VTK::RenderingVolumeOpenGL2Cxx-TestGLTFImporterKHRMaterialsSpecular(SerDes)?$"
+      "^VTK::IOImportCxx-TestGLTFImporterKHRMaterialsSpecular(SerDes)?$"
       
       # TEMPORARY: always time out on the Tart paravirtual GPU (never passed).
       "^VTK::RenderingCellGridPython-TestCellGridQuadGaussBasis$"
