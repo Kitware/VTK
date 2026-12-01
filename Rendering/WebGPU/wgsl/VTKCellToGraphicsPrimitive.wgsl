@@ -12,15 +12,31 @@
 // to ear-clip non-convex polygons. Only the polygon_to_triangle entry point
 // declares/uses this binding.
 @group(0) @binding(7) var<storage, read> point_coordinates: array<f32>;
-// One flag per cell, non-zero when the cell is a triangle strip. Strip cells
-// follow the polygons in the same cell array. When there are no strips, the
-// array holds a single zero. Used by polygon_to_triangle and
-// polygon_edges_to_lines.
-@group(0) @binding(8) var<storage, read> triangle_strip_cells: array<u32>;
+// Flags read by polygon_to_triangle and polygon_edges_to_lines. They share one
+// buffer because the pass already binds eight storage buffers, the most that
+// WebGPU guarantees per shader stage.
+//   [0]         n, the number of cells that have a strip flag
+//   [1, 1 + n)  per cell, non-zero when the cell is a triangle strip. Strip
+//               cells follow the polygons in the same cell array.
+//   [1 + n, ..) per point, non-zero when the polygon edge that starts at the
+//               point is visible. Absent when there are no edge flags.
+@group(0) @binding(8) var<storage, read> topology_flags: array<u32>;
 
 fn is_triangle_strip(cell_id: u32) -> bool
 {
-  return cell_id < arrayLength(&triangle_strip_cells) && triangle_strip_cells[cell_id] != 0u;
+  return cell_id < topology_flags[0] && topology_flags[1u + cell_id] != 0u;
+}
+
+fn edge_visible(point_id: u32) -> bool
+{
+  let index = 1u + topology_flags[0] + point_id;
+  return index >= arrayLength(&topology_flags) || topology_flags[index] != 0u;
+}
+
+fn visible_edge_mask(p0: u32, p1: u32, p2: u32) -> u32
+{
+  return select(0u, 1u, edge_visible(p0)) |
+    select(0u, 2u, edge_visible(p1)) | select(0u, 4u, edge_visible(p2));
 }
 
 @compute @workgroup_size(64)
@@ -86,7 +102,7 @@ fn polygon_to_triangle(
       var mask: u32 = 2u; // p1-p2 always boundary
       if (i == 0u) { mask = mask | 1u; }
       if (i == num_triangles_per_cell - 1u) { mask = mask | 4u; }
-      edge_array[triangle_id] = f32(mask);
+      edge_array[triangle_id] = f32(mask & visible_edge_mask(p0, p1, p2));
       cell_ids[triangle_id] = cell_id + cell_id_offset;
       out_connectivity[output_offset] = p0; output_offset++;
       out_connectivity[output_offset] = p1; output_offset++;
@@ -223,7 +239,7 @@ fn polygon_to_triangle(
         if (dab == 1u || dab == m - 1u) { mask = mask | 1u; }
         if (dbc == 1u || dbc == m - 1u) { mask = mask | 2u; }
         if (dca == 1u || dca == m - 1u) { mask = mask | 4u; }
-        edge_array[triangle_id] = f32(mask);
+        edge_array[triangle_id] = f32(mask & visible_edge_mask(pa_id, pb_id, pc_id));
         cell_ids[triangle_id] = cell_id + cell_id_offset;
         out_connectivity[output_offset] = pa_id; output_offset++;
         out_connectivity[output_offset] = pb_id; output_offset++;
@@ -262,7 +278,7 @@ fn polygon_to_triangle(
       if (dab == 1u || dab == m - 1u) { mask = mask | 1u; }
       if (dbc == 1u || dbc == m - 1u) { mask = mask | 2u; }
       if (dca == 1u || dca == m - 1u) { mask = mask | 4u; }
-      edge_array[triangle_id] = f32(mask);
+      edge_array[triangle_id] = f32(mask & visible_edge_mask(pa_id, pb_id, pc_id));
       cell_ids[triangle_id] = cell_id + cell_id_offset;
       out_connectivity[output_offset] = pa_id; output_offset++;
       out_connectivity[output_offset] = pb_id; output_offset++;
@@ -384,7 +400,8 @@ fn polygon_edges_to_lines(
     return;
   }
 
-  let num_lines_per_cell: u32 = primitive_counts[cell_id + 1u] - primitive_counts[cell_id];
+  let num_points: u32 = offsets[cell_id + 1u] - offsets[cell_id];
+  var line_segment_id = primitive_counts[cell_id];
 
   // where to start writing point indices of a line.
   var output_offset: u32 = primitive_counts[cell_id] * 2u;
@@ -416,13 +433,17 @@ fn polygon_edges_to_lines(
     return;
   }
 
-  for (var i: u32 = 0u; i < num_lines_per_cell; i++)
+  for (var i: u32 = 0u; i < num_points; i++)
   {
     let p0: u32 = connectivity[input_offset + i];
-    let p1: u32 = connectivity[input_offset + (i + 1u) % num_lines_per_cell];
+    let p1: u32 = connectivity[input_offset + (i + 1u) % num_points];
 
-    let line_segment_id = primitive_counts[cell_id] + i;
+    if (num_points < 2u || !edge_visible(p0))
+    {
+      continue;
+    }
     cell_ids[line_segment_id] = cell_id + cell_id_offset;
+    line_segment_id++;
     out_connectivity[output_offset] = p0;
     output_offset++;
     out_connectivity[output_offset] = p1;

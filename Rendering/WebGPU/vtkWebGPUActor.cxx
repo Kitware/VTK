@@ -420,6 +420,7 @@ bool vtkWebGPUActor::CacheActorRenderOptions()
     ro.PointSize = displayProperty->GetPointSize();
     ro.LineWidth = displayProperty->GetLineWidth();
     ro.EdgeWidth = displayProperty->GetEdgeWidth();
+    ro.EdgeOpacity = displayProperty->GetEdgeOpacity();
     // input property is shifted by `k` positions and then the shifted value is added to flags
     // to update the bit at `k` position.
     ro.Flags = displayProperty->GetRepresentation() | (displayProperty->GetEdgeVisibility() << 2) |

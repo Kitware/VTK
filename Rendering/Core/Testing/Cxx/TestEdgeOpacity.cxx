@@ -60,6 +60,13 @@ int TestEdgeOpacity(int argc, char* argv[])
   renwin->SetSize(250, 250);
   renwin->SetMultiSamples(0);
 
+  // Change only the edge opacity after the actor properties have been uploaded.
+  actor1->GetProperty()->SetEdgeOpacity(1.0);
+  actor2->GetProperty()->SetEdgeOpacity(1.0);
+  renwin->Render();
+  actor1->GetProperty()->SetEdgeOpacity(0.33);
+  actor2->GetProperty()->SetEdgeOpacity(0.66);
+
   int retVal = vtkRegressionTestImage(renwin);
   if (retVal == vtkRegressionTester::DO_INTERACTOR)
   {

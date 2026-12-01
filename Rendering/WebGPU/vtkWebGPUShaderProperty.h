@@ -22,8 +22,8 @@
  * | position() | vertex stage, after projection         | PositionVC, CustomEnd              |
  * | clip()     | fragment stage, first; false discards  | Clip                               |
  * | color()    | after VTK's colors (scalars, textures) | Color, TCoord, TMap                |
- * | normal()   | after VTK's normal and edges           | Normal, Edges                      |
- * | lit()      | after lighting                         | Light, PBR                         |
+ * | normal()   | after VTK's normal and tube edges      | Normal, Edges                      |
+ * | lit()      | after lighting and surface edges       | Light, PBR                         |
  * | output()   | last: color, depth, picking ids        | Depth, Coincident, Picking, PrimID |
  *
  * \code{.cpp}

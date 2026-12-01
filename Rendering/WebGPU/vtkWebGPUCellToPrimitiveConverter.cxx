@@ -15,8 +15,10 @@
 #include "vtkDataArray.h"
 #include "vtkFloatArray.h"
 #include "vtkObjectFactory.h"
+#include "vtkPointData.h"
 #include "vtkPoints.h"
 #include "vtkPolyData.h"
+#include "vtkUnsignedCharArray.h"
 #include "vtkWebGPUComputeBuffer.h"
 #include "vtkWebGPUComputePipeline.h"
 
@@ -31,8 +33,38 @@ const std::array<std::string, vtkWebGPUCellToPrimitiveConverter::NUM_TOPOLOGY_SO
   TopologyConversionShaderEntrypoints = { "poly_vertex_to_vertex", "poly_line_to_line",
     "cell_to_points", "polygon_to_triangle", "cell_to_points", "polygon_edges_to_lines" };
 
-vtkIdType GetPrimitiveCount(vtkIdType cellSize, int representation, int cellType,
-  vtkIdType primitiveSizeOffset, bool triangleStrip)
+// Edge flags mark the directed polygon edge starting at each point. Ignore invalid
+// attributes, as the OpenGL mapper does, and leave ordinary lines unaffected.
+vtkUnsignedCharArray* GetEdgeFlags(vtkPolyData* mesh)
+{
+  auto* flags = vtkUnsignedCharArray::SafeDownCast(
+    mesh->GetPointData()->GetAttribute(vtkDataSetAttributes::EDGEFLAG));
+  return flags && flags->GetNumberOfComponents() == 1 &&
+      flags->GetNumberOfTuples() >= mesh->GetNumberOfPoints()
+    ? flags
+    : nullptr;
+}
+
+vtkIdType CountVisibleEdges(vtkIdType size, const vtkIdType* points, vtkUnsignedCharArray* flags)
+{
+  if (size < 2)
+  {
+    return 0;
+  }
+  if (!flags)
+  {
+    return size;
+  }
+  vtkIdType count = 0;
+  for (vtkIdType i = 0; i < size; ++i)
+  {
+    count += flags->GetValue(points[i]) != 0;
+  }
+  return count;
+}
+
+vtkIdType GetPrimitiveCount(vtkIdType cellSize, const vtkIdType* cellPts, int representation,
+  int cellType, vtkIdType primitiveSizeOffset, bool triangleStrip, vtkUnsignedCharArray* edgeFlags)
 {
   if (representation == VTK_POINTS)
   {
@@ -44,22 +76,33 @@ vtkIdType GetPrimitiveCount(vtkIdType cellSize, int representation, int cellType
   }
   if (representation == VTK_WIREFRAME && cellType == VTK_POLYGON)
   {
-    return cellSize;
+    // Only visible polygon edges occupy output connectivity slots.
+    return CountVisibleEdges(cellSize, cellPts, edgeFlags);
   }
   return std::max<vtkIdType>(0, cellSize - primitiveSizeOffset);
 }
 
-vtkSmartPointer<vtkWebGPUComputeBuffer> MakeStripFlagsBuffer(std::vector<vtkTypeUInt32>& flags)
+// The strip flag of each cell and the edge flag of each point share the buffer at binding 8,
+// whose layout is described in VTKCellToGraphicsPrimitive.wgsl. `flags` starts with a
+// placeholder for the header, followed by one strip flag per cell. This completes the header so
+// that the edge flags can follow. Without strips, the per-cell flags are dropped.
+void EndStripFlags(std::vector<vtkTypeUInt32>& flags)
 {
-  if (std::all_of(flags.begin(), flags.end(), [](vtkTypeUInt32 flag) { return flag == 0; }))
+  if (std::all_of(flags.begin() + 1, flags.end(), [](vtkTypeUInt32 flag) { return flag == 0; }))
   {
-    // No strips. A single zero keeps the binding valid without a flag per cell.
-    flags.assign(1, 0);
+    flags.resize(1);
   }
+  flags[0] = static_cast<vtkTypeUInt32>(flags.size() - 1);
+}
+
+// `flags` must outlive the call that adds the buffer to a compute pass.
+vtkSmartPointer<vtkWebGPUComputeBuffer> MakeTopologyFlagsBuffer(
+  const std::vector<vtkTypeUInt32>& flags)
+{
   auto buffer = vtkSmartPointer<vtkWebGPUComputeBuffer>::New();
   buffer->SetGroup(0);
   buffer->SetBinding(8);
-  buffer->SetLabel("TriangleStripCells");
+  buffer->SetLabel("TopologyFlags");
   buffer->SetMode(vtkWebGPUComputeBuffer::BufferMode::READ_ONLY_COMPUTE_STORAGE);
   buffer->SetData(flags);
   return buffer;
@@ -429,6 +472,7 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchMeshesToPrimitiveComputePipeline
   std::vector<vtkIdType> numberOfPoints;
   std::vector<vtkDataArray*> pointCoordinates; // per-mesh, for polygon ear clipping
   this->Internals->Resize(meshes.size());
+  std::vector<vtkUnsignedCharArray*> edgeFlags;
   for (std::size_t i = 0; i < meshes.size(); ++i)
   {
     auto& mesh = meshes[i];
@@ -437,6 +481,7 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchMeshesToPrimitiveComputePipeline
     cellArrayGroups[2].emplace_back(
       this->Internals->GetSurfaceCells(mesh, i, this->TopologyBuildTimestamp));
     numberOfPoints.emplace_back(mesh->GetNumberOfPoints());
+    edgeFlags.emplace_back(representation != VTK_POINTS ? ::GetEdgeFlags(mesh) : nullptr);
     pointCoordinates.emplace_back(mesh->GetPoints() ? mesh->GetPoints()->GetData() : nullptr);
   }
   for (int i = 0; i < 3; ++i)
@@ -448,10 +493,11 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchMeshesToPrimitiveComputePipeline
 
     // point coordinates are only consumed by the polygon->triangle path; passing
     // them for other cell types is harmless (ignored unless idx is polygons).
-    buffersUpdated |= this->DispatchCellArraysToPrimitiveComputePipeline(wgpuConfiguration,
-      cellArrays, representation, vtkcellType, numberOfPoints,
+    buffersUpdated |= this->DispatchCellArraysToPrimitiveComputePipelineWithEdgeFlags(
+      wgpuConfiguration, cellArrays, representation, vtkcellType, numberOfPoints,
       vertexOffsetAndCounts[sourceTopologyType], connectivityBuffers[sourceTopologyType],
-      cellIdBuffers[sourceTopologyType], edgeArrayBuffers[sourceTopologyType], pointCoordinates);
+      cellIdBuffers[sourceTopologyType], edgeArrayBuffers[sourceTopologyType], pointCoordinates,
+      vtkcellType == VTK_POLYGON ? edgeFlags : std::vector<vtkUnsignedCharArray*>{});
   }
   return buffersUpdated;
 }
@@ -493,10 +539,12 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchMeshToPrimitiveComputePipeline(
     // mesh-local, so they index this mesh's point coordinates directly.
     vtkDataArray* pointCoordinates =
       (mesh && mesh->GetPoints()) ? mesh->GetPoints()->GetData() : nullptr;
-    buffersUpdated |= this->DispatchCellArrayToPrimitiveComputePipeline(wgpuConfiguration,
-      mesh ? this->Internals->GetSurfaceCells(mesh, 0, this->TopologyBuildTimestamp) : nullptr,
-      representation, VTK_POLYGON, cellIdOffset, vertexCounts[idx], connectivityBuffers[idx],
-      cellIdBuffers[idx], edgeArrayBuffers[idx], cellIdOffsetUniformBuffers[idx], pointCoordinates);
+    buffersUpdated |=
+      this->DispatchCellArrayToPrimitiveComputePipelineWithEdgeFlags(wgpuConfiguration,
+        mesh ? this->Internals->GetSurfaceCells(mesh, 0, this->TopologyBuildTimestamp) : nullptr,
+        representation, VTK_POLYGON, cellIdOffset, vertexCounts[idx], connectivityBuffers[idx],
+        cellIdBuffers[idx], edgeArrayBuffers[idx], cellIdOffsetUniformBuffers[idx],
+        pointCoordinates, mesh && representation != VTK_POINTS ? ::GetEdgeFlags(mesh) : nullptr);
   }
   return buffersUpdated;
 }
@@ -549,6 +597,20 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArraysToPrimitiveComputePipe
   WGPUBuffer* connectivityBuffer, WGPUBuffer* cellIdBuffer, WGPUBuffer* edgeArrayBuffer,
   const std::vector<vtkDataArray*>& pointCoordinates)
 {
+  return this->DispatchCellArraysToPrimitiveComputePipelineWithEdgeFlags(wgpuConfiguration,
+    cellArrays, representation, cellType, numberOfPoints, vertexOffsetAndCounts, connectivityBuffer,
+    cellIdBuffer, edgeArrayBuffer, pointCoordinates, {});
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArraysToPrimitiveComputePipelineWithEdgeFlags(
+  vtkWebGPUConfiguration* wgpuConfiguration, const std::vector<vtkCellArray*>& cellArrays,
+  int representation, int cellType, const std::vector<vtkIdType>& numberOfPoints,
+  std::vector<std::pair<vtkTypeUInt32, vtkTypeUInt32>>* vertexOffsetAndCounts,
+  WGPUBuffer* connectivityBuffer, WGPUBuffer* cellIdBuffer, WGPUBuffer* edgeArrayBuffer,
+  const std::vector<vtkDataArray*>& pointCoordinates,
+  const std::vector<vtkUnsignedCharArray*>& edgeFlags)
+{
   vtkLogScopeFunction(TRACE);
   if (cellArrays.empty())
   {
@@ -581,7 +643,14 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArraysToPrimitiveComputePipe
   }
   const auto idx = this->GetTopologySourceTypeForCellType(cellType, representation);
   vtkIdType totalNumberOfCells = 0;
-  bool needToRebuild = false;
+  std::vector<vtkMTimeType> edgeFlagsState;
+  bool hasEdgeFlags = false;
+  for (auto* flags : edgeFlags)
+  {
+    edgeFlagsState.push_back(flags ? flags->GetMTime() : 0);
+    hasEdgeFlags |= flags != nullptr;
+  }
+  bool needToRebuild = edgeFlagsState != this->EdgeFlagsBuildState[idx];
   vtkIdType fixedCellSize = 0, lastHomogenousCellSize = 0;
   bool hasHomogeneousCellSize = true;
   vtkIdType totalNumberOfIndices = 0;
@@ -621,7 +690,8 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArraysToPrimitiveComputePipe
   const char* cellTypeAsString = this->GetCellTypeAsString(cellType);
   const char* primitiveTypeAsString = this->GetTessellatedPrimitiveTypeAsString(idx);
   const auto primitiveSize = this->GetTessellatedPrimitiveSize(idx);
-  if (hasHomogeneousCellSize && (primitiveSize == static_cast<std::size_t>(fixedCellSize)))
+  if (hasHomogeneousCellSize && !hasEdgeFlags &&
+    (primitiveSize == static_cast<std::size_t>(fixedCellSize)))
   {
     // Clear existing buffers
     if (cellIdBuffer)
@@ -698,7 +768,7 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArraysToPrimitiveComputePipe
                   << nWorkGroupsPerDimension[1] << 'x' << nWorkGroupsPerDimension[2]);
     const auto primitiveSizeOffset = this->GetTessellatedPrimitiveSizeOffsetForCellType(cellType);
     std::vector<vtkTypeUInt32> primitiveCounts;
-    std::vector<vtkTypeUInt32> stripFlags;
+    std::vector<vtkTypeUInt32> topologyFlags{ 0 };
     std::vector<vtkTypeUInt32> idsToUpload;
     std::vector<vtkTypeUInt32> offsetsToUpload{ 0 };
     vtkTypeUInt32 numberOfPrimitives = 0;
@@ -737,9 +807,9 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArraysToPrimitiveComputePipe
         offsetsToUpload.emplace_back(offsetsToUpload.back() + cellSize);
         primitiveCounts.emplace_back(numberOfPrimitives);
         const bool triangleStrip = cellIterator->GetCurrentCellId() >= polygonCount;
-        stripFlags.emplace_back(triangleStrip ? 1u : 0u);
-        numberOfPrimitives +=
-          GetPrimitiveCount(cellSize, representation, cellType, primitiveSizeOffset, triangleStrip);
+        topologyFlags.emplace_back(triangleStrip ? 1u : 0u);
+        numberOfPrimitives += GetPrimitiveCount(cellSize, cellPts, representation, cellType,
+          primitiveSizeOffset, triangleStrip, edgeFlags.empty() ? nullptr : edgeFlags[i]);
       } // end for cell
       vertexCount = numberOfPrimitives * static_cast<vtkTypeUInt32>(primitiveSize) - vertexOffset;
       pointOffset += numberOfPoints[i];
@@ -747,10 +817,24 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArraysToPrimitiveComputePipe
     primitiveCounts.emplace_back(numberOfPrimitives);
     if (numberOfPrimitives == 0)
     {
+      this->EdgeFlagsBuildState[idx] = std::move(edgeFlagsState);
       this->UpdateCellToPrimitiveComputePipelineTimestamp(idx);
       return true;
     }
-    auto stripFlagsBuffer = MakeStripFlagsBuffer(stripFlags);
+    ::EndStripFlags(topologyFlags);
+    if (hasEdgeFlags)
+    {
+      for (std::size_t i = 0; i < batchSize; ++i)
+      {
+        for (vtkIdType point = 0; point < numberOfPoints[i]; ++point)
+        {
+          // A mesh without the attribute shows all of its edges.
+          topologyFlags.push_back(
+            edgeFlags[i] ? (edgeFlags[i]->GetValue(point) != 0 ? 1u : 0u) : 1u);
+        }
+      }
+    }
+    auto topologyFlagsBuffer = ::MakeTopologyFlagsBuffer(topologyFlags);
     // create input buffer for connectivity ids
     vtkNew<vtkWebGPUComputeBuffer> inputConnectivityBuffer;
     inputConnectivityBuffer->SetGroup(0);
@@ -889,7 +973,7 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArraysToPrimitiveComputePipe
     pass->AddBuffer(outputCellIdBuffer);               // not used in cpu
     pass->AddBuffer(edgeArrayComputeBuffer);           // not used in cpu
     pass->AddBuffer(pointCoordinatesBuffer);           // binding 7, point coordinates
-    pass->AddBuffer(stripFlagsBuffer);                 // binding 8, triangle strip flags
+    pass->AddBuffer(topologyFlagsBuffer);              // binding 8, strip and edge flags
     // the topology and edge_array buffers are populated by compute pipeline and their contents
     // read in the graphics pipeline within the vertex and fragment shaders
     // keep reference to the output of compute pipeline, reuse it in the vertex, fragment shaders.
@@ -923,6 +1007,7 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArraysToPrimitiveComputePipe
     pass->Dispatch();
   }
 
+  this->EdgeFlagsBuildState[idx] = std::move(edgeFlagsState);
   // update build timestamp
   this->UpdateCellToPrimitiveComputePipelineTimestamp(idx);
 
@@ -935,6 +1020,19 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArrayToPrimitiveComputePipel
   int cellType, vtkTypeUInt32 cellIdOffset, vtkTypeUInt32* vertexCount,
   WGPUBuffer* connectivityBuffer, WGPUBuffer* cellIdBuffer, WGPUBuffer* edgeArrayBuffer,
   WGPUBuffer* cellIdOffsetUniformBuffer, vtkDataArray* pointCoordinates)
+{
+  return this->DispatchCellArrayToPrimitiveComputePipelineWithEdgeFlags(wgpuConfiguration,
+    cellArray, representation, cellType, cellIdOffset, vertexCount, connectivityBuffer,
+    cellIdBuffer, edgeArrayBuffer, cellIdOffsetUniformBuffer, pointCoordinates, nullptr);
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArrayToPrimitiveComputePipelineWithEdgeFlags(
+  vtkWebGPUConfiguration* wgpuConfiguration, vtkCellArray* cellArray, int representation,
+  int cellType, vtkTypeUInt32 cellIdOffset, vtkTypeUInt32* vertexCount,
+  WGPUBuffer* connectivityBuffer, WGPUBuffer* cellIdBuffer, WGPUBuffer* edgeArrayBuffer,
+  WGPUBuffer* cellIdOffsetUniformBuffer, vtkDataArray* pointCoordinates,
+  vtkUnsignedCharArray* edgeFlags)
 {
   if (wgpuConfiguration == nullptr)
   {
@@ -974,8 +1072,10 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArrayToPrimitiveComputePipel
     *vertexCount = 0;
     return false;
   }
+  const std::vector<vtkMTimeType> edgeFlagsState{ edgeFlags ? edgeFlags->GetMTime() : 0 };
   if (!this->GetNeedToRebuildCellToPrimitiveComputePipeline(cellArray, idx) &&
-    this->CellIdOffsetsValid[idx] && this->CellIdOffsets[idx] == cellIdOffset)
+    edgeFlagsState == this->EdgeFlagsBuildState[idx] && this->CellIdOffsetsValid[idx] &&
+    this->CellIdOffsets[idx] == cellIdOffset)
   {
     return false;
   }
@@ -991,7 +1091,7 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArrayToPrimitiveComputePipel
   const char* cellTypeAsString = this->GetCellTypeAsString(cellType);
   const char* primitiveTypeAsString = this->GetTessellatedPrimitiveTypeAsString(idx);
   const auto primitiveSize = this->GetTessellatedPrimitiveSize(idx);
-  if (primitiveSize == static_cast<std::size_t>(fixedCellSize))
+  if (!edgeFlags && primitiveSize == static_cast<std::size_t>(fixedCellSize))
   {
     auto* ids = cellArray->GetConnectivityArray();
 
@@ -1041,7 +1141,7 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArrayToPrimitiveComputePipel
       this->GetTessellatedPrimitiveSizeOffsetForCellType(cellType);
     vtkTypeUInt32 numberOfPrimitives = 0;
     std::vector<vtkTypeUInt32> primitiveCounts;
-    std::vector<vtkTypeUInt32> stripFlags;
+    std::vector<vtkTypeUInt32> topologyFlags{ 0 };
     const auto polygonCount = this->Internals->GetPolygonCount(cellArray, cellType);
     auto cellIterator = vtk::TakeSmartPointer(cellArray->NewIterator());
     for (cellIterator->GoToFirstCell(); !cellIterator->IsDoneWithTraversal();
@@ -1052,18 +1152,27 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArrayToPrimitiveComputePipel
       cellIterator->GetCurrentCell(cellSize, cellPts);
       primitiveCounts.emplace_back(numberOfPrimitives);
       const bool triangleStrip = cellIterator->GetCurrentCellId() >= polygonCount;
-      stripFlags.emplace_back(triangleStrip ? 1u : 0u);
-      numberOfPrimitives +=
-        GetPrimitiveCount(cellSize, representation, cellType, primitiveSizeOffset, triangleStrip);
+      topologyFlags.emplace_back(triangleStrip ? 1u : 0u);
+      numberOfPrimitives += GetPrimitiveCount(
+        cellSize, cellPts, representation, cellType, primitiveSizeOffset, triangleStrip, edgeFlags);
     }
     primitiveCounts.emplace_back(numberOfPrimitives);
     if (numberOfPrimitives == 0)
     {
       *vertexCount = 0;
+      this->EdgeFlagsBuildState[idx] = edgeFlagsState;
       this->UpdateCellToPrimitiveComputePipelineTimestamp(idx);
       return true;
     }
-    auto stripFlagsBuffer = MakeStripFlagsBuffer(stripFlags);
+    ::EndStripFlags(topologyFlags);
+    if (edgeFlags)
+    {
+      for (vtkIdType point = 0; point < edgeFlags->GetNumberOfTuples(); ++point)
+      {
+        topologyFlags.push_back(edgeFlags->GetValue(point) != 0 ? 1u : 0u);
+      }
+    }
+    auto topologyFlagsBuffer = ::MakeTopologyFlagsBuffer(topologyFlags);
     // create input buffer for connectivity ids
     vtkNew<vtkWebGPUComputeBuffer> inputConnectivityBuffer;
     inputConnectivityBuffer->SetGroup(0);
@@ -1212,7 +1321,7 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArrayToPrimitiveComputePipel
     pass->AddBuffer(outputCellIdBuffer);       // not used in cpu
     pass->AddBuffer(edgeArrayComputeBuffer);   // not used in cpu
     pass->AddBuffer(pointCoordinatesBuffer);   // binding 7, polygon_to_triangle only
-    pass->AddBuffer(stripFlagsBuffer);         // binding 8, triangle strip flags
+    pass->AddBuffer(topologyFlagsBuffer);      // binding 8, strip and edge flags
     // the topology and edge_array buffers are populated by compute pipeline and their contents
     // read in the graphics pipeline within the vertex and fragment shaders
     // keep reference to the output of compute pipeline, reuse it in the vertex, fragment shaders.
@@ -1254,6 +1363,7 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArrayToPrimitiveComputePipel
     pass->Dispatch();
   }
 
+  this->EdgeFlagsBuildState[idx] = edgeFlagsState;
   // update build timestamp
   this->UpdateCellToPrimitiveComputePipelineTimestamp(idx);
   this->CellIdOffsets[idx] = cellIdOffset;

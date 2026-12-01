@@ -65,8 +65,10 @@ public:
       vtkTypeFloat32 CoinLineOffset = 0;
       // Coincident topology point offset units (for point pipelines).
       vtkTypeFloat32 CoinPointOffset = 0;
+      // Blend surface edges with the underlying material.
+      vtkTypeFloat32 EdgeOpacity = 1;
     } RenderOpts;
-    vtkTypeUInt32 Pad[2];
+    vtkTypeUInt32 Pad;
 
     struct ColorOptions
     {

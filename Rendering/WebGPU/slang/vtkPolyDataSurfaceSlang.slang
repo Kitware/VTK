@@ -86,6 +86,7 @@ struct ActorRenderOptions
     float coin_line_factor;
     float coin_line_offset;
     float coin_point_offset;
+    float edge_opacity;
 };
 
 struct ActorColorOptions
@@ -578,6 +579,63 @@ struct VtkSurface : ISurfaceSource
     VertexOutput vertex;
     Actor        actor;
 
+    uint sceneLightCount()
+    {
+#ifdef VTK_UNLIT
+        return 0u;
+#else
+        return isLightingEnabled(actor.render_options.flags_2) ? scene_lights.Load(0u) : 0u;
+#endif
+    }
+
+#ifdef VTK_TRIANGLES_PIPELINE
+    bool showsEdges()
+    {
+        uint flags = actor.render_options.flags;
+        return getRepresentation(flags) == VTK_SURFACE && getEdgeVisibility(flags);
+    }
+
+    // Edges drawn as tubes are shaded by the lights. Other edges keep their color whatever the
+    // lighting, so opacity() blends them in after it.
+    bool hasLitEdges()
+    {
+        return getRenderLinesAsTubes(actor.render_options.flags) && sceneLightCount() > 0u;
+    }
+
+    float edgeHalfWidth()
+    {
+        uint flags = actor.render_options.flags;
+        return 0.5f * (getUseLineWidthForEdgeThickness(flags) ? actor.render_options.line_width
+                                                              : actor.render_options.edge_width);
+    }
+
+    // Distance in pixels to the nearest visible edge of the cell. hide_edge is negative when all
+    // three edges of the triangle are visible, and a mask of the visible ones otherwise.
+    float edgeDistance()
+    {
+        float3 dists = vertex.edge_dists * vertex.position.w;
+        if (vertex.hide_edge < 0.f)
+            return min(dists[0], min(dists[1], dists[2]));
+        uint  mask = uint(vertex.hide_edge + 0.5f);
+        float dmin = 3.4e38f;
+        if ((mask & 1u) != 0u) dmin = min(dmin, dists[2]);
+        if ((mask & 2u) != 0u) dmin = min(dmin, dists[0]);
+        if ((mask & 4u) != 0u) dmin = min(dmin, dists[1]);
+        return dmin;
+    }
+
+    // Pixel coverage of the edge, as in the OpenGL mapper, times the edge opacity.
+    float edgeWeight(float d)
+    {
+        return clamp(edgeHalfWidth() + 0.5f - d, 0.f, 1.f) * actor.render_options.edge_opacity;
+    }
+
+    float unlitEdgeWeight()
+    {
+        return showsEdges() && !hasLitEdges() ? edgeWeight(edgeDistance()) : 0.f;
+    }
+#endif
+
     // Back faces of triangles without scalar colors take the backface property's material.
     ActorColorOptions colorOptions(FragmentContext f)
     {
@@ -674,29 +732,14 @@ struct VtkSurface : ISurfaceSource
             normalVC.z = -normalVC.z;
         }
 
-        uint flags = actor.render_options.flags;
-        if (getRepresentation(flags) == VTK_SURFACE && getEdgeVisibility(flags)) {
-            float line_width = getUseLineWidthForEdgeThickness(flags) ? actor.render_options.line_width
-                                                                       : actor.render_options.edge_width;
-            float3 dists = vertex.edge_dists * vertex.position.w;
-            float  d;
-            if (vertex.hide_edge < 0.f) {
-                d = min(dists[0], min(dists[1], dists[2]));
-            } else {
-                uint  mask = uint(vertex.hide_edge + 0.5f);
-                float dmin = 3.4e38f;
-                if ((mask & 1u) != 0u) dmin = min(dmin, dists[2]);
-                if ((mask & 2u) != 0u) dmin = min(dmin, dists[0]);
-                if ((mask & 4u) != 0u) dmin = min(dmin, dists[1]);
-                d = dmin;
-            }
-            float half_line_width = 0.5f * line_width;
-            float I = d < half_line_width
-                ? 1.f
-                : exp2(-2.f * (d - half_line_width) * (d - half_line_width));
-            f.diffuseColor = lerp(f.diffuseColor, actor.color_options.edge_color, I);
-            f.ambientColor = lerp(f.ambientColor, actor.color_options.edge_color, I);
-            if (getRenderLinesAsTubes(flags) && d < 1.1f * half_line_width)
+        if (showsEdges() && hasLitEdges()) {
+            float d               = edgeDistance();
+            float half_line_width = edgeHalfWidth();
+            float edge_weight     = edgeWeight(d);
+            f.diffuseColor = lerp(f.diffuseColor, actor.color_options.edge_color, edge_weight);
+            f.ambientColor = lerp(f.ambientColor, actor.color_options.edge_color, edge_weight);
+            // Extend 10% to hide jagged artifacts where the edge meets the surface.
+            if (d < 1.1f * half_line_width)
                 normalVC.z = 1.f - (d / half_line_width);
         }
 #endif
@@ -717,14 +760,7 @@ struct VtkSurface : ISurfaceSource
         return s;
     }
 
-    uint lightCount(SurfaceSample s)
-    {
-#ifdef VTK_UNLIT
-        return 0u;
-#else
-        return isLightingEnabled(actor.render_options.flags_2) ? scene_lights.Load(0u) : 0u;
-#endif
-    }
+    uint lightCount(SurfaceSample s) { return sceneLightCount(); }
 
     LightSample light(uint i, SurfaceSample s)
     {
@@ -749,6 +785,15 @@ struct VtkSurface : ISurfaceSource
     }
 
     float3 ambientRadiance(SurfaceSample s) { return float3(1.f); }
+
+#ifdef VTK_TRIANGLES_PIPELINE
+    // Runs after lighting and before the lit() hook.
+    override bool opacity(MaterialSample m, inout float4 color)
+    {
+        color.rgb = lerp(color.rgb, actor.color_options.edge_color, unlitEdgeWeight());
+        return true;
+    }
+#endif
 
     override float depth(FragmentContext f, SurfaceSample s)
     {

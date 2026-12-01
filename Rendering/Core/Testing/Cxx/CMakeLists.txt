@@ -211,6 +211,15 @@ set(cxx_tests
   set(TestLineRenderingTranslucent_ARGS --translucent)
   list(APPEND cxx_tests TestLineRenderingTranslucent,TestLineRendering.cxx,NO_DATA)
 
+  set(TestEdgeFlagsComposite_ARGS --composite)
+  list(APPEND cxx_tests TestEdgeFlagsComposite,TestEdgeFlags.cxx,NO_DATA)
+
+  set(TestEdgeFlagsSurface_ARGS --surface)
+  list(APPEND cxx_tests TestEdgeFlagsSurface,TestEdgeFlags.cxx,NO_DATA)
+
+  set(TestEdgeFlagsCompositeSurface_ARGS --composite --surface)
+  list(APPEND cxx_tests TestEdgeFlagsCompositeSurface,TestEdgeFlags.cxx,NO_DATA)
+
   set(TestImageMapper_1_ARGS --components 1)
   list(APPEND cxx_tests TestImageMapper_1,TestImageMapper.cxx,NO_DATA)
 

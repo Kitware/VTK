@@ -46,6 +46,8 @@
 
   //VTK::Lights::Impl
 
+  //VTK::Edges::Color
+
   //VTK::Picking::Impl
 
 //VTK::FragmentMain::End

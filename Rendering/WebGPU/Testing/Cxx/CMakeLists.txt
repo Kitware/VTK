@@ -31,6 +31,7 @@ vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   TestComputePointCloudMapperGeometry.cxx,NO_DATA,NO_SERDES
   TestComputePointCloudMapperResize.cxx,NO_DATA,NO_SERDES
   TestComputeTexture.cxx,NO_DATA,NO_VALID
+  TestEdgeFlagsTriangleStrips.cxx,NO_DATA,NO_VALID
   TestFastCellToGraphicsPrimitiveConversion.cxx,NO_DATA,NO_VALID
   TestHardwareWindowOwnership.cxx,NO_DATA,NO_VALID
   TestRenderBundleReuse.cxx,NO_DATA,NO_VALID
@@ -66,6 +67,7 @@ vtk_test_cxx_executable(vtkRenderingWebGPUCxxTests tests)
 set_property(TEST
   VTK::RenderingWebGPUCxx-TestDeepFramebufferImageBasedLighting
   VTK::RenderingWebGPUCxx-TestDeepFramebufferOpaqueOcclusion
+  VTK::RenderingWebGPUCxx-TestEdgeFlagsTriangleStrips
   VTK::RenderingWebGPUCxx-TestTriangleStrips
   APPEND PROPERTY FAIL_REGULAR_EXPRESSION "Validation error")
 

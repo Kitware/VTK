@@ -44,6 +44,7 @@ class vtkWebGPUConfiguration;
 class vtkPolyData;
 class vtkCellArray;
 class vtkDataArray;
+class vtkUnsignedCharArray;
 class vtkWebGPUComputeBuffer;
 class vtkWebGPUComputePass;
 class vtkWebGPUComputePipeline;
@@ -252,6 +253,23 @@ private:
   CreateCellToPrimitiveComputePassForCellType(
     vtkSmartPointer<vtkWebGPUConfiguration> wgpuConfiguration,
     TopologySourceType topologySourceType);
+
+  bool DispatchCellArraysToPrimitiveComputePipelineWithEdgeFlags(
+    vtkWebGPUConfiguration* wgpuConfiguration, const std::vector<vtkCellArray*>& cellArrays,
+    int representation, int cellType, const std::vector<vtkIdType>& numberOfPoints,
+    std::vector<std::pair<vtkTypeUInt32, vtkTypeUInt32>>* vertexOffsetAndCounts,
+    WGPUBuffer* connectivityBuffer, WGPUBuffer* cellIdBuffer, WGPUBuffer* edgeArrayBuffer,
+    const std::vector<vtkDataArray*>& pointCoordinates,
+    const std::vector<vtkUnsignedCharArray*>& edgeFlags);
+  bool DispatchCellArrayToPrimitiveComputePipelineWithEdgeFlags(
+    vtkWebGPUConfiguration* wgpuConfiguration, vtkCellArray* cellArray, int representation,
+    int cellType, vtkTypeUInt32 cellIdOffset, vtkTypeUInt32* vertexCount,
+    WGPUBuffer* connectivityBuffer, WGPUBuffer* cellIdBuffer, WGPUBuffer* edgeArrayBuffer,
+    WGPUBuffer* cellIdOffsetUniformBuffer, vtkDataArray* pointCoordinates,
+    vtkUnsignedCharArray* edgeFlags);
+
+  // Includes zero entries so removing an edge-flag attribute also rebuilds topology.
+  std::vector<vtkMTimeType> EdgeFlagsBuildState[NUM_TOPOLOGY_SOURCE_TYPES];
 
   // Timestamps help reuse previous resources as much as possible.
   vtkTimeStamp TopologyBuildTimestamp[vtkWebGPUCellToPrimitiveConverter::NUM_TOPOLOGY_SOURCE_TYPES];

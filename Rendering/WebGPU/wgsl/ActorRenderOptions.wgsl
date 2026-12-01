@@ -38,6 +38,8 @@ struct ActorRenderOptions {
   coin_line_offset: f32,
   // Coincident topology point offset units (for point pipelines).
   coin_point_offset: f32,
+  // Blend surface edges with the underlying material.
+  edge_opacity: f32,
 }
 
 // Extracts representation from flags. Returns of VTK_POINTS, VTK_WIREFRAME or VTK_SURFACE.
