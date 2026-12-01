@@ -744,6 +744,89 @@ test_no_leak()
 
 
 # -------------------------------------------------------------------
+# Views handed out are separate ndarrays
+# -------------------------------------------------------------------
+def test_views_are_separate():
+    # Changing the flags of a view must not change the array's own.
+    arr = vtkDoubleArray()
+    arr.SetNumberOfTuples(3)
+    arr.to_numpy().setflags(write=False)
+    np.asarray(arr.to_numpy())
+    try:
+        arr[0] = 25
+    except ValueError as e:
+        check(False, f"arr[0] = 25 after a view was made read-only: {e}")
+    check(arr[0] == 25, f"arr[0] is {arr[0]}")
+
+    print("  test_views_are_separate PASSED")
+
+test_views_are_separate()
+
+
+# -------------------------------------------------------------------
+# The cached view follows the number of tuples
+# -------------------------------------------------------------------
+def test_view_follows_size():
+    # Inserting into reserved space doesn't reallocate, so there is no
+    # BufferChangedEvent; the view must still grow.
+    arr = vtkDoubleArray()
+    for v in range(5):
+        arr.InsertNextValue(v)
+    arr.ReserveTuples(100)
+    check(arr.sum() == 10, f"sum before the insert is {arr.sum()}")
+    arr.InsertNextValue(5)
+    check(arr.sum() == 15, f"sum after an insert into reserved space is {arr.sum()}")
+    check((arr + 0).shape == (6,), f"(arr + 0).shape is {(arr + 0).shape}")
+    check(arr[5] == 5, f"arr[5] is {arr[5]}")
+    arr.SetNumberOfTuples(3)
+    check(arr.sum() == 3, f"sum after shrinking is {arr.sum()}")
+
+    # A view made before the view was refreshed still gets the warning
+    # when the array reallocates.
+    import warnings
+    arr = vtkDoubleArray()
+    arr.ReserveTuples(10)
+    arr.SetNumberOfTuples(3)
+    view = arr.to_numpy()
+    arr.InsertNextValue(1.0)
+    arr.sum()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        arr.ReserveTuples(100000)
+    check(any(issubclass(w.category, RuntimeWarning) for w in caught),
+          "no reallocation warning for a view made before a refresh")
+    del view
+
+    print("  test_view_follows_size PASSED")
+
+test_view_follows_size()
+
+
+# -------------------------------------------------------------------
+# Views of memory a numpy array owns stay valid when VTK reallocates
+# -------------------------------------------------------------------
+def test_numpy_owned_memory_no_warning():
+    import warnings
+
+    def warned(arr, tuples):
+        view = arr.to_numpy()  # noqa: F841 (holds the view)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            arr.ReserveTuples(tuples)
+        return any(issubclass(w.category, RuntimeWarning) for w in caught)
+
+    owner = np.arange(5.0)
+    arr = numpy_to_vtk(owner)
+    check(not warned(arr, 100000), "warning for a view of memory that a numpy array owns")
+    # After the reallocation, the memory is VTK's.
+    check(warned(arr, 1000000), "no warning for a view of VTK's memory after a reallocation")
+
+    print("  test_numpy_owned_memory_no_warning PASSED")
+
+test_numpy_owned_memory_no_warning()
+
+
+# -------------------------------------------------------------------
 # Done
 # -------------------------------------------------------------------
 if errors:

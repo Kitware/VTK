@@ -6,14 +6,17 @@ for all vtkAOSDataArrayTemplate instantiations and concrete AOS subclasses
 automatically have numpy-compatible operations.  The single contiguous
 buffer is exposed as a zero-copy numpy array view.
 """
-import sys
 import warnings
+import weakref
 
 import numpy
 
 from ..vtkCommonCore import vtkCommand
 from ..util import numpy_support
-from ._vtk_array_mixin import VTKDataArrayMixin, register_template_overrides
+from ._vtk_array_mixin import (
+    STALE_VIEW_WARNING, VTKDataArrayMixin, numpy_owns,
+    register_template_overrides, root_array,
+)
 
 _UNINITIALIZED = object()
 
@@ -138,6 +141,11 @@ class VTKAOSArray(VTKDataArrayMixin):
     _array_cache = _UNINITIALIZED
     _observer_id = None
     _buffer_ref = None
+    # Weak references to views dropped while they could still be in use.
+    _retired_views = ()
+    # Whether the cached view is a view of VTK's memory, which VTK frees when
+    # it reallocates, rather than of memory a numpy array owns.
+    _view_of_vtk_memory = False
 
     # ---- construction -------------------------------------------------------
     def __init__(self, *args, **kwargs):
@@ -178,6 +186,12 @@ class VTKAOSArray(VTKDataArrayMixin):
     # ---- lazy array view initialization -------------------------------------
     @property
     def _array_view(self):
+        cache = self._array_cache
+        # The number of tuples or components can change without a
+        # reallocation (e.g. InsertNextTuple into reserved space), which
+        # gives no BufferChangedEvent, so check that the view still fits.
+        if cache is not _UNINITIALIZED and cache.shape != self.shape:
+            self._retire_view()
         if self._array_cache is _UNINITIALIZED:
             self._init_array_view()
         if self._array_cache is _UNINITIALIZED:
@@ -187,6 +201,17 @@ class VTKAOSArray(VTKDataArrayMixin):
     @_array_view.setter
     def _array_view(self, value):
         self._array_cache = value
+        self._view_of_vtk_memory = False
+
+    def _retire_view(self):
+        """Drop the cached view. Keep a weak reference to it, so that a
+        reallocation can warn if it is still in use."""
+        cache = self._array_cache
+        self._array_cache = _UNINITIALIZED
+        if cache is not _UNINITIALIZED and self._view_of_vtk_memory:
+            self._retired_views = (
+                [r for r in self._retired_views if r() is not None]
+                + [weakref.ref(root_array(cache))])
 
     def _init_array_view(self):
         """Extract a zero-copy numpy array view from the VTK buffer.
@@ -205,6 +230,9 @@ class VTKAOSArray(VTKDataArrayMixin):
         nc = self.GetNumberOfComponents()
         dtype = numpy_support.get_numpy_array_type(self.GetDataType())
         flat = numpy.frombuffer(buf, dtype=dtype, count=nt * nc)
+        # Memory that a numpy array owns stays valid when VTK reallocates.
+        self._view_of_vtk_memory = not numpy_owns(
+            flat, getattr(buf, '_numpy_reference', None))
         self._array_cache = flat if nc == 1 else flat.reshape(nt, nc)
         self._setup_observer()
 
@@ -215,30 +243,18 @@ class VTKAOSArray(VTKDataArrayMixin):
         observer_id_holder = [None]
 
         def on_buffer_changed(vtk_obj, event):
-            # If the cached view is also held by external user code, that
-            # numpy view now references stale memory after the in-place
-            # Reallocate.  Detect this with a refcount check: when only
-            # vtk_obj._array_cache holds the view, sys.getrefcount returns
-            # 3 (attribute slot + local 'cache' + getrefcount's own temp);
-            # anything higher means user code is holding it too.
-            cache = vtk_obj._array_cache
-            external_view = (
-                cache is not _UNINITIALIZED and sys.getrefcount(cache) > 3)
-            # Invalidate first so a filter that raises (e.g. -W error)
-            # cannot leave us with a stale cache.
-            vtk_obj._array_cache = _UNINITIALIZED
+            # Views of the old memory that user code still holds now point
+            # to freed memory. Invalidate first so a filter that raises
+            # (e.g. -W error) cannot leave us with a stale cache.
+            vtk_obj._retire_view()
+            stale = any(r() is not None for r in vtk_obj._retired_views)
+            vtk_obj._retired_views = ()
             vtk_obj._observer_id = None
             if observer_id_holder[0] is not None:
                 vtk_obj.RemoveObserver(observer_id_holder[0])
                 observer_id_holder[0] = None
-            del cache
-            if external_view:
-                warnings.warn(
-                    "The underlying VTK array has reallocated its buffer. "
-                    "Any numpy view previously obtained from this array is "
-                    "now stale and points to invalid memory. Please "
-                    "retrieve a fresh view from the array.",
-                    RuntimeWarning, stacklevel=2)
+            if stale:
+                warnings.warn(STALE_VIEW_WARNING, RuntimeWarning, stacklevel=2)
 
         observer_id = self.AddObserver(
             vtkCommand.BufferChangedEvent, on_buffer_changed)
@@ -286,7 +302,8 @@ class VTKAOSArray(VTKDataArrayMixin):
         if copy:
             result = view.copy()
         else:
-            result = view
+            # A new view, so that changing its flags doesn't change ours.
+            result = view.view()
         if dtype is not None and result.dtype != numpy.dtype(dtype):
             result = result.astype(dtype)
         return result

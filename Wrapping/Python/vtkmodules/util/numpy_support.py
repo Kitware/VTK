@@ -291,9 +291,12 @@ def vtk_soa_to_numpy(vtk_array):
             f"got {type(vtk_array).__name__}")
 
     n_comps = vtk_array.GetNumberOfComponents()
+    n_tuples = vtk_array.GetNumberOfTuples()
     # GetComponentBuffer returns a vtkAbstractBuffer which supports the Python
     # buffer protocol, so we can use numpy.asarray directly for zero-copy.
-    return [numpy.asarray(vtk_array.GetComponentBuffer(c))
+    # The buffers hold the array's capacity, which is larger than the number
+    # of tuples once the array has grown, so keep only the tuples.
+    return [numpy.asarray(vtk_array.GetComponentBuffer(c))[:n_tuples]
             for c in range(n_comps)]
 
 def numpy_to_vtk_soa(arrays, name=""):

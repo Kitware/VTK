@@ -132,6 +132,177 @@ def test_materialisation_single_component():
     check(np.allclose(arr, comp_arrays[0]), "materialised single-component mismatch")
 
 
+def test_materialisation_copies():
+    """A single-component array is viewed without a copy, like an AOS
+    array. Several components need one."""
+    numpy2 = np.lib.NumpyVersion(np.__version__) >= '2.0.0'
+
+    soa, _ = make_soa(4, 1)
+    view = np.asarray(soa)
+    check(np.shares_memory(view, soa.components[0]),
+          "asarray of a single-component array copied")
+    view[0] = 42.0
+    check(soa.GetTypedComponent(0, 0) == 42.0,
+          "a write through asarray of a single-component array didn't reach VTK")
+    check(not np.shares_memory(np.array(soa), soa.components[0]),
+          "np.array of a single-component array didn't copy")
+    as_float32 = np.asarray(soa, dtype=np.float32)
+    check(as_float32.dtype == np.float32
+          and not np.shares_memory(as_float32, soa.components[0])
+          and np.array_equal(as_float32, view),
+          "asarray of a single-component array to another dtype")
+    if numpy2:
+        check(np.shares_memory(np.asarray(soa, copy=False), soa.components[0]),
+              "asarray(copy=False) of a single-component array copied")
+
+    soa, _ = make_soa(4, 3)
+    check(not any(np.shares_memory(np.asarray(soa), c) for c in soa.components),
+          "asarray of a multi-component array shares memory")
+
+    # numpy functions without an SOA override warn about the copy only
+    # when there is one.
+    import warnings
+    one, _ = make_soa(4, 1)
+    for arr, warns in ((one, False), (soa, True)):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            np.allclose(arr, arr)
+        warned = any("not optimized" in str(w.message) for w in caught)
+        check(warned == warns,
+              f"np.allclose on {arr!r:.40}: warned={warned}, expected {warns}")
+
+
+def reallocation_warned(array, keep, tuples=100000):
+    """Whether reallocating array to tuples tuples warns, while keep() holds
+    a numpy view."""
+    import warnings
+    held = keep()  # noqa: F841 (holds the view)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        array.ReserveTuples(tuples)
+    return any(issubclass(w.category, RuntimeWarning) for w in caught)
+
+
+def test_reallocation_warning():
+    """Like an AOS array, an SOA array warns when it reallocates memory that
+    a numpy view still uses. Views of numpy's memory stay valid."""
+    def soa():
+        array = vtkSOADataArrayTemplate['float64']()
+        array.SetNumberOfTuples(3)
+        return array
+    a = soa()
+    check(reallocation_warned(a, lambda: np.asarray(a)),
+          "no warning when np.asarray(soa) is held")
+    a = soa()
+    check(reallocation_warned(a, lambda: a.components),
+          "no warning when soa.components is held")
+    a = soa()
+    check(not reallocation_warned(a, lambda: a.sum()),
+          "warning when no view is held")
+    mask = numpy_to_vtk_soa([np.arange(4.0)]) > 1   # numpy's memory
+    check(not reallocation_warned(mask, lambda: np.asarray(mask)),
+          "warning for a view of numpy's memory")
+
+
+def test_views_are_separate():
+    """The views handed out are new ndarrays, so changing their flags
+    doesn't change the array's own."""
+    soa = numpy_to_vtk_soa([np.arange(3.0)])
+    soa.to_numpy().setflags(write=False)
+    soa.components[0].setflags(write=False)
+    try:
+        soa[0] = 25
+    except ValueError as e:
+        check(False, f"soa[0] = 25 after a view was made read-only: {e}")
+    check(soa[0] == 25, f"soa[0] is {soa[0]}")
+
+
+def test_empty_keeps_components():
+    """An empty array keeps its components and dtype in numpy."""
+    soa = vtkSOADataArrayTemplate['int32']()
+    soa.SetNumberOfComponents(2)
+    a = np.asarray(soa)
+    check(a.shape == (0, 2) and a.dtype == np.int32,
+          f"empty 2-component int32 array is {a.shape} {a.dtype}")
+    check(np.array_equal(np.sum(soa, axis=0), [0, 0]),
+          f"np.sum(empty, axis=0) is {np.sum(soa, axis=0)!r}")
+
+
+def test_components_follow_size():
+    """The components have one value per tuple, not one per value the
+    buffers have room for, and follow the number of tuples."""
+    soa = numpy_to_vtk_soa([np.arange(5.0), np.arange(5.0) * 10])
+    soa.ReserveTuples(100)     # reallocates, with room for more tuples
+    check([len(c) for c in soa.components] == [5, 5],
+          f"component lengths after ReserveTuples: {[len(c) for c in soa.components]}")
+    check(np.asarray(soa).shape == (5, 2),
+          f"asarray shape after ReserveTuples: {np.asarray(soa).shape}")
+    soa.InsertNextTuple2(5.0, 50.0)   # fits: no reallocation
+    check(np.asarray(soa).shape == (6, 2),
+          f"asarray shape after an insert: {np.asarray(soa).shape}")
+    check(np.array_equal(np.sum(soa, axis=0), [15.0, 150.0]),
+          f"sum after an insert: {np.sum(soa, axis=0)}")
+    soa.SetNumberOfTuples(3)
+    check(np.array_equal(np.sum(soa, axis=0), [3.0, 30.0]),
+          f"sum after shrinking: {np.sum(soa, axis=0)}")
+
+
+def test_refresh_keeps_dtype_and_warning():
+    """Following the number of tuples keeps the views' dtype and the
+    reallocation warning."""
+    mask = numpy_to_vtk_soa([np.arange(4.0)]) > 1
+    mask.SetNumberOfTuples(3)
+    check(mask.dtype == np.bool_, f"mask dtype after shrinking is {mask.dtype}")
+    check(np.array_equal(np.arange(3)[mask], [2]),
+          f"np.arange(3)[mask] after shrinking is {np.arange(3)[mask]}")
+    soa = vtkSOADataArrayTemplate['float64']()
+    soa.ReserveTuples(10)
+    soa.SetNumberOfTuples(3)
+    def keep():
+        view = np.asarray(soa)
+        soa.InsertNextTuple1(3.0)   # fits: the views are only refreshed
+        soa.sum()
+        return view
+    check(reallocation_warned(soa, keep),
+          "no warning for a view made before the views were refreshed")
+    soa = vtkSOADataArrayTemplate['float64']()
+    soa.SetNumberOfComponents(2)
+    soa.SetNumberOfTuples(3)
+    np.asarray(soa)
+    soa.SetNumberOfTuples(0)
+    a = np.asarray(soa)
+    check(a.shape == (0, 2) and a.dtype == np.float64,
+          f"array shrunk to 0 tuples is {a.shape} {a.dtype}")
+
+
+def test_emptied_mask_keeps_dtype():
+    """A mask emptied and filled again is still a mask: it has no views
+    while it is empty to keep the dtype from."""
+    mask = numpy_to_vtk_soa([np.array([1.0, 2.0, 3.0])]) > 1.5
+    mask.SetNumberOfTuples(0)
+    check(mask.dtype == np.bool_ and np.asarray(mask).dtype == np.bool_,
+          f"empty mask dtype is {mask.dtype}, {np.asarray(mask).dtype}")
+    mask.SetNumberOfTuples(2)
+    mask.SetValue(0, 1)
+    mask.SetValue(1, 0)
+    check(np.asarray(mask).dtype == np.bool_,
+          f"refilled mask dtype is {np.asarray(mask).dtype}")
+    selected = np.array([10, 11])[np.asarray(mask)]
+    check(np.array_equal(selected, [10]), f"indexing with the refilled mask gives {selected}")
+
+
+def test_numpy_owned_memory_no_warning():
+    """VTK doesn't free the memory of the numpy arrays it was given, so a
+    view of it stays valid when VTK reallocates: no warning. Once VTK has
+    reallocated, the memory is VTK's and views of it get the warning."""
+    owner = np.arange(5.0)
+    soa = numpy_to_vtk_soa([owner])
+    check(not reallocation_warned(soa, lambda: np.asarray(soa)),
+          "warning for a view of memory that a numpy array owns")
+    check(reallocation_warned(soa, lambda: np.asarray(soa), 1000000),
+          "no warning for a view of VTK's memory after a reallocation")
+
+
 # -------------------------------------------------------------------
 # Test arithmetic: scalar ops, SOA+SOA, SOA+numpy
 # -------------------------------------------------------------------
@@ -543,6 +714,14 @@ test_properties_single_component()
 test_to_numpy()
 test_materialisation()
 test_materialisation_single_component()
+test_materialisation_copies()
+test_reallocation_warning()
+test_views_are_separate()
+test_empty_keeps_components()
+test_components_follow_size()
+test_emptied_mask_keeps_dtype()
+test_numpy_owned_memory_no_warning()
+test_refresh_keeps_dtype_and_warning()
 test_arithmetic_scalar()
 test_arithmetic_soa_soa()
 test_arithmetic_soa_numpy()

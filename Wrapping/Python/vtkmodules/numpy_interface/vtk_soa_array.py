@@ -3,17 +3,20 @@
 This module provides the VTKSOAArray mixin class and registers overrides
 for all vtkSOADataArrayTemplate instantiations so that SOA arrays coming from
 VTK automatically have numpy-compatible operations.  Per-component buffers are
-exposed as zero-copy numpy arrays; when a contiguous AOS array is needed, the
-wrapper materialises one on the fly via ``numpy.column_stack``.
+exposed as zero-copy numpy arrays.  When numpy needs a single array, a
+single-component array gives its buffer without a copy and a multi-component
+one materialises an AOS copy on the fly via ``numpy.column_stack``.
 """
 import warnings
+import weakref
 
 import numpy
 
 from ..vtkCommonCore import vtkCommand
 from ..util import numpy_support
 from ._vtk_array_mixin import (
-    VTKDataArrayMixin, make_override_registry, register_template_overrides,
+    STALE_VIEW_WARNING, VTKDataArrayMixin, make_override_registry,
+    numpy_owns, register_template_overrides, root_array,
 )
 
 _UNINITIALIZED = object()
@@ -24,7 +27,8 @@ def _to_ndarray(x):
     """Materialise a VTKSOAArray to ndarray via ``__array__()``.
 
     Calls ``__array__()`` directly for VTKSOAArray to ensure
-    per-component column_stack materialisation.
+    per-component column_stack materialisation.  A single-component
+    array gives a zero-copy view of its buffer.
     """
     if isinstance(x, VTKSOAArray):
         return x.__array__()
@@ -37,6 +41,17 @@ def _soa_to_ndarray_arg(arg):
     if isinstance(arg, (list, tuple)):
         return type(arg)(_soa_to_ndarray_arg(x) for x in arg)
     return arg
+
+def _any_multi_component(args):
+    """Whether any VTKSOAArray in args, or in lists/tuples in it, has more
+    than one component, which means materialising it makes a copy."""
+    for arg in args:
+        if isinstance(arg, VTKSOAArray):
+            if arg.GetNumberOfComponents() > 1:
+                return True
+        elif isinstance(arg, (list, tuple)) and _any_multi_component(arg):
+            return True
+    return False
 
 def _soa_as_ndarray(x):
     """Convert VTKSOAArray to ndarray; pass anything else through."""
@@ -91,7 +106,9 @@ class VTKSOAArray(VTKDataArrayMixin):
 
     NumPy Integration
     -----------------
-    - ``numpy.asarray(arr)`` materialises an AOS copy via column_stack.
+    - ``numpy.asarray(arr)`` is a zero-copy view for a single-component
+      array, as for AOS arrays, and materialises an AOS copy via
+      column_stack otherwise.
     - Reductions (``sum``, ``mean``, ``min``, ``max``, ``std``, ``var``)
       operate per-component without materialisation when possible.
     - ``numpy.concatenate``, ``numpy.where``, ``numpy.clip``, etc. have
@@ -123,6 +140,14 @@ class VTKSOAArray(VTKDataArrayMixin):
     _components_cache = _UNINITIALIZED
     _observer_id = None
     _buffers = ()
+    # For each cached view, whether it is a view of VTK's memory, which VTK
+    # frees when it reallocates, rather than of memory a numpy array owns.
+    _views_of_vtk_memory = ()
+    # The dtype of the values when it isn't the storage's: bool for masks,
+    # stored as int8. Kept here as the views come and go.
+    _logical_dtype = None
+    # Weak references to views dropped while they could still be in use.
+    _retired_views = ()
     _numpy_references = None
 
     # ---- construction -------------------------------------------------------
@@ -194,6 +219,14 @@ class VTKSOAArray(VTKDataArrayMixin):
     # ---- lazy component initialization --------------------------------------
     @property
     def _component_arrays(self):
+        cache = self._components_cache
+        # The number of tuples or components can change without a
+        # reallocation (e.g. InsertNextTuple into reserved space), which
+        # gives no BufferChangedEvent, so check that the views still fit.
+        if cache is not _UNINITIALIZED and (
+                len(cache) != self.GetNumberOfComponents()
+                or (cache and len(cache[0]) != self.GetNumberOfTuples())):
+            self._retire_views()
         if self._components_cache is _UNINITIALIZED:
             self._init_components()
         if self._components_cache is _UNINITIALIZED:
@@ -203,13 +236,35 @@ class VTKSOAArray(VTKDataArrayMixin):
     @_component_arrays.setter
     def _component_arrays(self, value):
         self._components_cache = value
+        self._views_of_vtk_memory = [False] * len(value)
+
+    def _retire_views(self):
+        """Drop the cached views. Keep weak references to those of VTK's
+        memory, so that a reallocation can warn if they are still in use."""
+        cache = self._components_cache
+        self._components_cache = _UNINITIALIZED
+        if cache is _UNINITIALIZED:
+            return
+        of_vtk_memory = [c for c, vtk_memory in zip(cache, self._views_of_vtk_memory)
+                         if vtk_memory]
+        if of_vtk_memory:
+            self._retired_views = (
+                [r for r in self._retired_views if r() is not None]
+                + [weakref.ref(root_array(c)) for c in of_vtk_memory])
 
     def _init_components(self):
         """Extract per-component numpy arrays from VTK buffers."""
         if self.GetNumberOfTuples() == 0:
             # Don't cache — array may be populated later
             return
-        self._components_cache = numpy_support.vtk_soa_to_numpy(self)
+        views = numpy_support.vtk_soa_to_numpy(self)
+        # Memory that numpy arrays own stays valid when VTK reallocates.
+        owners = self._numpy_references or {}
+        self._views_of_vtk_memory = [
+            not numpy_owns(v, owners.get(c)) for c, v in enumerate(views)]
+        if self._logical_dtype is not None:
+            views = [v.view(self._logical_dtype) for v in views]
+        self._components_cache = views
         self._setup_observer()
 
     def _setup_observer(self):
@@ -218,11 +273,17 @@ class VTKSOAArray(VTKDataArrayMixin):
             return
         observer_id_holder = [None]
         def on_buffer_changed(vtk_obj, event):
-            vtk_obj._components_cache = _UNINITIALIZED  # invalidate
+            # Views of the old memory that are still in use outside now
+            # point to freed memory.
+            vtk_obj._retire_views()
+            stale = any(r() is not None for r in vtk_obj._retired_views)
+            vtk_obj._retired_views = ()
             vtk_obj._observer_id = None
             if observer_id_holder[0] is not None:
                 vtk_obj.RemoveObserver(observer_id_holder[0])
                 observer_id_holder[0] = None
+            if stale:
+                warnings.warn(STALE_VIEW_WARNING, RuntimeWarning, stacklevel=2)
         observer_id = self.AddObserver(
             vtkCommand.BufferChangedEvent, on_buffer_changed)
         observer_id_holder[0] = observer_id
@@ -250,6 +311,8 @@ class VTKSOAArray(VTKDataArrayMixin):
         comps = self._component_arrays
         if comps is not None and len(comps) > 0:
             return comps[0].dtype
+        if self._logical_dtype is not None:
+            return self._logical_dtype
         # Empty array — derive dtype from VTK data type
         return numpy_support.get_numpy_array_type(self.GetDataType())
 
@@ -262,7 +325,7 @@ class VTKSOAArray(VTKDataArrayMixin):
     def components(self):
         """Return the list of per-component zero-copy numpy arrays."""
         comps = self._component_arrays
-        return list(comps) if comps else []
+        return [c.view() for c in comps] if comps else []
 
     def to_numpy(self, dtype=None):
         """Return the full materialized array as a numpy ndarray."""
@@ -287,6 +350,8 @@ class VTKSOAArray(VTKDataArrayMixin):
             vtk_components = components
 
         vtk_array = numpy_support.numpy_to_vtk_soa(vtk_components)
+        if actual_dtype == numpy.bool_:
+            vtk_array._logical_dtype = numpy.dtype(numpy.bool_)
         # Set components directly (bypass lazy init since we already have them)
         vtk_array._component_arrays = list(components)
         vtk_array._setup_observer()
@@ -294,11 +359,24 @@ class VTKSOAArray(VTKDataArrayMixin):
 
     # ---- materialisation (SOA -> AOS copy) ----------------------------------
     def __array__(self, dtype=None, copy=None):
+        """Return the values as a numpy array.
+
+        A single-component array has only one buffer, which already has
+        the layout numpy needs, so the result is a zero-copy view of it
+        unless a copy or another dtype is asked for, like for AOS arrays.
+        Several components are interleaved into a new array.
+        """
         comps = self._component_arrays
         if comps is None:
-            return numpy.empty((0,), dtype=dtype or numpy.float64)
+            nc = self.GetNumberOfComponents()
+            return numpy.empty((0,) if nc == 1 else (0, nc),
+                               dtype=dtype or self._dtype)
         if len(comps) == 1:
-            return numpy.array(comps[0], dtype=dtype, copy=True)
+            arr = comps[0]
+            if dtype is not None and arr.dtype != numpy.dtype(dtype):
+                return arr.astype(dtype)
+            # A new view, so that changing its flags doesn't change ours.
+            return arr.copy() if copy else arr.view()
         arr = numpy.column_stack(comps)
         if dtype is not None and arr.dtype != dtype:
             arr = arr.astype(dtype)
@@ -307,9 +385,10 @@ class VTKSOAArray(VTKDataArrayMixin):
     def __buffer__(self, flags):
         """Override C-level buffer protocol for SOA arrays.
 
-        Materialises an AOS copy via ``__array__`` so that callers
-        expecting a contiguous buffer get correct results without
-        altering the underlying SOA storage.
+        Goes through ``__array__`` (an AOS copy for several components,
+        the component buffer itself for one) so that callers expecting a
+        contiguous buffer get correct results without altering the
+        underlying SOA storage.
         """
         return memoryview(self.__array__())
 
@@ -398,12 +477,16 @@ class VTKSOAArray(VTKDataArrayMixin):
         if func in _SOA_OVERRIDE:
             return _SOA_OVERRIDE[func](*args, **kwargs)
 
-        warnings.warn(
-            f"numpy.{func.__name__}() is not optimized for "
-            f"VTKSOAArray; SOA components will be materialized "
-            f"into a contiguous array.",
-            stacklevel=2,
-        )
+        # A single-component array is passed on without a copy, so only
+        # the multi-component ones are worth a warning.
+        if (_any_multi_component(args)
+                or _any_multi_component(tuple(kwargs.values()))):
+            warnings.warn(
+                f"numpy.{func.__name__}() is not optimized for "
+                f"VTKSOAArray; SOA components will be materialized "
+                f"into a contiguous array.",
+                stacklevel=2,
+            )
 
         # Universal fallback: materialise SOA args to ndarray and re-call.
         # No recursion risk because converted args are plain ndarray.
