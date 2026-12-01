@@ -21,13 +21,13 @@
 #include "vtkResourceParser.h"
 #include "vtkSmartPointer.h"
 #include "vtkStringArray.h"
+#include "vtkStringScanner.h"
 #include "vtkUnsignedCharArray.h"
 
 #include <vtksys/SystemTools.hxx>
 
 #include <algorithm>
 #include <cctype>
-#include <charconv>
 #include <cstddef>
 #include <cstring>
 #include <map>
@@ -472,7 +472,7 @@ int vtkPLYReader::RequestData(vtkInformation* vtkNotUsed(request),
         {
           const char* begin = name.data() + separator + 1;
           const char* end = name.data() + name.size();
-          const auto result = std::from_chars(begin, end, component);
+          const auto result = vtk::from_chars(begin, end, component);
           if (result.ec == std::errc{} && result.ptr == end)
           {
             name.resize(separator);
@@ -510,7 +510,7 @@ int vtkPLYReader::RequestData(vtkInformation* vtkNotUsed(request),
             {
               free(elist[elementIndex]);
             }
-            free(elist);
+            free(static_cast<void*>(elist));
             vtkPLY::ply_close(ply);
             return 0;
           }

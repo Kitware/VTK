@@ -232,7 +232,7 @@ int TestUnstoredList()
   {
     free(elementNames[i]);
   }
-  free(elementNames);
+  free(static_cast<void*>(elementNames));
 
   // Request only the value property, stored as an int at offset zero in the destination.
   PlyProperty valueProperty = { "value", PLY_INT, PLY_INT, 0, 0, 0, 0, 0 };
