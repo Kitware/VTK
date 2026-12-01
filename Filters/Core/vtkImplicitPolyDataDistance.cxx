@@ -165,9 +165,9 @@ double vtkImplicitPolyDataDistance::SharedEvaluate(double x[3], double g[3], dou
 
   // Get point id of closest point in data set.
   auto cell = this->TLCell.Local();
-  this->Locator->FindClosestPoint(x, p, cell, cellId, subId, vlen2);
-
-  if (cellId != -1) // point located
+  int inside;
+  if (this->Locator->FindClosestPointWithinRadius(
+        x, vtkMath::Inf(), p, cell, cellId, subId, vlen2, inside)) // point located
   {
     // dist = | point - x |
     ret = std::sqrt(vlen2);
@@ -177,7 +177,7 @@ double vtkImplicitPolyDataDistance::SharedEvaluate(double x[3], double g[3], dou
       g[i] = (p[i] - x[i]) / (ret == 0. ? 1. : ret);
     }
 
-    double dist2, weights[3], pcoords[3], awnorm[3] = { 0, 0, 0 };
+    double dist2, weights[3] = { 0, 0, 0 }, pcoords[3], awnorm[3] = { 0, 0, 0 };
     cell->EvaluatePosition(p, closestPoint, subId, pcoords, dist2, weights);
 
     auto idList = this->TLCellIds.Local();
