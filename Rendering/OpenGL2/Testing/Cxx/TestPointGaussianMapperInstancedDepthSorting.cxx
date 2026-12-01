@@ -6,6 +6,7 @@
 #include "vtkCellArray.h"
 #include "vtkFloatArray.h"
 #include "vtkImageData.h"
+#include "vtkMatrix4x4.h"
 #include "vtkNew.h"
 #include "vtkOpenGLPointGaussianMapper.h"
 #include "vtkPointData.h"
@@ -164,6 +165,29 @@ int TestPointGaussianMapperInstancedDepthSorting(int, char*[])
         const double expected =
           255 * (rgb[near][c] * alpha[near] + rgb[far][c] * alpha[far] * (1 - alpha[near]));
         const double actual = capture->GetOutput()->GetScalarComponentAsDouble(32, 32, 0, c);
+        if (!(std::abs(actual - expected) <= 3))
+        {
+          const int* windowSize = window->GetSize();
+          const int* dimensions = capture->GetOutput()->GetDimensions();
+          std::cerr << "Instanced depth sorting pixel mismatch: change=" << change
+                    << ", sign=" << sign << ", viewZ=" << viewZ << ", channel=" << c
+                    << ", actual=" << actual << ", expected=" << expected
+                    << ", near point ID=" << 2 * near << ", far point ID=" << 2 * far
+                    << ", sample=(32, 32), window size=(" << windowSize[0] << ", " << windowSize[1]
+                    << "), image dimensions=(" << dimensions[0] << ", " << dimensions[1] << ", "
+                    << dimensions[2] << ")" << std::endl;
+          for (const vtkIdType id : { 0, 2 })
+          {
+            double model[4] = { 0, 0, 0, 1 }, world[4];
+            points->GetPoint(id, model);
+            actor->GetMatrix()->MultiplyPoint(model, world);
+            renderer->SetWorldPoint(world);
+            renderer->WorldToDisplay();
+            const double* display = renderer->GetDisplayPoint();
+            std::cerr << "Point " << id << " projected center=(" << display[0] << ", " << display[1]
+                      << ", " << display[2] << ")" << std::endl;
+          }
+        }
         CHECK(std::abs(actual - expected) <= 3);
       }
     }

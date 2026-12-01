@@ -166,6 +166,25 @@ int TestSHDegrees(vtkRenderWindow* window)
           }
           const double actual =
             capture->GetOutput()->GetScalarComponentAsDouble(32, 32, 0, component);
+          if (!(std::abs(actual - expected[component] * 255) <= 3))
+          {
+            const int* windowSize = scene.Window->GetSize();
+            const int* dimensions = capture->GetOutput()->GetDimensions();
+            std::cerr << "SH pixel mismatch: degree=" << degree << ", instancing=" << instancing
+                      << ", sign=" << sign << ", channel=" << component << ", actual=" << actual
+                      << ", expected=" << expected[component] * 255
+                      << ", sample=(32, 32), window size=(" << windowSize[0] << ", "
+                      << windowSize[1] << "), image dimensions=(" << dimensions[0] << ", "
+                      << dimensions[1] << ", " << dimensions[2] << ")" << std::endl;
+            double model[4] = { 0, 0, 0, 1 }, world[4];
+            scene.Points->GetPoint(1, model);
+            scene.Actor->GetMatrix()->MultiplyPoint(model, world);
+            scene.Renderer->SetWorldPoint(world);
+            scene.Renderer->WorldToDisplay();
+            const double* display = scene.Renderer->GetDisplayPoint();
+            std::cerr << "Point 1 projected center=(" << display[0] << ", " << display[1] << ", "
+                      << display[2] << ")" << std::endl;
+          }
           CHECK(std::abs(actual - expected[component] * 255) <= 3);
         }
       }
