@@ -10,8 +10,8 @@
 #include "vtkCamera.h"
 #include "vtkColorTransferFunction.h"
 #include "vtkCompositeDataSet.h"
+#include "vtkGroupDataSetsFilter.h"
 #include "vtkInteractorStyleTrackballCamera.h"
-#include "vtkMultiBlockDataGroupFilter.h"
 #include "vtkMultiBlockVolumeMapper.h"
 #include "vtkNew.h"
 #include "vtkPiecewiseFunction.h"
@@ -37,7 +37,8 @@ int TestMultiBlockMapperRectilinearGrid(int argc, char* argv[])
   reader->Update();
   delete[] fileName;
 
-  vtkNew<vtkMultiBlockDataGroupFilter> grouper;
+  vtkNew<vtkGroupDataSetsFilter> grouper;
+  grouper->SetOutputTypeToMultiBlockDataSet();
   grouper->AddInputConnection(reader->GetOutputPort());
 
   vtkNew<vtkMultiBlockVolumeMapper> mapper;

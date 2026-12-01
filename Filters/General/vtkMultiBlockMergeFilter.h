@@ -10,16 +10,22 @@
  * datasets inside it. In actuality if the inputs have M blocks, this will
  * produce M blocks, each of which has N datasets. Inside the merged group,
  * the i'th data set comes from the i'th data set in the i'th input.
+ *
+ * @deprecated in VTK 9.8: unused. vtkAppendPartitionedDataSetCollection appends
+ * vtkPartitionedDataSetCollection inputs entry by entry.
  */
 
 #ifndef vtkMultiBlockMergeFilter_h
 #define vtkMultiBlockMergeFilter_h
 
+#include "vtkDeprecation.h"          // For VTK_DEPRECATED_IN_9_8_0
 #include "vtkFiltersGeneralModule.h" // For export macro
 #include "vtkMultiBlockDataSetAlgorithm.h"
 
 VTK_ABI_NAMESPACE_BEGIN
-class VTKFILTERSGENERAL_EXPORT vtkMultiBlockMergeFilter : public vtkMultiBlockDataSetAlgorithm
+class VTK_DEPRECATED_IN_9_8_0(
+  "Use vtkAppendPartitionedDataSetCollection") VTKFILTERSGENERAL_EXPORT vtkMultiBlockMergeFilter
+  : public vtkMultiBlockDataSetAlgorithm
 {
 public:
   vtkTypeMacro(vtkMultiBlockMergeFilter, vtkMultiBlockDataSetAlgorithm);

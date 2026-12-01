@@ -243,7 +243,7 @@ int vtkGeometryFilterDispatcher::RequestDataObject(vtkInformation* vtkNotUsed(re
   {
     outputType = VTK_POLY_DATA;
   }
-  else if (input->IsA("vtkMultiBlockDataSet"))
+  else if (input->GetDataObjectType() == VTK_MULTIBLOCK_DATA_SET)
   {
     // Some developers have sub-classed vtkMultiBlockDataSet, in which case,
     // we try to preserve the type.
@@ -817,7 +817,8 @@ vtkSmartPointer<vtkDataObjectTree> vtkGeometryFilterDispatcher::GetDataObjectTre
   vtkSmartPointer<vtkDataObjectTree> tempInput;
   tempInput.TakeReference(realInput->NewInstance());
 
-  if (realInput->IsA("vtkPartitionedDataSetCollection") || realInput->IsA("vtkMultiBlockDataSet"))
+  if (realInput->GetDataObjectType() == VTK_PARTITIONED_DATA_SET_COLLECTION ||
+    realInput->GetDataObjectType() == VTK_MULTIBLOCK_DATA_SET)
   {
     tempInput->ShallowCopy(realInput);
   }

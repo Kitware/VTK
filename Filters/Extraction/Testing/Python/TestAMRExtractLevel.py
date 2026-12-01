@@ -1,8 +1,8 @@
 #!/usr/bin/env python
 
-# This tests vtkAMRExtractLevel
+# This tests extracting an AMR level with vtkExtractBlockUsingDataAssembly
 
-from vtkmodules.vtkFiltersExtraction import vtkExtractLevel
+from vtkmodules.vtkFiltersExtraction import vtkExtractBlockUsingDataAssembly
 from vtkmodules.vtkIOAMR import vtkAMREnzoReader
 from vtkmodules.test import Testing
 from vtkmodules.util.misc import vtkGetDataRoot
@@ -19,15 +19,22 @@ class TestAMRExtractLevel(Testing.vtkTest):
     reader.SetMaxLevel(10)
     reader.SetCellArrayStatus("TotalEnergy",1)
 
-    filter = vtkExtractLevel()
-    filter.AddLevel(level)
+    filter = vtkExtractBlockUsingDataAssembly()
+    filter.AddSelector("/Root/Level%d" % level)
 
     filter.SetInputConnection(reader.GetOutputPort())
     filter.Update()
 
     amr  = reader.GetOutputDataObject(0)
     out = filter.GetOutputDataObject(0)
-    self.assertEqual(out.GetNumberOfBlocks(), amr.GetNumberOfBlocks(level))
+    self.assertEqual(out.GetNumberOfPartitionedDataSets(), 1)
+    self.assertEqual(out.GetNumberOfPartitions(0), amr.GetNumberOfBlocks(level))
+
+    # Only the blocks of the selected level are loaded
+    for l in range(amr.GetNumberOfLevels()):
+      for i in range(amr.GetNumberOfBlocks(l)):
+        loaded = amr.GetDataSetAsCartesianGrid(l, i) is not None
+        self.assertEqual(loaded, l == level, "level %d, block %d" % (l, i))
 
 if __name__ == "__main__":
     Testing.main([(TestAMRExtractLevel, 'test')])

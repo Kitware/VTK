@@ -9,7 +9,6 @@
 #include "vtkImageData.h"
 #include "vtkImageMedian3D.h"
 #include "vtkInformation.h"
-#include "vtkMultiBlockDataSet.h"
 #include "vtkMultiProcessController.h"
 #include "vtkObjectFactory.h"
 #include "vtkPExtractHistogram2D.h"

@@ -1,6 +1,6 @@
 vtk_add_test_python(
   Canny.py
-  OBBCylinder.py
+  OBBTreeRepresentationCylinder.py
   TestCellDerivs.py
   TestCellLocators.py,NO_OUTPUT,NO_VALID
   TestClipClosedSurface.py
@@ -59,14 +59,14 @@ vtk_add_test_python(
   subPixelPositionMin.py
   testDataSetTriangleFilter.py
   testDataSetTriangleFilter2.py
-  testReflect.py
+  testAxisAlignedReflect.py
   warplens.py
   TestRandomAttributeGenerator.py
   TestRandomAttributeGeneratorScalar.py
   WarpScalarImage.py
   WarpVectorImage.py
   cursor2D.py
-  spatialRepAll.py
+  locatorRepresentationAll.py
   pointsPrecisions.py,NO_OUTPUT,NO_DATA,NO_VALID
   tableBasedClip.py
   GreenLagrangeStrain.py.py,NO_OUTPUT,NO_DATA,NO_VALID

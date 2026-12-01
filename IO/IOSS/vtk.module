@@ -24,8 +24,14 @@ OPTIONAL_DEPENDS
   VTK::ParallelMPI
   VTK::mpi
 TEST_DEPENDS
+  VTK::CommonSystem
+  VTK::FiltersCore
+  VTK::FiltersExtraction
+  VTK::FiltersGeneral
   VTK::FiltersGeometry
+  VTK::FiltersSources
   VTK::InteractionStyle
+  VTK::IOExodus
   VTK::netcdf
   VTK::RenderingOpenGL2
   VTK::TestingCore

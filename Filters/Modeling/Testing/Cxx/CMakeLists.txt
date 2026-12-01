@@ -4,8 +4,8 @@ vtk_add_test_cxx(vtkFiltersModelingCxxTests tests
   TestLinearCellExtrusion.cxx
   TestNamedColorsIntegration.cxx
   TestPolyDataPointSampler.cxx
-  TestQuadRotationalExtrusion.cxx
-  TestQuadRotationalExtrusionMultiBlock.cxx
+  TestRotationalExtrusionQuads.cxx
+  TestRotationalExtrusionQuadsMultiBlock.cxx
   TestRotationalExtrusion.cxx
   TestRotationalExtrusion2.cxx
   TestRotationalExtrusionVolume.cxx

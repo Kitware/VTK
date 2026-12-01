@@ -20,7 +20,6 @@
 #include "vtkIntArray.h"
 #include "vtkJumpAndWalkCellLocator.h"
 #include "vtkMath.h"
-#include "vtkMultiBlockDataSet.h"
 #include "vtkMultiProcessController.h"
 #include "vtkMultiProcessStream.h"
 #include "vtkObjectFactory.h"

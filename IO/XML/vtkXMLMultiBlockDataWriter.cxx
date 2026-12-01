@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "vtkXMLMultiBlockDataWriter.h"
 
+#include "vtkDataObjectTree.h"
 #include "vtkDataObjectTreeIterator.h"
 #include "vtkInformation.h"
-#include "vtkMultiBlockDataSet.h"
 #include "vtkObjectFactory.h"
 #include "vtkSmartPointer.h"
 #include "vtkXMLDataElement.h"
@@ -28,7 +28,8 @@ int vtkXMLMultiBlockDataWriter::FillInputPortInformation(int vtkNotUsed(port), v
 int vtkXMLMultiBlockDataWriter::WriteComposite(
   vtkCompositeDataSet* compositeData, vtkXMLDataElement* parent, int& writerIdx)
 {
-  if (!(compositeData->IsA("vtkMultiBlockDataSet") || compositeData->IsA("vtkMultiPieceDataSet")))
+  if (!(compositeData->GetDataObjectType() == VTK_MULTIBLOCK_DATA_SET ||
+        compositeData->GetDataObjectType() == VTK_MULTIPIECE_DATA_SET))
   {
     vtkErrorMacro("Unsupported composite dataset type: " << compositeData->GetClassName() << ".");
     return 0;
@@ -76,12 +77,12 @@ int vtkXMLMultiBlockDataWriter::WriteComposite(
         tag->SetAttribute("name", name);
       }
 
-      if (curDO->IsA("vtkMultiPieceDataSet"))
+      if (curDO->GetDataObjectType() == VTK_MULTIPIECE_DATA_SET)
       {
         tag->SetName("Piece");
         tag->SetIntAttribute("index", index);
       }
-      else if (curDO->IsA("vtkMultiBlockDataSet"))
+      else if (curDO->GetDataObjectType() == VTK_MULTIBLOCK_DATA_SET)
       {
         tag->SetName("Block");
         tag->SetIntAttribute("index", index);

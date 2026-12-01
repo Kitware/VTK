@@ -9,11 +9,11 @@
 #include "vtkDataSetSurfaceFilter.h"
 #include "vtkDoubleArray.h"
 #include "vtkGlyph3D.h"
+#include "vtkGroupDataSetsFilter.h"
 #include "vtkImageData.h"
 #include "vtkImageDataToPointSet.h"
 #include "vtkLagrangianParticleTracker.h"
 #include "vtkMath.h"
-#include "vtkMultiBlockDataGroupFilter.h"
 #include "vtkMultiBlockDataSet.h"
 #include "vtkNew.h"
 #include "vtkPlaneSource.h"
@@ -144,18 +144,21 @@ int TestLagrangianParticleTracker(int, char*[])
   surfaceTypeBounce->FillComponent(0, vtkLagrangianBasicIntegrationModel::SURFACE_TYPE_BOUNCE);
   bouncePd->GetCellData()->AddArray(surfaceTypeBounce);
 
-  vtkNew<vtkMultiBlockDataGroupFilter> groupSurface;
+  vtkNew<vtkGroupDataSetsFilter> groupSurface;
+  groupSurface->SetOutputTypeToMultiBlockDataSet();
   groupSurface->AddInputDataObject(surfacePd);
   groupSurface->AddInputDataObject(passPd);
   groupSurface->AddInputDataObject(bouncePd);
 
-  vtkNew<vtkMultiBlockDataGroupFilter> groupFlow;
+  vtkNew<vtkGroupDataSetsFilter> groupFlow;
+  groupFlow->SetOutputTypeToMultiBlockDataSet();
   groupFlow->AddInputDataObject(waveletImg);
 
   vtkNew<vtkImageDataToPointSet> ugFlow;
   ugFlow->AddInputData(waveletImg);
 
-  vtkNew<vtkMultiBlockDataGroupFilter> groupSeed;
+  vtkNew<vtkGroupDataSetsFilter> groupSeed;
+  groupSeed->SetOutputTypeToMultiBlockDataSet();
   groupSeed->AddInputDataObject(seedPD);
   groupSeed->AddInputDataObject(seedPD);
 

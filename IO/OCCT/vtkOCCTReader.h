@@ -13,11 +13,14 @@
  * and LinearDeflection.
  * Reading 1D cells (wires) is optional.
  *
+ * @deprecated in VTK 9.8: use vtkOCCTPDCReader, which outputs a
+ * vtkPartitionedDataSetCollection with a vtkDataAssembly of the CAD assembly.
  */
 
 #ifndef vtkOCCTReader_h
 #define vtkOCCTReader_h
 
+#include <vtkDeprecation.h> // For VTK_DEPRECATED_IN_9_8_0
 #include <vtkMultiBlockDataSetAlgorithm.h>
 
 #include "vtkIOOCCTModule.h" // For export macro
@@ -28,7 +31,8 @@ VTK_ABI_NAMESPACE_BEGIN
 
 class vtkInformationDoubleVectorKey;
 
-class VTKIOOCCT_EXPORT vtkOCCTReader : public vtkMultiBlockDataSetAlgorithm
+class VTK_DEPRECATED_IN_9_8_0("Use vtkOCCTPDCReader") VTKIOOCCT_EXPORT vtkOCCTReader
+  : public vtkMultiBlockDataSetAlgorithm
 {
 public:
   static vtkOCCTReader* New();

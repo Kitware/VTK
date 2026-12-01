@@ -10,6 +10,7 @@ vtk_add_test_python(
   QuadricDecimation.py
   QuadricDecimation2.py
   StreamPolyData.py
+  Test3DLinearGridCompositeInput.py,NO_VALID
   Test3DLinearGridCrinkleExtractor.py
   Test3DLinearGridPlaneCutter.py
   TestBinnedDecimation.py

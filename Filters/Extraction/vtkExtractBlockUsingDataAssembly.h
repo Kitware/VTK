@@ -24,6 +24,10 @@
  * also discarded for the same reason.
  *
  * For all other supported input data types, the type is preserved.
+ *
+ * For a vtkUniformGridAMR input from a reader that can load blocks on demand,
+ * such as vtkXMLUniformGridAMRReader, only the blocks of the selected levels
+ * are requested, e.g. with the "/Root/Level1" selector.
  */
 
 #ifndef vtkExtractBlockUsingDataAssembly_h
@@ -113,6 +117,7 @@ protected:
   int FillInputPortInformation(int port, vtkInformation* info) override;
   int RequestData(vtkInformation*, vtkInformationVector**, vtkInformationVector*) override;
   int RequestDataObject(vtkInformation*, vtkInformationVector**, vtkInformationVector*) override;
+  int RequestUpdateExtent(vtkInformation*, vtkInformationVector**, vtkInformationVector*) override;
 
 private:
   vtkExtractBlockUsingDataAssembly(const vtkExtractBlockUsingDataAssembly&) = delete;

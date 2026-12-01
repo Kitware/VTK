@@ -1,5 +1,4 @@
 vtk_module_test_data(
-  Data/box-noglom.ex2
   Data/can.ex2
   Data/edgeFaceElem.exii
   Data/tetra15.g

@@ -9,12 +9,16 @@
  * for individual blocks in a multi-block dataset. Attributes are mapped to
  * blocks through their flat-index; This is the mechanism used in legacy
  * OpenGL classes.
+ *
+ * @deprecated in VTK 9.8: the legacy OpenGL classes are gone; use
+ * vtkCompositeDataDisplayAttributes.
  */
 
 #ifndef vtkCompositeDataDisplayAttributesLegacy_h
 #define vtkCompositeDataDisplayAttributesLegacy_h
 
-#include "vtkColor.h" // for vtkColor3d
+#include "vtkColor.h"       // for vtkColor3d
+#include "vtkDeprecation.h" // For VTK_DEPRECATED_IN_9_8_0
 #include "vtkObject.h"
 #include "vtkRenderingCoreModule.h" // for export macro
 
@@ -24,7 +28,8 @@ VTK_ABI_NAMESPACE_BEGIN
 class vtkBoundingBox;
 class vtkDataObject;
 
-class VTKRENDERINGCORE_EXPORT vtkCompositeDataDisplayAttributesLegacy : public vtkObject
+class VTK_DEPRECATED_IN_9_8_0("Use vtkCompositeDataDisplayAttributes")
+  VTKRENDERINGCORE_EXPORT vtkCompositeDataDisplayAttributesLegacy : public vtkObject
 {
 public:
   static vtkCompositeDataDisplayAttributesLegacy* New();

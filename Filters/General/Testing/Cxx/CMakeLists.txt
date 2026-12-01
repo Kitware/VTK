@@ -45,6 +45,7 @@ vtk_add_test_cxx(vtkFiltersGeneralCxxTests tests
   TestIntersectionPolyDataFilter4.cxx,NO_VALID
   TestIntersectionPolyDataFilter5.cxx,NO_VALID
   TestJoinTables.cxx,NO_VALID
+  TestLocatorRepresentationFilter.cxx,NO_VALID
   TestLoopBooleanPolyDataFilter.cxx
   TestMergeArrays.cxx,NO_VALID
   TestMergeCells.cxx,NO_VALID
@@ -58,9 +59,9 @@ vtk_add_test_cxx(vtkFiltersGeneralCxxTests tests
   TestRandomAttributeGeneratorFilter.cxx,NO_VALID
   TestRandomAttributeGeneratorHTG.cxx,NO_VALID
   TestRectilinearGridToPointSet.cxx,NO_VALID
-  TestReflectionFilter.cxx,NO_VALID
+  TestAxisAlignedReflectionFilterUnstructuredGrid.cxx,NO_VALID
   TestSpatioTemporalHarmonicsAttribute.cxx
-  TestSplitByCellScalarFilter.cxx,NO_VALID
+  TestExplodeDataSetByCellScalar.cxx,NO_VALID
   TestTableBasedClipDataSet.cxx,NO_VALID
   TestTableFFT.cxx,NO_VALID
   TestTableProbe.cxx,NO_VALID

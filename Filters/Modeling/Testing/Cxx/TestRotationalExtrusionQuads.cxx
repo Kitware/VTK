@@ -11,15 +11,15 @@
 #include "vtkPolyDataMapper.h"
 #include "vtkPolyDataNormals.h"
 #include "vtkProperty.h"
-#include "vtkQuadRotationalExtrusionFilter.h"
 #include "vtkRegressionTestImage.h"
 #include "vtkRenderWindow.h"
 #include "vtkRenderWindowInteractor.h"
 #include "vtkRenderer.h"
+#include "vtkRotationalExtrusionFilter.h"
 #include "vtkTestUtilities.h"
 
 //------------------------------------------------------------------------------
-int TestQuadRotationalExtrusion(int argc, char* argv[])
+int TestRotationalExtrusionQuads(int argc, char* argv[])
 {
   // Create a line source
   vtkNew<vtkLineSource> line;
@@ -45,10 +45,11 @@ int TestQuadRotationalExtrusion(int argc, char* argv[])
   lineMB->SetBlock(0, line->GetOutput());
 
   // Create 3/4 of a cylinder by rotational extrusion
-  vtkNew<vtkQuadRotationalExtrusionFilter> lineSweeper;
+  vtkNew<vtkRotationalExtrusionFilter> lineSweeper;
   lineSweeper->SetResolution(20);
   lineSweeper->SetInputData(lineMB);
-  lineSweeper->SetDefaultAngle(270);
+  lineSweeper->SetAngle(270);
+  lineSweeper->GenerateQuadsOn();
   lineSweeper->Update();
 
   // Retrieve polydata output

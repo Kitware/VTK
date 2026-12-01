@@ -6,8 +6,8 @@
 #include "vtkDoubleArray.h"
 #include "vtkExtractSelection.h"
 #include "vtkGenerateIds.h"
+#include "vtkGroupDataSetsFilter.h"
 #include "vtkIdTypeArray.h"
-#include "vtkMultiBlockDataGroupFilter.h"
 #include "vtkMultiBlockDataSet.h"
 #include "vtkNew.h"
 #include "vtkSelectionSource.h"
@@ -52,7 +52,8 @@ int TestExtractThresholdsMultiBlock(int vtkNotUsed(argc), char* vtkNotUsed(argv)
   table->AddColumn(column2);
 
   // Create multiblock dataset
-  vtkNew<vtkMultiBlockDataGroupFilter> group;
+  vtkNew<vtkGroupDataSetsFilter> group;
+  group->SetOutputTypeToMultiBlockDataSet();
   group->AddInputConnection(spherePointIDSource->GetOutputPort());
   group->AddInputConnection(sphereCellIDSource->GetOutputPort());
   group->AddInputData(table);

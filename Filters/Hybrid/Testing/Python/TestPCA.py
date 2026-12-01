@@ -4,7 +4,7 @@ from vtkmodules.vtkCommonDataModel import vtkPolyData
 from vtkmodules.vtkCommonTransforms import vtkTransform
 from vtkmodules.vtkFiltersCore import vtkPolyDataNormals
 from vtkmodules.vtkFiltersGeneral import (
-    vtkMultiBlockDataGroupFilter,
+    vtkGroupDataSetsFilter,
     vtkTransformFilter,
 )
 from vtkmodules.vtkFiltersHybrid import (
@@ -72,7 +72,8 @@ Actor1c.GetProperty().SetDiffuseColor(0.3882,0.2784,1.0000)
 # align the shapes using Procrustes (using SetModeToRigidBody)
 # and map the aligned shapes into the second renderer
 #------------------------------------------------------------------
-group = vtkMultiBlockDataGroupFilter()
+group = vtkGroupDataSetsFilter()
+group.SetOutputTypeToMultiBlockDataSet()
 group.AddInputConnection(sphere.GetOutputPort())
 group.AddInputConnection(transformer1.GetOutputPort())
 group.AddInputConnection(transformer2.GetOutputPort())

@@ -1,9 +1,9 @@
 #!/usr/bin/env python
-from vtkmodules.vtkFiltersGeneral import vtkReflectionFilter
+from vtkmodules.vtkFiltersGeneral import vtkAxisAlignedReflectionFilter
 from vtkmodules.vtkFiltersSources import vtkConeSource
 from vtkmodules.vtkRenderingCore import (
     vtkActor,
-    vtkDataSetMapper,
+    vtkCompositePolyDataMapper,
     vtkRenderWindow,
     vtkRenderWindowInteractor,
     vtkRenderer,
@@ -15,16 +15,16 @@ from vtkmodules.util.misc import vtkGetDataRoot
 VTK_DATA_ROOT = vtkGetDataRoot()
 
 cone = vtkConeSource()
-reflect = vtkReflectionFilter()
+reflect = vtkAxisAlignedReflectionFilter()
 reflect.SetInputConnection(cone.GetOutputPort())
-reflect.SetPlaneToXMax()
-reflect2 = vtkReflectionFilter()
+reflect.SetPlaneModeToXMax()
+reflect2 = vtkAxisAlignedReflectionFilter()
 reflect2.SetInputConnection(reflect.GetOutputPort())
-reflect2.SetPlaneToYMax()
-reflect3 = vtkReflectionFilter()
+reflect2.SetPlaneModeToYMax()
+reflect3 = vtkAxisAlignedReflectionFilter()
 reflect3.SetInputConnection(reflect2.GetOutputPort())
-reflect3.SetPlaneToZMax()
-mapper = vtkDataSetMapper()
+reflect3.SetPlaneModeToZMax()
+mapper = vtkCompositePolyDataMapper()
 mapper.SetInputConnection(reflect3.GetOutputPort())
 actor = vtkActor()
 actor.SetMapper(mapper)

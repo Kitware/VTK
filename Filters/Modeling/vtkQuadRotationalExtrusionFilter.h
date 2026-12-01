@@ -45,11 +45,15 @@
  * @par Thanks:
  * This class was initially developed by Daniel Aguilera, CEA/DIF
  * Ported and modified by Philippe Pebay, Kitware, 2011
+ *
+ * @deprecated in VTK 9.8: use vtkRotationalExtrusionFilter with GenerateQuads on, and
+ * AddAngleSelector() for per-block angles.
  */
 
 #ifndef vtkQuadRotationalExtrusionFilter_h
 #define vtkQuadRotationalExtrusionFilter_h
 
+#include "vtkDeprecation.h"           // For VTK_DEPRECATED_IN_9_8_0
 #include "vtkFiltersModelingModule.h" // For export macro
 #include "vtkMultiBlockDataSetAlgorithm.h"
 #include <map> // STL vector need for per block angles
@@ -58,7 +62,8 @@ VTK_ABI_NAMESPACE_BEGIN
 class vtkPoints;
 class vtkPointData;
 
-class VTKFILTERSMODELING_EXPORT vtkQuadRotationalExtrusionFilter
+class VTK_DEPRECATED_IN_9_8_0(
+  "Use vtkRotationalExtrusionFilter") VTKFILTERSMODELING_EXPORT vtkQuadRotationalExtrusionFilter
   : public vtkMultiBlockDataSetAlgorithm
 {
 public:

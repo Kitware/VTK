@@ -159,7 +159,8 @@ void vtkXMLPMultiBlockDataWriter::FillDataTypes(vtkCompositeDataSet* hdInput)
 int vtkXMLPMultiBlockDataWriter::WriteComposite(
   vtkCompositeDataSet* compositeData, vtkXMLDataElement* parentXML, int& currentFileIndex)
 {
-  if (!(compositeData->IsA("vtkMultiBlockDataSet") || compositeData->IsA("vtkMultiPieceDataSet")))
+  if (!(compositeData->GetDataObjectType() == VTK_MULTIBLOCK_DATA_SET ||
+        compositeData->GetDataObjectType() == VTK_MULTIPIECE_DATA_SET))
   {
     vtkErrorMacro("Unsupported composite dataset type: " << compositeData->GetClassName() << ".");
     return 0;
@@ -189,7 +190,7 @@ int vtkXMLPMultiBlockDataWriter::WriteComposite(
       // note in structure file and recurse.
       vtkXMLDataElement* tag = vtkXMLDataElement::New();
 
-      if (curDO->IsA("vtkMultiPieceDataSet"))
+      if (curDO->GetDataObjectType() == VTK_MULTIPIECE_DATA_SET)
       {
         tag->SetName("Piece");
         tag->SetIntAttribute("index", indexCounter);
@@ -199,7 +200,7 @@ int vtkXMLPMultiBlockDataWriter::WriteComposite(
           tag->SetAttribute("name", name);
         }
       }
-      else if (curDO->IsA("vtkMultiBlockDataSet"))
+      else if (curDO->GetDataObjectType() == VTK_MULTIBLOCK_DATA_SET)
       {
         tag->SetName("Block");
         tag->SetIntAttribute("index", indexCounter);

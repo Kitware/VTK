@@ -7,9 +7,9 @@
 #include <vtkCompositePolyDataMapper.h>
 #include <vtkCubeSource.h>
 #include <vtkDataObjectTreeIterator.h>
+#include <vtkGroupDataSetsFilter.h>
 #include <vtkInformation.h>
 #include <vtkInformationVector.h>
-#include <vtkMultiBlockDataGroupFilter.h>
 #include <vtkMultiBlockDataSet.h>
 #include <vtkMultiBlockDataSetAlgorithm.h>
 #include <vtkNew.h>
@@ -102,13 +102,14 @@ protected:
     }
 
     // Create the multiblock dataset with the different meshes
-    vtkNew<vtkMultiBlockDataGroupFilter> group;
+    vtkNew<vtkGroupDataSetsFilter> group;
+    group->SetOutputTypeToMultiBlockDataSet();
     group->AddInputData(pd1);
     group->AddInputData(id3->GetOutput()); // This mesh has different arrays than the other two
     group->AddInputData(pd2);
     group->Update();
 
-    output->CompositeShallowCopy(group->GetOutput());
+    output->CompositeShallowCopy(vtkMultiBlockDataSet::SafeDownCast(group->GetOutput()));
     return 1;
   }
 

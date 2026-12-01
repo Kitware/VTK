@@ -8,8 +8,8 @@
 // VTK includes
 #include <vtkDataSet.h>
 #include <vtkElevationFilter.h>
+#include <vtkGroupDataSetsFilter.h>
 #include <vtkImageDataToUniformGrid.h>
-#include <vtkMultiBlockDataGroupFilter.h>
 #include <vtkMultiBlockDataSet.h>
 #include <vtkNew.h>
 #include <vtkPointDataToCellData.h>
@@ -90,7 +90,8 @@ int TestMultiBlockBlanking(int expectedNumberOfCells)
   pointDataToCellData->PassPointDataOn();
 
   vtkNew<vtkSphereSource> sphereSource;
-  vtkNew<vtkMultiBlockDataGroupFilter> groupFilter;
+  vtkNew<vtkGroupDataSetsFilter> groupFilter;
+  groupFilter->SetOutputTypeToMultiBlockDataSet();
   groupFilter->SetInputConnection(pointDataToCellData->GetOutputPort());
   groupFilter->SetInputConnection(pointDataToCellData->GetOutputPort());
   groupFilter->AddInputConnection(sphereSource->GetOutputPort());

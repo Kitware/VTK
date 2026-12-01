@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "vtkRotationalExtrusionFilter.h"
 
+#include "vtkAMRDataObject.h"
 #include "vtkAMRUtilities.h"
 #include "vtkAppendFilter.h"
 #include "vtkCartesianGrid.h"
@@ -9,6 +10,10 @@
 #include "vtkCellData.h"
 #include "vtkCellIterator.h"
 #include "vtkCompositeDataIterator.h"
+#include "vtkDataAssembly.h"
+#include "vtkDataAssemblyUtilities.h"
+#include "vtkDataObjectTree.h"
+#include "vtkDataObjectTreeRange.h"
 #include "vtkGenericCell.h"
 #include "vtkIdList.h"
 #include "vtkInformation.h"
@@ -16,18 +21,61 @@
 #include "vtkMath.h"
 #include "vtkObjectFactory.h"
 #include "vtkOverlappingAMR.h"
+#include "vtkPartitionedDataSetCollection.h"
 #include "vtkPointData.h"
 #include "vtkPolyData.h"
 #include "vtkRectilinearGrid.h"
 #include "vtkStreamingDemandDrivenPipeline.h"
 #include "vtkUniformGrid.h"
-#include "vtkUniformGridAMR.h"
 #include "vtkUnstructuredGrid.h"
 
 #include <array>
+#include <map>
 
 VTK_ABI_NAMESPACE_BEGIN
 vtkStandardNewMacro(vtkRotationalExtrusionFilter);
+
+//------------------------------------------------------------------------------
+void vtkRotationalExtrusionFilter::AddAngleSelector(const char* selector, double angle)
+{
+  if (selector != nullptr)
+  {
+    this->AngleSelectors.emplace_back(selector, angle);
+    this->Modified();
+  }
+}
+
+//------------------------------------------------------------------------------
+void vtkRotationalExtrusionFilter::ClearAngleSelectors()
+{
+  if (!this->AngleSelectors.empty())
+  {
+    this->AngleSelectors.clear();
+    this->Modified();
+  }
+}
+
+//------------------------------------------------------------------------------
+int vtkRotationalExtrusionFilter::GetNumberOfAngleSelectors() const
+{
+  return static_cast<int>(this->AngleSelectors.size());
+}
+
+//------------------------------------------------------------------------------
+const char* vtkRotationalExtrusionFilter::GetAngleSelector(int index) const
+{
+  return index >= 0 && index < this->GetNumberOfAngleSelectors()
+    ? this->AngleSelectors[index].first.c_str()
+    : nullptr;
+}
+
+//------------------------------------------------------------------------------
+double vtkRotationalExtrusionFilter::GetAngleSelectorAngle(int index) const
+{
+  return index >= 0 && index < this->GetNumberOfAngleSelectors()
+    ? this->AngleSelectors[index].second
+    : this->Angle;
+}
 
 namespace
 {
@@ -38,7 +86,7 @@ struct AxisOfRevolution
   std::array<double, 3> UnitDirection;
 };
 
-vtkSmartPointer<vtkUnstructuredGrid> AMRToUnstructuredGrid(vtkSmartPointer<vtkUniformGridAMR> inAMR)
+vtkSmartPointer<vtkUnstructuredGrid> AMRToUnstructuredGrid(vtkSmartPointer<vtkAMRDataObject> inAMR)
 {
   vtkNew<vtkAppendFilter> append;
   append->MergePointsOn();
@@ -473,14 +521,18 @@ int vtkRotationalExtrusionFilter::RequestDataObject(vtkInformation* vtkNotUsed(r
 
   auto inputDS = vtkDataObject::GetData(inputVector[0], 0);
   int outputType{ -1 };
-  if (vtkDataSet::SafeDownCast(inputDS) || vtkUniformGridAMR::SafeDownCast(inputDS))
+  if (vtkDataSet::SafeDownCast(inputDS) || vtkAMRDataObject::SafeDownCast(inputDS))
   {
     if (this->Volumetric)
       outputType = VTK_UNSTRUCTURED_GRID;
     else
       outputType = VTK_POLY_DATA;
   }
-
+  // Each block of any other composite input is swept on its own.
+  else if (vtkDataObjectTree::SafeDownCast(inputDS))
+  {
+    outputType = inputDS->GetDataObjectType();
+  }
   else
   {
     vtkErrorMacro("Unsupported input type: " << inputDS->GetClassName());
@@ -513,17 +565,24 @@ int vtkRotationalExtrusionFilter::RequestData(vtkInformation* vtkNotUsed(request
   // get the input data
   auto input = vtkDataObject::GetData(inputVector[0], 0);
 
+  auto inputTree = vtkDataObjectTree::SafeDownCast(input);
+  if (inputTree && !vtkAMRDataObject::SafeDownCast(input))
+  {
+    return static_cast<int>(
+      this->ExecuteTree(inputTree, vtkDataObjectTree::GetData(outputVector, 0)));
+  }
+
   if (this->Volumetric)
   {
     auto output = vtkUnstructuredGrid::SafeDownCast(outInfo->Get(vtkDataObject::DATA_OBJECT()));
     assert(output != nullptr);
 
     // Handles AMR Data
-    if (auto inputAMR = vtkUniformGridAMR::SafeDownCast(input))
+    if (auto inputAMR = vtkAMRDataObject::SafeDownCast(input))
     {
       vtkSmartPointer<vtkUnstructuredGrid> inputDS = AMRToUnstructuredGrid(inputAMR);
 
-      return static_cast<int>(this->ExecuteVolumetric(inputDS, output));
+      return static_cast<int>(this->ExecuteVolumetric(inputDS, output, this->Angle));
     }
 
     // Handles Datasets
@@ -531,7 +590,7 @@ int vtkRotationalExtrusionFilter::RequestData(vtkInformation* vtkNotUsed(request
     {
       auto inputDS = vtkDataSet::SafeDownCast(inInfo->Get(vtkDataObject::DATA_OBJECT()));
       assert(inputDS != nullptr);
-      return static_cast<int>(this->ExecuteVolumetric(inputDS, output));
+      return static_cast<int>(this->ExecuteVolumetric(inputDS, output, this->Angle));
     }
     return 0;
   }
@@ -545,14 +604,154 @@ int vtkRotationalExtrusionFilter::RequestData(vtkInformation* vtkNotUsed(request
     }
     vtkSmartPointer<vtkPolyData> output = vtkPolyData::GetData(outputVector, 0);
     assert(output != nullptr);
-    return static_cast<int>(this->ExecuteSurfacic(inputPD, output));
+    return static_cast<int>(this->ExecuteSurfacic(inputPD, output, this->Angle));
   }
+}
+
+//------------------------------------------------------------------------------
+bool vtkRotationalExtrusionFilter::ExecuteTree(vtkDataObjectTree* input, vtkDataObjectTree* output)
+{
+  // The angle of each leaf that a selector matches, by composite id. A PDC is
+  // selected through its data assembly, a multiblock through its hierarchy.
+  std::map<unsigned int, double> angles;
+  if (!this->AngleSelectors.empty())
+  {
+    auto pdc = vtkPartitionedDataSetCollection::SafeDownCast(input);
+    vtkSmartPointer<vtkDataAssembly> assembly;
+    if (pdc)
+    {
+      assembly = pdc->GetDataAssembly();
+    }
+    else
+    {
+      assembly = vtkSmartPointer<vtkDataAssembly>::New();
+      vtkDataAssemblyUtilities::GenerateHierarchy(input, assembly);
+    }
+    if (assembly == nullptr)
+    {
+      vtkWarningMacro("Ignoring the angle selectors: the input has no data assembly.");
+    }
+    else
+    {
+      for (const auto& selectorAngle : this->AngleSelectors)
+      {
+        for (unsigned int id : vtkDataAssemblyUtilities::GetSelectedCompositeIds(
+               { selectorAngle.first }, assembly, pdc, /*leaf_nodes_only=*/true))
+        {
+          angles[id] = selectorAngle.second;
+        }
+      }
+    }
+  }
+
+  output->CopyStructure(input);
+  using Opts = vtk::DataObjectTreeOptions;
+  for (auto leaf :
+    vtk::Range(input, Opts::SkipEmptyNodes | Opts::TraverseSubTree | Opts::VisitOnlyLeaves))
+  {
+    if (this->CheckAbort())
+    {
+      break;
+    }
+    const auto found = angles.find(leaf.GetFlatIndex());
+    const double angle = found != angles.end() ? found->second : this->Angle;
+    vtkDataObject* block = leaf;
+    if (this->Volumetric)
+    {
+      vtkNew<vtkUnstructuredGrid> sweep;
+      if (auto blockDS = vtkDataSet::SafeDownCast(block))
+      {
+        if (!this->ExecuteVolumetric(blockDS, sweep, angle))
+        {
+          return false;
+        }
+      }
+      else
+      {
+        vtkWarningMacro("Skipping a block of type " << block->GetClassName()
+                                                    << ": Volumetric mode needs datasets.");
+      }
+      leaf.SetDataObject(output, sweep);
+    }
+    else
+    {
+      vtkNew<vtkPolyData> sweep;
+      if (auto blockPD = vtkPolyData::SafeDownCast(block))
+      {
+        if (!this->ExecuteSurfacic(blockPD, sweep, angle))
+        {
+          return false;
+        }
+      }
+      else
+      {
+        vtkWarningMacro("Skipping a block of type " << block->GetClassName()
+                                                    << ": Surfacic mode needs polygonal data.");
+      }
+      leaf.SetDataObject(output, sweep);
+    }
+  }
+  return true;
+}
+
+//------------------------------------------------------------------------------
+namespace
+{
+// Copies the triangle strips of the input at both ends of a partial sweep.
+void CapStrips(vtkPolyData* mesh, int resolution, vtkIdType numPts, vtkCellArray* newStrips,
+  vtkCellData* cd, vtkCellData* outCD, vtkIdType& newCellId)
+{
+  vtkIdType npts;
+  const vtkIdType* pts;
+  for (vtkIdType cellId = 0; cellId < mesh->GetNumberOfCells(); cellId++)
+  {
+    if (mesh->GetCellType(cellId) == VTK_TRIANGLE_STRIP)
+    {
+      mesh->GetCellPoints(cellId, npts, pts);
+      newStrips->InsertNextCell(npts, pts);
+      outCD->CopyData(cd, cellId, newCellId++);
+      newStrips->InsertNextCell(npts);
+      for (int i = 0; i < npts; i++)
+      {
+        newStrips->InsertCellPoint(pts[i] + resolution * numPts);
+      }
+      outCD->CopyData(cd, cellId, newCellId++);
+    }
+  }
+}
+
+// Sweeps the edge (p1, p2) of the input cell cellId, as one triangle strip or
+// as one quad per resolution step.
+void SweepEdge(vtkIdType p1, vtkIdType p2, int resolution, int numSteps, vtkIdType numPts,
+  bool generateQuads, vtkCellArray* newPolys, vtkCellArray* newStrips, vtkCellData* cd,
+  vtkIdType cellId, vtkCellData* outCD, vtkIdType& newCellId)
+{
+  if (generateQuads)
+  {
+    for (int k = 0; k < resolution; k++)
+    {
+      const vtkIdType offset = (k % numSteps) * numPts;
+      const vtkIdType nextOffset = ((k + 1) % numSteps) * numPts;
+      const vtkIdType quad[4] = { p2 + offset, p1 + offset, p1 + nextOffset, p2 + nextOffset };
+      newPolys->InsertNextCell(4, quad);
+      outCD->CopyData(cd, cellId, newCellId++);
+    }
+    return;
+  }
+  newStrips->InsertNextCell(2 * (resolution + 1));
+  for (int k = 0; k <= resolution; k++)
+  {
+    newStrips->InsertCellPoint(p2 + (k % numSteps) * numPts);
+    newStrips->InsertCellPoint(p1 + (k % numSteps) * numPts);
+  }
+  outCD->CopyData(cd, cellId, newCellId++);
+}
 }
 
 //------------------------------------------------------------------------------
 // This method delegates to the appropriate algorithm
 bool vtkRotationalExtrusionFilter::ExecuteSurfacic(
-  vtkSmartPointer<vtkPolyData> input, vtkSmartPointer<vtkPolyData> output)
+  vtkSmartPointer<vtkPolyData> input, vtkSmartPointer<vtkPolyData> output, double angle)
 {
   AxisOfRevolution axis;
   for (vtkIdType i = 0; i < 3; i++)
@@ -628,18 +827,19 @@ bool vtkRotationalExtrusionFilter::ExecuteSurfacic(
   // If so, the extrusion is partial (does not connect back to the initial surface).
   // Thus, we need to add a set of points at the end of the sweep to close the surface.
   // We also need to add a set of points
-  bool partialSweep = ((fabs(360. - fabs(this->Angle)) > 1024 * VTK_DBL_EPSILON) ||
+  bool partialSweep = ((fabs(360. - fabs(angle)) > 1024 * VTK_DBL_EPSILON) ||
     (this->DeltaRadius != 0.0) || (this->Translation != 0.0));
+  // A full sweep has no points for its last step: it wraps around to the first one.
+  const int numSteps = this->Resolution + static_cast<int>(partialSweep);
 
   // Allocate memory for output. We don't copy normals because surface geometry
   // is modified.
   // add one resolution step if partialSweep is true to close the surface
   outPD->CopyNormalsOff();
-  outPD->CopyAllocate(pd, (this->Resolution + static_cast<int>(partialSweep)) * numPts);
+  outPD->CopyAllocate(pd, numSteps * numPts);
   // Set up output points and point data
 
-  newPts->SetNumberOfPoints(
-    input->GetNumberOfPoints() * (this->Resolution + static_cast<int>(partialSweep)));
+  newPts->SetNumberOfPoints(input->GetNumberOfPoints() * numSteps);
 
   vtkIdType ncells;
   if ((ncells = inVerts->GetNumberOfCells()) > 0)
@@ -655,8 +855,8 @@ bool vtkRotationalExtrusionFilter::ExecuteSurfacic(
   outCD->CopyNormalsOff();
   outCD->CopyAllocate(cd, ncells);
 
-  RevolvePoints(input, newPts, &axis, this->Angle, this->DeltaRadius, this->Translation,
-    this->Resolution, outPD, partialSweep);
+  RevolvePoints(input, newPts, &axis, angle, this->DeltaRadius, this->Translation, this->Resolution,
+    outPD, partialSweep);
 
   // To ensure that cell attributes are in consistent order with the
   // cellId's, we process the verts, lines, polys and strips in order.
@@ -676,7 +876,7 @@ bool vtkRotationalExtrusionFilter::ExecuteSurfacic(
           newLines->InsertNextCell(this->Resolution + 1);
           for (int j = 0; j <= this->Resolution; j++)
           {
-            newLines->InsertCellPoint(ptId + j * numPts);
+            newLines->InsertCellPoint(ptId + (j % numSteps) * numPts);
           }
           outCD->CopyData(cd, cellId, newCellId++);
         }
@@ -688,10 +888,12 @@ bool vtkRotationalExtrusionFilter::ExecuteSurfacic(
 
   // If capping is on and if the points don't end up aligning,
   // copy 2D cells to output (plus create cap). Notice
-  // that polygons are done first, then strips.
+  // that polygons are done first, then strips. Cell data follows the order of
+  // the output cells, so the strip caps come after the skirt when the skirt is
+  // made of quads.
   //
-  if (this->Capping &&
-    (this->Angle != 360.0 || this->DeltaRadius != 0.0 || this->Translation != 0.0))
+  const bool capping = this->Capping && partialSweep;
+  if (capping)
   {
     if (inPolys->GetNumberOfCells() > 0)
     {
@@ -716,23 +918,11 @@ bool vtkRotationalExtrusionFilter::ExecuteSurfacic(
       }
     }
 
-    for (cellId = 0; cellId < numCells && !abort; cellId++)
-    {
-      type = mesh->GetCellType(cellId);
-      if (type == VTK_TRIANGLE_STRIP)
-      {
-        mesh->GetCellPoints(cellId, npts, pts);
-        newStrips->InsertNextCell(npts, pts);
-        outCD->CopyData(cd, cellId, newCellId++);
-        newStrips->InsertNextCell(npts);
-        for (int i = 0; i < npts; i++)
-        {
-          newStrips->InsertCellPoint(pts[i] + this->Resolution * numPts);
-        }
-        outCD->CopyData(cd, cellId, newCellId++);
-      }
-    }
   } // if capping
+  if (capping && !this->GenerateQuads && !abort)
+  {
+    CapStrips(mesh, this->Resolution, numPts, newStrips, cd, outCD, newCellId);
+  }
   this->UpdateProgress(0.5);
   abort = this->CheckAbort();
 
@@ -755,13 +945,8 @@ bool vtkRotationalExtrusionFilter::ExecuteSurfacic(
         {
           p1 = pts[i];
           p2 = pts[i + 1];
-          newStrips->InsertNextCell(2 * (this->Resolution + 1));
-          for (int j = 0; j <= this->Resolution; j++)
-          {
-            newStrips->InsertCellPoint(p2 + j * numPts);
-            newStrips->InsertCellPoint(p1 + j * numPts);
-          }
-          outCD->CopyData(cd, cellId, newCellId++);
+          SweepEdge(p1, p2, this->Resolution, numSteps, numPts, this->GenerateQuads, newPolys,
+            newStrips, cd, cellId, outCD, newCellId);
         }
       } // if a line
 
@@ -779,15 +964,10 @@ bool vtkRotationalExtrusionFilter::ExecuteSurfacic(
             p2 = edge->PointIds->GetId(j + 1);
             mesh->GetCellEdgeNeighbors(cellId, p1, p2, cellIds);
 
-            if (cellIds->GetNumberOfIds() < 1) // generate strip
+            if (cellIds->GetNumberOfIds() < 1) // sweep a boundary edge
             {
-              newStrips->InsertNextCell(2 * (this->Resolution + 1));
-              for (int k = 0; k <= this->Resolution; k++)
-              {
-                newStrips->InsertCellPoint(p2 + k * numPts);
-                newStrips->InsertCellPoint(p1 + k * numPts);
-              }
-              outCD->CopyData(cd, cellId, newCellId++);
+              SweepEdge(p1, p2, this->Resolution, numSteps, numPts, this->GenerateQuads, newPolys,
+                newStrips, cd, cellId, outCD, newCellId);
             } // if boundary edge
           } // for each sub-edge
         } // for each edge
@@ -795,6 +975,10 @@ bool vtkRotationalExtrusionFilter::ExecuteSurfacic(
     } // for all cells
 
   } // if strips are being generated
+  if (capping && this->GenerateQuads && !abort)
+  {
+    CapStrips(mesh, this->Resolution, numPts, newStrips, cd, outCD, newCellId);
+  }
   this->UpdateProgress(1.00);
 
   // Update ourselves and release memory
@@ -809,7 +993,7 @@ bool vtkRotationalExtrusionFilter::ExecuteSurfacic(
 }
 
 bool vtkRotationalExtrusionFilter::ExecuteVolumetric(
-  vtkSmartPointer<vtkDataSet> input, vtkSmartPointer<vtkUnstructuredGrid> output)
+  vtkSmartPointer<vtkDataSet> input, vtkSmartPointer<vtkUnstructuredGrid> output, double angle)
 {
 
   AxisOfRevolution axis;
@@ -870,7 +1054,7 @@ bool vtkRotationalExtrusionFilter::ExecuteVolumetric(
   // If so, the extrusion is partial (does not connect back to the initial surface).
   // Thus, we need to add a set of points at the end of the sweep to close the surface.
   // We also need to add a set of points
-  bool partialSweep = ((fabs(360. - fabs(this->Angle)) > 1024 * VTK_DBL_EPSILON) ||
+  bool partialSweep = ((fabs(360. - fabs(angle)) > 1024 * VTK_DBL_EPSILON) ||
     (this->DeltaRadius != 0.0) || (this->Translation != 0.0));
 
   // Set up output points and point data
@@ -884,8 +1068,8 @@ bool vtkRotationalExtrusionFilter::ExecuteVolumetric(
   vtkIdType nNewCells{ input->GetNumberOfCells() * this->Resolution };
   outCd->CopyAllocate(inCd, nNewCells);
 
-  RevolvePoints(input, outPts, &axis, this->Angle, this->DeltaRadius, this->Translation,
-    this->Resolution, outPd, partialSweep);
+  RevolvePoints(input, outPts, &axis, angle, this->DeltaRadius, this->Translation, this->Resolution,
+    outPd, partialSweep);
 
   it.TakeReference(input->NewCellIterator());
   for (it->InitTraversal(); !it->IsDoneWithTraversal(); it->GoToNextCell())
@@ -916,7 +1100,13 @@ void vtkRotationalExtrusionFilter::PrintSelf(ostream& os, vtkIndent indent)
 
   os << indent << "Resolution: " << this->Resolution << "\n";
   os << indent << "Capping: " << (this->Capping ? "On\n" : "Off\n");
+  os << indent << "GenerateQuads: " << (this->GenerateQuads ? "On\n" : "Off\n");
   os << indent << "Angle: " << this->Angle << "\n";
+  os << indent << "AngleSelectors:\n";
+  for (const auto& selectorAngle : this->AngleSelectors)
+  {
+    os << indent.GetNextIndent() << selectorAngle.first << ": " << selectorAngle.second << "\n";
+  }
   os << indent << "Translation: " << this->Translation << "\n";
   os << indent << "Delta Radius: " << this->DeltaRadius << "\n";
   os << indent << "Rotation axis: (" << this->RotationAxis[0] << ", " << this->RotationAxis[1]

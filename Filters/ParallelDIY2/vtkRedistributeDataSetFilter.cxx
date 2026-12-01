@@ -19,7 +19,6 @@
 #include "vtkKdNode.h"
 #include "vtkLogger.h"
 #include "vtkMultiBlockDataSet.h"
-#include "vtkMultiPieceDataSet.h"
 #include "vtkMultiProcessController.h"
 #include "vtkNativePartitioningStrategy.h"
 #include "vtkNew.h"

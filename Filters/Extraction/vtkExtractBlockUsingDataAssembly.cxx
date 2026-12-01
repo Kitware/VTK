@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "vtkExtractBlockUsingDataAssembly.h"
 
+#include "vtkCompositeDataPipeline.h"
 #include "vtkDataAssembly.h"
 #include "vtkDataAssemblyUtilities.h"
 #include "vtkFieldData.h"
@@ -18,6 +19,7 @@
 #include <cstddef>
 #include <iterator>
 #include <set>
+#include <string>
 #include <vector>
 
 VTK_ABI_NAMESPACE_BEGIN
@@ -261,6 +263,39 @@ int vtkExtractBlockUsingDataAssembly::RequestDataObject(
     outputVector->GetInformationObject(0)->Set(vtkDataObject::DATA_OBJECT(), output);
     output->FastDelete();
   }
+  return 1;
+}
+
+//------------------------------------------------------------------------------
+int vtkExtractBlockUsingDataAssembly::RequestUpdateExtent(
+  vtkInformation*, vtkInformationVector** inputVector, vtkInformationVector*)
+{
+  // For an AMR input whose reader can load blocks on demand, request only the
+  // blocks of the selected nodes of the hierarchy.
+  vtkInformation* inInfo = inputVector[0]->GetInformationObject(0);
+  auto metadata = vtkUniformGridAMR::SafeDownCast(
+    inInfo->Get(vtkCompositeDataPipeline::COMPOSITE_DATA_META_DATA()));
+  if (!metadata || this->AssemblyName == nullptr ||
+    strcmp(this->AssemblyName, vtkDataAssemblyUtilities::HierarchyName()) != 0)
+  {
+    return 1;
+  }
+
+  vtkNew<vtkDataAssembly> hierarchy;
+  if (!vtkDataAssemblyUtilities::GenerateHierarchy(metadata, hierarchy))
+  {
+    return 1;
+  }
+
+  // The dataset indices of an AMR hierarchy are the absolute block indices.
+  const std::vector<std::string> selectors(
+    this->Internals->Selectors.begin(), this->Internals->Selectors.end());
+  const std::vector<unsigned int> indices =
+    hierarchy->GetDataSetIndices(hierarchy->SelectNodes(selectors), this->SelectSubtrees);
+  const std::vector<int> blocksToLoad(indices.begin(), indices.end());
+  inInfo->Set(vtkCompositeDataPipeline::LOAD_REQUESTED_BLOCKS(), 1);
+  inInfo->Set(vtkCompositeDataPipeline::UPDATE_COMPOSITE_INDICES(), blocksToLoad.data(),
+    static_cast<int>(blocksToLoad.size()));
   return 1;
 }
 

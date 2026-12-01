@@ -19,7 +19,6 @@
 #include "vtkInformationVector.h"
 #include "vtkLookupTable.h"
 #include "vtkMath.h"
-#include "vtkMultiBlockDataSet.h"
 #include "vtkObjectFactory.h"
 #include "vtkPairwiseExtractHistogram2D.h"
 #include "vtkPointData.h"

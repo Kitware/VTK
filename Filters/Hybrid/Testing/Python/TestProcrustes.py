@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 from vtkmodules.vtkCommonTransforms import vtkTransform
 from vtkmodules.vtkFiltersGeneral import (
-    vtkMultiBlockDataGroupFilter,
+    vtkGroupDataSetsFilter,
     vtkTransformFilter,
 )
 from vtkmodules.vtkFiltersHybrid import vtkProcrustesAlignmentFilter
@@ -56,7 +56,8 @@ Actor1c.SetMapper(map1c)
 Actor1c.GetProperty().SetDiffuseColor(0.3882, 0.2784, 1.0000)
 
 # align the shapes using Procrustes (using SetModeToRigidBody)
-group = vtkMultiBlockDataGroupFilter()
+group = vtkGroupDataSetsFilter()
+group.SetOutputTypeToMultiBlockDataSet()
 group.AddInputConnection(sphere.GetOutputPort())
 group.AddInputConnection(transformer1.GetOutputPort())
 group.AddInputConnection(transformer2.GetOutputPort())

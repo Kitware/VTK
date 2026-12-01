@@ -7,8 +7,9 @@
 #include "vtkCompositeDataDisplayAttributes.h"
 #include "vtkCompositePolyDataMapper.h"
 #include "vtkDataArray.h"
+#include "vtkGroupDataSetsFilter.h"
 #include "vtkLookupTable.h"
-#include "vtkMultiBlockDataGroupFilter.h"
+#include "vtkNew.h"
 #include "vtkPointData.h"
 #include "vtkPolyData.h"
 #include "vtkRegressionTestImage.h"
@@ -63,8 +64,8 @@ int TestBlockOpacity(int argc, char* argv[])
 
   vtkDataSet::SafeDownCast(calc->GetOutput())->GetPointData()->GetScalars()->GetRange(range);
 
-  vtkSmartPointer<vtkMultiBlockDataGroupFilter> groupDatasets =
-    vtkSmartPointer<vtkMultiBlockDataGroupFilter>::New();
+  vtkNew<vtkGroupDataSetsFilter> groupDatasets;
+  groupDatasets->SetOutputTypeToMultiBlockDataSet();
   groupDatasets->SetInputConnection(calc->GetOutputPort());
   groupDatasets->Update();
 

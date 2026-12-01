@@ -1,4 +1,5 @@
 set(datasets
+  Data/box-noglom.ex2
   Data/can.ex2
   Data/CGNS/fluid.cgns.4.0
   Data/CGNS/fluid.cgns.4.1

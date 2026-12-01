@@ -10,19 +10,21 @@
  * as a sub-block. For example, if there are two inputs and four update
  * pieces, the output contains two groups with four datasets each.
  *
- * `vtkGroupDataSetsFilter` is a newer filter that can be used for similar
- * use-cases and is more flexible. It is recommended that new code uses
- * vtkGroupDataSetsFilter instead of this one.
+ * @deprecated in VTK 9.8: use vtkGroupDataSetsFilter, with
+ * SetOutputTypeToMultiBlockDataSet() for a vtkMultiBlockDataSet output.
  */
 
 #ifndef vtkMultiBlockDataGroupFilter_h
 #define vtkMultiBlockDataGroupFilter_h
 
+#include "vtkDeprecation.h"          // For VTK_DEPRECATED_IN_9_8_0
 #include "vtkFiltersGeneralModule.h" // For export macro
 #include "vtkMultiBlockDataSetAlgorithm.h"
 
 VTK_ABI_NAMESPACE_BEGIN
-class VTKFILTERSGENERAL_EXPORT vtkMultiBlockDataGroupFilter : public vtkMultiBlockDataSetAlgorithm
+class VTK_DEPRECATED_IN_9_8_0(
+  "Use vtkGroupDataSetsFilter") VTKFILTERSGENERAL_EXPORT vtkMultiBlockDataGroupFilter
+  : public vtkMultiBlockDataSetAlgorithm
 {
 public:
   vtkTypeMacro(vtkMultiBlockDataGroupFilter, vtkMultiBlockDataSetAlgorithm);

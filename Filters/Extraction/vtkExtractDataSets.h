@@ -10,6 +10,10 @@
  * a level in the vktHierarchicalBoxDataSet. Individual datasets, within a level,
  * are stored in a vtkMultiPiece dataset.
  *
+ * @deprecated in VTK 9.8: use vtkExtractBlockUsingDataAssembly with
+ * "/Root/LevelN" selectors, which extracts whole levels into a
+ * vtkPartitionedDataSetCollection.
+ *
  * @sa
  * vtkUniformGridAMR, vtkMultiBlockDataSet vtkMultiPieceDataSet
  */
@@ -17,11 +21,13 @@
 #ifndef vtkExtractDataSets_h
 #define vtkExtractDataSets_h
 
+#include "vtkDeprecation.h"             // For VTK_DEPRECATED_IN_9_8_0
 #include "vtkFiltersExtractionModule.h" // For export macro
 #include "vtkMultiBlockDataSetAlgorithm.h"
 
 VTK_ABI_NAMESPACE_BEGIN
-class VTKFILTERSEXTRACTION_EXPORT vtkExtractDataSets : public vtkMultiBlockDataSetAlgorithm
+class VTK_DEPRECATED_IN_9_8_0("Use vtkExtractBlockUsingDataAssembly with /Root/LevelN selectors")
+  VTKFILTERSEXTRACTION_EXPORT vtkExtractDataSets : public vtkMultiBlockDataSetAlgorithm
 {
 public:
   static vtkExtractDataSets* New();

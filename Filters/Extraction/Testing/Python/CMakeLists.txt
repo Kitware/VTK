@@ -12,3 +12,9 @@ vtk_add_test_python(
   TestExtractEdges.py,NO_RT,NO_VALID
   TestExtractEdges2.py
   )
+
+if (TARGET VTK::IOAMR)
+  vtk_add_test_python(
+    TestAMRExtractLevel.py,NO_VALID
+    )
+endif ()

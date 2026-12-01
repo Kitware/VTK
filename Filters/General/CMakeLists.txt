@@ -68,6 +68,7 @@ set(classes
   vtkJoinTables
   vtkLevelIdScalars
   vtkLinkEdgels
+  vtkLocatorRepresentationFilter
   vtkLoopBooleanPolyDataFilter
   vtkMarchingContourFilter
   vtkMatricizeArray

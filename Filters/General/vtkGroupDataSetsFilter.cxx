@@ -244,7 +244,8 @@ int vtkGroupDataSetsFilter::RequestData(vtkInformation* vtkNotUsed(request),
         break;
       }
       if (input.second->IsA("vtkPartitionedDataSetCollection") ||
-        input.second->IsA("vtkMultiBlockDataSet") || input.second->IsA("vtkUniformGridAMR"))
+        input.second->GetDataObjectType() == VTK_MULTIBLOCK_DATA_SET ||
+        input.second->IsA("vtkUniformGridAMR"))
       {
         vtkNew<vtkConvertToPartitionedDataSetCollection> converter;
         converter->SetInputDataObject(input.second);
