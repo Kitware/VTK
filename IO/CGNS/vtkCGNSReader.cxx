@@ -2902,7 +2902,7 @@ int vtkCGNSReader::GetUnstructuredZone(
 
           // Define a pointer at starting position for current section
           vtkIdType* localConnectivity = &(connectivityPointer[startArraySec[id]]);
-          cgsize_t memDim[2];
+          cgsize_t memDim[1];
           cgsize_t npe = numPointsPerCell;
           //
           srcStart[0] = 1;
@@ -2920,7 +2920,6 @@ int vtkCGNSReader::GetUnstructuredZone(
           memStride[0] = 1;
           memStride[1] = 1;
           memDim[0] = elementSize * npe;
-          memDim[1] = 1;
 
           memset(localConnectivity, 1, sizeof(vtkIdType) * npe * elementSize);
 
@@ -2942,7 +2941,7 @@ int vtkCGNSReader::GetUnstructuredZone(
         else
         {
           cgsize_t elemDataSize = sectionInfoList[sec].elemDataSize;
-          cgsize_t memDim[2];
+          cgsize_t memDim[1];
 
           srcStart[0] = 1;
           srcEnd[0] = elemDataSize;
@@ -2955,7 +2954,6 @@ int vtkCGNSReader::GetUnstructuredZone(
           memStride[0] = 1;
           memStride[1] = 1;
           memDim[0] = elemDataSize;
-          memDim[1] = 1;
 
           // Define a pointer to retrieve cell connectivity array
           vtkNew<vtkIdTypeArray> localConnectivityArray;
@@ -3089,7 +3087,7 @@ int vtkCGNSReader::GetUnstructuredZone(
         vtkIdType* localFaceElementsIdx = &(faceElementsIdx[startRangeSec[sec]]);
         offsetDataSize = sectionInfoList[osec].range[1] - sectionInfoList[osec].range[0] + 2;
 
-        cgsize_t memDim[2];
+        cgsize_t memDim[1];
 
         srcStart[0] = 1;
         srcEnd[0] = offsetDataSize;
@@ -3102,7 +3100,6 @@ int vtkCGNSReader::GetUnstructuredZone(
         memStride[0] = 1;
         memStride[1] = 1;
         memDim[0] = offsetDataSize;
-        memDim[1] = 1;
 
         if (CGNSRead::get_section_start_offset(this->cgioNum, elemIdList[osec], 1, srcStart, srcEnd,
               srcStride, memStart, memEnd, memStride, memDim, localFaceElementsIdx) != 0)
@@ -3136,7 +3133,6 @@ int vtkCGNSReader::GetUnstructuredZone(
         memStride[0] = 1;
         memStride[1] = 1;
         memDim[0] = fDataSize;
-        memDim[1] = 1;
 
         if (CGNSRead::get_section_connectivity(this->cgioNum, elemIdList[osec], 1, srcStart, srcEnd,
               srcStride, memStart, memEnd, memStride, memDim, localFaceElementsArr) != 0)
@@ -3218,7 +3214,7 @@ int vtkCGNSReader::GetUnstructuredZone(
           vtkIdType* localCellElementsArr = &(cellElementsArr[startNFaceArraySec[sec]]);
           vtkIdType* localCellElementsIdx = &(cellElementsIdx[startNFaceRangeSec[sec]]);
 
-          cgsize_t memDim[2];
+          cgsize_t memDim[1];
 
           srcStart[0] = 1;
           srcEnd[0] = offsetDataSize;
@@ -3231,7 +3227,6 @@ int vtkCGNSReader::GetUnstructuredZone(
           memStride[0] = 1;
           memStride[1] = 1;
           memDim[0] = offsetDataSize;
-          memDim[1] = 1;
 
           if (CGNSRead::get_section_start_offset(this->cgioNum, cgioSectionId, 1, srcStart, srcEnd,
                 srcStride, memStart, memEnd, memStride, memDim, localCellElementsIdx) != 0)
@@ -3262,7 +3257,6 @@ int vtkCGNSReader::GetUnstructuredZone(
           memStride[0] = 1;
           memStride[1] = 1;
           memDim[0] = elemDataSize;
-          memDim[1] = 1;
 
           if (CGNSRead::get_section_connectivity(this->cgioNum, cgioSectionId, 1, srcStart, srcEnd,
                 srcStride, memStart, memEnd, memStride, memDim, localCellElementsArr) != 0)
@@ -3742,7 +3736,7 @@ int vtkCGNSReader::GetUnstructuredZone(
                     std::vector<vtkIdType> bcFaceElementsArr;
                     bcFaceElementsIdx.resize(numFacesToRead + 1);
 
-                    cgsize_t memDim[2];
+                    cgsize_t memDim[1];
 
                     srcStart[0] = startFaceId - sectionInfoList[curSec].range[0] + 1;
                     srcEnd[0] = srcStart[0] + numFacesToRead;
@@ -3755,7 +3749,6 @@ int vtkCGNSReader::GetUnstructuredZone(
                     memStride[0] = 1;
                     memStride[1] = 1;
                     memDim[0] = numFacesToRead + 1;
-                    memDim[1] = 1;
 
                     if (CGNSRead::get_section_start_offset(this->cgioNum, elemIdList[curSec], 1,
                           srcStart, srcEnd, srcStride, memStart, memEnd, memStride, memDim,
@@ -3780,7 +3773,6 @@ int vtkCGNSReader::GetUnstructuredZone(
                     memStride[0] = 1;
                     memStride[1] = 1;
                     memDim[0] = bcFaceElementsIdx[numFacesToRead] - bcFaceElementsIdx[0];
-                    memDim[1] = 1;
 
                     if (CGNSRead::get_section_connectivity(this->cgioNum, elemIdList[curSec], 1,
                           srcStart, srcEnd, srcStride, memStart, memEnd, memStride, memDim,
@@ -3879,7 +3871,7 @@ int vtkCGNSReader::GetUnstructuredZone(
                       //----------------
                       std::vector<vtkIdType> bcFaceElementsIdx(numFacesToRead + 1);
 
-                      cgsize_t memDim[2];
+                      cgsize_t memDim[1];
 
                       srcStart[0] = startFaceId - sectionInfoList[curSec].range[0] + 1;
                       srcEnd[0] = endFaceId - sectionInfoList[curSec].range[0] + 2;
@@ -3892,7 +3884,6 @@ int vtkCGNSReader::GetUnstructuredZone(
                       memStride[0] = 1;
                       memStride[1] = 1;
                       memDim[0] = numFacesToRead + 1;
-                      memDim[1] = 1;
 
                       if (CGNSRead::get_section_start_offset(this->cgioNum, elemIdList[curSec], 1,
                             srcStart, srcEnd, srcStride, memStart, memEnd, memStride, memDim,
@@ -3914,7 +3905,6 @@ int vtkCGNSReader::GetUnstructuredZone(
                       memStride[0] = 1;
                       memStride[1] = 1;
                       memDim[0] = bcFaceElementsIdx[numFacesToRead] - bcFaceElementsIdx[0];
-                      memDim[1] = 1;
 
                       std::vector<vtkIdType> bcFaceElementsArr(
                         bcFaceElementsIdx[numFacesToRead] - bcFaceElementsIdx[0]);
@@ -4004,7 +3994,7 @@ int vtkCGNSReader::GetUnstructuredZone(
                       }
                       else
                       {
-                        cgsize_t memDim[2];
+                        cgsize_t memDim[1];
                         cgsize_t offsetDataSize(0);
                         cgsize_t startPosIdx(0);
                         cgsize_t endPosIdx(0);
@@ -4026,7 +4016,6 @@ int vtkCGNSReader::GetUnstructuredZone(
                         memStride[0] = 1;
                         memStride[1] = 1;
                         memDim[0] = offsetDataSize;
-                        memDim[1] = 1;
 
                         if (0 !=
                           CGNSRead::get_section_start_offset(this->cgioNum, elemIdList[curSec], 1,
@@ -4054,7 +4043,6 @@ int vtkCGNSReader::GetUnstructuredZone(
                           memStride[1] = 1;
 
                           memDim[0] = fDataSize;
-                          memDim[1] = 1;
 
                           if (0 !=
                             CGNSRead::get_section_connectivity(this->cgioNum, elemIdList[curSec], 1,
@@ -4105,7 +4093,7 @@ int vtkCGNSReader::GetUnstructuredZone(
                       int cellType;
                       bool higherOrderWarning;
                       bool reOrderElements;
-                      cgsize_t memDim[2];
+                      cgsize_t memDim[1];
                       cgsize_t npe = 0;
                       int numPointsPerCell(0);
 
@@ -4140,7 +4128,6 @@ int vtkCGNSReader::GetUnstructuredZone(
                       memStride[0] = 1;
                       memStride[1] = 1;
                       memDim[0] = numBndElemToRead * npe;
-                      memDim[1] = 1;
 
                       CGNSRead::get_section_connectivity(this->cgioNum, elemIdList[curSec], 1,
                         srcStart, srcEnd, srcStride, memStart, memEnd, memStride, memDim,
@@ -4160,7 +4147,7 @@ int vtkCGNSReader::GetUnstructuredZone(
                     }
                     else
                     {
-                      cgsize_t memDim[2];
+                      cgsize_t memDim[1];
                       int numPointsPerCell(0);
                       int cellType;
                       bool higherOrderWarning;
@@ -4177,7 +4164,6 @@ int vtkCGNSReader::GetUnstructuredZone(
                       memStride[0] = 1;
                       memStride[1] = 1;
                       memDim[0] = sizeAlloc;
-                      memDim[1] = 1;
 
                       CGNSRead::get_section_connectivity(this->cgioNum, elemIdList[curSec], 1,
                         srcStart, srcEnd, srcStride, memStart, memEnd, memStride, memDim,
@@ -4280,7 +4266,7 @@ int vtkCGNSReader::GetUnstructuredZone(
                       if (elemType != CGNS_ENUMV(MIXED))
                       {
                         // All cells are of the same type.
-                        cgsize_t memDim[2];
+                        cgsize_t memDim[1];
                         cgsize_t startPosIdx = startElemId - sectionInfoList[curSec].range[0];
                         int numPointsPerCell = 0;
                         int cellType;
@@ -4316,11 +4302,10 @@ int vtkCGNSReader::GetUnstructuredZone(
                         memStride[0] = 1;
                         memStride[1] = 1;
                         memDim[0] = numPointsPerCell * numElemToRead;
-                        memDim[1] = 1;
 
                         bcElementsArr.resize(numPointsPerCell * numElemToRead);
 
-                        CGNSRead::get_section_connectivity(this->cgioNum, elemIdList[curSec], 2,
+                        CGNSRead::get_section_connectivity(this->cgioNum, elemIdList[curSec], 1,
                           srcStart, srcEnd, srcStride, memStart, memEnd, memStride, memDim,
                           bcElementsArr.data());
                         // Now do -1 and append
@@ -4341,7 +4326,7 @@ int vtkCGNSReader::GetUnstructuredZone(
                       }
                       else
                       {
-                        cgsize_t memDim[2];
+                        cgsize_t memDim[1];
                         int cellType;
                         bool higherOrderWarning;
                         bool reOrderElements;
@@ -4362,7 +4347,6 @@ int vtkCGNSReader::GetUnstructuredZone(
                         memStride[0] = 1;
                         memStride[1] = 1;
                         memDim[0] = numElemToRead + 1;
-                        memDim[1] = 1;
 
                         if (0 !=
                           CGNSRead::get_section_start_offset(this->cgioNum, elemIdList[curSec], 1,
@@ -4388,7 +4372,6 @@ int vtkCGNSReader::GetUnstructuredZone(
                           memStride[1] = 1;
 
                           memDim[0] = fDataSize;
-                          memDim[1] = 1;
 
                           if (0 !=
                             CGNSRead::get_section_connectivity(this->cgioNum, elemIdList[curSec], 1,
@@ -4460,7 +4443,6 @@ int vtkCGNSReader::GetUnstructuredZone(
                           memStride[0] = 1;
                           memStride[1] = 1;
                           memDim[0] = bndElementsIdx[numElemToRead] - bndElementsIdx[0];
-                          memDim[1] = 1;
 
                           if (0 !=
                             CGNSRead::get_section_connectivity(this->cgioNum, elemIdList[curSec], 1,
