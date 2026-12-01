@@ -388,12 +388,24 @@ int vtkPTSReader::RequestData(vtkInformation* vtkNotUsed(request),
       if (hasOnlyPoint)
       {
         auto resultPointI = vtk::scan<double, double, double>(buffer, "{:f} {:f} {:f}");
+        if (!resultPointI)
+        {
+          vtkErrorMacro(<< "Invalid Pts Format in the pts data");
+          delete[] pids;
+          return 0;
+        }
         std::tie(pt[0], pt[1], pt[2]) = resultPointI->values();
       }
       else if (hasOnlyPointAndIntensity)
       {
         auto resultPointAndIntensityI =
           vtk::scan<double, double, double, double>(buffer, "{:f} {:f} {:f} {:f}");
+        if (!resultPointAndIntensityI)
+        {
+          vtkErrorMacro(<< "Invalid Pts Format in the pts data");
+          delete[] pids;
+          return 0;
+        }
         std::tie(pt[0], pt[1], pt[2], irgb[0]) = resultPointAndIntensityI->values();
       }
       else
@@ -401,6 +413,12 @@ int vtkPTSReader::RequestData(vtkInformation* vtkNotUsed(request),
         auto resultPointAndIntensityAndColorI =
           vtk::scan<double, double, double, double, double, double, double>(
             buffer, "{:f} {:f} {:f} {:f} {:f} {:f} {:f}");
+        if (!resultPointAndIntensityAndColorI)
+        {
+          vtkErrorMacro(<< "Invalid Pts Format in the pts data");
+          delete[] pids;
+          return 0;
+        }
         std::tie(pt[0], pt[1], pt[2], irgb[0], irgb[1], irgb[2], irgb[3]) =
           resultPointAndIntensityAndColorI->values();
       }

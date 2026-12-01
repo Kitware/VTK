@@ -109,6 +109,10 @@ vtk_add_test_cxx(vtkIOGeometryCxxTests tests
 )
 
 vtk_add_test_cxx(vtkIOGeometryCxxTests tests
+  TestPTSReaderInvalid.cxx,NO_VALID
+)
+
+vtk_add_test_cxx(vtkIOGeometryCxxTests tests
   TestPTSReaderStream,TestPTSReaderStream.cxx DATA{${_vtk_build_TEST_INPUT_DATA_DIRECTORY}/Data/samplePTS.pts}
 )
 
