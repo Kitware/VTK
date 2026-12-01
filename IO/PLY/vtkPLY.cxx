@@ -1494,13 +1494,13 @@ bool vtkPLY::ascii_get_element(PlyFile* plyfile, char* elem_ptr)
   std::vector<char*> words;
   char *elem_data, *item = nullptr;
   char* item_ptr;
-  int item_size;
+  int item_size = 0;
   int int_val = 0;
   unsigned int uint_val = 0;
   double double_val = 0.0;
   int list_count;
   int store_it;
-  char** store_array;
+  char** store_array = nullptr;
   char* other_data = nullptr;
   int other_flag;
 
