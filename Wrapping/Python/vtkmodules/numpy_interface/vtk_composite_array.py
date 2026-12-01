@@ -192,7 +192,12 @@ class VTKCompositeArray(VTKDataArrayMixin):
             part_result = ufunc(*new_input_parts[i], **kwargs)
             result_parts.append(part_result)
 
-        # Concatenate results
+        # Concatenate results, one array per output of the ufunc (divmod
+        # has two).
+        if ufunc.nout > 1:
+            return tuple(
+                self._wrap_result(numpy.concatenate(parts, axis=0))
+                for parts in zip(*result_parts))
         result = numpy.concatenate(result_parts, axis=0)
         return self._wrap_result(result)
 
@@ -305,8 +310,10 @@ class VTKCompositeArray(VTKDataArrayMixin):
     # comparison
     def __lt__(self, other):  return numpy.less(self, other)
     def __le__(self, other):  return numpy.less_equal(self, other)
-    def __eq__(self, other):  return numpy.equal(self, other)
-    def __ne__(self, other):  return numpy.not_equal(self, other)
+    # An array is never None, so == and != with None give a bool
+    # rather than comparing element by element.
+    def __eq__(self, other):  return False if other is None else numpy.equal(self, other)
+    def __ne__(self, other):  return True if other is None else numpy.not_equal(self, other)
     def __ge__(self, other):  return numpy.greater_equal(self, other)
     def __gt__(self, other):  return numpy.greater(self, other)
 

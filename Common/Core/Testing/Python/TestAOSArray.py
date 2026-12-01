@@ -692,12 +692,10 @@ def test_metadata_propagation():
     check(result.dataset is not None, "abs(arr) should have DataSet")
     check(result.association == vtkDataObject.POINT, "abs(arr) should have Association")
 
-    # Comparison: arr > 0
+    # Comparison: arr > 0 gives a numpy bool array (a mask).
     result = arr > 0
-    check(isinstance(result, VTKAOSArray),
-          f"arr>0 should be VTKAOSArray, got {type(result).__name__}")
-    check(result.dataset is not None, "arr>0 should have DataSet")
-    check(result.association == vtkDataObject.POINT, "arr>0 should have Association")
+    check(type(result) is np.ndarray and result.dtype == np.bool_,
+          f"arr>0 should be a numpy bool array, got {type(result).__name__}")
 
     # Reductions should NOT return VTKAOSArray
     result = arr.sum()

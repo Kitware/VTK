@@ -46,6 +46,21 @@ def root_array(array):
     return array
 
 
+def _wrap_ndarray(result, dataset_ref=None, association=None):
+    """Wrap an ndarray as an AOS array that carries the given metadata.
+
+    A bool result (a mask) stays a numpy array: VTK has no bool array.
+    """
+    if result.ndim > 2 or result.dtype == numpy.bool_:
+        # VTK arrays have tuples and components only, and masks are numpy
+        # bool arrays.
+        return result
+    vtk_arr = numpy_support.numpy_to_vtk(result)
+    vtk_arr._dataset = dataset_ref
+    vtk_arr._association = association
+    return vtk_arr
+
+
 class VTKDataArrayMixin:
     """Shared base for VTK data array Python mixins (AOS, SOA).
 
@@ -104,18 +119,16 @@ class VTKDataArrayMixin:
         """Wrap a numpy result as VTKAOSArray preserving metadata.
 
         Only wraps if result is an ndarray with same number of tuples.
-        Returns plain ndarray/scalar otherwise.
+        Returns plain ndarray/scalar otherwise. The results of ufuncs with
+        more than one output, such as ``divmod``, are wrapped one by one.
         """
+        if isinstance(result, tuple):
+            return tuple(self._wrap_result(r) for r in result)
         if not isinstance(result, numpy.ndarray) or result.ndim == 0:
             return result
         if result.shape[0] != self.GetNumberOfTuples():
             return result
-        # VTK has no bool type; use int8 view (binary compatible)
-        vtk_input = result.view(numpy.int8) if result.dtype == numpy.bool_ else result
-        vtk_arr = numpy_support.numpy_to_vtk(vtk_input)
-        vtk_arr._dataset = self._dataset
-        vtk_arr._association = self._association
-        return vtk_arr
+        return _wrap_ndarray(result, self._dataset, self._association)
 
     # ---- shape properties ---------------------------------------------------
     @property
@@ -148,6 +161,19 @@ class VTKDataArrayMixin:
         # __len__ and treats empty arrays as falsy, breaking code that uses
         # ``if array:`` to test for a non-None reference.
         return True
+
+    # ---- bitwise operators and divmod ----------------------------------------
+    # These go through the ufuncs, so each array type's __array_ufunc__
+    # decides the result. On bool values, they are logical, as in numpy.
+    def __and__(self, other):       return numpy.bitwise_and(self, other)
+    def __rand__(self, other):      return numpy.bitwise_and(other, self)
+    def __or__(self, other):        return numpy.bitwise_or(self, other)
+    def __ror__(self, other):       return numpy.bitwise_or(other, self)
+    def __xor__(self, other):       return numpy.bitwise_xor(self, other)
+    def __rxor__(self, other):      return numpy.bitwise_xor(other, self)
+    def __invert__(self):           return numpy.invert(self)
+    def __divmod__(self, other):    return numpy.divmod(self, other)
+    def __rdivmod__(self, other):   return numpy.divmod(other, self)
 
     # ---- reduction methods (delegate to numpy free functions) ----------------
     def sum(self, axis=None, **kwargs):

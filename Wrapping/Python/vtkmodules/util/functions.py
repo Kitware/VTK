@@ -53,13 +53,13 @@ def _to_vtk_array(result, source):
     """
     if not isinstance(result, numpy.ndarray) or result.ndim == 0:
         return result
-    if result.ndim > 2:
-        return result  # VTK arrays can only be 1D or 2D
+    if result.ndim > 2 or result.dtype == numpy.bool_:
+        # VTK arrays can only be 1D or 2D, and masks are numpy bool arrays.
+        return result
     src_n = source.shape[0] if hasattr(source, 'shape') else -1
     if result.shape[0] != src_n:
         return result
-    vtk_input = result.view(numpy.int8) if result.dtype == numpy.bool_ else result
-    vtk_arr = numpy_support.numpy_to_vtk(vtk_input)
+    vtk_arr = numpy_support.numpy_to_vtk(result)
     if hasattr(source, '_association'):
         vtk_arr._association = source._association
     if hasattr(source, '_set_dataset'):

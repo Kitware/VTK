@@ -100,8 +100,8 @@ class TestXMLUnstructuredGridSideData(unittest.TestCase):
             for s in range(x.GetNumberOfTuples()):
                 self.assertEqual(x.GetTuple(s), y.GetTuple(s))
         self.assertEqual(read.GetSideData().GetScalars().GetName(), "flux")
-        self.assertEqual(read.GetAttributes(vtkDataObject.SIDE).GetArray("flux"),
-                         read.GetSideData().GetArray("flux"))
+        self.assertIs(read.GetAttributes(vtkDataObject.SIDE).GetArray("flux"),
+                      read.GetSideData().GetArray("flux"))
 
     def test_derived_numbering(self):
         grid = make_hex_grid(3, 2, 2)

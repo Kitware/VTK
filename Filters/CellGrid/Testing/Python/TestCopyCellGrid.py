@@ -71,7 +71,7 @@ class TestCellGridCopy(Testing.vtkTest):
                 sourceArr = sourceAtt.GetArrayForCellTypeAndRole(cellType, role)
                 targetArr = targetAtt.GetArrayForCellTypeAndRole(cellType, role)
                 sourcePtr = sourceArr.GetPointer(0)
-                targetPtr = targetArr.GetPointer(0) if targetArr != None else None
+                targetPtr = targetArr.GetPointer(0) if targetArr is not None else None
                 if not query.GetCopyArrays():
                     # Even when not copying arrays, we do copy the connectivity
                     accept = targetPtr == None or (query.GetCopyCells() and role.Data() == 'connectivity')

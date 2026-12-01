@@ -142,8 +142,20 @@ class VTKStructuredAxisArray:
 
     def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
         """Handle numpy ufuncs.  Unary ufuncs and scalar operations stay lazy."""
-        if method != '__call__':
+        if method == 'at':
+            # In place, and an axis array is read only.
             return NotImplemented
+        # Only elementwise ufuncs without other arguments (an output buffer,
+        # say) can work on the unique values. Generalized ufuncs such as
+        # matmul combine values across the array.
+        other_args = {k: v for k, v in kwargs.items() if not (k == 'out' and v is None)}
+        elementwise = ufunc.signature is None and not other_args
+        if method != '__call__' or ufunc.nout > 1 or not elementwise:
+            # Reductions (np.sum of a mask, say), ufuncs with more than one
+            # output (divmod) and the rest work on the materialized array.
+            materialized = [numpy.asarray(x) if isinstance(x, VTKStructuredAxisArray)
+                            else x for x in inputs]
+            return getattr(ufunc, method)(*materialized, **kwargs)
 
         # Unary ufunc
         if len(inputs) == 1 and isinstance(inputs[0], VTKStructuredAxisArray):
@@ -155,7 +167,9 @@ class VTKStructuredAxisArray:
             self_input = None
             other_input = None
             for inp in inputs:
-                if isinstance(inp, VTKStructuredAxisArray):
+                # With two axis arrays, the first is self_input and the
+                # second other_input, so the same-axis case below sees both.
+                if self_input is None and isinstance(inp, VTKStructuredAxisArray):
                     self_input = inp
                 else:
                     other_input = inp
@@ -196,6 +210,27 @@ class VTKStructuredAxisArray:
     def __neg__(self):              return numpy.negative(self)
     def __pow__(self, other):       return numpy.power(self, other)
     def __rpow__(self, other):      return numpy.power(other, self)
+
+    # Comparisons stay lazy (a bool value per unique coordinate), and so do
+    # the bitwise operators that combine them into masks.
+    def __lt__(self, other):        return numpy.less(self, other)
+    def __le__(self, other):        return numpy.less_equal(self, other)
+    # An array is never None, so == and != with None give a bool
+    # rather than comparing element by element.
+    def __eq__(self, other):  return False if other is None else numpy.equal(self, other)
+    def __ne__(self, other):  return True if other is None else numpy.not_equal(self, other)
+    def __ge__(self, other):        return numpy.greater_equal(self, other)
+    def __gt__(self, other):        return numpy.greater(self, other)
+    def __and__(self, other):       return numpy.bitwise_and(self, other)
+    def __rand__(self, other):      return numpy.bitwise_and(other, self)
+    def __or__(self, other):        return numpy.bitwise_or(self, other)
+    def __ror__(self, other):       return numpy.bitwise_or(other, self)
+    def __xor__(self, other):       return numpy.bitwise_xor(self, other)
+    def __rxor__(self, other):      return numpy.bitwise_xor(other, self)
+    def __invert__(self):           return numpy.invert(self)
+    def __divmod__(self, other):    return numpy.divmod(self, other)
+    def __rdivmod__(self, other):   return numpy.divmod(other, self)
+    __hash__ = None
 
 
 class VTKStructuredPointArray(VTKDataArrayMixin):
@@ -381,7 +416,9 @@ class VTKStructuredPointArray(VTKDataArrayMixin):
             return NotImplemented
 
         axes = self._get_axis_arrays()
-        if axes is not None and not self._uses_dir_matrix():
+        # Ufuncs with more than one output (divmod) have no lazy form.
+        if (axes is not None and not self._uses_dir_matrix()
+                and ufunc.nout == 1):
             dims = tuple(len(a) for a in axes)
 
             # Unary ufunc — apply per-axis, stay lazy
@@ -456,8 +493,10 @@ class VTKStructuredPointArray(VTKDataArrayMixin):
     # comparison
     def __lt__(self, other):  return numpy.less(self, other)
     def __le__(self, other):  return numpy.less_equal(self, other)
-    def __eq__(self, other):  return numpy.equal(self, other)
-    def __ne__(self, other):  return numpy.not_equal(self, other)
+    # An array is never None, so == and != with None give a bool
+    # rather than comparing element by element.
+    def __eq__(self, other):  return False if other is None else numpy.equal(self, other)
+    def __ne__(self, other):  return True if other is None else numpy.not_equal(self, other)
     def __ge__(self, other):  return numpy.greater_equal(self, other)
     def __gt__(self, other):  return numpy.greater(self, other)
 

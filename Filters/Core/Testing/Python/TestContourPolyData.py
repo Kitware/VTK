@@ -45,15 +45,15 @@ class TestContourPolyData(Testing.vtkTest):
       cf.Update()
 
       pd = cf.GetOutput().GetPointData()
-      self.assertNotEqual(pd.GetArray("Temp"), None)
-      self.assertNotEqual(pd.GetArray("Pres"), None)
+      self.assertIsNotNone(pd.GetArray("Temp"))
+      self.assertIsNotNone(pd.GetArray("Pres"))
 
       cf.ComputeScalarsOff() # "Temp" array should not be in output
       cf.Update()
 
       pd = cf.GetOutput().GetPointData()
-      self.assertEqual(pd.GetArray("Temp"), None)
-      self.assertNotEqual(pd.GetArray("Pres"), None)
+      self.assertIsNone(pd.GetArray("Temp"))
+      self.assertIsNotNone(pd.GetArray("Pres"))
 
 if __name__ == "__main__":
   Testing.main([(TestContourPolyData, 'test')])
