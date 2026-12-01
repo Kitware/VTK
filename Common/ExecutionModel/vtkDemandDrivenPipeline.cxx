@@ -600,7 +600,7 @@ int vtkDemandDrivenPipeline::CheckDataObject(int port, vtkInformationVector* out
   vtkInformation* portInfo = this->Algorithm->GetOutputPortInformation(port);
   if (const char* dt = portInfo->Get(vtkDataObject::DATA_TYPE_NAME()))
   {
-    int incorrectdata = data && (!data->IsA(dt));
+    int incorrectdata = data && (!data->IsDataType(dt));
     // The output port specifies a data type.  Make sure the data
     // object exists and is of the right type.
     if (!data || incorrectdata)
@@ -757,7 +757,7 @@ int vtkDemandDrivenPipeline::InputTypeIsValid(int port, int index, vtkInformatio
       int size = info->Length(vtkAlgorithm::INPUT_REQUIRED_DATA_TYPE());
       for (int i = 0; i < size; ++i)
       {
-        if (input->IsA(info->Get(vtkAlgorithm::INPUT_REQUIRED_DATA_TYPE(), i)))
+        if (input->IsDataType(info->Get(vtkAlgorithm::INPUT_REQUIRED_DATA_TYPE(), i)))
         {
           foundMatch = true;
         }

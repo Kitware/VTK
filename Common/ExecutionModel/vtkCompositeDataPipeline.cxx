@@ -226,7 +226,7 @@ bool vtkCompositeDataPipeline::ShouldIterateOverInput(
           int size = inPortInfo->Length(vtkAlgorithm::INPUT_REQUIRED_DATA_TYPE());
           for (int j = 0; j < size; ++j)
           {
-            if (input->IsA(inPortInfo->Get(vtkAlgorithm::INPUT_REQUIRED_DATA_TYPE(), j)))
+            if (input->IsDataType(inPortInfo->Get(vtkAlgorithm::INPUT_REQUIRED_DATA_TYPE(), j)))
             {
               foundMatch = true;
             }

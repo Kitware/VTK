@@ -111,6 +111,7 @@ static const char* vtkDataObjectTypesStrings[] = {
   "vtkAMRDataObject",
   "vtkCartesianGrid",
   "vtkStatisticalModel",
+  "vtkExternalDataObject",
   nullptr,
 };
 
@@ -118,7 +119,7 @@ namespace
 {
 bool IsTypeIdValid(int typeId)
 {
-  return (typeId >= VTK_POLY_DATA && typeId <= VTK_STATISTICAL_MODEL);
+  return (typeId >= VTK_POLY_DATA && typeId <= VTK_EXTERNAL_DATA_OBJECT);
 }
 }
 
@@ -260,6 +261,9 @@ vtkDataObject* vtkDataObjectTypes::NewDataObject(int type)
       return nullptr;
     case VTK_STATISTICAL_MODEL:
       return vtkStatisticalModel::New();
+    case VTK_EXTERNAL_DATA_OBJECT:
+      // Abstract: its subclasses are made by the libraries that define them.
+      return nullptr;
     default:
       vtkLogF(WARNING, "Unknown data type '%d'", type);
       return nullptr;
@@ -325,7 +329,8 @@ int vtkDataObjectTypes::Validate()
     vtkDataObjectTypes::TypeIdIsA(VTK_UNSTRUCTURED_GRID, VTK_POINT_SET) &&
     vtkDataObjectTypes::TypeIdIsA(VTK_UNSTRUCTURED_GRID, VTK_DATA_SET) &&
     vtkDataObjectTypes::TypeIdIsA(VTK_CELL_GRID, VTK_DATA_OBJECT) &&
-    vtkDataObjectTypes::TypeIdIsA(VTK_STATISTICAL_MODEL, VTK_DATA_OBJECT))
+    vtkDataObjectTypes::TypeIdIsA(VTK_STATISTICAL_MODEL, VTK_DATA_OBJECT) &&
+    vtkDataObjectTypes::TypeIdIsA(VTK_EXTERNAL_DATA_OBJECT, VTK_DATA_OBJECT))
   {
     return EXIT_SUCCESS;
   }

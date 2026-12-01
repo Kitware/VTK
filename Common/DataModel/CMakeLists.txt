@@ -71,6 +71,7 @@ set(classes
   vtkDataAssemblyUtilities
   vtkDataObject
   vtkDataObjectCollection
+  vtkDataObjectSummary
   vtkDataObjectTree
   vtkDataObjectTreeIterator
   vtkDataObjectTypes
@@ -86,6 +87,7 @@ set(classes
   vtkEdgeTable
   vtkEmptyCell
   vtkExplicitStructuredGrid
+  vtkExternalDataObject
   vtkExtractStructuredGridHelper
   vtkFieldData
   vtkFindCellStrategy

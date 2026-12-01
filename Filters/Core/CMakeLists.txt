@@ -49,6 +49,7 @@ set(classes
   vtkExecutionTimer
   vtkExplicitStructuredGridCrop
   vtkExplicitStructuredGridToUnstructuredGrid
+  vtkExternalDataToDataObject
   vtkExtractCells
   vtkExtractCellsAlongPolyLine
   vtkExtractEdges

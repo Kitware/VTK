@@ -161,7 +161,8 @@ enum vtkTypesDataObject
   VTK_CELL_GRID = 49,
   VTK_AMR_DATA_OBJECT = 50,
   VTK_CARTESIAN_GRID = 51,
-  VTK_STATISTICAL_MODEL = 52
+  VTK_STATISTICAL_MODEL = 52,
+  VTK_EXTERNAL_DATA_OBJECT = 53
 };
 
 /*--------------------------------------------------------------------------*/

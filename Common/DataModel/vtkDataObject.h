@@ -115,6 +115,22 @@ public:
   virtual int GetDataObjectType() VTK_FUTURE_CONST { return VTK_DATA_OBJECT; }
 
   /**
+   * The name of this object's data type: GetClassName(), unless the type is
+   * not a C++ class (a type a vtkExternalDataObject subclass defines, such as
+   * a Python class). A filter whose output keeps its input's type checks
+   * `output->IsDataType(input->GetDataTypeName())`.
+   */
+  virtual const char* GetDataTypeName() { return this->GetClassName(); }
+
+  /**
+   * Whether this object is of the data type `name` or one derived from it:
+   * IsA(name), unless the type is not a C++ class. Executives check a filter's
+   * INPUT_REQUIRED_DATA_TYPE() and an output port's DATA_TYPE_NAME() with it.
+   * IsA(), which SafeDownCast() relies on, answers for C++ classes only.
+   */
+  virtual bool IsDataType(const char* name) { return this->IsA(name) != 0; }
+
+  /**
    * Used by Threaded ports to determine if they should initiate an
    * asynchronous update (still in development).
    */
