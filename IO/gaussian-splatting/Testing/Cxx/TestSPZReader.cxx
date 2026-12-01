@@ -40,7 +40,7 @@ std::vector<unsigned char> Gzip(const std::vector<unsigned char>& input)
   {
     return {};
   }
-  std::vector<unsigned char> compressed(compressBound(input.size()) + 32);
+  std::vector<unsigned char> compressed(compressBound(static_cast<uLong>(input.size())) + 32);
   stream.next_in = const_cast<unsigned char*>(input.data());
   stream.avail_in = static_cast<unsigned int>(input.size());
   stream.next_out = compressed.data();
