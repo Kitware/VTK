@@ -6,6 +6,7 @@
 #include "vtkDataArray.h"
 #include "vtkExecutive.h"
 #include "vtkNew.h"
+#include "vtkPLY.h"
 #include "vtkPLYReader.h"
 #include "vtkPointData.h"
 #include "vtkPolyData.h"
@@ -14,6 +15,8 @@
 
 #include <cstdlib>
 #include <iostream>
+#include <limits>
+#include <memory>
 #include <string>
 
 namespace
@@ -74,19 +77,41 @@ int TestCustomFields()
   {
     for (bool aliases : { false, true })
     {
-      std::string input = std::string("ply\nformat ") + formats[format] +
-        " 1.0\nelement vertex 2\nproperty float x\nproperty float y\nproperty float z\n";
-      input += aliases ? "property int8 signed_byte\nproperty uint8 unsigned_byte\n"
-                         "property int16 signed_short\nproperty uint16 unsigned_short\n"
-                         "property int32 signed_int\nproperty uint32 unsigned_int\n"
-                         "property float32 scale_0\nproperty float64 precise\n"
-                       : "property char signed_byte\nproperty uchar unsigned_byte\n"
-                         "property short signed_short\nproperty ushort unsigned_short\n"
-                         "property int signed_int\nproperty uint unsigned_int\n"
-                         "property float scale_0\nproperty double precise\n";
-      input += "property float scale_10\nproperty float scale_2\nproperty float scale_1\n"
-               "property list uchar int neighbors\nproperty float opacity\n"
-               "property uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n";
+      // Two vertices with positions, custom numeric scalars, numbered scale components,
+      // a skipped neighbors list, opacity, and RGB colors. Vary the file format and
+      // numeric type aliases; declare scale components out of order to test numeric grouping.
+      std::string input = vtk::format("ply\n"
+                                      "format {} 1.0\n"
+                                      "element vertex 2\n"
+                                      "property float x\n"
+                                      "property float y\n"
+                                      "property float z\n",
+        formats[format]);
+      input += aliases ? "property int8 signed_byte\n"
+                         "property uint8 unsigned_byte\n"
+                         "property int16 signed_short\n"
+                         "property uint16 unsigned_short\n"
+                         "property int32 signed_int\n"
+                         "property uint32 unsigned_int\n"
+                         "property float32 scale_0\n"
+                         "property float64 precise\n"
+                       : "property char signed_byte\n"
+                         "property uchar unsigned_byte\n"
+                         "property short signed_short\n"
+                         "property ushort unsigned_short\n"
+                         "property int signed_int\n"
+                         "property uint unsigned_int\n"
+                         "property float scale_0\n"
+                         "property double precise\n";
+      input += "property float scale_10\n"
+               "property float scale_2\n"
+               "property float scale_1\n"
+               "property list uchar int neighbors\n"
+               "property float opacity\n"
+               "property uchar red\n"
+               "property uchar green\n"
+               "property uchar blue\n"
+               "end_header\n";
       for (int i = 0; i < 2; ++i)
       {
         Append(input, static_cast<float>(i), format); // x
@@ -181,6 +206,63 @@ int TestCustomFields()
 }
 
 /**
+ * Skip ASCII lists without inspecting their unused storage metadata. Poison
+ * those fields explicitly so this does not depend on the allocator's contents.
+ */
+int TestUnstoredList()
+{
+  int numberOfElements = 0;
+  char** elementNames = nullptr;
+  // Three vertices with neighbor lists of lengths 0, 2, and 1, followed by scalar
+  // values 11, 22, and 33. Only the scalar values are requested; the lists are skipped.
+  const std::string input = "ply\n"
+                            "format ascii 1.0\n"
+                            "element vertex 3\n"
+                            "property list uchar int neighbors\n"
+                            "property int value\n"
+                            "end_header\n"
+                            "0 11\n"
+                            "2 42 43 22\n"
+                            "1 44 33\n";
+  std::unique_ptr<PlyFile, decltype(&vtkPLY::ply_close)> ply(
+    vtkPLY::ply_open_for_reading_from_string(input, &numberOfElements, &elementNames),
+    vtkPLY::ply_close);
+  CHECK(ply);
+  for (int i = 0; i < numberOfElements; ++i)
+  {
+    free(elementNames[i]);
+  }
+  free(elementNames);
+
+  // Request only the value property, stored as an int at offset zero in the destination.
+  PlyProperty valueProperty = { "value", PLY_INT, PLY_INT, 0, 0, 0, 0, 0 };
+  vtkPLY::ply_get_property(ply.get(), "vertex", &valueProperty);
+
+  // Find the neighbors list and verify that it is marked to be skipped.
+  auto* element = vtkPLY::find_element(ply.get(), "vertex");
+  CHECK(element);
+  int propertyIndex = -1;
+  auto* neighbors = vtkPLY::find_property(element, "neighbors", &propertyIndex);
+  CHECK(neighbors);
+  CHECK(element->store_prop[propertyIndex] == 0);
+
+  // Set unused storage metadata to invalid values so the test does not depend on
+  // uninitialized memory contents. Skipping the list must never use these fields.
+  neighbors->internal_type = std::numeric_limits<int>::max();
+  neighbors->offset = std::numeric_limits<int>::max();
+  neighbors->count_internal = std::numeric_limits<int>::max();
+  neighbors->count_offset = std::numeric_limits<int>::max();
+
+  for (int expected : { 11, 22, 33 })
+  {
+    int value = -1;
+    CHECK(vtkPLY::ascii_get_element(ply.get(), reinterpret_cast<char*>(&value)));
+    CHECK(value == expected);
+  }
+  return EXIT_SUCCESS;
+}
+
+/**
  * Reject mixed numeric types when grouping, and accept them as separate arrays.
  */
 int TestMixedPropertyTypes()
@@ -243,6 +325,7 @@ int TestTextureSeam()
 
 int TestPLYReaderCustomProperties(int, char*[])
 {
+  CHECK(TestUnstoredList() == EXIT_SUCCESS);
   CHECK(TestCustomFields() == EXIT_SUCCESS);
   CHECK(TestMixedPropertyTypes() == EXIT_SUCCESS);
   CHECK(TestTextureSeam() == EXIT_SUCCESS);

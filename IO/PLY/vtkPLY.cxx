@@ -1546,8 +1546,11 @@ bool vtkPLY::ascii_get_element(PlyFile* plyfile, char* elem_ptr)
 
       /* allocate space for an array of items and store a ptr to the array */
       list_count = int_val;
-      item_size = ply_type_size[prop->internal_type];
-      store_array = (char**)(elem_data + prop->offset);
+      if (store_it)
+      {
+        item_size = ply_type_size[prop->internal_type];
+        store_array = (char**)(elem_data + prop->offset);
+      }
 
       if (list_count == 0)
       {
