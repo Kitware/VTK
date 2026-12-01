@@ -238,7 +238,7 @@ def vtk_to_numpy(vtk_array):
             vtk_array.GetNumberOfComponents()
 
     # Get the data via the buffer interface
-    dtype = get_numpy_array_type(typ)
+    dtype = numpy.dtype(get_numpy_array_type(typ))
 
     # Implicit VTK arrays (vtkImplicitArray<BackendT>) compute values on
     # the fly and don't expose the C-level buffer protocol (tp_as_buffer).
@@ -248,6 +248,11 @@ def vtk_to_numpy(vtk_array):
     # handles both implicit and explicit arrays correctly.
     if hasattr(vtk_array, '__array__'):
         result = numpy.asarray(vtk_array)
+        # numpy reads the buffer before __array__, and the buffer of a
+        # vtkCharArray holds bytes ('S1'), so view it as the right dtype.
+        if (result.dtype != dtype
+                and result.dtype.itemsize == dtype.itemsize):
+            result = result.view(dtype)
         if shape[1] == 1:
             shape = (shape[0], )
         return result.reshape(shape)
@@ -310,8 +315,10 @@ def vtk_soa_to_numpy(vtk_array):
     # GetComponentBuffer returns a vtkAbstractBuffer which supports the Python
     # buffer protocol, so we can use numpy.asarray directly for zero-copy.
     # The buffers hold the array's capacity, which is larger than the number
-    # of tuples once the array has grown, so keep only the tuples.
-    return [numpy.asarray(vtk_array.GetComponentBuffer(c))[:n_tuples]
+    # of tuples once the array has grown, so keep only the tuples. They
+    # present char as bytes, so view them with the array's dtype.
+    dtype = numpy.dtype(get_numpy_array_type(vtk_array.GetDataType()))
+    return [numpy.asarray(vtk_array.GetComponentBuffer(c))[:n_tuples].view(dtype)
             for c in range(n_comps)]
 
 def numpy_to_vtk_soa(arrays, name=""):

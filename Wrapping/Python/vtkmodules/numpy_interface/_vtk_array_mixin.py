@@ -305,6 +305,9 @@ def register_template_overrides(mixin_cls, template_cls, name_prefix,
         # C long/ulong.
         'int8', 'int16', 'int32', 'intc', 'int64', 'longlong', 'int',
         'uint8', 'uint16', 'uint32', 'uintc', 'uint64', 'ulonglong', 'uint',
+        # C char is a separate instantiation from signed char (int8). numpy
+        # has no dtype for it, so its arrays use int8.
+        'char',
     ]
     # On every platform some dtype strings resolve to the same instantiation
     # (e.g. 'int32' and 'intc' when long is 64-bit, 'int64' and 'int' too;

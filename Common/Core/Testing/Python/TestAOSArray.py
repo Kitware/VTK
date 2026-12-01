@@ -21,6 +21,7 @@ except ImportError:
     vtkmodules.test.Testing.skip()
 
 from vtkmodules.numpy_interface.vtk_aos_array import VTKAOSArray
+from vtkmodules.numpy_interface.vtk_soa_array import VTKSOAArray
 from vtkmodules.util.numpy_support import numpy_to_vtk, vtk_to_numpy
 
 errors = 0
@@ -124,7 +125,7 @@ def test_template_override_dedup():
         dt: make_fake(f'Fake_{dt}')
         for dt in ['float32', 'float64', 'int8', 'int16', 'int32', 'intc',
                    'int64', 'longlong', 'uint8', 'uint16', 'uint32', 'uintc',
-                   'uint64', 'ulonglong']
+                   'uint64', 'ulonglong', 'char']
     }
     # Alias the pythonic names to the sized instantiations, as on Windows
     # where 'int32', 'int' both resolve to the C long instantiation.
@@ -135,8 +136,8 @@ def test_template_override_dedup():
 
     register_template_overrides(FakeMixin, fake_template, 'Fake')
 
-    check(len(calls) == 14,
-          f"expected 14 override calls (16 dtype strings, 2 aliased), got {len(calls)}")
+    check(len(calls) == 15,
+          f"expected 15 override calls (17 dtype strings, 2 aliased), got {len(calls)}")
     overridden = {}
     for base, sub in calls:
         check(base not in overridden,
@@ -822,6 +823,34 @@ def test_numpy_owned_memory_no_warning():
     print("  test_numpy_owned_memory_no_warning PASSED")
 
 test_numpy_owned_memory_no_warning()
+
+# vtkCharArray
+# -------------------------------------------------------------------
+def test_char_array():
+    """vtkCharArray (C char) gets the mixin too. numpy has no dtype for C
+    char, so its values are int8, as with vtk_to_numpy()."""
+    from vtkmodules.vtkCommonCore import vtkCharArray, vtkSOADataArrayTemplate
+    # C char is unsigned on some platforms (Linux on ARM), so use values
+    # that are the same signed and unsigned.
+    values = np.array([5, 0, 7, 65], dtype=np.int8)
+    for cls, mixin in ((vtkCharArray, VTKAOSArray),
+                       (vtkSOADataArrayTemplate["char"], VTKSOAArray)):
+        name = cls.__name__
+        arr = cls()
+        arr.SetNumberOfTuples(len(values))
+        for i, v in enumerate(values):
+            arr.SetTuple1(i, int(v))
+        check(isinstance(arr, mixin), f"{name} is not a {mixin.__name__}")
+        check(arr.dtype == np.int8, f"{name} dtype is {arr.dtype}")
+        check(arr.sum() == values.sum(), f"{name} sum is {arr.sum()}")
+        check(np.array_equal(arr * 2, values * 2), f"{name} * 2 mismatch")
+        check(np.array_equal(arr[arr > 0], values[values > 0]),
+              f"{name} masked selection mismatch")
+        check(np.array_equal(vtk_to_numpy(arr), values),
+              f"vtk_to_numpy({name}) mismatch")
+    print("  test_char_array PASSED")
+
+test_char_array()
 
 
 # -------------------------------------------------------------------
