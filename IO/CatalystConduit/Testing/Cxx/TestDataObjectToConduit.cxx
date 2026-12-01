@@ -1392,6 +1392,48 @@ bool TestComposite()
 }
 
 //----------------------------------------------------------------------------
+// A null partition has no mesh and must be skipped, also when it is the only
+// partition of its entry, which is how a null block of a converted
+// vtkMultiBlockDataSet is stored.
+bool TestNullPartition()
+{
+  vtkNew<vtkImageData> image;
+  image->SetDimensions(2, 3, 1);
+
+  vtkNew<vtkPartitionedDataSet> pds;
+  pds->SetPartition(0, image);
+  pds->SetPartition(1, nullptr);
+
+  vtkNew<vtkPartitionedDataSet> onlyNull;
+  onlyNull->SetPartition(0, nullptr);
+
+  vtkNew<vtkPartitionedDataSetCollection> pdc;
+  pdc->SetPartitionedDataSet(0, pds);
+  pdc->SetPartitionedDataSet(1, onlyNull);
+
+  conduit_cpp::Node node;
+  if (!vtkDataObjectToConduit::FillConduitNode(pdc, node))
+  {
+    std::cerr << "FillConduitNode failed for TestNullPartition" << std::endl;
+    return false;
+  }
+
+  bool is_success = true;
+  for (conduit_index_t childId = 0; childId < node.number_of_children(); ++childId)
+  {
+    const auto mesh_node = node.child(childId);
+    conduit_cpp::Node info;
+    if (mesh_node.name() != "assembly" && !conduit_cpp::Blueprint::verify("mesh", mesh_node, info))
+    {
+      std::cerr << "Invalid mesh " << mesh_node.name() << " for TestNullPartition" << std::endl;
+      info.print();
+      is_success = false;
+    }
+  }
+  return is_success;
+}
+
+//----------------------------------------------------------------------------
 bool TestAssembly()
 {
   // Test PDC Assembly
@@ -1519,6 +1561,7 @@ int TestDataObjectToConduit(int argc, char* argv[])
   is_success &= ::TestPolyDataPolygon();
   is_success &= ::TestPointSet();
   is_success &= ::TestComposite();
+  is_success &= ::TestNullPartition();
   is_success &= ::TestAssembly();
   is_success &= ::TestSOAPoints();
 

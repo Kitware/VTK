@@ -35,7 +35,8 @@ int TestDataObjectToPartitionedDataSetCollection(int, char*[])
   auto output = vtkPartitionedDataSetCollection::SafeDownCast(converter->GetOutputDataObject(0));
   if (output == nullptr || output->GetNumberOfPartitionedDataSets() != 3 ||
     vtkPolyData::SafeDownCast(output->GetPartitionedDataSet(0)->GetPartition(0)) == nullptr ||
-    output->GetPartitionedDataSet(1)->GetNumberOfPartitions() != 0 ||
+    output->GetPartitionedDataSet(1)->GetNumberOfPartitions() != 1 ||
+    output->GetPartitionedDataSet(1)->GetPartitionAsDataObject(0) != nullptr ||
     vtkUnstructuredGrid::SafeDownCast(output->GetPartitionedDataSet(2)->GetPartition(0)) == nullptr)
   {
     vtkLogF(ERROR, "Failed to convert multiblock!");

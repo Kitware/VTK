@@ -3,6 +3,8 @@
 #include "vtkInformationVariantVectorKey.h"
 
 #include "vtkInformation.h" // For vtkErrorWithObjectMacro
+#include "vtkInformationKeyText.h"
+#include "vtkStringFormatter.h"
 #include "vtkVariant.h"
 
 #include <vector>
@@ -144,4 +146,35 @@ void vtkInformationVariantVectorKey::Print(ostream& os, vtkInformation* info)
     }
   }
 }
+
+//------------------------------------------------------------------------------
+bool vtkInformationVariantVectorKey::GetValueAsString(vtkInformation* info, std::string& text)
+{
+  if (!this->Has(info))
+  {
+    return false;
+  }
+  text.clear();
+  for (int i = 0, length = this->Length(info); i < length; ++i)
+  {
+    text += (i > 0 ? " " : "") + vtkInformationKeyText::GetTypedVariantText(this->Get(info, i));
+  }
+  return true;
+}
+
+//------------------------------------------------------------------------------
+bool vtkInformationVariantVectorKey::SetValueFromString(
+  vtkInformation* info, const std::string& text)
+{
+  std::vector<vtkVariant> values;
+  for (const std::string& value : vtkInformationKeyText::Split(text))
+  {
+    values.push_back(vtkInformationKeyText::GetTypedVariant(value));
+  }
+  // A null pointer would remove the key instead of setting an empty vector.
+  const vtkVariant none;
+  this->Set(info, values.empty() ? &none : values.data(), static_cast<int>(values.size()));
+  return true;
+}
+
 VTK_ABI_NAMESPACE_END

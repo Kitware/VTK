@@ -3,6 +3,8 @@
 #include "vtkInformationIntegerVectorKey.h"
 
 #include "vtkInformation.h" // For vtkErrorWithObjectMacro
+#include "vtkInformationKeyText.h"
+#include "vtkStringFormatter.h"
 
 #include <algorithm>
 #include <vector>
@@ -172,4 +174,32 @@ int* vtkInformationIntegerVectorKey::GetWatchAddress(vtkInformation* info)
     static_cast<vtkInformationIntegerVectorValue*>(this->GetAsObjectBase(info));
   return (v && !v->Value.empty()) ? v->Value.data() : nullptr;
 }
+
+//------------------------------------------------------------------------------
+bool vtkInformationIntegerVectorKey::GetValueAsString(vtkInformation* info, std::string& text)
+{
+  if (!this->Has(info))
+  {
+    return false;
+  }
+  text.clear();
+  const int* values = this->Get(info);
+  for (int i = 0, length = this->Length(info); i < length; ++i)
+  {
+    text += (i > 0 ? " " : "") + vtk::to_string(values[i]);
+  }
+  return true;
+}
+
+//------------------------------------------------------------------------------
+bool vtkInformationIntegerVectorKey::SetValueFromString(
+  vtkInformation* info, const std::string& text)
+{
+  const std::vector<int> values = vtkInformationKeyText::ParseValues<int>(text);
+  // A null pointer would remove the key instead of setting an empty vector.
+  const int none = 0;
+  this->Set(info, values.empty() ? &none : values.data(), static_cast<int>(values.size()));
+  return true;
+}
+
 VTK_ABI_NAMESPACE_END

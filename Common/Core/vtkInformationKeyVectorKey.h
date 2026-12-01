@@ -63,6 +63,14 @@ public:
    */
   void Print(ostream& os, vtkInformation* info) override;
 
+  ///@{
+  /**
+   * Write the value as text, and read it back. See vtkInformationKey.
+   */
+  bool GetValueAsString(vtkInformation* info, std::string& text) override;
+  bool SetValueFromString(vtkInformation* info, const std::string& text) override;
+  ///@}
+
 private:
   vtkInformationKeyVectorKey(const vtkInformationKeyVectorKey&) = delete;
   void operator=(const vtkInformationKeyVectorKey&) = delete;

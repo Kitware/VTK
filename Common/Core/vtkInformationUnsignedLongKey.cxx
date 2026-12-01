@@ -3,6 +3,8 @@
 #include "vtkInformationUnsignedLongKey.h"
 
 #include "vtkInformation.h"
+#include "vtkInformationKeyText.h"
+#include "vtkStringFormatter.h"
 
 //------------------------------------------------------------------------------
 VTK_ABI_NAMESPACE_BEGIN
@@ -97,4 +99,24 @@ unsigned long* vtkInformationUnsignedLongKey::GetWatchAddress(vtkInformation* in
   }
   return nullptr;
 }
+
+//------------------------------------------------------------------------------
+bool vtkInformationUnsignedLongKey::GetValueAsString(vtkInformation* info, std::string& text)
+{
+  if (!this->Has(info))
+  {
+    return false;
+  }
+  text = vtk::to_string(this->Get(info));
+  return true;
+}
+
+//------------------------------------------------------------------------------
+bool vtkInformationUnsignedLongKey::SetValueFromString(
+  vtkInformation* info, const std::string& text)
+{
+  this->Set(info, vtkInformationKeyText::ParseValue<unsigned long>(text));
+  return true;
+}
+
 VTK_ABI_NAMESPACE_END

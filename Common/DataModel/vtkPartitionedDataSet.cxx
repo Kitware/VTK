@@ -69,7 +69,7 @@ void vtkPartitionedDataSet::RemoveNullPartitions()
   unsigned int next = 0;
   for (unsigned int cc = 0; cc < this->GetNumberOfPartitions(); ++cc)
   {
-    auto ds = this->GetPartition(cc);
+    auto ds = this->GetPartitionAsDataObject(cc);
     if (ds)
     {
       if (next < cc)

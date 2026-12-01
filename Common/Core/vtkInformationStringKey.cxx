@@ -3,6 +3,8 @@
 #include "vtkInformationStringKey.h"
 
 #include "vtkInformation.h"
+#include "vtkInformationKeyText.h"
+#include "vtkStringFormatter.h"
 
 #include <string>
 
@@ -94,4 +96,24 @@ void vtkInformationStringKey::Print(ostream& os, vtkInformation* info)
     os << this->Get(info);
   }
 }
+
+//------------------------------------------------------------------------------
+bool vtkInformationStringKey::GetValueAsString(vtkInformation* info, std::string& text)
+{
+  if (!this->Has(info))
+  {
+    return false;
+  }
+  const char* value = this->Get(info);
+  text = value ? value : "";
+  return true;
+}
+
+//------------------------------------------------------------------------------
+bool vtkInformationStringKey::SetValueFromString(vtkInformation* info, const std::string& text)
+{
+  this->Set(info, text);
+  return true;
+}
+
 VTK_ABI_NAMESPACE_END

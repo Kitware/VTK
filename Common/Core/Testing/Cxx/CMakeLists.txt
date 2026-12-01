@@ -135,6 +135,7 @@ vtk_add_test_cxx(vtkCommonCoreCxxTests tests
   TestGenericDataArrayAPI.cxx
   TestGlobalStaticvtkObject.cxx
   TestInformationKeyLookup.cxx
+  TestInformationKeyText.cxx
   TestInherits.cxx
   TestKeys.cxx
   TestLogger.cxx

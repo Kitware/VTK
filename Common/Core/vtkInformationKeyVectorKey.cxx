@@ -3,6 +3,9 @@
 #include "vtkInformationKeyVectorKey.h"
 
 #include "vtkInformation.h"
+#include "vtkInformationKeyLookup.h"
+#include "vtkInformationKeyText.h"
+#include "vtkStringFormatter.h"
 #include <algorithm> // find()
 #include <vector>
 
@@ -174,4 +177,43 @@ void vtkInformationKeyVectorKey::Print(ostream& os, vtkInformation* info)
     }
   }
 }
+
+//------------------------------------------------------------------------------
+bool vtkInformationKeyVectorKey::GetValueAsString(vtkInformation* info, std::string& text)
+{
+  if (!this->Has(info))
+  {
+    return false;
+  }
+  // Each key as "Location.Name".
+  text.clear();
+  for (int i = 0, length = this->Length(info); i < length; ++i)
+  {
+    vtkInformationKey* key = this->Get(info, i);
+    text += (i > 0 ? " " : "") + std::string(key->GetLocation()) + "." + key->GetName();
+  }
+  return true;
+}
+
+//------------------------------------------------------------------------------
+bool vtkInformationKeyVectorKey::SetValueFromString(vtkInformation* info, const std::string& text)
+{
+  this->Remove(info);
+  for (const std::string& keyId : vtkInformationKeyText::Split(text))
+  {
+    const size_t dot = keyId.find('.');
+    if (dot == std::string::npos)
+    {
+      continue;
+    }
+    // A key whose class is not loaded is skipped.
+    if (vtkInformationKey* key =
+          vtkInformationKeyLookup::Find(keyId.substr(dot + 1), keyId.substr(0, dot)))
+    {
+      this->Append(info, key);
+    }
+  }
+  return true;
+}
+
 VTK_ABI_NAMESPACE_END

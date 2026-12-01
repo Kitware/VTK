@@ -21,6 +21,8 @@
 #include "vtkObject.h"           // Need vtkTypeMacro
 #include "vtkObjectBase.h"
 
+#include <string> // For std::string
+
 VTK_ABI_NAMESPACE_BEGIN
 class vtkInformation;
 class vtkCommonInformationKeyManager;
@@ -95,6 +97,19 @@ public:
    */
   void Print(vtkInformation* info);
   virtual void Print(ostream& os, vtkInformation* info);
+  ///@}
+
+  ///@{
+  /**
+   * Write the value of this key in an information object as text, and read it
+   * back. Values of a vector are separated by spaces. A string is written as is
+   * when it is the only value, and encoded when it is one of several (see
+   * vtkInformationKeyText). The defaults return false: they are for keys whose
+   * value cannot be written as text, which hold an object, a pointer or a
+   * nested vtkInformation. SetValueFromString replaces the value.
+   */
+  virtual bool GetValueAsString(vtkInformation* info, std::string& text);
+  virtual bool SetValueFromString(vtkInformation* info, const std::string& text);
   ///@}
 
   /**

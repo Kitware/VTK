@@ -63,6 +63,7 @@ vtk_add_test_cxx(vtkFiltersCoreCxxTests tests
   TestImplicitProjectOnPlaneDistance.cxx
   TestMaskPoints.cxx,NO_VALID
   TestMaskPointsModes.cxx
+  TestMultiBlockRoundTrip.cxx,NO_VALID
   TestNamedComponents.cxx,NO_VALID
   TestPartitionedDataSetCollectionConvertors.cxx,NO_VALID
   TestPlaneCutter.cxx,NO_VALID
@@ -140,6 +141,7 @@ if (TARGET VTK::ParallelMPI)
     TESTING_DATA
     TestAppendFilterDistributed.cxx,NO_VALID
     TestCleanPolyDataWithGhostCells.cxx
+    TestConvertToPartitionedDataSetCollectionDistributed.cxx,NO_VALID
   )
 
   vtk_test_cxx_executable(vtkFiltersCoreCxxTests-MPI mpi_test)

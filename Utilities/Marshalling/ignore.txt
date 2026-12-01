@@ -93,6 +93,7 @@ Common/Core/vtkInformationInternals.h
 Common/Core/vtkInformationIterator.h
 Common/Core/vtkInformationKey.h
 Common/Core/vtkInformationKeyLookup.h
+Common/Core/vtkInformationKeyText.h
 Common/Core/vtkInformationKeyVectorKey.h
 Common/Core/vtkInformationObjectBaseKey.h
 Common/Core/vtkInformationObjectBaseVectorKey.h

@@ -3,6 +3,8 @@
 #include "vtkInformationDoubleVectorKey.h"
 
 #include "vtkInformation.h" // For vtkErrorWithObjectMacro
+#include "vtkInformationKeyText.h"
+#include "vtkStringFormatter.h"
 
 #include <vector>
 
@@ -140,4 +142,32 @@ void vtkInformationDoubleVectorKey::Print(ostream& os, vtkInformation* info)
     }
   }
 }
+
+//------------------------------------------------------------------------------
+bool vtkInformationDoubleVectorKey::GetValueAsString(vtkInformation* info, std::string& text)
+{
+  if (!this->Has(info))
+  {
+    return false;
+  }
+  text.clear();
+  const double* values = this->Get(info);
+  for (int i = 0, length = this->Length(info); i < length; ++i)
+  {
+    text += (i > 0 ? " " : "") + vtk::to_string(values[i]);
+  }
+  return true;
+}
+
+//------------------------------------------------------------------------------
+bool vtkInformationDoubleVectorKey::SetValueFromString(
+  vtkInformation* info, const std::string& text)
+{
+  const std::vector<double> values = vtkInformationKeyText::ParseValues<double>(text);
+  // A null pointer would remove the key instead of setting an empty vector.
+  const double none = 0;
+  this->Set(info, values.empty() ? &none : values.data(), static_cast<int>(values.size()));
+  return true;
+}
+
 VTK_ABI_NAMESPACE_END

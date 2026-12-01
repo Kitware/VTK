@@ -9,11 +9,13 @@
 #include <vtkFieldData.h>
 #include <vtkIntArray.h>
 #include <vtkMultiBlockDataSet.h>
+#include <vtkMultiPieceDataSet.h>
 #include <vtkNew.h>
 #include <vtkPartitionedDataSet.h>
 #include <vtkPartitionedDataSetCollection.h>
 #include <vtkSelectionSource.h>
 #include <vtkSphereSource.h>
+#include <vtkTable.h>
 
 #include <iostream>
 
@@ -114,6 +116,36 @@ int TestExtractBlockMultiBlock()
   return EXIT_SUCCESS;
 }
 
+// Extracting some pieces prunes the vtkMultiPieceDataSet, which must keep a
+// piece that is not a vtkDataSet.
+int TestExtractBlockNonDataSetPiece()
+{
+  vtkNew<vtkTable> table;
+  vtkNew<vtkMultiPieceDataSet> pieces;
+  pieces->SetPiece(0, ::GetSphere(0, 0, 0));
+  pieces->SetPiece(1, table);
+  pieces->SetPiece(2, ::GetSphere(1, 0, 0));
+  vtkNew<vtkMultiBlockDataSet> mb;
+  mb->SetBlock(0, pieces);
+
+  vtkNew<vtkExtractBlock> eb;
+  eb->SetInputDataObject(mb);
+  eb->PruneOutputOn();
+  eb->AddIndex(3); // the table, piece #1
+  eb->AddIndex(4); // the second sphere, piece #2
+  eb->Update();
+
+  auto output = vtkMultiPieceDataSet::SafeDownCast(
+    vtkMultiBlockDataSet::SafeDownCast(eb->GetOutput())->GetBlock(0));
+  if (!output || output->GetNumberOfPieces() != 2 ||
+    !vtkTable::SafeDownCast(output->GetPieceAsDataObject(0)))
+  {
+    std::cerr << "The vtkTable piece was lost when pruning the extracted pieces." << std::endl;
+    return EXIT_FAILURE;
+  }
+  return EXIT_SUCCESS;
+}
+
 int TestExtractBlockPartitionedDataSetCollection()
 {
   vtkNew<vtkPartitionedDataSetCollection> pdc;
@@ -156,7 +188,8 @@ int TestExtractBlockPartitionedDataSetCollection()
 int TestExtractBlock(int vtkNotUsed(argc), char* vtkNotUsed(argv)[])
 {
   if (TestExtractBlockMultiBlock() != EXIT_SUCCESS ||
-    TestExtractBlockPartitionedDataSetCollection() != EXIT_SUCCESS)
+    TestExtractBlockPartitionedDataSetCollection() != EXIT_SUCCESS ||
+    TestExtractBlockNonDataSetPiece() != EXIT_SUCCESS)
   {
     return EXIT_FAILURE;
   }
