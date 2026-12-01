@@ -686,7 +686,7 @@ bool vtkOpenGLPointGaussianMapperHelper::SortSplatsGPU(vtkRenderer* ren, const d
       return false;
     }
   }
-  const unsigned int count = this->Internals->PointIds.size();
+  const unsigned int count = static_cast<unsigned int>(this->Internals->PointIds.size());
   const unsigned int paddedCount = vtkMath::NearestPowerOfTwo(count);
   auto* positions = this->VBOs->GetVBO("vertexMC");
   GLint64 maxStorageSize;

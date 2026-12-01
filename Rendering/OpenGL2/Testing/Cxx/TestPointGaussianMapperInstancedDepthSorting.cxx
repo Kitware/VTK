@@ -147,9 +147,9 @@ int TestPointGaussianMapperInstancedDepthSorting(int, char*[])
         const int id = 2 * i;
         for (int c = 0; c < 3; ++c)
         {
-          const double sh = ((i == 0 && c == 0) || (i == 1 && c == 1)) ? 0.2 : 1.0 / 255;
-          rgb[i][c] =
-            std::clamp(colors->GetComponent(id, c) / 255.0 + 0.48860251 * viewZ * sh, 0.0, 1.0);
+          const double shCoefficient = ((i == 0 && c == 0) || (i == 1 && c == 1)) ? 0.2 : 1.0 / 255;
+          rgb[i][c] = std::clamp(
+            colors->GetComponent(id, c) / 255.0 + 0.48860251 * viewZ * shCoefficient, 0.0, 1.0);
         }
       }
       const int near = (change >= 3 ? viewZ < 0 : viewZ > 0) ? 0 : 1;
