@@ -238,7 +238,9 @@ public:
 
       // KHR_gaussian_splatting extension
       // The splat attributes (KHR_gaussian_splatting:ROTATION, SCALE, OPACITY and SH_DEGREE_*)
-      // are loaded as regular primitive attributes in the point data of the primitive geometry.
+      // are loaded in the point data of the primitive geometry. ROTATION is converted to
+      // VTK quaternion order. Base RGB scalars (color) and packed SH arrays (sh_degree_1
+      // through sh_degree_3) are also generated for vtkPointGaussianMapper.
       struct KHRGaussianSplatting
       {
         std::string Kernel;

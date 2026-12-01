@@ -32,6 +32,14 @@
  * You could also use vtkGLTFReader::GetTexture, to access the image data that was loaded from
  * the glTF 2.0 document.
  *
+ * KHR_gaussian_splatting attributes are available in each primitive's point data.
+ * ROTATION uses VTK quaternion order (w, x, y, z). The active unsigned-char RGB
+ * scalars named "color" are derived from SH degree zero. Complete SH degrees 1 through 3
+ * are also packed into unsigned-char arrays "sh_degree_1", "sh_degree_2", and "sh_degree_3"
+ * for use with vtkPointGaussianMapper. The original SH coefficient arrays are retained.
+ * When applying node transforms, callers must also account for their effect on splat
+ * rotations and scales; these attributes are not transformed by this reader.
+ *
  * This reader only supports assets that use the 2.x version of the glTF specification.
  *
  * If Stream is not nullptr, it will have priority against FileName.

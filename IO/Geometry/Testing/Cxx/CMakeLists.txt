@@ -128,6 +128,11 @@ vtk_add_test_cxx(vtkIOGeometryCxxTests tests
 )
 
 vtk_add_test_cxx(vtkIOGeometryCxxTests tests
+  TestGLTFReaderGaussianSphericalHarmonics.cxx,NO_VALID,NO_OUTPUT
+  DATA{../../../../Testing/Data/GaussianSplatting/hornedlizard_small_d3.glb}
+)
+
+vtk_add_test_cxx(vtkIOGeometryCxxTests tests
   TestGLTFReaderGeometry,TestGLTFReaderGeometry.cxx DATA{../Data/glTF/Triangle/Triangle.gltf,simpleTriangle.bin}
 )
 
