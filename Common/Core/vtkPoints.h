@@ -169,6 +169,8 @@ public:
   /**
    * Insert point into object. Range checking performed and memory
    * allocated as necessary.
+   * You should call Modified() finally after inserting points
+   * using this method as it will not do it itself.
    */
   void InsertPoint(vtkIdType id, const float x[3]) VTK_EXPECTS(0 <= id)
   {
@@ -185,6 +187,8 @@ public:
    * Copy the points indexed in srcIds from the source array to the tuple
    * locations indexed by dstIds in this array.
    * Note that memory allocation is performed as necessary to hold the data.
+   * You should call Modified() finally after inserting points
+   * using this method as it will not do it itself.
    */
   void InsertPoints(vtkIdList* dstIds, vtkIdList* srcIds, vtkPoints* source)
   {
@@ -195,18 +199,24 @@ public:
    * Copy n consecutive points starting at srcStart from the source array to
    * this array, starting at the dstStart location.
    * Note that memory allocation is performed as necessary to hold the data.
+   * You should call Modified() finally after inserting points
+   * using this method as it will not do it itself.
    */
   void InsertPoints(vtkIdType dstStart, vtkIdType n, vtkIdType srcStart, vtkPoints* source)
   {
     this->Data->InsertTuples(dstStart, n, srcStart, source->Data);
   }
 
+  ///@{
   /**
    * Insert point into next available slot. Returns id of slot.
+   * You should call Modified() finally after inserting points
+   * using this method as it will not do it itself.
    */
   vtkIdType InsertNextPoint(const float x[3]) { return this->Data->InsertNextTuple(x); }
   vtkIdType InsertNextPoint(const double x[3]) { return this->Data->InsertNextTuple(x); }
   vtkIdType InsertNextPoint(double x, double y, double z);
+  ///@}
 
   /**
    * Specify the number of points for this object to hold. Does an
@@ -263,6 +273,8 @@ public:
    * Update the modification time for this object and its Data.
    * As this object acts as a shell around a DataArray and
    * forwards Set methods it needs to forward Modified as well.
+   * Not that many methods in this class do not call Modified and require
+   * users to call it, please check individual methods documentation.
    */
   void Modified() override;
 
