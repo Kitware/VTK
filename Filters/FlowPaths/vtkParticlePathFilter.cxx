@@ -64,6 +64,7 @@ int vtkParticlePathFilter::Initialize(
   int retVal = this->Superclass::Initialize(request, inputVector, outputVector);
 
   this->Paths.clear();
+  this->UnusedIndices = {};
 
   this->Points = vtkSmartPointer<vtkPointSet>::New();
   vtkNew<vtkPoints> points;

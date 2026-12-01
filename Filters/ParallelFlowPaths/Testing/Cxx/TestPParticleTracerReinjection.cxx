@@ -244,7 +244,19 @@ int TestPParticleTracerReinjection(int argc, char* argv[])
 
   vtkNew<vtkParticlePathFilter> pathFilter;
   ::Setup(pathFilter.Get(), source, seeds);
-  ok &= ::CheckPaths(::Run(pathFilter.Get(), controller), controller);
+  vtkSmartPointer<vtkPolyData> paths = ::Run(pathFilter.Get(), controller);
+  ok &= ::CheckPaths(paths, controller);
+  // A second run must give the same output: nothing may carry over from the first run.
+  pathFilter->Modified();
+  vtkSmartPointer<vtkPolyData> rerunPaths = ::Run(pathFilter.Get(), controller);
+  ok &= ::CheckPaths(rerunPaths, controller);
+  if (rerunPaths->GetNumberOfPoints() != paths->GetNumberOfPoints())
+  {
+    vtkLog(ERROR,
+      "The second run of vtkParticlePathFilter has "
+        << rerunPaths->GetNumberOfPoints() << " points instead of " << paths->GetNumberOfPoints());
+    ok = false;
+  }
 
   int localFailure = ok ? 0 : 1;
   int failures = 0;
