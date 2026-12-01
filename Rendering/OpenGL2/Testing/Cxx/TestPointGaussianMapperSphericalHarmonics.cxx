@@ -368,6 +368,8 @@ int TestPointGaussianMapperSphericalHarmonics(int, char*[])
   // Reuse the window so WebGL keeps one context and its matching VTK state cache
   // on the browser canvas. Each check still creates independent scene objects.
   vtkNew<vtkRenderWindow> window;
+  // Preserve the requested pixel dimensions despite native window size constraints.
+  window->OffScreenRenderingOn();
   CHECK(TestSHDegrees(window) == EXIT_SUCCESS);
   CHECK(TestViewingRays(window) == EXIT_SUCCESS);
   for (const bool instancing : InstancingModes)

@@ -114,6 +114,8 @@ int TestPointGaussianMapperInstancedDepthSorting(int, char*[])
   camera->SetParallelScale(1);
   camera->SetFocalPoint(0, 0, 0);
   vtkNew<vtkRenderWindow> window;
+  // Preserve the requested pixel dimensions despite native window size constraints.
+  window->OffScreenRenderingOn();
   window->AddRenderer(renderer);
   // An odd size puts the center pixel exactly at the Gaussian centers.
   window->SetSize(65, 65);
