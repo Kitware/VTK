@@ -26,8 +26,6 @@ int TestComputeHTGVolume(int argc, char* argv[])
   vtkNew<vtkRenderWindow> renWin;
   renWin->SetWindowName(__func__);
   renWin->SetMultiSamples(0);
-  renWin->SetSize(300, 300);
-  renWin->Initialize();
 
   vtkSmartPointer<vtkRenderer> renderer = vtkSmartPointer<vtkRenderer>::New();
   renderer->SetBackground(0.2, 0.3, 0.4);
@@ -59,7 +57,7 @@ int TestComputeHTGVolume(int argc, char* argv[])
 
   vtkNew<vtkWebGPUAMRMapper> hyperTreeGridMapper;
   hyperTreeGridMapper->SetInputData(htg);
-  hyperTreeGridMapper->SetSamplingRateScale(0.1);
+  hyperTreeGridMapper->SetSamplingRate(1);
 
   vtkNew<vtkColorTransferFunction> ctf;
   ctf->AddRGBPoint(0.0, 1.0, 0.0, 0.0);
@@ -92,11 +90,11 @@ int TestComputeHTGVolume(int argc, char* argv[])
 
   renWin->Render();
 
-  const int retVal = 0; // vtkRegressionTestImage(renWin);
-                        // if (retVal == vtkRegressionTester::DO_INTERACTOR)
-                        // {
-  iren->Start();
-  // }
+  const int retVal = vtkRegressionTestImage(renWin);
+  if (retVal == vtkRegressionTester::DO_INTERACTOR)
+  {
+    iren->Start();
+  }
 
   return !retVal;
 }

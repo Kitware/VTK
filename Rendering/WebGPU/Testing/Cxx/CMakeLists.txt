@@ -15,7 +15,10 @@ vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   TestDeepFramebufferTransparency.cxx,NO_DATA,NO_VALID
   TestComputeFrustumCulling.cxx,NO_DATA,NO_VALID
   TestSelectorPropIds.cxx,NO_DATA,NO_VALID
+  TestComputeAMR3DVolume.cxx
   TestShaderCompilationMessages.cxx,NO_DATA,NO_VALID,WASM_ALLOW_ERROR_OUTPUT
+  TestComputeHTG3DVolumeInterface.cxx
+  TestComputeHTGVolume.cxx,NO_DATA,NO_SERDES
   TestComputeOcclusionCulling.cxx,NO_DATA,NO_VALID
   TestComputeOcclusionCullingResize.cxx,NO_DATA,NO_VALID
   TestComputeOcclusionCullingToneMapping.cxx,NO_DATA,NO_VALID
@@ -63,6 +66,7 @@ vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   TestComputeTriangulationVerifyPointIds,TestComputeTriangulation.cxx,NO_DATA,NO_VALID)
 
 vtk_test_cxx_executable(vtkRenderingWebGPUCxxTests tests)
+
 set_property(TEST
   VTK::RenderingWebGPUCxx-TestDeepFramebufferImageBasedLighting
   VTK::RenderingWebGPUCxx-TestDeepFramebufferOpaqueOcclusion
