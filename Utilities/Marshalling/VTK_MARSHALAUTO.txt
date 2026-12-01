@@ -621,6 +621,7 @@ Rendering/Core/vtkHardwareWindow.h
 Rendering/Core/vtkImageActor.h
 Rendering/Core/vtkImageMapper.h
 Rendering/Core/vtkImageMapper3D.h
+Rendering/Core/vtkImageProcessingPass.h
 Rendering/Core/vtkImageProperty.h
 Rendering/Core/vtkImageSlice.h
 Rendering/Core/vtkImageSliceMapper.h
@@ -734,7 +735,6 @@ Rendering/OpenGL2/vtkFramebufferPass.h
 Rendering/OpenGL2/vtkGaussianBlurPass.h
 Rendering/OpenGL2/vtkHexagonalBokehBlurPass.h
 Rendering/OpenGL2/vtkHiddenLineRemovalPass.h
-Rendering/OpenGL2/vtkImageProcessingPass.h
 Rendering/OpenGL2/vtkOpenGLActor.h
 Rendering/OpenGL2/vtkOpenGLBatchedLabeledDataMapper.h
 Rendering/OpenGL2/vtkOpenGLCamera.h
@@ -745,6 +745,7 @@ Rendering/OpenGL2/vtkOpenGLFluidMapper.h
 Rendering/OpenGL2/vtkOpenGLFXAAPass.h
 Rendering/OpenGL2/vtkOpenGLGlyph3DMapper.h
 Rendering/OpenGL2/vtkOpenGLImageMapper.h
+Rendering/OpenGL2/vtkOpenGLImageProcessingPass.h
 Rendering/OpenGL2/vtkOpenGLImageSliceMapper.h
 Rendering/OpenGL2/vtkOpenGLLabeledContourMapper.h
 Rendering/OpenGL2/vtkOpenGLLight.h

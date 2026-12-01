@@ -37,7 +37,7 @@
 #ifndef vtkGaussianBlurPass_h
 #define vtkGaussianBlurPass_h
 
-#include "vtkImageProcessingPass.h"
+#include "vtkOpenGLImageProcessingPass.h"
 #include "vtkRenderingOpenGL2Module.h" // For export macro
 #include "vtkWrappingHints.h"          // For VTK_MARSHALAUTO
 
@@ -48,11 +48,12 @@ class vtkOpenGLHelper;
 class vtkOpenGLRenderWindow;
 class vtkTextureObject;
 
-class VTKRENDERINGOPENGL2_EXPORT VTK_MARSHALAUTO vtkGaussianBlurPass : public vtkImageProcessingPass
+class VTKRENDERINGOPENGL2_EXPORT VTK_MARSHALAUTO vtkGaussianBlurPass
+  : public vtkOpenGLImageProcessingPass
 {
 public:
   static vtkGaussianBlurPass* New();
-  vtkTypeMacro(vtkGaussianBlurPass, vtkImageProcessingPass);
+  vtkTypeMacro(vtkGaussianBlurPass, vtkOpenGLImageProcessingPass);
   void PrintSelf(ostream& os, vtkIndent indent) override;
 
   /**

@@ -1,9 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include "vtkImageProcessingPass.h"
+#include "vtkOpenGLImageProcessingPass.h"
+#include "vtkCamera.h"
+#include "vtkMath.h"
 #include "vtkObjectFactory.h"
 #include "vtkOpenGLFramebufferObject.h"
+#include "vtkOpenGLRenderPass.h"
 #include "vtkOpenGLRenderWindow.h"
 #include "vtkOpenGLRenderer.h"
 #include "vtkOpenGLState.h"
@@ -13,45 +16,150 @@
 #include "vtkTextureObject.h"
 #include "vtk_glad.h"
 
-#include "vtkCamera.h"
-#include "vtkMath.h"
-
 #include <cassert>
-#include <iostream>
+#include <cmath>
 
 VTK_ABI_NAMESPACE_BEGIN
-vtkCxxSetObjectMacro(vtkImageProcessingPass, DelegatePass, vtkRenderPass);
-
-//------------------------------------------------------------------------------
-vtkImageProcessingPass::vtkImageProcessingPass()
+// The render pass that a vtkOpenGLImageProcessingPass registers with the props: the mappers call
+// the shader hooks of vtkOpenGLRenderPass objects only.
+class vtkOpenGLImageProcessingPass::vtkShaderHooks : public vtkOpenGLRenderPass
 {
-  this->DelegatePass = nullptr;
-}
+public:
+  static vtkShaderHooks* New();
+  vtkTypeMacro(vtkShaderHooks, vtkOpenGLRenderPass);
 
-//------------------------------------------------------------------------------
-vtkImageProcessingPass::~vtkImageProcessingPass()
-{
-  if (this->DelegatePass != nullptr)
+  void Render(const vtkRenderState*) override {}
+
+  bool PreReplaceShaderValues(std::string& vertexShader, std::string& geometryShader,
+    std::string& fragmentShader, vtkAbstractMapper* mapper, vtkProp* prop) override
   {
-    this->DelegatePass->Delete();
+    return !this->Owner ||
+      this->Owner->PreReplaceShaderValues(
+        vertexShader, geometryShader, fragmentShader, mapper, prop);
   }
+
+  bool PostReplaceShaderValues(std::string& vertexShader, std::string& geometryShader,
+    std::string& fragmentShader, vtkAbstractMapper* mapper, vtkProp* prop) override
+  {
+    return !this->Owner ||
+      this->Owner->PostReplaceShaderValues(
+        vertexShader, geometryShader, fragmentShader, mapper, prop);
+  }
+
+  bool SetShaderParameters(vtkShaderProgram* program, vtkAbstractMapper* mapper, vtkProp* prop,
+    vtkOpenGLVertexArrayObject* VAO) override
+  {
+    return !this->Owner || this->Owner->SetShaderParameters(program, mapper, prop, VAO);
+  }
+
+  vtkMTimeType GetShaderStageMTime() override
+  {
+    return this->Owner ? this->Owner->GetShaderStageMTime() : 0;
+  }
+
+  using vtkOpenGLRenderPass::PostRenderProp;
+  using vtkOpenGLRenderPass::PreRenderProp;
+
+  // Not reference counted: the owner clears it when it is destroyed, since the props may still
+  // hold this helper.
+  vtkOpenGLImageProcessingPass* Owner = nullptr;
+};
+vtkStandardNewMacro(vtkOpenGLImageProcessingPass::vtkShaderHooks);
+
+//------------------------------------------------------------------------------
+vtkOpenGLImageProcessingPass::vtkOpenGLImageProcessingPass()
+  : ShaderHooks(vtkShaderHooks::New())
+{
+  this->ShaderHooks->Owner = this;
 }
 
 //------------------------------------------------------------------------------
-void vtkImageProcessingPass::PrintSelf(ostream& os, vtkIndent indent)
+vtkOpenGLImageProcessingPass::~vtkOpenGLImageProcessingPass()
+{
+  this->ShaderHooks->Owner = nullptr;
+  this->ShaderHooks->Delete();
+}
+
+//------------------------------------------------------------------------------
+void vtkOpenGLImageProcessingPass::PrintSelf(ostream& os, vtkIndent indent)
 {
   this->Superclass::PrintSelf(os, indent);
+  os << indent << "ActiveDrawBuffers: " << this->GetActiveDrawBuffers() << endl;
+}
 
-  os << indent << "DelegatePass:";
-  if (this->DelegatePass != nullptr)
+//------------------------------------------------------------------------------
+bool vtkOpenGLImageProcessingPass::PreReplaceShaderValues(
+  std::string&, std::string&, std::string&, vtkAbstractMapper*, vtkProp*)
+{
+  return true;
+}
+
+//------------------------------------------------------------------------------
+bool vtkOpenGLImageProcessingPass::PostReplaceShaderValues(
+  std::string&, std::string&, std::string&, vtkAbstractMapper*, vtkProp*)
+{
+  return true;
+}
+
+//------------------------------------------------------------------------------
+bool vtkOpenGLImageProcessingPass::SetShaderParameters(
+  vtkShaderProgram*, vtkAbstractMapper*, vtkProp*, vtkOpenGLVertexArrayObject*)
+{
+  return true;
+}
+
+//------------------------------------------------------------------------------
+vtkMTimeType vtkOpenGLImageProcessingPass::GetShaderStageMTime()
+{
+  return 0;
+}
+
+//------------------------------------------------------------------------------
+void vtkOpenGLImageProcessingPass::SetActiveDrawBuffers(unsigned int count)
+{
+  this->ShaderHooks->SetActiveDrawBuffers(count);
+}
+
+//------------------------------------------------------------------------------
+unsigned int vtkOpenGLImageProcessingPass::GetActiveDrawBuffers()
+{
+  return this->ShaderHooks->GetActiveDrawBuffers();
+}
+
+//------------------------------------------------------------------------------
+void vtkOpenGLImageProcessingPass::PreRender(const vtkRenderState* s)
+{
+  assert("Render state valid." && s);
+  size_t numProps = s->GetPropArrayCount();
+  for (size_t i = 0; i < numProps; ++i)
   {
-    this->DelegatePass->PrintSelf(os, indent);
-  }
-  else
-  {
-    os << "(none)" << endl;
+    this->PreRenderProp(s->GetPropArray()[i]);
   }
 }
+
+//------------------------------------------------------------------------------
+void vtkOpenGLImageProcessingPass::PreRenderProp(vtkProp* prop)
+{
+  this->ShaderHooks->PreRenderProp(prop);
+}
+
+//------------------------------------------------------------------------------
+void vtkOpenGLImageProcessingPass::PostRender(const vtkRenderState* s)
+{
+  assert("Render state valid." && s);
+  size_t numProps = s->GetPropArrayCount();
+  for (size_t i = 0; i < numProps; ++i)
+  {
+    this->PostRenderProp(s->GetPropArray()[i]);
+  }
+}
+
+//------------------------------------------------------------------------------
+void vtkOpenGLImageProcessingPass::PostRenderProp(vtkProp* prop)
+{
+  this->ShaderHooks->PostRenderProp(prop);
+}
+
 //------------------------------------------------------------------------------
 // Description:
 // Render delegate with a image of different dimensions than the
@@ -61,8 +169,9 @@ void vtkImageProcessingPass::PrintSelf(ostream& os, vtkIndent indent)
 // \pre fbo_has_context: fbo->GetContext()!=0
 // \pre target_exists: target!=0
 // \pre target_has_context: target->GetContext()!=0
-void vtkImageProcessingPass::RenderDelegate(const vtkRenderState* states, int width, int height,
-  int newWidth, int newHeight, vtkOpenGLFramebufferObject* fbo, vtkTextureObject* target)
+void vtkOpenGLImageProcessingPass::RenderDelegate(const vtkRenderState* states, int width,
+  int height, int newWidth, int newHeight, vtkOpenGLFramebufferObject* fbo,
+  vtkTextureObject* target)
 {
   assert("pre: s_exists" && states != nullptr);
   assert("pre: fbo_exists" && fbo != nullptr);
@@ -144,7 +253,7 @@ void vtkImageProcessingPass::RenderDelegate(const vtkRenderState* states, int wi
 }
 
 //------------------------------------------------------------------------------
-void vtkImageProcessingPass::InitializeRenderTarget(
+void vtkOpenGLImageProcessingPass::InitializeRenderTarget(
   vtkTextureObject* textureTarget, const vtkRenderState* states)
 {
   vtkRenderer* renderer = states->GetRenderer();
@@ -196,20 +305,6 @@ void vtkImageProcessingPass::InitializeRenderTarget(
     ostate->vtkglBlitFramebuffer(0, 0, renderWindowWidth, renderWindowHeight, 0, 0, targetWidth,
       targetHeight, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     ostate->PopReadFramebufferBinding();
-  }
-}
-
-//------------------------------------------------------------------------------
-// Description:
-// Release graphics resources and ask components to release their own
-// resources.
-// \pre w_exists: w!=0
-void vtkImageProcessingPass::ReleaseGraphicsResources(vtkWindow* w)
-{
-  assert("pre: w_exists" && w != nullptr);
-  if (this->DelegatePass != nullptr)
-  {
-    this->DelegatePass->ReleaseGraphicsResources(w);
   }
 }
 VTK_ABI_NAMESPACE_END

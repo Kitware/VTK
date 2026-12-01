@@ -21,7 +21,6 @@ set(classes
   vtkGaussianBlurPass
   vtkGenericOpenGLRenderWindow
   vtkHiddenLineRemovalPass
-  vtkImageProcessingPass
   vtkOSOpenGLRenderWindow
   vtkOpenGLActor
   vtkOpenGLArrayTextureBufferAdapter
@@ -48,6 +47,7 @@ set(classes
   vtkOpenGLHyperTreeGridMapper
   vtkOpenGLImageAlgorithmHelper
   vtkOpenGLImageMapper
+  vtkOpenGLImageProcessingPass
   vtkOpenGLImageSliceMapper
   vtkOpenGLIndexBufferObject
   vtkOpenGLInstanceCulling

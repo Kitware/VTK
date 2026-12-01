@@ -10,7 +10,7 @@ Ph.D. thesis of Christian BOUCHENY.
 /**
  * @class   vtkDepthImageProcessingPass
  * @brief   Convenient class for post-processing
- * passes. Based on vtkImageProcessingPass, but writes depth as well
+ * passes. Based on vtkOpenGLImageProcessingPass, but writes depth as well
  * in a texture
  *
  * Abstract class with some convenient methods frequently used in subclasses.
@@ -23,7 +23,7 @@ Ph.D. thesis of Christian BOUCHENY.
 #ifndef vtkDepthImageProcessingPass_h
 #define vtkDepthImageProcessingPass_h
 
-#include "vtkImageProcessingPass.h"
+#include "vtkOpenGLImageProcessingPass.h"
 #include "vtkRenderingOpenGL2Module.h" // For export macro
 #include "vtkWrappingHints.h"          // For VTK_MARSHALAUTO
 
@@ -34,10 +34,10 @@ class vtkOpenGLFramebufferObject;
 class vtkTextureObject;
 
 class VTKRENDERINGOPENGL2_EXPORT VTK_MARSHALAUTO vtkDepthImageProcessingPass
-  : public vtkImageProcessingPass
+  : public vtkOpenGLImageProcessingPass
 {
 public:
-  vtkTypeMacro(vtkDepthImageProcessingPass, vtkImageProcessingPass);
+  vtkTypeMacro(vtkDepthImageProcessingPass, vtkOpenGLImageProcessingPass);
   void PrintSelf(ostream& os, vtkIndent indent) override;
 
 protected:

@@ -7,6 +7,6 @@ implementation of the active backend through the object factory. With WebGPU, th
 everything its renderer draws, rather than only what its delegate draws.
 
 Python imports of `vtkToneMappingPass` must be changed to import from
-`vtkmodules.vtkRenderingCore` instead of `vtkmodules.vtkRenderingOpenGL2`. The class now derives
-from `vtkRenderPass` rather than `vtkImageProcessingPass`, and keeps its `DelegatePass` and tone
-mapping settings.
+`vtkmodules.vtkRenderingCore` instead of `vtkmodules.vtkRenderingOpenGL2`. The class still derives
+from `vtkImageProcessingPass`, which moved to `RenderingCore` as well, so applications can keep
+using it wherever a `vtkImageProcessingPass` is expected.

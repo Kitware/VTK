@@ -17,7 +17,7 @@
 #ifndef vtkSSAOPass_h
 #define vtkSSAOPass_h
 
-#include "vtkImageProcessingPass.h"
+#include "vtkOpenGLImageProcessingPass.h"
 #include "vtkRenderingOpenGL2Module.h" // For export macro
 #include "vtkWrappingHints.h"          // For VTK_MARSHALAUTO
 
@@ -30,11 +30,11 @@ class vtkMatrix4x4;
 class vtkOpenGLFramebufferObject;
 class vtkOpenGLQuadHelper;
 
-class VTKRENDERINGOPENGL2_EXPORT VTK_MARSHALAUTO vtkSSAOPass : public vtkImageProcessingPass
+class VTKRENDERINGOPENGL2_EXPORT VTK_MARSHALAUTO vtkSSAOPass : public vtkOpenGLImageProcessingPass
 {
 public:
   static vtkSSAOPass* New();
-  vtkTypeMacro(vtkSSAOPass, vtkImageProcessingPass);
+  vtkTypeMacro(vtkSSAOPass, vtkOpenGLImageProcessingPass);
   void PrintSelf(ostream& os, vtkIndent indent) override;
 
   /**

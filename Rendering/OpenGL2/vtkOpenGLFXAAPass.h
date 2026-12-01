@@ -20,7 +20,7 @@
 #ifndef vtkOpenGLFXAAPass_h
 #define vtkOpenGLFXAAPass_h
 
-#include "vtkImageProcessingPass.h"
+#include "vtkOpenGLImageProcessingPass.h"
 
 #include "vtkNew.h"                    // For vtkNew
 #include "vtkOpenGLFXAAFilter.h"       // For vtkOpenGLFXAAFilter
@@ -30,11 +30,12 @@
 VTK_ABI_NAMESPACE_BEGIN
 class vtkFXAAOptions;
 
-class VTKRENDERINGOPENGL2_EXPORT VTK_MARSHALAUTO vtkOpenGLFXAAPass : public vtkImageProcessingPass
+class VTKRENDERINGOPENGL2_EXPORT VTK_MARSHALAUTO vtkOpenGLFXAAPass
+  : public vtkOpenGLImageProcessingPass
 {
 public:
   static vtkOpenGLFXAAPass* New();
-  vtkTypeMacro(vtkOpenGLFXAAPass, vtkImageProcessingPass);
+  vtkTypeMacro(vtkOpenGLFXAAPass, vtkOpenGLImageProcessingPass);
   void PrintSelf(ostream& os, vtkIndent indent) override;
 
   /**
