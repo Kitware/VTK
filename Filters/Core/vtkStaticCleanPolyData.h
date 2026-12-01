@@ -223,7 +223,7 @@ public:
 
 protected:
   vtkStaticCleanPolyData();
-  ~vtkStaticCleanPolyData() override = default;
+  ~vtkStaticCleanPolyData() override;
 
   // Usual data generation method
   int RequestData(vtkInformation*, vtkInformationVector**, vtkInformationVector*) override;
