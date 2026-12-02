@@ -68,7 +68,7 @@ extract.Update()
 # The cut plane
 plane = vtkPlane()
 plane.SetOrigin(0, 0, 0)
-plane.SetNormal(1, 1, 1)
+plane.SetNormal(-1, -1, -1)
 
 # Now create the usual cutter
 cutter = vtkCutter()

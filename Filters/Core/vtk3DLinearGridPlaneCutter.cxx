@@ -303,6 +303,10 @@ int vtk3DLinearGridPlaneCutter::ProcessPiece(
   contour->SetSequentialProcessing(this->SequentialProcessing);
   contour->SetGenerateTriangles(this->GenerateTriangles);
   contour->SetContainerAlgorithm(this);
+  // vtkContour3DLinearGrid orients the cells towards smaller values of the cut
+  // scalars, which is against the plane normal. Flip them so that they face it,
+  // like the normals this filter generates.
+  contour->SetFlipNormals(true);
   contour->Update();
 
   output->ShallowCopy(contour->GetOutput());
