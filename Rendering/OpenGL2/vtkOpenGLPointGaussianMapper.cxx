@@ -1290,15 +1290,24 @@ void vtkOpenGLPointGaussianMapperHelper::RenderPieceDraw(vtkRenderer* ren, vtkAc
   }
   auto* owner = vtkOpenGLPointGaussianMapper::SafeDownCast(this->Owner);
   auto* selector = ren->GetSelector();
-  if (this->UseInstancing() && selector &&
-    selector->GetFieldAssociation() == vtkDataObject::FIELD_ASSOCIATION_CELLS &&
-    this->Internals->SortedIds != this->Internals->PointIds)
+  if (selector && selector->GetFieldAssociation() == vtkDataObject::FIELD_ASSOCIATION_CELLS &&
+    (this->UseInstancing() ? this->Internals->SortedIds != this->Internals->PointIds
+                           : this->Internals->Sorted))
   {
     // The superclass maps primitive indices to cells using the original Verts
-    // connectivity. Restore that order so gl_InstanceID addresses this map,
-    // including polyvertex cells and repeated or sparse point IDs.
+    // connectivity. Restore that order so gl_InstanceID or gl_PrimitiveID
+    // addresses this map, including polyvertex cells and repeated or sparse IDs.
     this->Internals->SortedIds = this->Internals->PointIds;
-    this->UpdateInstanceOrder(ren);
+    if (this->UseInstancing())
+    {
+      this->UpdateInstanceOrder(ren);
+    }
+    else
+    {
+      this->Primitives[PrimitivePoints].IBO->Upload(
+        this->Internals->PointIds, vtkOpenGLBufferObject::ElementArrayBuffer);
+      this->Internals->GPUIndicesPadded = false;
+    }
     this->Internals->Sorted = false;
   }
   if (owner && owner->GetUseDepthSorting() && !this->UsingPoints && !selector)

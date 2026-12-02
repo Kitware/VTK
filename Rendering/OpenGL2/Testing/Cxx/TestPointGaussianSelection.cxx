@@ -46,12 +46,12 @@ namespace
   } while (false)
 
 /**
- * Pick individual instanced splats with reordered and sparse vertex connectivity,
+ * Pick individual splats with reordered and sparse vertex connectivity,
  * including polyvertex cells. Cell selection must return original cell IDs;
  * point selection must return original point IDs. Repeat after depth sorting
  * and camera reversal, reusing the window to keep one WebGL context.
  */
-int TestInstancedCellSelection(vtkRenderWindow* window)
+int TestCellSelection(vtkRenderWindow* window, bool instancing)
 {
   constexpr vtkIdType sparseId = 65538;
   vtkNew<vtkPoints> points;
@@ -68,7 +68,7 @@ int TestInstancedCellSelection(vtkRenderWindow* window)
   vtkNew<vtkOpenGLPointGaussianMapper> mapper;
   mapper->SetInputData(data);
   mapper->SetScaleFactor(0.08);
-  mapper->UseInstancingOn();
+  mapper->SetUseInstancing(instancing);
   mapper->EmissiveOff();
   vtkNew<vtkActor> actor;
   actor->SetMapper(mapper);
@@ -111,7 +111,7 @@ int TestInstancedCellSelection(vtkRenderWindow* window)
         for (const int association :
           { vtkDataObject::FIELD_ASSOCIATION_CELLS, vtkDataObject::FIELD_ASSOCIATION_POINTS })
         {
-          // A normal render before selection may reorder instance IDs. Selecting
+          // A normal render before selection may reorder point IDs. Selecting
           // cells must still address the original primitive-to-cell map.
           window->Render();
           for (size_t cellId = 0; cellId < cells.size(); ++cellId)
@@ -143,10 +143,11 @@ int TestInstancedCellSelection(vtkRenderWindow* window)
                 : pointId;
               if (ids->GetValue(0) != expected)
               {
-                std::cerr << "Selection mismatch: sorting=" << sorting
-                          << ", direction=" << direction << ", association=" << association
-                          << ", point=" << pointId << ", cell=" << cellId
-                          << ", actual=" << ids->GetValue(0) << ", expected=" << expected << '\n';
+                std::cerr << "Selection mismatch: instancing=" << instancing
+                          << ", sorting=" << sorting << ", direction=" << direction
+                          << ", association=" << association << ", point=" << pointId
+                          << ", cell=" << cellId << ", actual=" << ids->GetValue(0)
+                          << ", expected=" << expected << '\n';
               }
               CHECK(ids->GetValue(0) == expected);
             }
@@ -163,9 +164,9 @@ int TestInstancedCellSelection(vtkRenderWindow* window)
 /**
  * Select splats in a screen rectangle and check the selected point IDs, actor,
  * and composite index, then compare the rendered image with its baseline.
- * The --instancing variant repeats these checks using instanced quads, then
- * checks cell and point IDs for reordered/sparse connectivity and polyvertices,
- * with and without depth sorting.
+ * The --instancing variant repeats these checks using instanced quads. Both
+ * variants check cell and point IDs for reordered/sparse connectivity and
+ * polyvertices, with and without depth sorting.
  */
 int TestPointGaussianSelection(int argc, char* argv[])
 {
@@ -287,10 +288,11 @@ int TestPointGaussianSelection(int argc, char* argv[])
     iren->Start();
   }
 
-  if (retVal && vtkOpenGLPointGaussianMapper::SafeDownCast(mapper)->GetUseInstancing())
+  if (retVal)
   {
     renderWindow->RemoveRenderer(renderer);
-    return TestInstancedCellSelection(renderWindow);
+    return TestCellSelection(
+      renderWindow, vtkOpenGLPointGaussianMapper::SafeDownCast(mapper)->GetUseInstancing());
   }
   return !retVal;
 }
