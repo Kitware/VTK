@@ -69,7 +69,6 @@ void main() {
   }
 
   vtkOpenGLShaderCache* shaderCache = oglRenWin->GetShaderCache();
-  shaderCache->ReadyShaderProgram(program);
 
   std::array<unsigned int, ::TotalSize> values;
 
@@ -78,21 +77,41 @@ void main() {
   buffer->Allocate(::TotalSize * sizeof(unsigned int), vtkOpenGLBufferObject::ArrayBuffer,
     vtkOpenGLBufferObject::DynamicCopy);
 
-  buffer->BindShaderStorage(0);
-
-  // fill the buffer on the GPU using the compute shader
-  glDispatchCompute(::GroupSize, 1, 1);
-  glMemoryBarrier(GL_ALL_BARRIER_BITS);
-
-  // download from the GPU
-  buffer->Download(values.data(), ::TotalSize);
-
-  // check values
-  for (unsigned int i = 0; i < ::TotalSize; i++)
+  // Compile and dispatch again after releasing the program to verify both
+  // deletion of the GL objects and recreation of the compute shader.
+  for (int pass = 0; pass < 2; ++pass)
   {
-    if (values[i] != i)
+    if (!shaderCache->ReadyShaderProgram(program))
     {
-      std::cerr << "Value at index " << i << " is " << values[i] << std::endl;
+      std::cerr << "Failed to prepare compute shader on pass " << pass << std::endl;
+      return EXIT_FAILURE;
+    }
+    buffer->BindShaderStorage(0);
+
+    // fill the buffer on the GPU using the compute shader
+    glDispatchCompute(::GroupSize, 1, 1);
+    glMemoryBarrier(GL_ALL_BARRIER_BITS);
+
+    // download from the GPU
+    buffer->Download(values.data(), ::TotalSize);
+
+    // check values
+    for (unsigned int i = 0; i < ::TotalSize; i++)
+    {
+      if (values[i] != i)
+      {
+        std::cerr << "Value at index " << i << " is " << values[i] << std::endl;
+        return EXIT_FAILURE;
+      }
+    }
+
+    const GLuint programHandle = static_cast<GLuint>(program->GetHandle());
+    const GLuint shaderHandle = static_cast<GLuint>(shader->GetHandle());
+    program->ReleaseGraphicsResources(renWin);
+    if (program->GetHandle() != 0 || shader->GetHandle() != 0 || glIsProgram(programHandle) ||
+      glIsShader(shaderHandle) || shaderCache->GetLastShaderBound() == program.GetPointer())
+    {
+      std::cerr << "Compute shader resources were not released on pass " << pass << std::endl;
       return EXIT_FAILURE;
     }
   }

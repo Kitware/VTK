@@ -702,11 +702,13 @@ void vtkShaderProgram::ReleaseGraphicsResources(vtkWindow* win)
     this->DetachShader(this->VertexShader);
     this->DetachShader(this->FragmentShader);
     this->DetachShader(this->GeometryShader);
+    this->DetachShader(this->ComputeShader);
     this->DetachShader(this->TessControlShader);
     this->DetachShader(this->TessEvaluationShader);
     this->VertexShader->Cleanup();
     this->FragmentShader->Cleanup();
     this->GeometryShader->Cleanup();
+    this->ComputeShader->Cleanup();
     this->TessControlShader->Cleanup();
     this->TessEvaluationShader->Cleanup();
     this->Compiled = false;
