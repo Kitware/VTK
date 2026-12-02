@@ -67,6 +67,7 @@ vtk_add_test_cxx(vtkFiltersCoreCxxTests tests
   TestNamedComponents.cxx,NO_VALID
   TestPartitionedDataSetCollectionConvertors.cxx,NO_VALID
   TestPlaneCutter.cxx,NO_VALID
+  TestPlaneCutterOrientation.cxx,NO_VALID
   TestPointDataToCellData.cxx,NO_VALID
   TestPolyDataConnectivityFilter.cxx,NO_VALID
   TestPolyDataNormals.cxx,NO_VALID
