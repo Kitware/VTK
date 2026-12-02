@@ -485,11 +485,25 @@ void vtkWebGPURenderWindow::Render()
   {
     return;
   }
+  if (this->InRender || this->InAbortCheck)
+  {
+    return;
+  }
+
+  // Keep the frame boundary guarded while resize observers and hardware synchronization run.
+  this->InRender = 1;
+  if (this->HasPendingSize)
+  {
+    this->HasPendingSize = false;
+    this->Superclass::SetSize(this->PendingSize[0], this->PendingSize[1]);
+  }
+
   if (this->HardwareWindow != nullptr)
   {
     this->SyncWithHardware();
     this->HardwareWindow->Render();
   }
+  this->InRender = 0;
   this->Superclass::Render();
 }
 
@@ -1587,6 +1601,20 @@ void vtkWebGPURenderWindow::FlushCommandBuffers(vtkTypeUInt32 count, WGPUCommand
                   << device);
     return;
   }
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPURenderWindow::SetSize(int width, int height)
+{
+  if (this->InRender)
+  {
+    this->PendingSize[0] = width;
+    this->PendingSize[1] = height;
+    this->HasPendingSize = true;
+    return;
+  }
+  this->HasPendingSize = false;
+  this->Superclass::SetSize(width, height);
 }
 
 //------------------------------------------------------------------------------
