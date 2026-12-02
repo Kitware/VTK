@@ -45,6 +45,7 @@
 #include "vtkProperty.h"
 #include "vtkShader.h"
 #include "vtkShaderProgram.h"
+#include "vtkStringFormatter.h"
 #include "vtkTextureObject.h"
 #include "vtkUnsignedCharArray.h"
 #include "vtkWeakPointer.h"
@@ -1945,7 +1946,7 @@ vtkSmartPointer<vtkPolyData> vtkOpenGLPointGaussianMapper::PrepareInput(vtkPolyD
   const int coefficientCount = rest ? rest->GetNumberOfComponents() / 3 : 0;
   for (int degree = 1; degree <= 3; ++degree)
   {
-    const std::string name = "sh_degree_" + std::to_string(degree);
+    const std::string name = "sh_degree_" + vtk::to_string(degree);
     target->RemoveArray(name.c_str());
     if (coefficientCount < degree * (degree + 2))
     {
