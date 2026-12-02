@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include "vtkCellArray.h"
 #include "vtkCommand.h"
 #include "vtkFloatArray.h"
 #include "vtkNew.h"
@@ -112,11 +113,13 @@ int TestRawInput()
       input->GetPointData()->AddArray(rest);
     }
     const vtkMTimeType inputTime = input->GetMTime();
+    auto cachedOutput = mapper->PrepareInput(input);
     // Converting twice must not exponentiate or sigmoid the source arrays twice.
     for (int repeat = 0; repeat < 2; ++repeat)
     {
       auto output = mapper->PrepareInput(input);
       CHECK(output);
+      CHECK(output == cachedOutput);
       CHECK(output != input.GetPointer());
       CHECK(output->GetPoints() == input->GetPoints());
       CHECK(input->GetMTime() == inputTime);
@@ -173,6 +176,73 @@ int TestRawInput()
       mapper->UseKnownArraysOn();
     }
   }
+
+  // Mapper changes rebuild rendering helpers but must not decode unchanged PLY
+  // arrays again. Distinct leaves retain independent cached copies.
+  auto cachedOutput = mapper->PrepareInput(input);
+  mapper->UseInstancingOn();
+  mapper->UseDepthSortingOn();
+  mapper->SetScaleFactor(0.25);
+  CHECK(mapper->PrepareInput(input) == cachedOutput);
+  vtkNew<vtkPolyData> otherLeaf;
+  otherLeaf->ShallowCopy(input);
+  auto otherOutput = mapper->PrepareInput(otherLeaf);
+  CHECK(otherOutput);
+  CHECK(otherOutput != cachedOutput);
+  CHECK(mapper->PrepareInput(input) == cachedOutput);
+  CHECK(mapper->PrepareInput(otherLeaf) == otherOutput);
+
+  // Array modifications contribute to the input MTime even when the dataset
+  // itself is not explicitly modified. Shared arrays invalidate both leaves.
+  scales->SetComponent(0, 0, std::log(5.0));
+  scales->Modified();
+  auto updatedOutput = mapper->PrepareInput(input);
+  CHECK(updatedOutput != cachedOutput);
+  CHECK(std::abs(updatedOutput->GetPointData()->GetArray("scale")->GetComponent(0, 0) - 5) < 1.e-6);
+  CHECK(cachedOutput->GetPointData()->GetArray("scale")->GetComponent(0, 0) == 1);
+  auto updatedOther = mapper->PrepareInput(otherLeaf);
+  CHECK(updatedOther != otherOutput);
+  CHECK(std::abs(updatedOther->GetPointData()->GetArray("scale")->GetComponent(0, 0) - 5) < 1.e-6);
+
+  cachedOutput = updatedOutput;
+  opacities->SetValue(0, std::log(3.0));
+  opacities->Modified();
+  updatedOutput = mapper->PrepareInput(input);
+  CHECK(updatedOutput != cachedOutput);
+  CHECK(std::abs(updatedOutput->GetPointData()->GetArray("opacity")->GetComponent(0, 0) - 0.75) <
+    1.e-6);
+
+  cachedOutput = updatedOutput;
+  dc->SetComponent(0, 0, 2);
+  dc->Modified();
+  updatedOutput = mapper->PrepareInput(input);
+  CHECK(updatedOutput != cachedOutput);
+  CHECK(updatedOutput->GetPointData()->GetScalars()->GetComponent(0, 0) == 255);
+
+  cachedOutput = updatedOutput;
+  auto* rest = input->GetPointData()->GetArray("f_rest");
+  rest->SetComponent(0, 0, 1);
+  rest->Modified();
+  updatedOutput = mapper->PrepareInput(input);
+  CHECK(updatedOutput != cachedOutput);
+  CHECK(updatedOutput->GetPointData()->GetArray("sh_degree_1")->GetComponent(0, 0) == 255);
+
+  // Replacing an array or changing connectivity refreshes the shallow copy too.
+  cachedOutput = updatedOutput;
+  auto newRotations = MakeArray("rot", 4);
+  newRotations->SetComponent(0, 1, 1);
+  input->GetPointData()->AddArray(newRotations);
+  updatedOutput = mapper->PrepareInput(input);
+  CHECK(updatedOutput != cachedOutput);
+  CHECK(updatedOutput->GetPointData()->GetArray("rotation")->GetComponent(0, 1) == 1);
+  cachedOutput = updatedOutput;
+  vtkNew<vtkCellArray> vertices;
+  vtkIdType id = 1;
+  vertices->InsertNextCell(1, &id);
+  input->SetVerts(vertices);
+  updatedOutput = mapper->PrepareInput(input);
+  CHECK(updatedOutput != cachedOutput);
+  CHECK(updatedOutput->GetVerts() == vertices.GetPointer());
 
   vtkNew<vtkTest::ErrorObserver> errors;
   mapper->AddObserver(vtkCommand::ErrorEvent, errors);

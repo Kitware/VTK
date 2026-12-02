@@ -40,6 +40,8 @@
  * properties such as scale_0, scale_1, and scale_2 into the "scale" array.
  * Conversion uses an internal copy without modifying the input. Higher-order
  * coefficients are converted to the named RGB arrays described below.
+ * The decoded copy is cached per input leaf until its modification time changes;
+ * changing mapper settings does not repeat the conversion.
  *
  * @par Known arrays: decoded SPZ/SPLAT layout (UseKnownArrays = true)
  * Use the arrays produced by vtkSPZReader or vtkSplatReader:
@@ -99,6 +101,7 @@
 #include "vtkRenderingOpenGL2Module.h" // For export macro
 #include "vtkSmartPointer.h"
 #include "vtkWrappingHints.h" // For VTK_MARSHALAUTO
+#include <memory>             // for unique_ptr
 #include <vector>             // for ivar
 
 VTK_ABI_NAMESPACE_BEGIN
@@ -206,7 +209,8 @@ protected:
   virtual void CopyMapperValuesToHelper(vtkOpenGLPointGaussianMapperHelper* helper);
 
   /**
-   * Validate the known layout and decode raw PLY parameters into a private copy.
+   * Validate the known layout and decode raw PLY parameters into a private copy,
+   * cached per input leaf until its modification time changes.
    * Return decoded input unchanged, or any input when UseKnownArrays is false.
    * A null result indicates invalid known arrays.
    */
@@ -255,6 +259,8 @@ protected:
   std::vector<std::vector<unsigned int>> PickPixels;
 
 private:
+  struct vtkInternals;
+  std::unique_ptr<vtkInternals> Internals;
   bool UseKnownArrays = false;
   bool UseInstancing = false;
   bool UseDepthSorting = false;

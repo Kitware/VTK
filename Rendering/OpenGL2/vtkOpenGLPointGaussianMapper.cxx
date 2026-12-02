@@ -47,6 +47,7 @@
 #include "vtkShaderProgram.h"
 #include "vtkTextureObject.h"
 #include "vtkUnsignedCharArray.h"
+#include "vtkWeakPointer.h"
 
 #include "vtkPointGaussianBitonicSortFunctions.h"
 #include "vtkPointGaussianBitonicSortGlobalDisperseCS.h"
@@ -101,6 +102,22 @@ struct vtkOpenGLPointGaussianMapperHelper::vtkInternals
   vtkNew<vtkShaderProgram> DepthProgram;
   // GPU bitonic sorting uses four different compute shaders, one for each operation
   std::array<vtkSmartPointer<vtkShaderProgram>, 4> SortPrograms;
+};
+
+struct vtkOpenGLPointGaussianMapper::vtkInternals
+{
+  // One decoded PLY copy per input leaf, retained across helper rebuilds. Input
+  // is weak so the cache does not keep the source dataset alive; InputTime
+  // determines when Output must be decoded again. Used marks entries visited
+  // during a helper rebuild so entries for removed leaves can be discarded.
+  struct DecodedInput
+  {
+    vtkWeakPointer<vtkPolyData> Input;
+    vtkMTimeType InputTime = 0;
+    vtkSmartPointer<vtkPolyData> Output;
+    bool Used = false;
+  };
+  std::map<vtkPolyData*, DecodedInput> DecodedInputs;
 };
 
 //------------------------------------------------------------------------------
@@ -1397,6 +1414,7 @@ vtkStandardNewMacro(vtkOpenGLPointGaussianMapper);
 
 //------------------------------------------------------------------------------
 vtkOpenGLPointGaussianMapper::vtkOpenGLPointGaussianMapper()
+  : Internals(new vtkInternals)
 {
   this->OpacityTable = nullptr;
   this->ScaleTable = nullptr;
@@ -1520,6 +1538,13 @@ void vtkOpenGLPointGaussianMapper::Render(vtkRenderer* ren, vtkActor* actor)
     }
     this->Helpers.clear();
 
+    // Keep decoded PLY data across mapper changes, but discard cached leaves
+    // that are no longer used by the input rebuilt below.
+    for (auto& entry : this->Internals->DecodedInputs)
+    {
+      entry.second.Used = false;
+    }
+
     // build new helpers
     vtkCompositeDataSet* input = vtkCompositeDataSet::SafeDownCast(this->GetInputDataObject(0, 0));
 
@@ -1570,6 +1595,18 @@ void vtkOpenGLPointGaussianMapper::Render(vtkRenderer* ren, vtkActor* actor)
       }
     }
 
+    for (auto iter = this->Internals->DecodedInputs.begin();
+         iter != this->Internals->DecodedInputs.end();)
+    {
+      if (!iter->second.Used)
+      {
+        iter = this->Internals->DecodedInputs.erase(iter);
+      }
+      else
+      {
+        ++iter;
+      }
+    }
     this->HelperUpdateTime.Modified();
   }
 
@@ -1812,6 +1849,19 @@ vtkSmartPointer<vtkPolyData> vtkOpenGLPointGaussianMapper::PrepareInput(vtkPolyD
   // Detect each leaf independently so composite inputs may mix the two layouts.
   const bool raw =
     source->HasArray("rot") || source->HasArray("f_dc") || source->HasArray("f_rest");
+  const vtkMTimeType inputTime = input->GetMTime();
+  auto cached = this->Internals->DecodedInputs.find(input);
+  if (cached != this->Internals->DecodedInputs.end())
+  {
+    // The weak pointer also prevents an expired input's cache from matching
+    // a new dataset allocated at the same address.
+    if (raw && cached->second.Input == input && cached->second.InputTime == inputTime)
+    {
+      cached->second.Used = true;
+      return cached->second.Output;
+    }
+    this->Internals->DecodedInputs.erase(cached);
+  }
   if (!raw)
   {
     auto* scales = getArray("scale", 3);
@@ -1923,6 +1973,11 @@ vtkSmartPointer<vtkPolyData> vtkOpenGLPointGaussianMapper::PrepareInput(vtkPolyD
     }
     target->AddArray(array);
   }
+  auto& decoded = this->Internals->DecodedInputs[input];
+  decoded.Input = input;
+  decoded.InputTime = inputTime;
+  decoded.Output = output;
+  decoded.Used = true;
   return output;
 }
 

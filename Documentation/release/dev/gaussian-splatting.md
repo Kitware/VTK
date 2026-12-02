@@ -26,6 +26,8 @@ sorting, and spherical harmonic color evaluation paths from F3D's
   - Raw PLY arrays from `vtkPLYReader`: `scale` (logarithmic), `rot` (WXYZ),
     `opacity` (logit), `f_dc`, and optional `f_rest`. The mapper decodes these
     parameters into an internal copy, leaving the original input unchanged.
+    Decoded copies are cached per input leaf until its modification time changes,
+    so changing mapper settings does not repeat PLY decoding.
   - Decoded arrays from `vtkSPZReader` or `vtkSplatReader`: `scale` (linear),
     `rotation` (WXYZ), and `color` (unsigned-char RGBA, including opacity),
     with optional named higher-order SH arrays from SPZ.
