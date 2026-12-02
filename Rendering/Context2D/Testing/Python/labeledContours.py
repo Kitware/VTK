@@ -52,7 +52,7 @@ wavelet = vtkRTAnalyticSource()
 
 plane = vtkPlane()
 plane.SetOrigin(0.0, 0.0, 0.0)
-plane.SetNormal(0.0, 0.0, 1.0)
+plane.SetNormal(0.0, 0.0, -1.0)
 
 planeCut = vtkCutter()
 planeCut.SetInputConnection(wavelet.GetOutputPort())

@@ -232,11 +232,13 @@ struct vtkFlyingEdgesPlaneCutterAlgorithm
       auto connRange = GetRange(conn);
       auto connIter = connRange.begin() + (triId * 3);
 
-      for (int i = 0; i < numTris; ++i)
+      // The case table orients the triangles towards smaller values of the cut
+      // scalars, i.e. against the plane normal. Reverse them so that they face it.
+      for (int i = 0; i < numTris; ++i, edges += 3)
       {
-        *connIter++ = eIds[*edges++];
-        *connIter++ = eIds[*edges++];
-        *connIter++ = eIds[*edges++];
+        *connIter++ = eIds[edges[0]];
+        *connIter++ = eIds[edges[2]];
+        *connIter++ = eIds[edges[1]];
       }
       triId += numTris;
     }
@@ -262,9 +264,9 @@ struct vtkFlyingEdgesPlaneCutterAlgorithm
     if (this->NewNormals)
     {
       float* n = this->NewNormals + 3 * vId;
-      n[0] = -this->Normal[0];
-      n[1] = -this->Normal[1];
-      n[2] = -this->Normal[2];
+      n[0] = this->Normal[0];
+      n[1] = this->Normal[1];
+      n[2] = this->Normal[2];
     } // if normals
 
     if (this->InterpolateAttributes)
@@ -716,9 +718,9 @@ void vtkFlyingEdgesPlaneCutterAlgorithm<TArray>::InterpolateEdge(vtkIdType ijk[3
   if (this->NewNormals)
   {
     float* n = this->NewNormals + 3 * vId;
-    n[0] = -this->PlaneNormal[0];
-    n[1] = -this->PlaneNormal[1];
-    n[2] = -this->PlaneNormal[2];
+    n[0] = this->PlaneNormal[0];
+    n[1] = this->PlaneNormal[1];
+    n[2] = this->PlaneNormal[2];
   } // if normals
 
   if (this->InterpolateAttributes)
