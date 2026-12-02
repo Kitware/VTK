@@ -682,6 +682,10 @@ struct ExtractCellsStructuredFunctor
           {
             npts = this->GeneratePolygons ? *edge++ : 3;
             offsets[cellsOffset] = static_cast<TOutputIdType>(cellsConnectivityOffset);
+            // The case tables orient the polygons/triangles towards smaller values of the
+            // cut scalars, i.e. against the plane normal. Store their points in reverse
+            // order so that they face it.
+            cellsConnectivityOffset += npts;
             // start polygon/triangle edge intersections
             for (i = 0; i < npts; i++, ++edge)
             {
@@ -696,7 +700,8 @@ struct ExtractCellsStructuredFunctor
               pointIndex2 = static_cast<TInputIdType>(cellIds[point2Index]);
 
               newCellIds[i] = this->EdgeLocator.IsInsertedElement(pointIndex1, pointIndex2);
-              connectivity[cellsConnectivityOffset++] = static_cast<TOutputIdType>(newCellIds[i]);
+              connectivity[cellsConnectivityOffset - 1 - i] =
+                static_cast<TOutputIdType>(newCellIds[i]);
             } // for all edges of polygon/triangle
             if (this->Interpolate)
             {
@@ -1150,7 +1155,7 @@ int vtkStructuredDataPlaneCutter::RequestData(vtkInformation* vtkNotUsed(request
           newNormals->SetTuple(i, planeNormal);
         }
       });
-    output->GetPointData()->AddArray(newNormals);
+    output->GetPointData()->SetNormals(newNormals);
   }
 
   // Shallow copy field data
