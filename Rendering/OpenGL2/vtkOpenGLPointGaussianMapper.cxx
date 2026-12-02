@@ -32,6 +32,7 @@
 #include "vtkOpenGLPolyDataMapper.h"
 #include "vtkOpenGLRenderWindow.h"
 #include "vtkOpenGLRenderer.h"
+#include "vtkOpenGLResourceFreeCallback.h"
 #include "vtkOpenGLShaderCache.h"
 #include "vtkOpenGLState.h"
 #include "vtkOpenGLVertexArrayObject.h"
@@ -767,6 +768,11 @@ bool vtkOpenGLPointGaussianMapperHelper::SortSplatsGPU(vtkRenderer* ren, const d
 //------------------------------------------------------------------------------
 void vtkOpenGLPointGaussianMapperHelper::ReleaseGraphicsResources(vtkWindow* window)
 {
+  if (!this->ResourceCallback->IsReleasing())
+  {
+    this->ResourceCallback->Release();
+    return;
+  }
   if (auto* renderWindow = vtkOpenGLRenderWindow::SafeDownCast(window))
   {
     renderWindow->MakeCurrent();
@@ -875,7 +881,12 @@ void vtkOpenGLPointGaussianMapperHelper::BuildSphericalHarmonics(vtkRenderer* re
 }
 
 //------------------------------------------------------------------------------
-vtkOpenGLPointGaussianMapperHelper::~vtkOpenGLPointGaussianMapperHelper() = default;
+vtkOpenGLPointGaussianMapperHelper::~vtkOpenGLPointGaussianMapperHelper()
+{
+  // Release with the owning context while Internals and the derived override
+  // are still available. The base destructor runs after Internals is destroyed.
+  this->ResourceCallback->Release();
+}
 
 //------------------------------------------------------------------------------
 void vtkOpenGLPointGaussianMapperHelper::SetCameraShaderParameters(
@@ -1356,6 +1367,12 @@ int getPickState(vtkRenderer* ren)
 //------------------------------------------------------------------------------
 void vtkOpenGLPointGaussianMapperHelper::GaussianRender(vtkRenderer* ren, vtkActor* actor)
 {
+  // GaussianRender bypasses the base RenderPiece, which normally registers this
+  // callback. Register here so cleanup runs with the owning window's context;
+  // repeated registration with the same window is a no-op.
+  this->ResourceCallback->RegisterGraphicsResources(
+    static_cast<vtkOpenGLRenderWindow*>(ren->GetRenderWindow()));
+
   int picking = getPickState(ren);
   if (this->LastSelectionState != picking)
   {

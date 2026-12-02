@@ -195,6 +195,10 @@ int TestDepthOrder()
         CHECK(depth + 1.e-6 >= lastDepth);
         lastDepth = depth;
       }
+      // Recreate the buffers and compute programs without rebuilding the helper.
+      mapper->ReleaseGraphicsResources(window);
+      window->Render();
+      CHECK(mapper->GetOrder() == order);
     }
   }
   if (!vtkShader::IsComputeShaderSupported())
