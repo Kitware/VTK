@@ -455,8 +455,15 @@ struct UnstructuredDataFunctor : public CuttingFunctor<TPointsArray>
               break;
           }
         }
+        const vtkIdType firstNewPolyId = newPolys->GetNumberOfCells();
         cell->Contour(
           0.0, cellScalars, loc, newVerts, newLines, newPolys, inPD, outPD, inCD, cellId, tmpOutCD);
+        // Contour orients the polygons towards smaller values of the cut scalars,
+        // i.e. against the plane normal. Reverse them so that they face it.
+        for (vtkIdType polyId = firstNewPolyId; polyId < newPolys->GetNumberOfCells(); ++polyId)
+        {
+          newPolys->ReverseCellAtId(polyId);
+        }
       }
     }
   }
@@ -872,7 +879,7 @@ void vtkPlaneCutter::AddNormalArray(double* planeNormal, vtkPolyData* polyData)
         newNormals->SetTuple(i, planeNormal);
       }
     });
-  polyData->GetPointData()->AddArray(newNormals);
+  polyData->GetPointData()->SetNormals(newNormals);
 }
 
 //------------------------------------------------------------------------------
