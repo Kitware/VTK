@@ -808,7 +808,7 @@ struct VtkSurface : ISurfaceSource
         float c_factor = actor.render_options.coin_polygon_factor;
         float c_offset = actor.render_options.coin_polygon_offset;
 #endif
-        float cscale = length(float2(ddx(f.depth), ddy(f.depth)));
+        float cscale = length(float2(ddx(vertex.position.z), ddy(vertex.position.z)));
         return f.depth + c_factor * cscale + c_offset * exp2(-float(VTK_DEPTH_BITS));
     }
 
