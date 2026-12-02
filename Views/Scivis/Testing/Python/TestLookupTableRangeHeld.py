@@ -110,6 +110,27 @@ class TestColorMaps(unittest.TestCase):
         self.assertEqual(tuple(round(v, 6) for v in self.table().GetRange()), (0.0, 1.0))
         self.assertEqual(self.view.color_maps, [])
 
+    def test_paraviews_preset_names(self):
+        # Cool to Warm: Moreland's diverging map, blue through grey to red.
+        for asked in ("Cool to Warm", "cool to warm", "coolwarm", "CoolToWarm"):
+            self.view.color_maps = [{"array": "Elevation", "scheme": asked}]
+            self.assertEqual(self.view.color_maps[0]["scheme"], "Cool to Warm")
+        self.view.Render()
+        table = self.table()
+        low, mid, high = (table.GetTableValue(i) for i in (0, 128, 255))
+        self.assertGreater(low[2], low[0])                  # blue end
+        self.assertGreater(high[0], high[2])                # red end
+        self.assertAlmostEqual(mid[0], mid[2], delta=0.05)  # grey in the middle
+        for asked, name in (("viridis", "Viridis (matplotlib)"), ("Jet", "Jet"),
+                            ("grey", "Grayscale"), ("Black Body Radiation",
+                                                    "Black-Body Radiation")):
+            self.view.color_maps = [{"array": "Elevation", "scheme": asked}]
+            self.assertEqual(self.view.color_maps[0]["scheme"], name)
+        self.view.color_maps = [{"array": "Elevation", "scheme": "Grayscale", "reverse": True}]
+        self.view.Render()
+        self.assertEqual(tuple(round(v, 3) for v in self.table().GetTableValue(0)[:3]),
+                         (1.0, 1.0, 1.0))
+
     def test_refused(self):
         for bad, match in [([{"range": [0, 1]}], "needs 'array'"),
                            ([{"array": "E", "range": [1, 0]}], "low < high"),
