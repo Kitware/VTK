@@ -55,6 +55,29 @@ void Grab(vtkRenderWindow* renWin, vtkUnsignedCharArray* pixels)
   renWin->GetPixelData(0, 0, Size - 1, Size - 1, 1, pixels);
 }
 
+double DifferingCoverage(vtkUnsignedCharArray* a, vtkUnsignedCharArray* b)
+{
+  const vtkIdType n = a->GetNumberOfTuples();
+  const int comps = a->GetNumberOfComponents();
+  auto covered = [comps](vtkUnsignedCharArray* image, vtkIdType i)
+  {
+    for (int c = 0; c < 3; ++c)
+    {
+      if (image->GetValue(i * comps + c) != image->GetValue(c))
+      {
+        return true;
+      }
+    }
+    return false;
+  };
+  vtkIdType differing = 0;
+  for (vtkIdType i = 0; i < n; ++i)
+  {
+    differing += covered(a, i) != covered(b, i) ? 1 : 0;
+  }
+  return static_cast<double>(differing) / static_cast<double>(n);
+}
+
 double DifferingFraction(vtkUnsignedCharArray* a, vtkUnsignedCharArray* b, int threshold)
 {
   const vtkIdType n = a->GetNumberOfTuples();
@@ -135,6 +158,9 @@ struct Variant
 {
   const char* Name;
   std::function<void(vtkPolyDataMapper*, vtkActor*)> Setup;
+  // Slang ray casts the spheres and tubes that the template approximates, so only their
+  // silhouettes match.
+  bool RayCast = false;
 };
 }
 
@@ -345,7 +371,8 @@ int TestSlangSurfaceShadingParity(int, char*[])
         a->GetProperty()->SetRepresentationToWireframe();
         a->GetProperty()->SetLineWidth(5);
         a->GetProperty()->RenderLinesAsTubesOn();
-      } },
+      },
+      true },
     { "polyline, miter joins, colors",
       [](vtkPolyDataMapper* m, vtkActor* a)
       {
@@ -390,7 +417,8 @@ int TestSlangSurfaceShadingParity(int, char*[])
         a->GetProperty()->SetRepresentationToPoints();
         a->GetProperty()->SetPointSize(10);
         a->GetProperty()->RenderPointsAsSpheresOn();
-      } },
+      },
+      true },
     { "vertex visibility",
       [](vtkPolyDataMapper* m, vtkActor* a)
       {
@@ -444,12 +472,14 @@ int TestSlangSurfaceShadingParity(int, char*[])
     shaderProperty->SetSlangSpecialization("ISurfaceOutput", "Invert");
     ::Grab(renWin, probe);
 
-    const double parity = ::DifferingFraction(templ, slang, 1);
+    const double parity =
+      variant.RayCast ? ::DifferingCoverage(templ, slang) : ::DifferingFraction(templ, slang, 1);
     const double probed = ::DifferingFraction(slang, probe, 20);
-    const bool ok =
-      parity <= 0.001 && probed >= 0.005 && !observer->GetError() && !observer->GetWarning();
+    const bool ok = parity <= (variant.RayCast ? 0.005 : 0.001) && probed >= 0.005 &&
+      !observer->GetError() && !observer->GetWarning();
     std::cout << (ok ? "PASS " : "FAIL ") << variant.Name << ": " << 100 * parity
-              << "% differ from the template, the probe changed " << 100 * probed << "%\n";
+              << (variant.RayCast ? "% differ in coverage" : "% differ")
+              << " from the template, the probe changed " << 100 * probed << "%\n";
     if (observer->GetError() || observer->GetWarning())
     {
       std::cout << "  " << observer->GetErrorMessage() << observer->GetWarningMessage() << "\n";

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 import slangkit_core;
+import slangkit_intersect;
 import slangkit_surface;
 
 #if defined(VTK_PIPELINE_POINTS) || defined(VTK_PIPELINE_POINTS_SHAPED)
@@ -235,9 +236,11 @@ struct VertexOutput
 #endif
 #ifdef VTK_PIPELINE_POINTS_SHAPED
     float2                    p_coord      : P_COORD;
+    nointerpolation float4    impostor_0   : IMPOSTOR_0;
 #endif
 #ifdef VTK_WIDE_LINES_PIPELINE
-    float                     dist_to_centerline : DIST_TO_CENTERLINE;
+    nointerpolation float4    impostor_0   : IMPOSTOR_0;
+    nointerpolation float4    impostor_1   : IMPOSTOR_1;
 #endif
 #ifdef VTK_CLIPPING_PLANES_BINDING
     float3                    clip_dists_0 : CLIP_DISTS_0;
@@ -370,6 +373,23 @@ float4 fromScreen(float2 p, float4 p_DC, float2 resolution)
     return float4(p_DC.w * ((2.f * p) / resolution - 1.f), p_DC.z, p_DC.w);
 }
 
+// View coordinates and radius of a sphere or tube that is width pixels wide at p_DC.
+float4 impostorVC(float4 p_DC, float width, float2 resolution)
+{
+    float4 p_VC = mul(scene_transform.inverted_projection, p_DC);
+    return float4(p_VC.xyz / p_VC.w,
+                  width * p_DC.w / (resolution.x * scene_transform.projection[0][0]));
+}
+
+// Perspective stretches a sphere away from the view axis; grow its screen footprint to cover it.
+float impostorFootprint(float4 impostor)
+{
+    if (getUseParallelProjection(scene_transform.flags))
+        return 1.f;
+    float c = -impostor.z / length(impostor.xyz);
+    return c > 0.25f ? 1.f / (c * c) : 16.f;
+}
+
 [shader("vertex")]
 VertexOutput vertexMain(uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID
                         )
@@ -445,7 +465,11 @@ VertexOutput vertexMain(uint vertex_id : SV_VertexID, uint instance_id : SV_Inst
     float  point_size    = actor.render_options.point_size;
     if (point_size < 1.f)
         point_size = 1.f;
-    output.p_coord  = kPointQuad[p_coord_id];
+    output.impostor_0 = impostorVC(vertex_DC, point_size, resolution);
+    float footprint   = getRenderPointsAsSpheres(actor.render_options.flags)
+        ? impostorFootprint(output.impostor_0) + 2.f / point_size
+        : 1.f;
+    output.p_coord  = footprint * kPointQuad[p_coord_id];
     output.position = fromScreen(vertex_screen + 0.5f * point_size * output.p_coord, vertex_DC,
                                  resolution);
 #elif defined(VTK_WIDE_LINES_PIPELINE)
@@ -456,6 +480,11 @@ VertexOutput vertexMain(uint vertex_id : SV_VertexID, uint instance_id : SV_Inst
     float2 p1_screen  = toScreen(p1_DC, resolution);
     float2 x_basis = normalize(p1_screen - p0_screen);
     float2 y_basis = float2(-x_basis.y, x_basis.x);
+    output.impostor_0 = impostorVC(p0_DC, width, resolution);
+    output.impostor_1 = impostorVC(p1_DC, width, resolution);
+    if (getRenderLinesAsTubes(actor.render_options.flags))
+        width *= max(impostorFootprint(output.impostor_0), impostorFootprint(output.impostor_1)) +
+            2.f / width;
 #ifdef VTK_PIPELINE_LINES_ROUND
     float2 adjusted_p1 = p0_screen + (p_coord.x * x_basis + p_coord.y * y_basis) * width;
     float2 adjusted_p2 = p1_screen + (p_coord.x * x_basis + p_coord.y * y_basis) * width;
@@ -501,7 +530,6 @@ VertexOutput vertexMain(uint vertex_id : SV_VertexID, uint instance_id : SV_Inst
         }
     }
 #endif
-    output.dist_to_centerline = p_coord.y;
 #else
     output.position = mul(model_view_projection, vertexMC);
 #endif
@@ -694,31 +722,45 @@ struct VtkSurface : ISurfaceSource
         f.specularPower = options.specular_power;
     }
 
+    float3 impostorSurface(Ray ray, Hit hit, inout FragmentContext f)
+    {
+        float3 position = ray.at(hit.t);
+        float4 clip     = mul(scene_transform.projection, float4(position, 1.f));
+        f.positionVC    = float4(position, 1.f);
+        f.depth         = clip.z / clip.w;
+        return hit.normal;
+    }
+
+    Ray fragmentRay(FragmentContext f)
+    {
+        float2 pixel = f.fragCoord.xy - scene_transform.viewport.xy;
+        return unprojectRay(scene_transform.inverted_projection,
+                            pixelToNdc(pixel, scene_transform.viewport.zw));
+    }
+
     override void geometry(inout FragmentContext f)
     {
 #if defined(VTK_PIPELINE_POINTS_SHAPED)
-        float d            = length(vertex.p_coord);
-        uint  shape        = getPoint2DShape(actor.render_options.flags);
-        bool  draw_spheres = getRenderPointsAsSpheres(actor.render_options.flags);
-        if ((shape == POINT_2D_ROUND || draw_spheres) && d > 1.f)
+        float3 normalVC = normalize(vertex.normal_VC);
+        if (getRenderPointsAsSpheres(actor.render_options.flags)) {
+            Ray ray = fragmentRay(f);
+            Hit hit = Hit();
+            if (!intersectSphere(ray, vertex.impostor_0.xyz, vertex.impostor_0.w, hit))
+                discard;
+            normalVC = impostorSurface(ray, hit, f);
+        } else if (getPoint2DShape(actor.render_options.flags) == POINT_2D_ROUND &&
+                   length(vertex.p_coord) > 1.f) {
             discard;
-        float  point_size = clamp(actor.render_options.point_size, 1.f, 100000.f);
-        float3 normalVC   = normalize(vertex.normal_VC);
-        if (draw_spheres) {
-            normalVC   = normalize(float3(vertex.p_coord, 1.f));
-            normalVC.z = sqrt(1.f - d * d);
-            float r = point_size / (scene_transform.viewport.z * scene_transform.projection[0][0]);
-            if (getUseParallelProjection(scene_transform.flags)) {
-                f.depth = vertex.position.z + normalVC.z * r * scene_transform.projection[2][2];
-            } else {
-                float sp = -scene_transform.projection[2][2];
-                f.depth  = (sp - vertex.position.z) / (normalVC.z * r - 1.f) + sp;
-            }
         }
 #elif defined(VTK_WIDE_LINES_PIPELINE)
         float3 normalVC = normalize(vertex.normal_VC);
         if (getRenderLinesAsTubes(actor.render_options.flags)) {
-            normalVC.z = 1.f - 2.f * abs(vertex.dist_to_centerline);
+            Ray ray = fragmentRay(f);
+            Hit hit = Hit();
+            if (!intersectCurveSegment(ray, vertex.impostor_0.xyz, vertex.impostor_0.w,
+                                       vertex.impostor_1.xyz, vertex.impostor_1.w, hit))
+                discard;
+            normalVC = impostorSurface(ray, hit, f);
         } else if (normalVC.z < 0.f) {
             normalVC = normalize(-vertex.normal_VC);
         }
