@@ -5,7 +5,7 @@
 # installers are not; see `.gitlab/ci/wheels/README.md`) and are the only
 # source of free-threaded macOS interpreters.
 #
-# `$PYTHON_VERSION_SUFFIX` (e.g. "3.10", "3.14t") is passed to `uv` as a bare
+# `$PYTHON_VERSION_SUFFIX` (e.g. "3.11", "3.14t") is passed to `uv` as a bare
 # minor-version request rather than an exact patch pin: `uv` resolves it to
 # the newest matching patch it knows about, from a table compiled into the
 # `uv` binary itself. That resolution is exactly reproducible as long as

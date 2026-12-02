@@ -26,6 +26,13 @@ Note that the wheel will not include any external third party libraries in its
 wheel (e.g., X11, OpenGL, etc.) to avoid conflicts with systems or other wheels
 doing the same.
 
+Official wheels are published only for the Python versions VTK maintains. Wheels
+may still be built with an older Python, although doing so causes CMake to print
+a deprecation warning. While such builds are not tested, patches that fix them may
+be accepted. Such builds must leave `VTK_PYTHON_LIMITED_API` off, since the
+Limited API (abi3) build requires at least the version given by
+`VTK_PYTHON_LIMITED_API_VERSION`.
+
 ## Modifying Version and/or Distribution Name
 
 When generating a wheel, you can modify the distribution name and/or add a
@@ -60,11 +67,19 @@ Before building the vtk-sdk wheel, one must ensure that:
 - *Optional*: `VTK_VERSION_SUFFIX` is set to some meaningful value, see above for more information.
 - Install prefix is clean, all files in the install prefix will be packaged!
 - VTK has been built with `VTK_WHEEL_BUILD=ON`.
+- VTK has been configured with `VTK_INSTALL_SDK=ON`, which defaults to `OFF` in wheel builds.
 - VTK has been installed, using `cmake --install` or by "building" the install target.
 
 Then move to the `${CMAKE_BUILD_DIR}/wheel_sdks` directory and run the following command:</br>
 ```sh
 python -m pip wheel .
+```
+
+The vtk-sdk wheel's `requires-python` starts at the oldest Python version VTK
+maintains, so pip refuses to build it with an older Python. To build it anyway:
+
+```sh
+python -m pip wheel . --ignore-requires-python
 ```
 
 A `vtk_sdk-<version>-<pyabi>-<platform-tag>.whl` wheel will be generated in the `${CMAKE_BUILD_DIR}/wheel_sdks` folder.</br>
