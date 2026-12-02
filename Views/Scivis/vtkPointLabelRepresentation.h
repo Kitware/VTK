@@ -23,8 +23,9 @@
  * It has an input and follows the view's time like any other pipeline, but it
  * colors nothing by an array and frames nothing, so it derives from
  * vtkScivisRepresentation, as vtkTextOverlayRepresentation does: a view leaves it
- * out of scalar bars and camera resets.  Labels are drawn over the scene, never
- * hidden behind surfaces.
+ * out of scalar bars and camera resets.  Labels are drawn over opaque surfaces,
+ * the ones at points behind them too; a translucent surface tints the labels
+ * behind it.
  *
  * @sa vtkTextOverlayRepresentation vtkLabeledDataMapper
  */
