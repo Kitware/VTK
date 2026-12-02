@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <iterator>
 #include <map>
+#include <set>
 #include <string>
 
 VTK_ABI_NAMESPACE_BEGIN
@@ -25,6 +26,7 @@ class vtkLookupTableManager::vtkInternals
 {
 public:
   std::map<std::string, vtkSmartPointer<vtkScalarsToColors>> Tables;
+  std::set<std::string> Held;
 };
 
 //------------------------------------------------------------------------------
@@ -98,6 +100,30 @@ void vtkLookupTableManager::BuildDefaultLookupTable(vtkLookupTable* lut)
     ramp->GetColor((last > 0) ? static_cast<double>(i) / last : 0.0, rgb);
     lut->SetTableValue(i, rgb[0], rgb[1], rgb[2], 1.0);
   }
+}
+
+//------------------------------------------------------------------------------
+void vtkLookupTableManager::SetRangeHeld(const char* arrayName, bool held)
+{
+  if (!arrayName || arrayName[0] == '\0' || this->GetRangeHeld(arrayName) == held)
+  {
+    return;
+  }
+  if (held)
+  {
+    this->Internals->Held.insert(arrayName);
+  }
+  else
+  {
+    this->Internals->Held.erase(arrayName);
+  }
+  this->Modified();
+}
+
+//------------------------------------------------------------------------------
+bool vtkLookupTableManager::GetRangeHeld(const char* arrayName)
+{
+  return arrayName && this->Internals->Held.count(arrayName) > 0;
 }
 
 //------------------------------------------------------------------------------
