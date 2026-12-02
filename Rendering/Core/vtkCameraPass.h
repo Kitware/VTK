@@ -13,6 +13,9 @@
  * Its delegate is usually set to a vtkSequencePass with a vtkLightsPass and
  * a list of passes for the geometry.
  *
+ * The rendering backends provide the implementation through the object factory, so a subclass
+ * derives from the class of a backend, such as vtkOpenGLCameraPass or vtkWebGPUCameraPass.
+ *
  * @sa
  * vtkRenderPass
  */
@@ -34,9 +37,10 @@ public:
 
   /**
    * Perform rendering according to a render state \p s.
+   * The rendering backends implement it. This class renders nothing and warns once.
    * \pre s_exists: s!=0
    */
-  void Render(const vtkRenderState*) override {}
+  void Render(const vtkRenderState* s) override;
 
   /**
    * Release graphics resources and ask components to release their own
@@ -88,6 +92,8 @@ protected:
 private:
   vtkCameraPass(const vtkCameraPass&) = delete;
   void operator=(const vtkCameraPass&) = delete;
+
+  bool WarnedAboutMissingImplementation = false; // Warn once, not on every frame
 };
 
 VTK_ABI_NAMESPACE_END

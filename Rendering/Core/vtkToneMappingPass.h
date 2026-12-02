@@ -20,7 +20,9 @@
  * Advanced tone mapping like GenericFilmic, Reinhard or Exponential can be useful when several
  * lights are added to the renderer.
  *
- * The rendering backends provide the implementation through the object factory.
+ * The rendering backends provide the implementation through the object factory, so a subclass
+ * derives from the class of a backend, such as vtkOpenGLToneMappingPass or
+ * vtkWebGPUToneMappingPass.
  *
  * @sa
  * vtkImageProcessingPass
@@ -43,8 +45,9 @@ public:
 
   /**
    * Perform rendering according to a render state.
+   * The rendering backends implement it. This class renders nothing and warns once.
    */
-  void Render(const vtkRenderState*) override {}
+  void Render(const vtkRenderState* s) override;
 
   ///@{
   /**
@@ -179,6 +182,8 @@ protected:
 private:
   vtkToneMappingPass(const vtkToneMappingPass&) = delete;
   void operator=(const vtkToneMappingPass&) = delete;
+
+  bool WarnedAboutMissingImplementation = false; // Warn once, not on every frame
 };
 
 VTK_ABI_NAMESPACE_END

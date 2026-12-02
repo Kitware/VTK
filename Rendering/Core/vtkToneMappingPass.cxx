@@ -26,6 +26,19 @@ void vtkToneMappingPass::PrintSelf(ostream& os, vtkIndent indent)
 }
 
 //------------------------------------------------------------------------------
+void vtkToneMappingPass::Render(const vtkRenderState*)
+{
+  if (!this->WarnedAboutMissingImplementation)
+  {
+    vtkWarningMacro(<< "Nothing is rendered: the rendering backends implement vtkToneMappingPass. "
+                       "Create it with vtkToneMappingPass::New(), and derive subclasses from the "
+                       "class of a backend, such as vtkOpenGLToneMappingPass or "
+                       "vtkWebGPUToneMappingPass.");
+    this->WarnedAboutMissingImplementation = true;
+  }
+}
+
+//------------------------------------------------------------------------------
 void vtkToneMappingPass::SetGenericFilmicDefaultPresets()
 {
   this->Contrast = 1.6773;

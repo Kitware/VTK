@@ -44,6 +44,19 @@ void vtkCameraPass::PrintSelf(ostream& os, vtkIndent indent)
   }
 }
 
+//------------------------------------------------------------------------------
+void vtkCameraPass::Render(const vtkRenderState*)
+{
+  if (!this->WarnedAboutMissingImplementation)
+  {
+    vtkWarningMacro(<< "Nothing is rendered: the rendering backends implement vtkCameraPass. "
+                       "Create it with vtkCameraPass::New(), and derive subclasses from the class "
+                       "of a backend, such as vtkOpenGLCameraPass or vtkWebGPUCameraPass.");
+    this->WarnedAboutMissingImplementation = true;
+  }
+}
+
+//------------------------------------------------------------------------------
 void vtkCameraPass::GetTiledSizeAndOrigin(
   const vtkRenderState* render_state, int* width, int* height, int* originX, int* originY)
 {
