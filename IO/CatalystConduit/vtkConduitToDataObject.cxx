@@ -15,6 +15,7 @@
 #include "vtkDataArray.h"
 #include "vtkDataSet.h"
 #include "vtkDataSetAttributes.h"
+#include "vtkIdList.h"
 #include "vtkImageData.h"
 #include "vtkInformation.h"
 #include "vtkLogger.h"
@@ -22,6 +23,7 @@
 #include "vtkOverlappingAMR.h"
 #include "vtkParallelAMRUtilities.h"
 #include "vtkPartitionedDataSet.h"
+#include "vtkPolyhedronCellArray.h"
 #include "vtkRectilinearGrid.h"
 #include "vtkSMPTools.h"
 #include "vtkStringArray.h"
@@ -1012,49 +1014,49 @@ void SetMixedPolyhedralCells(
     return;
   }
 
+  // https://llnl-conduit.readthedocs.io/en/latest/blueprint_mesh.html#polyhedra
+  // A polyhedron lists the ids of its faces in subelements, which store a face shared by two
+  // polyhedra once, so the subelements are the faces of the grid. Blueprint does not say which
+  // cell a face points out of, so the polyhedra are oriented from their geometry once built.
+  vtkSmartPointer<vtkCellArray> faces = subelements;
+  if (!subelements->IsStorage32Bit() && !subelements->IsStorage64Bit())
+  {
+    faces = vtkSmartPointer<vtkCellArray>::New();
+    faces->AllocateExact(
+      subelements->GetNumberOfCells(), subelements->GetNumberOfConnectivityIds());
+    vtkNew<vtkIdList> facePoints;
+    for (vtkIdType faceId = 0; faceId < subelements->GetNumberOfCells(); ++faceId)
+    {
+      subelements->GetCellAtId(faceId, facePoints);
+      faces->InsertNextCell(facePoints);
+    }
+  }
+
   vtkNew<vtkCellArray> connectivity;
-  vtkNew<vtkCellArray> faces;
   vtkNew<vtkCellArray> faceLocations;
-  subelements->IsStorage64Bit()
-    ? faces->ConvertTo64BitStorage() && faceLocations->ConvertTo64BitStorage()
-    : faces->ConvertTo64BitStorage() && faceLocations->ConvertTo32BitStorage();
-
+  faces->IsStorage64Bit() ? faceLocations->ConvertTo64BitStorage()
+                          : faceLocations->ConvertTo32BitStorage();
   connectivity->AllocateEstimate(elements->GetNumberOfCells(), 10);
-  faces->AllocateExact(
-    subelements->GetNumberOfCells(), subelements->GetConnectivityArray()->GetNumberOfTuples());
-  faceLocations->AllocateExact(elements->GetNumberOfCells(), subelements->GetNumberOfCells());
+  faceLocations->AllocateExact(
+    elements->GetNumberOfCells(), elements->GetNumberOfConnectivityIds());
 
-  vtkIdType numCellFaces, numFacePointIDs, numCellPointIDs;
-  const vtkIdType *cellGlobalFaceIDs, *facePointIDs, *cellPointIDs;
+  vtkNew<vtkIdList> cellFaceIds;
+  vtkNew<vtkIdList> facePoints;
   std::set<vtkIdType> cellPointIDsSet;
-  vtkIdType globalFaceId = 0;
   auto cellTypes = vtk::DataArrayValueRange<1, unsigned char>(shapes);
   for (vtkIdType i = 0, numCells = elements->GetNumberOfCells(); i < numCells; ++i)
   {
-    const unsigned char& cellType = cellTypes[i];
-    if (cellType == VTK_POLYHEDRON)
+    if (cellTypes[i] == VTK_POLYHEDRON)
     {
+      // The elements of a polyhedron are the ids of its faces in subelements.
+      elements->GetCellAtId(i, cellFaceIds);
+      faceLocations->InsertNextCell(cellFaceIds);
       cellPointIDsSet.clear();
-      // https://llnl-conduit.readthedocs.io/en/latest/blueprint_mesh.html#polyhedra
-      // This in conduit describes a polyhedron' global face IDs, and not its point IDs.
-      // Even after https://gitlab.kitware.com/vtk/vtk/-/issues/18190 was resolved, the conduit
-      // format is still different from the VTK format, so we need to do some conversions for VTK.
-      elements->GetCellAtId(i, numCellFaces, cellGlobalFaceIDs);
-
-      faceLocations->InsertNextCell(numCellFaces);
-      for (vtkIdType j = 0; j < numCellFaces; ++j)
+      for (vtkIdType j = 0; j < cellFaceIds->GetNumberOfIds(); ++j)
       {
-        faceLocations->InsertCellPoint(globalFaceId++);
-
-        subelements->GetCellAtId(cellGlobalFaceIDs[j], numFacePointIDs, facePointIDs);
-        // If VTK' polyhedron format had a notion of global face IDs, we could just use
-        // subelements as faces, instead of copying each face, but sadly that's not true.
-        faces->InsertNextCell(numFacePointIDs, facePointIDs);
-        // accumulate point IDs from all faces in this polyhedron
-        cellPointIDsSet.insert(facePointIDs, facePointIDs + numFacePointIDs);
+        faces->GetCellAtId(cellFaceIds->GetId(j), facePoints);
+        cellPointIDsSet.insert(facePoints->begin(), facePoints->end());
       }
-
-      // Insert the points IDs of this polyhedron into the 'connectivity' array.
       connectivity->InsertNextCell(static_cast<int>(cellPointIDsSet.size()));
       for (const auto& pt : cellPointIDsSet)
       {
@@ -1063,19 +1065,18 @@ void SetMixedPolyhedralCells(
     }
     else
     {
-      // A normal cell's point IDs that are just copied over.
-      elements->GetCellAtId(i, numCellPointIDs, cellPointIDs);
-      connectivity->InsertNextCell(numCellPointIDs, cellPointIDs);
+      elements->GetCellAtId(i, facePoints);
+      connectivity->InsertNextCell(facePoints);
       // This indicates that this cell has no faces that need to be recorded.
       faceLocations->InsertNextCell(0);
     }
   }
 
   connectivity->Squeeze();
-  faces->Squeeze();
   faceLocations->Squeeze();
 
   ug->SetPolyhedralCells(shapes, connectivity, faceLocations, faces);
+  ug->GetPolyhedronCellArray()->OrientFaces(ug->GetPoints());
 }
 
 //----------------------------------------------------------------------------
