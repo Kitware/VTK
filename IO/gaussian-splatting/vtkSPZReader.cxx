@@ -16,6 +16,7 @@
 #include "vtkPoints.h"
 #include "vtkPolyData.h"
 #include "vtkResourceStream.h"
+#include "vtkStringFormatter.h"
 #include "vtkUnsignedCharArray.h"
 #include "vtk_zlib.h"
 
@@ -188,7 +189,7 @@ void AddSphericalHarmonics(vtkIdType nbSplats, const unsigned char* buffer, vtkP
     const int components = 3 * (2 * degree + 1);
     const int offset = 3 * (degree * degree - 1);
     vtkNew<vtkUnsignedCharArray> array;
-    array->SetName((std::string("sh_degree_") + std::to_string(degree)).c_str());
+    array->SetName((std::string("sh_degree_") + vtk::to_string(degree)).c_str());
     array->SetNumberOfComponents(components);
     array->SetNumberOfTuples(nbSplats);
     for (vtkIdType id = 0; id < nbSplats; ++id)

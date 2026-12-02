@@ -92,8 +92,15 @@ int TestFileAndStreamInput(int argc, char* argv[])
     {
       // In v3, SH data starts after four rotation bytes per Gaussian, not three.
       auto* sh = reader->GetOutput()->GetPointData()->GetArray("sh_degree_1");
-      const char* lastName =
-        degree == 1 ? "sh_degree_1" : (degree == 2 ? "sh_degree_2" : "sh_degree_3");
+      const char* lastName = "sh_degree_3";
+      if (degree == 1)
+      {
+        lastName = "sh_degree_1";
+      }
+      else if (degree == 2)
+      {
+        lastName = "sh_degree_2";
+      }
       auto* lastSH = reader->GetOutput()->GetPointData()->GetArray(lastName);
       const int firstSH[] = { version3 ? 128 : 136, version3 ? 136 : 128, 136 };
       for (int c = 0; c < 3; ++c)
@@ -235,9 +242,15 @@ int TestInvalidStreams()
     CHECK(!compressed.empty());
     memory->SetBuffer(std::move(compressed));
     reader->Update();
-    const char* message = invalid == 0
-      ? "Invalid SPZ payload size"
-      : (invalid == 3 ? "Truncated SPZ header" : "Invalid SPZ SH degree or fractional-bit count");
+    const char* message = "Invalid SPZ SH degree or fractional-bit count";
+    if (invalid == 0)
+    {
+      message = "Invalid SPZ payload size";
+    }
+    else if (invalid == 3)
+    {
+      message = "Truncated SPZ header";
+    }
     CHECK(errors->CheckErrorMessage(message) == 0);
     CHECK(reader->GetOutput()->GetNumberOfPoints() == 0);
   }
