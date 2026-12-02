@@ -11,6 +11,7 @@
 #include "vtkSmartPointer.h"
 #include "vtkUnsignedCharArray.h"
 
+#include "Private/vtkAnariOverlayAdapter.h"
 #include "vtkAnariDevice.h"
 #include "vtkAnariRenderer.h"
 #include "vtkAnariSceneGraph.h"
@@ -34,6 +35,7 @@ vtkOverrideAttribute* vtkAnariRenderWindow::CreateOverrideAttributes()
 void vtkAnariRenderWindow::PrintSelf(ostream& os, vtkIndent indent)
 {
   this->Superclass::PrintSelf(os, indent);
+  os << indent << "DrawOverlays: " << (this->DrawOverlays ? "On" : "Off") << "\n";
 
   if (this->AnariSceneGraph)
   {
@@ -46,6 +48,7 @@ void vtkAnariRenderWindow::PrintSelf(ostream& os, vtkIndent indent)
 
 //------------------------------------------------------------------------------
 vtkAnariRenderWindow::vtkAnariRenderWindow()
+  : OverlayAdapter(new vtkAnariOverlayAdapter)
 {
   this->OffScreenRenderingOn();
 
@@ -136,6 +139,13 @@ void vtkAnariRenderWindow::DoStereoRender()
   // Internal ANARI render call
   renderer->InvokeEvent(vtkCommand::StartEvent);
   this->AnariSceneGraph->TraverseAllPasses();
+  // Overlays go on top of the finished frame, before anyone reads pixels.
+  if (this->DrawOverlays)
+  {
+    const int* frameSize = anariRendererNode->GetSize();
+    this->OverlayAdapter->Draw(
+      this, anariRendererNode->GetWritableBuffer(), frameSize[0], frameSize[1]);
+  }
   renderer->InvokeEvent(vtkCommand::EndEvent);
 }
 

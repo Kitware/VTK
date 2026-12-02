@@ -1,4 +1,5 @@
 set(tests_with_baseline
+  TestAnariActor2D
   TestAnariActorVisibility
   TestAnariAmbient
   TestAnariBackgroundAfterSubtype
@@ -26,6 +27,7 @@ set(tests_with_baseline
   TestAnariRenderMesh
   TestAnariRenderWindowRGB
   TestAnariRenderWindowRGBA
+  TestAnariScalarBar
   TestAnariSphere
   TestAnariTransfer2D
   TestAnariVolumeLightKit
@@ -35,7 +37,9 @@ set(tests_with_baseline
 
 set(tests_without_baseline
   TestAnariLightUpdates
+  TestAnariPolyDataMapper2D
   TestAnariRendererParameters
+  TestAnariUnsupportedOverlay
 )
 
 foreach(test_name IN LISTS tests_with_baseline)

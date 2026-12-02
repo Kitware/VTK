@@ -742,6 +742,12 @@ const unsigned char* vtkAnariSceneGraph::GetBuffer()
 }
 
 //------------------------------------------------------------------------------
+unsigned char* vtkAnariSceneGraph::GetWritableBuffer()
+{
+  return this->Internal->ColorBuffer.empty() ? nullptr : this->Internal->ColorBuffer.data();
+}
+
+//------------------------------------------------------------------------------
 const float* vtkAnariSceneGraph::GetZBuffer()
 {
   return this->Internal->DepthBuffer.data();
