@@ -214,6 +214,15 @@ void vtkOpenGLPolyDataMapper::ReleaseGraphicsResources(vtkWindow* win)
     this->SelectionPrimitives[i].ReleaseGraphicsResources(win);
   }
 
+  for (auto& primInfo : this->PrimitiveInfo)
+  {
+    for (auto& variant : primInfo.second.ShaderVariants)
+    {
+      variant.VAO->ReleaseGraphicsResources();
+    }
+    primInfo.second.ShaderVariants.clear();
+  }
+
   if (this->InternalColorTexture)
   {
     this->InternalColorTexture->ReleaseGraphicsResources(win);
@@ -517,6 +526,64 @@ vtkMTimeType vtkOpenGLPolyDataMapper::GetRenderPassStageMTime(
   }
 
   return renderPassMTime;
+}
+
+//------------------------------------------------------------------------------
+void vtkOpenGLPolyDataMapper::primitiveInfo::shaderVariant::Swap(vtkOpenGLHelper& cellBO)
+{
+  std::swap(this->Program, cellBO.Program);
+  std::swap(this->ShaderSourceTime, cellBO.ShaderSourceTime);
+  std::swap(this->AttributeUpdateTime, cellBO.AttributeUpdateTime);
+  std::swap(this->ShaderChangeValue, cellBO.ShaderChangeValue);
+
+  // swap between smart pointer and raw pointer
+  vtkOpenGLVertexArrayObject* helperVAO = cellBO.VAO;
+  cellBO.VAO = this->VAO;
+  cellBO.VAO->Register(nullptr);
+  this->VAO.TakeReference(helperVAO);
+}
+
+//------------------------------------------------------------------------------
+void vtkOpenGLPolyDataMapper::SwitchShaderVariant(vtkOpenGLHelper& cellBO, vtkInformation* info)
+{
+  auto& primInfo = this->PrimitiveInfo[&cellBO];
+
+  if (vtkOpenGLRenderPass::HaveSameRenderPasses(info, primInfo.LastRenderPassInfo))
+  {
+    // render passes have not changed, no need to switch shader variant
+    return;
+  }
+
+  auto SwapShaderVariant = [&](primitiveInfo::shaderVariant& variant)
+  {
+    variant.Swap(cellBO);
+    vtkOpenGLRenderPass::CopyRenderPasses(primInfo.LastRenderPassInfo, variant.RenderPasses);
+    vtkOpenGLRenderPass::CopyRenderPasses(info, primInfo.LastRenderPassInfo);
+  };
+
+  // Look for the shader state built for these render passes
+  for (auto& variant : primInfo.ShaderVariants)
+  {
+    if (vtkOpenGLRenderPass::HaveSameRenderPasses(info, variant.RenderPasses))
+    {
+      SwapShaderVariant(variant);
+      return;
+    }
+  }
+
+  // Clear the existing shader variants if we have reached the maximum allowed
+  constexpr size_t maxVariants = 8;
+  if (primInfo.ShaderVariants.size() >= maxVariants)
+  {
+    for (auto& variant : primInfo.ShaderVariants)
+    {
+      variant.VAO->ReleaseGraphicsResources();
+    }
+    primInfo.ShaderVariants.clear();
+  }
+
+  primitiveInfo::shaderVariant& variant = primInfo.ShaderVariants.emplace_back();
+  SwapShaderVariant(variant);
 }
 
 //------------------------------------------------------------------------------
@@ -2915,6 +2982,9 @@ void vtkOpenGLPolyDataMapper::UpdateShaders(
   vtkOpenGLHelper& cellBO, vtkRenderer* ren, vtkActor* actor)
 {
   vtkOpenGLRenderWindow* renWin = vtkOpenGLRenderWindow::SafeDownCast(ren->GetRenderWindow());
+
+  // Check if render passes have changed and switch shader variant if needed
+  this->SwitchShaderVariant(cellBO, actor->GetPropertyKeys());
 
   cellBO.VAO->Bind();
   this->LastBoundBO = &cellBO;

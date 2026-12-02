@@ -412,8 +412,12 @@ void vtkShadowMapBakerPass::Render(const vtkRenderState* s)
       bool first = true;
       while ((prop = props->GetNextProp(cookie)) != nullptr)
       {
+        if (!vtkShadowMapBakerPass::IsOccluder(prop))
+        {
+          continue;
+        }
         const double* bounds = prop->GetBounds();
-        if (!bounds || !vtkShadowMapBakerPass::IsOccluder(prop))
+        if (!bounds)
         {
           continue;
         }

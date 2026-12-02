@@ -337,27 +337,39 @@ bool vtkShadowMapPass::PostReplaceShaderValues(
 
   for (size_t i = 0; i < numLights; ++i)
   {
-    std::ostringstream toString1;
-    std::ostringstream toString2;
-    toString1 << "diffuse += (df * lightColor" << i << ");";
-    toString2 << "diffuse += (df * factor" << i << ".r * lightColor" << i << ");";
-    // example of using thickness for subsurface scattering below
-    // toString2 << "diffuse += (max(0.2, dot(normalVCVSOutput, lightDirectionVC" << i << ")) *
-    // ambientColorUniform * pow(0.5, 30.0*factor" << i << ".g - 0.1) + df * factor" << i << ".r *
-    // lightColor" << i << ");";
-    vtkShaderProgram::Substitute(fragmentShader, toString1.str(), toString2.str(), false);
-    std::ostringstream toString3;
-    std::ostringstream toString4;
-    toString3 << "specular += (sf * lightColor" << i << ");";
-    toString4 << "specular += (sf * factor" << i << ".r * lightColor" << i << ");";
-    vtkShaderProgram::Substitute(fragmentShader, toString3.str(), toString4.str(), false);
+    vtkActor* actor = vtkActor::SafeDownCast(prop);
 
-    // for PBR
-    std::ostringstream toString5;
-    std::ostringstream toString6;
-    toString5 << "radiance = lightColor" << i << ";";
-    toString6 << "radiance = factor" << i << ".r * lightColor" << i << ";";
-    vtkShaderProgram::Substitute(fragmentShader, toString5.str(), toString6.str(), false);
+    if (actor)
+    {
+      vtkProperty* property = actor->GetProperty();
+
+      if (property && property->GetInterpolation() != VTK_PBR)
+      {
+        std::ostringstream toString1;
+        std::ostringstream toString2;
+        toString1 << "diffuse += (df * lightColor" << i << ");";
+        toString2 << "diffuse += (df * factor" << i << ".r * lightColor" << i << ");";
+        // example of using thickness for subsurface scattering below
+        // toString2 << "diffuse += (max(0.2, dot(normalVCVSOutput, lightDirectionVC" << i << ")) *
+        // ambientColorUniform * pow(0.5, 30.0*factor" << i << ".g - 0.1) + df * factor" << i << ".r
+        // * lightColor" << i << ");";
+        vtkShaderProgram::Substitute(fragmentShader, toString1.str(), toString2.str(), false);
+        std::ostringstream toString3;
+        std::ostringstream toString4;
+        toString3 << "specular += (sf * lightColor" << i << ");";
+        toString4 << "specular += (sf * factor" << i << ".r * lightColor" << i << ");";
+        vtkShaderProgram::Substitute(fragmentShader, toString3.str(), toString4.str(), false);
+      }
+      else
+      {
+        // for PBR
+        std::ostringstream toString1;
+        std::ostringstream toString2;
+        toString1 << "radiance = lightColor" << i << ";";
+        toString2 << "radiance = factor" << i << ".r * lightColor" << i << ";";
+        vtkShaderProgram::Substitute(fragmentShader, toString1.str(), toString2.str(), false);
+      }
+    }
   }
   return true;
 }
