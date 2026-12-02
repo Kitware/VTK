@@ -30,6 +30,7 @@ from vtkmodules.vtkViewsScivis import (
     vtkBlockProperties,
     vtkGridAxesRepresentation,
     vtkLookupTableManager,
+    vtkPointLabelRepresentation,
     vtkScivisScalarBars,
     vtkScivisView,
     vtkScivisWidgets,
@@ -526,6 +527,21 @@ class TextOverlayRepresentation(_Delegating, vtkTextOverlayRepresentation):
     # How the text is drawn lives on the text property, so ``font_size``,
     # ``bold`` and the rest read as if they were the representation's own.
     _delegates = ("GetTextProperty", "GetTextActor")
+
+    @property
+    def color(self):
+        return self.GetColor()
+
+    @color.setter
+    def color(self, value):
+        self.SetColor(*_resolve_color(value))
+
+
+@vtkPointLabelRepresentation.override
+class PointLabelRepresentation(_Delegating, vtkPointLabelRepresentation):
+    """``vtkPointLabelRepresentation`` with named colors and property delegation."""
+
+    _delegates = ("GetTextProperty",)
 
     @property
     def color(self):

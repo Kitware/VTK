@@ -18,6 +18,7 @@ DEPENDS
   VTK::RenderingCore
   VTK::RenderingGridAxes
 PRIVATE_DEPENDS
+  VTK::RenderingLabel
   VTK::CommonColor
   VTK::FiltersCore
   VTK::IOExport

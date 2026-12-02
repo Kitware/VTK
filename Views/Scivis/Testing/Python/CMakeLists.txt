@@ -3,4 +3,5 @@ vtk_add_test_python(
   TestViewsScivisPython.py
   TestLookupTableRangeHeld.py
   TestScivisDelegates.py
+  TestPointLabelRepresentation.py
   )
