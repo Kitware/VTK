@@ -160,6 +160,22 @@ public:
 
   ///@{
   /**
+   * Turn on/off the flipping of the orientation of the output. By default,
+   * the output cells face the smaller values of the scalars, like the normals
+   * computed with ComputeNormals. Flipping reverses the order of the points
+   * of each output cell, and so the meaning of front and back for Frontface
+   * and Backface culling in vtkProperty, and the direction of the computed
+   * normals.
+   *
+   * The default value is false.
+   */
+  vtkSetMacro(FlipNormals, bool);
+  vtkGetMacro(FlipNormals, bool);
+  vtkBooleanMacro(FlipNormals, bool);
+  ///@}
+
+  ///@{
+  /**
    * Set/Get flag to compute scalars. When enabled, and when the
     InterpolateAttributes option is on, vtkContour3DLinearGrid will add an
     array corresponding to the array used to compute the contour and
@@ -265,6 +281,7 @@ protected:
   vtkTypeBool MergePoints;
   vtkTypeBool InterpolateAttributes;
   vtkTypeBool ComputeNormals;
+  bool FlipNormals;
   vtkTypeBool ComputeScalars;
   vtkTypeBool GenerateTriangles;
   vtkTypeBool SequentialProcessing;

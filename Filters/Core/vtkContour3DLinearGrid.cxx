@@ -212,6 +212,7 @@ struct ExtractEdgesBase
   TScalarsArray* Scalars;
   vtkUnstructuredGrid* Input;
   double Value;
+  bool ReverseCells; // emit the points of each cell in reverse order
   vtkCellArray* Polys;
   vtkIdType TotalPolys;            // the total polys thus far (support multiple contours)
   vtkIdType TotalConnectivitySize; // the total number of point ids in polys thus far (support
@@ -228,12 +229,13 @@ struct ExtractEdgesBase
   EdgeTuple<IDType, EdgeDataType<IDType>>* Edges;
 
   ExtractEdgesBase(vtkContour3DLinearGrid* filter, TScalarsArray* scalars,
-    vtkUnstructuredGrid* input, double value, vtkCellArray* polys, vtkIdType totalPolys,
-    vtkIdType totalConnectivitySize, std::vector<IDType>& originalCellIds)
+    vtkUnstructuredGrid* input, double value, bool reverseCells, vtkCellArray* polys,
+    vtkIdType totalPolys, vtkIdType totalConnectivitySize, std::vector<IDType>& originalCellIds)
     : Filter(filter)
     , Scalars(scalars)
     , Input(input)
     , Value(value)
+    , ReverseCells(reverseCells)
     , Polys(polys)
     , TotalPolys(totalPolys)
     , TotalConnectivitySize(totalConnectivitySize)
@@ -415,10 +417,10 @@ struct ExtractEdges : public ExtractEdgesBase<IDType, TScalarsArray, GenerateTri
   using TExtractEdgesBase = ExtractEdgesBase<IDType, TScalarsArray, GenerateTriangles>;
 
   ExtractEdges(vtkContour3DLinearGrid* filter, TScalarsArray* scalars, vtkUnstructuredGrid* input,
-    double value, vtkCellArray* polys, vtkIdType totalPolys, vtkIdType totalConnectivitySize,
-    std::vector<IDType>& originalCellIds)
-    : TExtractEdgesBase(
-        filter, scalars, input, value, polys, totalPolys, totalConnectivitySize, originalCellIds)
+    double value, bool reverseCells, vtkCellArray* polys, vtkIdType totalPolys,
+    vtkIdType totalConnectivitySize, std::vector<IDType>& originalCellIds)
+    : TExtractEdgesBase(filter, scalars, input, value, reverseCells, polys, totalPolys,
+        totalConnectivitySize, originalCellIds)
   {
     // initialize batches
     this->CellBatches.Initialize(input->GetNumberOfCells(), 1000);
@@ -493,9 +495,10 @@ struct ExtractEdges : public ExtractEdgesBase<IDType, TScalarsArray, GenerateTri
           while (*edge > -1) // for all polygons/triangles
           {
             const int numEdgePoints = GenerateTriangles ? 3 : *edge++;
-            for (int edgeId = 0; edgeId < numEdgePoints; ++edgeId, ++edge)
+            for (int edgeId = 0; edgeId < numEdgePoints; ++edgeId)
             {
-              const auto& vert = cellEdges[*edge];
+              const auto& vert =
+                cellEdges[edge[this->ReverseCells ? numEdgePoints - 1 - edgeId : edgeId]];
               const auto& v0 = vert[0];
               const auto& v1 = vert[1];
               deltaScalar = s[v1] - s[v0];
@@ -503,6 +506,7 @@ struct ExtractEdges : public ExtractEdgesBase<IDType, TScalarsArray, GenerateTri
               t = (pts[v0] < pts[v1] ? t : (1.0 - t));      // edges (v0,v1) must have v0<v1
               batchEdges.emplace_back(pts[v0], pts[v1], t); // edge constructor may swap v0<->v1
             } // for all edges in this polygon
+            edge += numEdgePoints;
             batchOriginalCellIds.push_back(static_cast<IDType>(cellId));
             if constexpr (!GenerateTriangles)
             {
@@ -532,11 +536,13 @@ struct ExtractEdges : public ExtractEdgesBase<IDType, TScalarsArray, GenerateTri
           for (size_t polyId = 0; polyId < lOutputPolyhedronPolySize.size(); ++polyId)
           {
             const int numEdgePoints = GenerateTriangles ? 3 : lOutputPolyhedronPolySize[polyId];
-            for (int edgeId = 0; edgeId < numEdgePoints; ++edgeId, ++edgeOffset)
+            for (int edgeId = 0; edgeId < numEdgePoints; ++edgeId)
             {
-              const auto& edge = lIntersectedEdges[edgeOffset];
+              const auto& edge = lIntersectedEdges[edgeOffset +
+                static_cast<size_t>(this->ReverseCells ? numEdgePoints - 1 - edgeId : edgeId)];
               batchEdges.emplace_back(edge.V0, edge.V1, edge.Data);
             } // for all edges in this polygon
+            edgeOffset += numEdgePoints;
             batchOriginalCellIds.push_back(static_cast<IDType>(cellId));
             if constexpr (!GenerateTriangles)
             {
@@ -564,10 +570,10 @@ struct ExtractEdgesST : public ExtractEdgesBase<IDType, TScalarsArray, GenerateT
   vtkIdType NumBatches;
 
   ExtractEdgesST(vtkContour3DLinearGrid* filter, TScalarsArray* scalars, vtkUnstructuredGrid* input,
-    double value, vtkScalarTree* st, vtkCellArray* polys, vtkIdType totalPolys,
+    double value, bool reverseCells, vtkScalarTree* st, vtkCellArray* polys, vtkIdType totalPolys,
     vtkIdType totalConnectivitySize, std::vector<IDType>& originalCellIds)
-    : TExtractEdgesBase(
-        filter, scalars, input, value, polys, totalPolys, totalConnectivitySize, originalCellIds)
+    : TExtractEdgesBase(filter, scalars, input, value, reverseCells, polys, totalPolys,
+        totalConnectivitySize, originalCellIds)
     , ScalarTree(st)
   {
     this->NumBatches = this->ScalarTree->GetNumberOfCellBatches(value);
@@ -655,9 +661,10 @@ struct ExtractEdgesST : public ExtractEdgesBase<IDType, TScalarsArray, GenerateT
           while (*edge > -1) // for all polygons/triangles
           {
             const int numEdgePoints = GenerateTriangles ? 3 : *edge++;
-            for (int edgeId = 0; edgeId < numEdgePoints; ++edgeId, ++edge)
+            for (int edgeId = 0; edgeId < numEdgePoints; ++edgeId)
             {
-              const auto& vert = cellEdges[*edge];
+              const auto& vert =
+                cellEdges[edge[this->ReverseCells ? numEdgePoints - 1 - edgeId : edgeId]];
               const auto& v0 = vert[0];
               const auto& v1 = vert[1];
               deltaScalar = s[v1] - s[v0];
@@ -665,6 +672,7 @@ struct ExtractEdgesST : public ExtractEdgesBase<IDType, TScalarsArray, GenerateT
               t = (pts[v0] < pts[v1] ? t : (1.0 - t));      // edges (v0,v1) must have v0<v1
               batchEdges.emplace_back(pts[v0], pts[v1], t); // edge constructor may swap v0<->v1
             } // for all edges in this polygon
+            edge += numEdgePoints;
             batchOriginalCellIds.push_back(static_cast<IDType>(cellId));
             if constexpr (!GenerateTriangles)
             {
@@ -694,11 +702,13 @@ struct ExtractEdgesST : public ExtractEdgesBase<IDType, TScalarsArray, GenerateT
           for (size_t polyId = 0; polyId < lOutputPolyhedronPolySize.size(); ++polyId)
           {
             const int numEdgePoints = GenerateTriangles ? 3 : lOutputPolyhedronPolySize[polyId];
-            for (int edgeId = 0; edgeId < numEdgePoints; ++edgeId, ++edgeOffset)
+            for (int edgeId = 0; edgeId < numEdgePoints; ++edgeId)
             {
-              const auto& edge = lIntersectedEdges[edgeOffset];
+              const auto& edge = lIntersectedEdges[edgeOffset +
+                static_cast<size_t>(this->ReverseCells ? numEdgePoints - 1 - edgeId : edgeId)];
               batchEdges.emplace_back(edge.V0, edge.V1, edge.Data);
             } // for all edges in this polygon
+            edgeOffset += numEdgePoints;
             batchOriginalCellIds.push_back(static_cast<IDType>(cellId));
             if constexpr (!GenerateTriangles)
             {
@@ -721,6 +731,8 @@ struct ExtractEdgesST : public ExtractEdgesBase<IDType, TScalarsArray, GenerateT
 template <typename TIds>
 struct ExtractEdgesWorker
 {
+  bool ReverseCells;
+
   template <typename TScalarArray>
   void operator()(TScalarArray* scalars, vtkContour3DLinearGrid* filter, vtkUnstructuredGrid* input,
     double isoValue, vtkScalarTree* st, vtkCellArray* newPolys, vtkIdType totalPolys,
@@ -733,8 +745,8 @@ struct ExtractEdgesWorker
       if (filter->GetGenerateTriangles())
       {
         using TExtractEdgesST = ExtractEdgesST<TIds, TScalarArray, true>;
-        TExtractEdgesST extractEdges(filter, scalars, input, isoValue, st, newPolys, totalPolys,
-          totalConnectivitySize, originalCellIds);
+        TExtractEdgesST extractEdges(filter, scalars, input, isoValue, this->ReverseCells, st,
+          newPolys, totalPolys, totalConnectivitySize, originalCellIds);
         EXECUTE_REDUCED_SMPFOR(filter->GetSequentialProcessing(),
           extractEdges.CellBatches.GetNumberOfBatches(), extractEdges, numThreads);
         numPolys = extractEdges.NumPolys;
@@ -744,8 +756,8 @@ struct ExtractEdgesWorker
       else
       {
         using TExtractEdgesST = ExtractEdgesST<TIds, TScalarArray, false>;
-        TExtractEdgesST extractEdges(filter, scalars, input, isoValue, st, newPolys, totalPolys,
-          totalConnectivitySize, originalCellIds);
+        TExtractEdgesST extractEdges(filter, scalars, input, isoValue, this->ReverseCells, st,
+          newPolys, totalPolys, totalConnectivitySize, originalCellIds);
         EXECUTE_REDUCED_SMPFOR(filter->GetSequentialProcessing(),
           extractEdges.CellBatches.GetNumberOfBatches(), extractEdges, numThreads);
         numPolys = extractEdges.NumPolys;
@@ -758,8 +770,8 @@ struct ExtractEdgesWorker
       if (filter->GetGenerateTriangles())
       {
         using TExtractEdges = ExtractEdges<TIds, TScalarArray, true>;
-        TExtractEdges extractEdges(filter, scalars, input, isoValue, newPolys, totalPolys,
-          totalConnectivitySize, originalCellIds);
+        TExtractEdges extractEdges(filter, scalars, input, isoValue, this->ReverseCells, newPolys,
+          totalPolys, totalConnectivitySize, originalCellIds);
         EXECUTE_REDUCED_SMPFOR(filter->GetSequentialProcessing(),
           extractEdges.CellBatches.GetNumberOfBatches(), extractEdges, numThreads);
         numPolys = extractEdges.NumPolys;
@@ -769,8 +781,8 @@ struct ExtractEdgesWorker
       else
       {
         using TExtractEdges = ExtractEdges<TIds, TScalarArray, false>;
-        TExtractEdges extractEdges(filter, scalars, input, isoValue, newPolys, totalPolys,
-          totalConnectivitySize, originalCellIds);
+        TExtractEdges extractEdges(filter, scalars, input, isoValue, this->ReverseCells, newPolys,
+          totalPolys, totalConnectivitySize, originalCellIds);
         EXECUTE_REDUCED_SMPFOR(filter->GetSequentialProcessing(),
           extractEdges.CellBatches.GetNumberOfBatches(), extractEdges, numThreads);
         numPolys = extractEdges.NumPolys;
@@ -1051,11 +1063,11 @@ struct ProduceCellAttributes
 // Wrapper to handle multiple template types for merged processing
 template <typename TIds>
 void Process(vtkContour3DLinearGrid* filter, vtkPoints* inPts, vtkPoints* outPts,
-  vtkDataArray* inScalars, vtkUnstructuredGrid* input, double isoValue, vtkScalarTree* st,
-  vtkCellArray* newPolys, vtkTypeBool intAttr, vtkTypeBool computeScalars, vtkPointData* inPD,
-  vtkPointData* outPD, ArrayList* pointArrays, vtkCellData* inCD, vtkCellData* outCD,
-  ArrayList* cellArrays, int& numThreads, vtkIdType totalPts, vtkIdType totalPolys,
-  vtkIdType totalConnectivitySize)
+  vtkDataArray* inScalars, vtkUnstructuredGrid* input, double isoValue, bool reverseCells,
+  vtkScalarTree* st, vtkCellArray* newPolys, vtkTypeBool intAttr, vtkTypeBool computeScalars,
+  vtkPointData* inPD, vtkPointData* outPD, ArrayList* pointArrays, vtkCellData* inCD,
+  vtkCellData* outCD, ArrayList* cellArrays, int& numThreads, vtkIdType totalPts,
+  vtkIdType totalPolys, vtkIdType totalConnectivitySize)
 {
   const int numberOfSteps = intAttr ? 5 : 3;
   const double progressScale = filter->GetProgressScale() * (1.0 / numberOfSteps);
@@ -1067,7 +1079,7 @@ void Process(vtkContour3DLinearGrid* filter, vtkPoints* inPts, vtkPoints* outPts
   vtkIdType numPolys = 0, connectivitySize = 0;
   EdgeType<TIds>* mergeEdges = nullptr; // may need reference counting
   std::vector<TIds> originalCellIds;
-  ExtractEdgesWorker<TIds> extractEdgesWorker;
+  ExtractEdgesWorker<TIds> extractEdgesWorker{ reverseCells };
   // process these scalar types, others could easily be added
   using ScalarsList = vtkTypeList::Create<unsigned int, int, float, double>;
   using DispatcherExtractEdges = vtkArrayDispatch::DispatchByValueType<ScalarsList>;
@@ -1389,6 +1401,7 @@ vtkContour3DLinearGrid::vtkContour3DLinearGrid()
   this->MergePoints = false;
   this->InterpolateAttributes = false;
   this->ComputeNormals = false;
+  this->FlipNormals = false;
   this->ComputeScalars = false;
   this->GenerateTriangles = true;
   this->SequentialProcessing = false;
@@ -1587,13 +1600,14 @@ void vtkContour3DLinearGrid::ProcessPiece(
     value = values[vidx];
     if (this->LargeIds)
     {
-      Process<vtkIdType>(this, inPts, outPts, inScalars, input, value, stree, newPolys,
-        this->InterpolateAttributes, this->ComputeScalars, inPD, outPD, &pointArrays, inCD, outCD,
-        &cellArrays, this->NumberOfThreadsUsed, totalPts, totalPolys, totalConnectivitySize);
+      Process<vtkIdType>(this, inPts, outPts, inScalars, input, value, this->FlipNormals, stree,
+        newPolys, this->InterpolateAttributes, this->ComputeScalars, inPD, outPD, &pointArrays,
+        inCD, outCD, &cellArrays, this->NumberOfThreadsUsed, totalPts, totalPolys,
+        totalConnectivitySize);
     }
     else
     {
-      Process<int>(this, inPts, outPts, inScalars, input, value, stree, newPolys,
+      Process<int>(this, inPts, outPts, inScalars, input, value, this->FlipNormals, stree, newPolys,
         this->InterpolateAttributes, this->ComputeScalars, inPD, outPD, &pointArrays, inCD, outCD,
         &cellArrays, this->NumberOfThreadsUsed, totalPts, totalPolys, totalConnectivitySize);
     }
@@ -1841,6 +1855,7 @@ void vtkContour3DLinearGrid::PrintSelf(ostream& os, vtkIndent indent)
   os << indent
      << "Interpolate Attributes: " << (this->InterpolateAttributes ? "true\n" : "false\n");
   os << indent << "Compute Normals: " << (this->ComputeNormals ? "true\n" : "false\n");
+  os << indent << "Flip Normals: " << (this->FlipNormals ? "true\n" : "false\n");
   os << indent << "Compute Scalars: " << (this->ComputeScalars ? "true\n" : "false\n");
   os << indent << "Generate Triangles: " << (this->GenerateTriangles ? "true\n" : "false\n");
 
