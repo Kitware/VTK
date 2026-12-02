@@ -155,6 +155,9 @@ public:
    * Geometry-shader rendering uses compute shaders when available, with a CPU
    * fallback. Sorting is local to each composite leaf;
    * it does not interleave splats belonging to different leaves or actors.
+   * To blend splats in sorted draw order, call renderer->UseOITOff() to disable
+   * the renderer's default order-independent transparency and mapper->EmissiveOff()
+   * to disable the mapper's default additive blending.
    * Default is false.
    */
   virtual void SetUseDepthSorting(bool value);

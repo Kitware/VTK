@@ -18,6 +18,10 @@ sorting, and spherical harmonic color evaluation paths from F3D's
 - Both options default to false and can be enabled together. Instanced sorting
   requires synchronous CPU sorting and ID uploads when the order changes; the
   geometry-shader path can instead sort an index buffer on the GPU.
+- To blend splats in sorted draw order, call `renderer->UseOITOff()` to disable
+  the renderer's default order-independent transparency and `mapper->EmissiveOff()`
+  to disable the mapper's default additive blending. Both default blending modes
+  produce results that are independent of draw order.
 - `UseKnownArrays` automatically selects either known Gaussian layout:
   - Raw PLY arrays from `vtkPLYReader`: `scale` (logarithmic), `rot` (WXYZ),
     `opacity` (logit), `f_dc`, and optional `f_rest`. The mapper decodes these
