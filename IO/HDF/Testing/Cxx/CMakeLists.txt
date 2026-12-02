@@ -15,6 +15,7 @@ if (TARGET VTK::ParallelMPI)
     TestHDFWriterPDConfigs.cxx,TESTING_DATA,NO_VALID
     TestHDFWriterPolyhedraConfigs.cxx,TESTING_DATA,NO_VALID
     TestHDFWriterCompositeConfigs.cxx,TESTING_DATA,NO_VALID
+    TestHDFWriterCompositeMixedConfigs.cxx,TESTING_DATA,NO_VALID
   )
   set(shared_test_sources
     HDFWriterDistributedTestConfigurations.cxx
@@ -37,6 +38,7 @@ if (TARGET VTK::ParallelMPI)
     ${shared_test_sources}
   )
 
+  set_tests_properties(VTK::IOHDFCxx-MPI-TestHDFWriterCompositeMixedConfigs PROPERTIES TIMEOUT 500)
 endif()
 
 vtk_test_cxx_executable(vtkIOHDFCxxTests tests ${shared_test_sources})

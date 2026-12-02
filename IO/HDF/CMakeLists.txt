@@ -13,7 +13,9 @@ set(templates
   vtkHDFUtilities.txx)
 
 set(private_headers
-  vtkHDFVersion.h)
+  vtkHDFVersion.h
+  vtkHDFWriterImplementationData.h
+  vtkHDFWriterImplementationPaths.h)
 
 vtk_module_add_module(VTK::IOHDF
   CLASSES ${classes}
@@ -21,6 +23,7 @@ vtk_module_add_module(VTK::IOHDF
   NOWRAP_CLASSES ${no_wrap_classes}
   PRIVATE_CLASSES ${private_classes}
   PRIVATE_HEADERS ${private_headers}
+  SOURCES vtkHDFWriterImplementationData.cxx
   )
 
 vtk_add_test_mangling(VTK::IOHDF)

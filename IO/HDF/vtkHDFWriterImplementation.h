@@ -11,13 +11,12 @@
 #define vtkHDFWriterImplementation_h
 
 #include "vtkAbstractArray.h"
-#include "vtkCellArray.h"
 #include "vtkHDF5ScopedHandle.h"
 #include "vtkHDFWriter.h"
+#include "vtkHDFWriterImplementationData.h"
 #include "vtkType.h"
 #include "vtk_hdf5.h"
 
-#include <array>
 #include <string>
 
 VTK_ABI_NAMESPACE_BEGIN
@@ -75,7 +74,6 @@ public:
    */
   bool WriteHeader(hid_t group, const char* hdfType);
 
-  //--------------- Distributed ---------------
   /**
    * Collect temporal file extents, then add the current partition offsets.
    * Return false on failure.
@@ -96,9 +94,8 @@ public:
   /**
    * Add schemas for point/cell arrays found in any subfile during metafile assembly.
    */
-  bool CollectSubfileAttributes(hid_t group, vtkDataObject* data);
+  bool CollectSubfileAttributes(hid_t group, vtkDataObject* input);
 
-  ///@{
   /**
    * Open subfile where data has already been written, and needs to be referenced by the main file
    * using virtual datasets.
@@ -106,15 +103,48 @@ public:
    */
   bool OpenSubfile(const std::string& filename);
 
-  ///@{
   /**
    * Inform the implementation that all the data has been written in subfiles,
    * and that the virtual datasets can now be created from them.
    * This mechanism is used when writing a meta-file for temporal and/or multi-piece data.
+   * We also keep track of whether subfiles contain one or multiple time steps;
+   * Virtual datasets are only written once all time steps have been written.
    */
   void SetSubFilesReady(bool status) { this->SubFilesReady = status; }
   bool GetSubFilesReady() { return this->SubFilesReady; }
-  ///@}
+  void SetSubfilesAreTimeSteps(bool value) { this->SubfilesAreTimeSteps = value; }
+  bool GetSubfilesAreTimeSteps() const { return this->SubfilesAreTimeSteps; }
+  void ClearSubfiles();
+
+  /**
+   * For temporal multi-piece meta-files, write the dataset `name` in group `group`,
+   * which must be the "steps" group or a child of it as the running sum of all registered sub-files
+   * datasets in the same location.
+   * The `PolyData` version does the same operation in 2 dimensions, for offsets array of size
+   * nbTimeSteps*nbPrimitives.
+   */
+  bool WriteSumSteps(hid_t group, const char* name, int components = 1);
+
+  /**
+   * Find the first non null part for the given path in all subfiles.
+   */
+  vtkHDF::ScopedH5GHandle GetSubfileNonNullPart(const std::string& path, int& type);
+  /**
+   * Recover a block type, attributes, and field arrays from subfiles.
+   * Null when no subfiles have the dataset.
+   */
+  bool CreateRepresentativeFromSubfile(
+    const std::string& path, vtkSmartPointer<vtkDataObject>& representative);
+  /**
+   * Initialize empty data object array structures from a base group.
+   * Used to get meta information for composite subfiles when all subfiles do not have non-null
+   * data.
+   */
+  bool CreateArraysFromNonNullPart(hid_t group, vtkDataObject* input);
+  /**
+   * Read the existing timestep count, including composite leaves. Return -1 on failure.
+   */
+  int ReadNumberOfTimeSteps();
 
   //--------------- Attributes ---------------
   /**
@@ -181,9 +211,9 @@ public:
    * Create a chunked dataset with an empty extendable dataspace using chunking
    * Return true if the operation was successful.
    */
-  bool InitDynamicDataset(
-    hid_t group, const char* name, hid_t type, hsize_t cols, const std::vector<hsize_t>& chunkSize);
-  bool InitDynamicDataset(hid_t group, const char* name, hid_t type,
+  bool InitDynamicDataset(hid_t group, const std::string& name, hid_t type, hsize_t cols,
+    const std::vector<hsize_t>& chunkSize);
+  bool InitDynamicDataset(hid_t group, const std::string& name, hid_t type,
     const std::vector<hsize_t>& dims, const std::vector<hsize_t>& chunkSize);
   ///@}
 
@@ -214,7 +244,7 @@ public:
    * dims provides the dimensions of the structured dataset. Used only for ImageData for now.
    * Return true if the operation was successful.
    */
-  bool AddOrCreateDataset(hid_t group, unsigned int partId, const char* name, hid_t type,
+  bool AddOrCreateDataset(hid_t group, unsigned int partId, const std::string& name, hid_t type,
     vtkAbstractArray* dataArray, const std::vector<hsize_t>& dims = {});
 
   /**
@@ -224,38 +254,8 @@ public:
    * dataspace.
    * Return true if the operation is successful.
    */
-  bool AddOrCreateSingleRowDataset(hid_t group, unsigned int partId, const char* name,
+  bool AddOrCreateSingleRowDataset(hid_t group, unsigned int partId, const std::string& name,
     const std::vector<vtkIdType>& value, bool offset = false, bool trim = false);
-
-  //--------------- Subfile tools ---------------
-  ///@{
-  /**
-   * For temporal multi-piece meta-files, write the dataset `name` in group `group`,
-   * which must be the "steps" group or a child of it as the running sum of all registered sub-files
-   * datasets in the same location.
-   * The `PolyData` version does the same operation in 2 dimensions, for offsets array of size
-   * nbTimeSteps*nbPrimitives.
-   */
-  bool WriteSumSteps(hid_t group, const char* name);
-  bool WriteSumStepsPolyData(hid_t group, const char* name);
-  ///@}
-
-  /**
-   * Find the first non null part for the given path in all subfiles.
-   */
-  vtkHDF::ScopedH5GHandle GetSubfileNonNullPart(const std::string& blockPath, int& type);
-
-  /**
-   * Recover a block type, attributes, and field arrays from subfiles.
-   * Null when no subfiles have the dataset.
-   */
-  bool CreateRepresentativeFromSubfile(
-    const std::string& blockPath, vtkSmartPointer<vtkDataObject>& representative);
-
-  /**
-   * Read the existing timestep count, including composite leaves. Return -1 on failure.
-   */
-  int ReadNumberOfTimeSteps();
 
   /**
    * Update the step count and write only the appended time value.
@@ -267,68 +267,56 @@ public:
    */
   bool WriteTimeValues(hid_t group, const std::vector<double>& values);
 
-  /**
-   * Create a variable-length string datatype.
-   */
-  vtkHDF::ScopedH5THandle GetStringType();
-
-  /**
-   * Initialize empty data object array structures from a base group.
-   * Used to get meta information for composite subfiles when all subfiles do not have non-null
-   * data.
-   */
-  bool CreateArraysFromNonNullPart(hid_t group, vtkDataObject* data);
-
   Implementation(vtkHDFWriter* writer);
   virtual ~Implementation();
 
 private:
-  /**
-   * Store absolute file offsets for a partition in the current time step.
-   * This is used to allocate HDF5 dataset sizes and collective writes.
-   * This structure is common to UG and PD.
-   */
-  struct GeometryOffset
-  {
-    // Common to UG & PD
-    vtkIdType PartOffset;
-    vtkIdType PointOffset;
-    vtkIdType CellOffset;
-    vtkIdType PointDataOffset;
-    vtkIdType CellDataOffset;
+  using GeometryOffset = vtkHDFWriterImplementationData::GeometryOffset;
+  using SubfilePartRange = vtkHDFWriterImplementationData::SubfilePartRange;
 
-    // UG & Polyhedron specific
-    vtkIdType ConnectivityOffset;
-    vtkIdType FaceOffset;
-    vtkIdType FaceConnectivityOffset;
-    vtkIdType PolyhedronToFaceOffset;
-
-    // PolyData specific
-    std::array<vtkIdType, 4> PrimitiveCellOffsets;
-    std::array<vtkIdType, 4> PrimitiveConnectivityOffsets;
-  };
-  struct PartitionedOffsets
-  {
-    std::vector<vtkIdType> PartOffsets;     // offset per rank,       size = nRanks + 1
-    std::vector<GeometryOffset> GeoOffsets; // absolute file offsets, size = nParts + 1
-  };
+  vtkHDFWriter* Writer;
+  vtkHDFWriterImplementationData::PartitionedOffsets Offsets;
+  vtkHDFWriterImplementationData::Subfiles Subfiles;
+  bool SubFilesReady = false;
+  bool SubfilesAreTimeSteps = false;
 
   /**
-   * Collect temporal offsets from the file currently open.
-   * Return false on failure.
+   * Return true if the current partition in the current rank is a placeholder used only for
+   * collective writing.
+   * This happens when a rank has more non-null partitions than others, but all write must be
+   * collective. Ranks with a "missing partition" participate in collective operations but don't
+   * write anything.
    */
-  bool CollectTemporalOffsets(hid_t group, GeometryOffset& offsets);
+  bool IsMissingPartition(unsigned int partId) const;
 
   /**
-   * Collect partitioned information for the current time step, append to existing temporal data
+   * Return true if a given path can use distributed offsets and writing. Temporary utility while
+   * everything does not support distributed writing.
    */
-  void CollectPartitionOffsets(vtkDataObject* input, const GeometryOffset& temporalOffsets);
-
+  bool UsesDistributedOffsets(const std::string& path);
   /**
-   * Print offsets as debug info.
+   * Return the total number of rows for the given dataset.
+   * This is computed using collected offsets from all ranks.
    */
-  void PrintOffsetInformation(PartitionedOffsets& offsets);
-
+  hsize_t GetDistributedDatasetSize(const std::string& path);
+  /**
+   * Return the write offset for a given part of a dataset, writing <localRows> rows
+   */
+  hsize_t GetDatasetWriteOffset(
+    hid_t dataset, unsigned int partId, hsize_t localRows, bool trim = false);
+  /**
+   * Append a single value in a Steps dataset using values from all ranks.
+   */
+  bool AddStepsRow(hid_t group, unsigned int partId, const char* name,
+    const std::vector<vtkIdType>& values, bool offset, bool trim);
+  /**
+   * Create a virtual dataset from all the subfiles that have been added.
+   * This virtual dataset references the datasets with the same name in subfiles,
+   * and its first dimension is the sum of all subfiles datasets'.
+   * the number of components must be the same in every subfile.
+   * Return true iff the operation completed successfully
+   */
+  bool CreateVirtualDataset(hid_t group, const char* name, hid_t type, int numComp);
   /**
    * Return the dataset transfer property list to use for reads and writes.
    * In distributed single-file mode, use collective operations.
@@ -336,15 +324,10 @@ private:
   hid_t GetTransferPropertyList();
 
   bool UseDistributedWriting = false;
-  vtkHDFWriter* Writer;
   vtkHDF::ScopedH5FHandle File;
   vtkHDF::ScopedH5GHandle Root;
   vtkHDF::ScopedH5GHandle StepsGroup;
-  std::vector<vtkHDF::ScopedH5FHandle> Subfiles;
-  std::vector<std::string> SubfileNames;
-  bool SubFilesReady = false;
   vtkHDF::ScopedH5PHandle TransferPropertyList;
-  PartitionedOffsets GeoOffsets;
 
   // Forwarded constant properties from the writer
   int ChunkSize = 25000;
@@ -377,17 +360,16 @@ private:
     vtkAbstractArray* dataArray, const std::vector<hsize_t>& dims = {});
 
   /**
-   * Append a single value in a Steps dataset using values from all ranks.
-   */
-  bool AddStepsRow(hid_t group, unsigned int partId, const char* name,
-    const std::vector<vtkIdType>& values, bool offset, bool trim);
-
-  /**
    * Set a single row of the dataset
    * Return true if the write operation was successful.
    */
   bool WriteOneRowDataset(hid_t dataset, const std::vector<vtkIdType>& value, hsize_t rowOffset,
     bool offset, bool trim = false);
+
+  /**
+   * Extend a step information dataset and write or update its last row.
+   */
+  bool AppendStepsRow(hid_t dataset, const std::vector<vtkIdType>& values, bool offset, bool trim);
 
   /**
    * Write a contiguous buffer into an existing dataset selection, without resizing.
@@ -407,96 +389,10 @@ private:
     const std::vector<hsize_t>& dims = {});
 
   /**
-   * Return true if the given dataset exists in the given existing group.
-   */
-  bool DatasetAndGroupExist(const std::string& dataset, hid_t group);
-
-  //--------------- Meta-file tools ---------------
-  /**
-   * Look into subfile `subfileId` and return the number of cells in part `part`.
-   * Supports UnstructuredGrid and PolyData subfiles.
-   */
-  hsize_t GetNumberOfCellsSubfile(const std::string& basePath, std::size_t subfileId, hsize_t part,
-    bool isPolyData, const std::string& groupName);
-
-  /**
-   * Retrieve a single value from the 1-dimensional (usually meta-data)
-   * group `name` in a given subfile `subfileId`.
-   * `part` indicates the line (dimension 0) offset to read in the group.
-   * `primitive` is the column offset to use when reading into a 2-D meta-data array for Poly Data.
-   * Unless `primitive` is specified, assume that the array is 1-D.
-   */
-  hsize_t GetSubfileNumberOf(const std::string& base, const std::string_view& qualifier,
-    std::size_t subfileId, hsize_t part, char primitive = 0xff);
-
-  /**
-   * Create a virtual dataset from all the subfiles that have been added.
-   * This virtual dataset references the datasets with the same name in subfiles,
-   * and its first dimension is the sum of all subfiles datasets'.
-   * the number of components must be the same in every subfile.
-   * Return true iff the operation completed successfully
-   */
-  bool CreateVirtualDataset(hid_t group, const char* name, hid_t type, int numComp);
-  /**
-   * Set `totalSize` as the the sum of the subfiles dataset's size given a path to the dataset.
-   * If provided, use fallbackPath's row count for missing datasets.
-   * Return false on failure (dataset does not exist on every subfile). `totalSize` value should not
-   * be used in this case.
-   */
-  bool GetSubFilesDatasetSize(const std::string& datasetPath, const std::string& groupName,
-    hsize_t& totalSize, const std::string& fallbackPath = "");
-
-  /**
-   * Return the number of tuples for all a given number of parts in a subfile,
-   * starting at offset `partOffset`
-   */
-  hsize_t GetSubfileFieldSize(
-    const std::string& datasetPath, std::size_t file, hsize_t partOffset, hsize_t parts);
-
-  /**
-   * Copy the datatype from dataset in subfile
-   */
-  vtkHDF::ScopedH5THandle GetSubfileDataType(const std::string& datasetPath);
-
-  //--------------- Distributed tools ---------------
-  // Possible indexing mode of VTKHDF datasets. See `GetDatasetIndexationMode`
-  enum class IndexingMode
-  {
-    Points,
-    Cells,
-    Connectivity,
-    FaceConnectivity,
-    FaceOffsets,
-    PolyhedronToFaces,
-    PolyhedronOffsets,
-    TreeDepths,
-    Trees,
-    Descriptor,
-    HTGCoords,
-    MetaData,
-    Undefined,
-  };
-
-  /**
-   * Return the total number of rows for the given dataset.
-   * This is computed using collected offsets from all ranks.
-   */
-  hsize_t GetDistributedDatasetSize(const std::string& datasetPath);
-
-  /**
    * Resize an existing dataset using local rows or gathered distributed totals.
    */
   vtkHDF::ScopedH5DHandle AllocateDataset(
     hid_t group, const char* name, std::vector<hsize_t> dimensions);
-
-  /**
-   * Return true if the current partition in the current rank is a placeholder used only for
-   * collective writing.
-   * This happens when a rank has more non-null partitions than others, but all write must be
-   * collective. Ranks with a "missing partition" participate in collective operations but don't
-   * write anything.
-   */
-  bool IsMissingPartition(unsigned int partId) const;
 
   /**
    * Create a dataset and allocate it
@@ -504,36 +400,7 @@ private:
   vtkHDF::ScopedH5DHandle CreateAndAllocateDataSet(hid_t group, const char* name, hid_t type,
     unsigned int partId, const std::vector<hsize_t>& dimensions,
     const std::vector<hsize_t>& chunkSize, hsize_t& rowOffset, bool trim = false);
-
-  /**
-   * Return true if a given path can use distributed offsets and writing. Temporary utility while
-   * everything does not support distributed writing.
-   */
-  bool UsesDistributedOffsets(const std::string& path);
-
-  /**
-   * Return the write offset for a given part of a dataset, writing <localRows> rows
-   */
-  hsize_t GetDatasetWriteOffset(
-    hid_t dataset, unsigned int partId, hsize_t localRows, bool trim = false);
-
-  /**
-   * Get offset value from a file-absolute partition number and path, using computed offsets from
-   * the collective offset pass.
-   */
-  hsize_t GetDatasetValueOffset(
-    std::size_t partition, const std::string& datasetPath, IndexingMode mode) const;
-
-  /**
-   * Return the indexation mode of dataset at the given path: when the dataset adds 1 component for
-   * every new time step or part, return `Single`. If we add a number of values equivalent to the
-   * number of points of the dataset every step/part, return `Points`. The same goes for `Cells` and
-   * `Connectivity`. This is used when creating virtual datasets from different parts, to know how
-   * to interleave virtual mappings.
-   */
-  IndexingMode GetDatasetIndexationMode(const std::string& path);
 };
 
 VTK_ABI_NAMESPACE_END
 #endif
-// VTK-HeaderTest-Exclude: vtkHDFWriterImplementation.h

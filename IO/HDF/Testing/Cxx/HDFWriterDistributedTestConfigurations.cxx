@@ -65,11 +65,6 @@ std::vector<Configuration> GenerateConfigurations(const std::vector<Configuratio
               {
                 continue;
               }
-              // Currently external distributed is forced by other external types
-              if (distributed == ExternalType::Distributed && external != ExternalType::NoExternal)
-              {
-                continue;
-              }
               auto config = base;
               config.Temporal = temporal;
               config.StaticMesh = staticMesh;

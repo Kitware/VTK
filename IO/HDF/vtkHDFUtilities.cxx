@@ -35,6 +35,69 @@
 
 VTK_ABI_NAMESPACE_BEGIN
 
+//------------------------------------------------------------------------------
+bool vtkHDFUtilities::PathExists(hid_t group, const std::string& path)
+{
+  if (path.empty())
+  {
+    return false;
+  }
+  const auto end = path.find_last_not_of('/');
+  const std::string normalized = end == std::string::npos ? "/" : path.substr(0, end + 1);
+  for (auto slash = normalized.find('/', 1); slash != std::string::npos;
+       slash = normalized.find('/', slash + 1))
+  {
+    if (H5Lexists(group, normalized.substr(0, slash).c_str(), H5P_DEFAULT) <= 0)
+    {
+      return false;
+    }
+  }
+  return H5Lexists(group, normalized.c_str(), H5P_DEFAULT) > 0;
+}
+
+//------------------------------------------------------------------------------
+bool vtkHDFUtilities::ReadMetadataValue(
+  hid_t group, const std::string& path, hsize_t row, vtkIdType& value, int column)
+{
+  if (!vtkHDFUtilities::PathExists(group, path))
+  {
+    return false;
+  }
+  vtkHDF::ScopedH5DHandle dataset = H5Dopen(group, path.c_str(), H5P_DEFAULT);
+  const auto dimensions = vtkHDFUtilities::GetDimensions(dataset);
+  const std::size_t rank = column >= 0 ? 2 : 1;
+  if (dimensions.size() != rank || row >= dimensions[0] ||
+    (column >= 0 && static_cast<hsize_t>(column) >= dimensions[1]))
+  {
+    return false;
+  }
+  std::vector<hsize_t> start{ row }, count(rank, 1);
+  if (column >= 0)
+  {
+    start.push_back(static_cast<hsize_t>(column));
+  }
+  vtkHDF::ScopedH5SHandle source = H5Dget_space(dataset);
+  vtkHDF::ScopedH5SHandle destination =
+    H5Screate_simple(static_cast<int>(rank), count.data(), nullptr);
+  if (source == H5I_INVALID_HID || destination == H5I_INVALID_HID)
+  {
+    return false;
+  }
+  if (H5Sselect_hyperslab(source, H5S_SELECT_SET, start.data(), nullptr, count.data(), nullptr) < 0)
+  {
+    return false;
+  }
+  return H5Dread(dataset, VTK_ID_H5T, destination, source, H5P_DEFAULT, &value) >= 0;
+}
+
+//------------------------------------------------------------------------------
+vtkHDF::ScopedH5THandle vtkHDFUtilities::CreateVariableLengthStringType()
+{
+  vtkHDF::ScopedH5THandle type = H5Tcopy(H5T_C_S1);
+  H5Tset_size(type, H5T_VARIABLE);
+  return type;
+}
+
 namespace
 {
 constexpr std::array<std::pair<int, std::string_view>, 5> ARRAY_OFFSET_GROUPS = {
