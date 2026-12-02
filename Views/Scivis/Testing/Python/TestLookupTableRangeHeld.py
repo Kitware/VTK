@@ -65,5 +65,62 @@ class TestLookupTableRangeHeld(unittest.TestCase):
         self.assertFalse(self.manager.GetRangeHeld(""))
 
 
+
+class TestColorMaps(unittest.TestCase):
+    """ScivisView.color_maps: the color maps the application sets, as a list."""
+
+    def setUp(self):
+        self.sphere = vtkSphereSource()
+        self.elevation = vtkElevationFilter(low_point=(0, 0, -0.5), high_point=(0, 0, 0.5))
+        self.elevation.SetInputConnection(self.sphere.GetOutputPort())
+        self.rep = SurfaceRepresentation(color_array_name="Elevation")
+        self.rep.SetInputConnection(self.elevation.GetOutputPort())
+        self.view = ScivisView()
+        self.view.render_window.SetOffScreenRendering(True)
+        self.view += self.rep
+        self.view.Render()
+        self.manager = self.view.GetLookupTableManager()
+
+    def table(self):
+        return self.manager.GetLookupTable("Elevation")
+
+    def test_a_range_and_a_scheme(self):
+        self.view.color_maps = [{"array": "Elevation", "range": [0.2, 0.4],
+                                 "scheme": "Brewer Sequential Blue-Green (9)"}]
+        self.view.Render()
+        self.assertEqual(tuple(round(v, 6) for v in self.table().GetRange()), (0.2, 0.4))
+        self.assertTrue(self.manager.GetRangeHeld("Elevation"))
+        self.assertIs(self.rep.GetColorMap(), self.table())
+        self.assertEqual(self.view.color_maps[0]["scheme"], "Brewer Sequential Blue-Green (9)")
+
+    def test_without_a_range_the_view_spans_the_data(self):
+        self.view.color_maps = [{"array": "Elevation", "reverse": True}]
+        self.view.Render()
+        self.assertFalse(self.manager.GetRangeHeld("Elevation"))
+        self.assertEqual(tuple(round(v, 6) for v in self.table().GetRange()), (0.0, 1.0))
+        low, high = self.table().GetTableValue(0), self.table().GetTableValue(255)
+        self.assertNotEqual(low, high)
+
+    def test_an_array_left_out_gets_the_default_back(self):
+        self.view.color_maps = [{"array": "Elevation", "range": [0.2, 0.4]}]
+        self.view.Render()
+        self.view.color_maps = []
+        self.view.Render()
+        self.assertFalse(self.manager.GetRangeHeld("Elevation"))
+        self.assertEqual(tuple(round(v, 6) for v in self.table().GetRange()), (0.0, 1.0))
+        self.assertEqual(self.view.color_maps, [])
+
+    def test_refused(self):
+        for bad, match in [([{"range": [0, 1]}], "needs 'array'"),
+                           ([{"array": "E", "range": [1, 0]}], "low < high"),
+                           ([{"array": "E", "range": [0, 1], "log": True}], "positive"),
+                           ([{"array": "E", "scheme": "Viridiz"}], "no scheme"),
+                           ([{"array": "E", "colour": 1}], "has no"),
+                           ([{"array": "E"}, {"array": "E"}], "twice")]:
+            with self.assertRaisesRegex(ValueError, match):
+                self.view.color_maps = bad
+        self.assertEqual(self.view.color_maps, [])
+
+
 if __name__ == "__main__":
     unittest.main()

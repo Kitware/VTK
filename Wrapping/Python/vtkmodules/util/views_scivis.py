@@ -536,6 +536,82 @@ class TextOverlayRepresentation(_Delegating, vtkTextOverlayRepresentation):
         self.SetColor(*_resolve_color(value))
 
 
+_COLOR_MAP_KEYS = {"array", "range", "scheme", "log", "reverse"}
+
+
+def _color_scheme_names():
+    from vtkmodules.vtkCommonColor import vtkColorSeries
+
+    series = vtkColorSeries()
+    names = []
+    for i in range(series.GetNumberOfColorSchemes()):
+        series.SetColorScheme(i)
+        names.append(series.GetColorSchemeName())
+    return names
+
+
+def _color_map(entry):
+    """A checked ``color_maps`` entry, as the dict stored: ``array``, and the
+    optional ``range`` (two numbers, low below high, positive for ``log``),
+    ``scheme`` (a vtkColorSeries scheme's name), ``log`` and ``reverse``."""
+    if not isinstance(entry, dict):
+        raise ValueError(f"a color map is a dict with 'array', not {entry!r}")
+    unknown = set(entry) - _COLOR_MAP_KEYS
+    if unknown:
+        raise ValueError(f"a color map has no {sorted(unknown)}; it takes "
+                         f"{sorted(_COLOR_MAP_KEYS)}")
+    name = entry.get("array")
+    if not isinstance(name, str) or not name:
+        raise ValueError("a color map needs 'array', the name of the array it colors")
+    out = {"array": name}
+    if entry.get("range") is not None:
+        low, high = (float(v) for v in entry["range"])
+        if not low < high:
+            raise ValueError(f"color map {name!r}: range {entry['range']} is not low < high")
+        if entry.get("log") and low <= 0:
+            raise ValueError(f"color map {name!r}: a log scale needs a positive range")
+        out["range"] = [low, high]
+    if entry.get("scheme") is not None:
+        names = _color_scheme_names()
+        if entry["scheme"] not in names:
+            raise ValueError(f"color map {name!r}: no scheme {entry['scheme']!r}; schemes: "
+                             + ", ".join(names))
+        out["scheme"] = entry["scheme"]
+    for flag in ("log", "reverse"):
+        if entry.get(flag):
+            out[flag] = True
+    return out
+
+
+def _color_map_table(spec, count=256):
+    """A vtkLookupTable for a checked entry: the scheme's colors spread over the
+    table as vtkLookupTableManager spreads its default scheme's."""
+    from vtkmodules.vtkCommonColor import vtkColorSeries
+    from vtkmodules.vtkCommonCore import vtkLookupTable
+    from vtkmodules.vtkRenderingCore import vtkColorTransferFunction
+
+    series = vtkColorSeries()
+    series.SetColorSchemeByName(spec.get("scheme", "Brewer Diverging Spectral (11)"))
+    swatches = series.GetNumberOfColors()
+    ramp = vtkColorTransferFunction()
+    for i in range(swatches):
+        color = series.GetColor(i)
+        x = i / (swatches - 1) if swatches > 1 else 0.0
+        if spec.get("reverse"):
+            x = 1.0 - x
+        ramp.AddRGBPoint(x, color.GetRed() / 255, color.GetGreen() / 255, color.GetBlue() / 255)
+    table = vtkLookupTable()
+    table.SetNumberOfTableValues(count)
+    for i in range(count):
+        r, g, b = ramp.GetColor(i / (count - 1))
+        table.SetTableValue(i, r, g, b, 1.0)
+    if spec.get("log"):
+        table.SetScaleToLog10()
+    if "range" in spec:
+        table.SetRange(*spec["range"])
+    return table
+
+
 @vtkScivisView.override
 class ScivisView(_Delegating, vtkScivisView):
     """``vtkScivisView`` with named colors, ``size``, ``show()``."""
@@ -557,6 +633,41 @@ class ScivisView(_Delegating, vtkScivisView):
     @background2.setter
     def background2(self, value):
         self.SetBackground2(*_resolve_color(value))
+
+    @property
+    def color_maps(self):
+        """The color maps the application sets, one entry per array::
+
+            view.color_maps = [
+                {"array": "vorticity", "range": [-2, 2],
+                 "scheme": "Brewer Diverging Purple-Orange (11)"},
+                {"array": "pressure", "reverse": True},
+            ]
+
+        ``range`` holds the map's range (vtkLookupTableManager::SetRangeHeld):
+        without it the view spans the data, as for any array. ``scheme`` is a
+        vtkColorSeries scheme's name (the manager's default without it), ``log``
+        a log scale, ``reverse`` the scheme backwards. Setting the list replaces
+        the previous one: an array no longer listed gets the view's default map
+        back. Reading it gives the entries as set."""
+        return [dict(entry) for entry in getattr(self, "_color_maps", [])]
+
+    @color_maps.setter
+    def color_maps(self, value):
+        entries = [_color_map(entry) for entry in (value or [])]
+        names = [entry["array"] for entry in entries]
+        if len(set(names)) != len(names):
+            raise ValueError(f"color_maps names an array twice: {names}")
+        manager = self.GetLookupTableManager()
+        for old in getattr(self, "_color_maps", []):
+            if old["array"] not in names:
+                manager.SetRangeHeld(old["array"], False)
+                manager.RemoveLookupTable(old["array"])
+        for entry in entries:
+            manager.SetLookupTable(entry["array"], _color_map_table(entry))
+            manager.SetRangeHeld(entry["array"], "range" in entry)
+        self._color_maps = entries
+        self.Modified()
 
     @property
     def size(self):
