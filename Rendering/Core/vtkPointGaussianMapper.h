@@ -31,7 +31,8 @@ public:
   void PrintSelf(ostream& os, vtkIndent indent) override;
 
   /**
-   * Copy mapper settings, including the spherical harmonic array selections.
+   * Copy Gaussian rendering settings and array selections. Scale and opacity
+   * transfer functions are shared with the source mapper.
    */
   void ShallowCopy(vtkAbstractMapper* mapper) override;
 

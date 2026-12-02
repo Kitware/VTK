@@ -52,6 +52,21 @@ void vtkPointGaussianMapper::ShallowCopy(vtkAbstractMapper* mapper)
   this->Superclass::ShallowCopy(mapper);
   if (auto* source = vtkPointGaussianMapper::SafeDownCast(mapper))
   {
+    this->SetScaleArray(source->GetScaleArray());
+    this->SetScaleArrayComponent(source->GetScaleArrayComponent());
+    this->SetScaleFunction(source->GetScaleFunction());
+    this->SetScaleTableSize(source->GetScaleTableSize());
+    this->SetScaleFactor(source->GetScaleFactor());
+    this->SetOpacityArray(source->GetOpacityArray());
+    this->SetOpacityArrayComponent(source->GetOpacityArrayComponent());
+    this->SetScalarOpacityFunction(source->GetScalarOpacityFunction());
+    this->SetOpacityTableSize(source->GetOpacityTableSize());
+    this->SetRotationArray(source->GetRotationArray());
+    this->SetAnisotropic(source->GetAnisotropic());
+    this->SetEmissive(source->GetEmissive());
+    this->SetSplatShaderCode(source->GetSplatShaderCode());
+    this->SetBoundScale(source->GetBoundScale());
+    this->SetLowpassMatrix(source->GetLowpassMatrix());
     this->SetSHDegree1Array(source->GetSHDegree1Array());
     this->SetSHDegree2Array(source->GetSHDegree2Array());
     this->SetSHDegree3Array(source->GetSHDegree3Array());
