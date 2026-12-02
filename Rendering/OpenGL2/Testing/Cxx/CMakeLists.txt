@@ -69,7 +69,6 @@ vtk_add_test_cxx(vtkRenderingOpenGL2CxxTests tests
 
   TestPointGaussianMapper.cxx
   TestPointGaussianMapperAnisotropic.cxx
-  TestPointGaussianMapperDepthSorting.cxx,NO_DATA,NO_VALID,NO_SERDES
   TestPointGaussianMapperInstancedDepthSorting.cxx,NO_DATA,NO_VALID,NO_SERDES
   TestPointGaussianMapperOpacity.cxx
   TestPointGaussianMapperPLYInput.cxx,NO_DATA,NO_VALID,NO_SERDES
@@ -141,6 +140,9 @@ set_tests_properties(VTK::RenderingOpenGL2Cxx-TestFramebufferHDR
   PROPERTIES TIMEOUT ${VTK_TEST_TIMEOUT_TestFramebufferHDR})
 
 if (NOT VTK_OPENGL_USE_GLES)
+  # This test requires geometry shaders and GPU buffer readback, unavailable in WebGL.
+  vtk_add_test_cxx(vtkRenderingOpenGL2CxxTests tests
+    TestPointGaussianMapperDepthSorting.cxx,NO_DATA,NO_VALID,NO_SERDES)
   # vtkFastLabeledDataMapper needs geometry shaders and GLES does not have them.
   vtk_add_test_cxx(vtkRenderingOpenGL2CxxTests tests
     TestLabeledDataMappers.cxx,NO_SERDES)
