@@ -72,8 +72,10 @@ public:
    * Group custom scalar vertex properties named "name_N", where N is a
    * nonnegative integer, into components of an array named "name".
    * Components are ordered by numeric suffix, even if suffixes are not
-   * consecutive or start above zero. Properties in a group must have the
-   * same numeric type; otherwise reading fails with an error. If false,
+   * consecutive or start above zero. If the properties of a group have
+   * different numeric types, or the group's name is already used, a warning
+   * is issued and they are read as separate arrays. A property whose name is
+   * already used is skipped with a warning. If false,
    * each property is read as a separate single-component array with its
    * original name. Defaults to true.
    */

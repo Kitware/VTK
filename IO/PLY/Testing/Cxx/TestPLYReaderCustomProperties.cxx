@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
 // SPDX-License-Identifier: BSD-3-Clause
 // Tests custom vertex fields in ASCII and binary PLY, numbered-field grouping,
-// type validation, and copying grouped fields across texture seams.
+// the fallback for fields that cannot be grouped, and copying grouped fields
+// across texture seams.
 #include "vtkByteSwap.h"
 #include "vtkDataArray.h"
 #include "vtkExecutive.h"
@@ -262,32 +263,98 @@ int TestUnstoredList()
   return EXIT_SUCCESS;
 }
 
-/**
- * Reject mixed numeric types when grouping, and accept them as separate arrays.
- */
-int TestMixedPropertyTypes()
+// Read a two-vertex ASCII PLY with the given extra vertex properties and values.
+int ReadFallback(vtkPLYReader* reader, vtkTest::ErrorObserver* errors,
+  const std::string& properties, const std::string& first, const std::string& second)
 {
-  // Mixed types must fail when grouped and succeed with grouping disabled.
-  vtkNew<vtkPLYReader> mixedReader;
-  vtkNew<vtkTest::ErrorObserver> errors;
-  vtkNew<vtkTest::ErrorObserver> executiveErrors;
-  mixedReader->AddObserver(vtkCommand::ErrorEvent, errors);
-  mixedReader->GetExecutive()->AddObserver(vtkCommand::ErrorEvent, executiveErrors);
-  mixedReader->ReadFromInputStringOn();
-  mixedReader->SetInputString("ply\nformat ascii 1.0\nelement vertex 2\n"
-                              "property float x\nproperty float y\nproperty float z\n"
-                              "property float scale_0\nproperty double scale_1\nend_header\n"
-                              "0 0 0 1 2\n1 0 0 3 4\n");
-  mixedReader->Update();
-  CHECK(errors->HasErrorMessage("properties must have the same numeric type"));
+  std::string input = "ply\n"
+                      "format ascii 1.0\n"
+                      "element vertex 2\n"
+                      "property float x\n"
+                      "property float y\n"
+                      "property float z\n";
+  input += properties;
+  input += "end_header\n";
+  input += "0 0 0 " + first + "\n";
+  input += "1 0 0 " + second + "\n";
+  reader->ReadFromInputStringOn();
+  reader->SetInputString(input);
+  // SetInputString does not mark the reader as modified.
+  reader->Modified();
   errors->Clear();
-  mixedReader->GroupNumberedPropertiesOff();
-  mixedReader->Update();
+  reader->Update();
   CHECK(!errors->GetError());
-  CHECK(CheckArray(mixedReader->GetOutput()->GetPointData(), "scale_0", VTK_FLOAT, 1, 3) ==
-    EXIT_SUCCESS);
-  CHECK(CheckArray(mixedReader->GetOutput()->GetPointData(), "scale_1", VTK_DOUBLE, 2, 4) ==
-    EXIT_SUCCESS);
+  CHECK(reader->GetOutput()->GetNumberOfPoints() == 2);
+  CHECK(reader->GetOutput()->GetPoint(1)[0] == 1);
+  return EXIT_SUCCESS;
+}
+
+/**
+ * Read properties that cannot be grouped as separate arrays, and skip
+ * properties whose names are already used, instead of failing the read.
+ */
+int TestGroupingFallback()
+{
+  vtkNew<vtkPLYReader> reader;
+  vtkNew<vtkTest::ErrorObserver> errors;
+  reader->AddObserver(vtkCommand::ErrorEvent, errors);
+  reader->AddObserver(vtkCommand::WarningEvent, errors);
+  reader->GetExecutive()->AddObserver(vtkCommand::ErrorEvent, errors);
+  auto* data = reader->GetOutput()->GetPointData();
+
+  // Mixed numeric types.
+  for (bool group : { true, false })
+  {
+    reader->SetGroupNumberedProperties(group);
+    CHECK(ReadFallback(reader, errors,
+            "property float scale_0\n"
+            "property double scale_1\n",
+            "1 2", "3 4") == EXIT_SUCCESS);
+    CHECK(errors->GetWarning() == group);
+    CHECK(!group || errors->HasWarningMessage("properties must have the same numeric type"));
+    CHECK(!data->HasArray("scale"));
+    CHECK(CheckArray(data, "scale_0", VTK_FLOAT, 1, 3) == EXIT_SUCCESS);
+    CHECK(CheckArray(data, "scale_1", VTK_DOUBLE, 2, 4) == EXIT_SUCCESS);
+  }
+  reader->GroupNumberedPropertiesOn();
+
+  // A plain property that shares the group's name.
+  CHECK(ReadFallback(reader, errors,
+          "property float scale\n"
+          "property float scale_0\n"
+          "property float scale_1\n",
+          "1 2 3", "4 5 6") == EXIT_SUCCESS);
+  CHECK(errors->HasWarningMessage("Cannot group vertex properties into 'scale'"));
+  CHECK(CheckArray(data, "scale", VTK_FLOAT, 1, 4) == EXIT_SUCCESS);
+  CHECK(CheckArray(data, "scale_0", VTK_FLOAT, 2, 5) == EXIT_SUCCESS);
+  CHECK(CheckArray(data, "scale_1", VTK_FLOAT, 3, 6) == EXIT_SUCCESS);
+
+  // A custom property that uses the name of a built-in array.
+  CHECK(ReadFallback(reader, errors,
+          "property float RGB\n"
+          "property uchar red\n"
+          "property uchar green\n"
+          "property uchar blue\n"
+          "property float opacity\n",
+          "7 10 20 30 0.5", "8 11 21 31 1.5") == EXIT_SUCCESS);
+  CHECK(errors->HasWarningMessage("Skipping vertex property 'RGB'"));
+  CHECK(data->GetNumberOfArrays() == 2);
+  CHECK(data->GetArray("RGB")->GetNumberOfComponents() == 3);
+  CHECK(data->GetArray("RGB")->GetComponent(1, 2) == 31);
+  CHECK(CheckArray(data, "opacity", VTK_FLOAT, 0.5, 1.5) == EXIT_SUCCESS);
+
+  // A custom property declared twice keeps the first one.
+  for (bool group : { true, false })
+  {
+    reader->SetGroupNumberedProperties(group);
+    CHECK(ReadFallback(reader, errors,
+            "property float foo\n"
+            "property int foo\n",
+            "1 2", "3 4") == EXIT_SUCCESS);
+    CHECK(errors->HasWarningMessage("Skipping vertex property 'foo'"));
+    CHECK(data->GetNumberOfArrays() == 1);
+    CHECK(CheckArray(data, "foo", VTK_FLOAT, 1, 3) == EXIT_SUCCESS);
+  }
 
   return EXIT_SUCCESS;
 }
@@ -327,7 +394,7 @@ int TestPLYReaderCustomProperties(int, char*[])
 {
   CHECK(TestUnstoredList() == EXIT_SUCCESS);
   CHECK(TestCustomFields() == EXIT_SUCCESS);
-  CHECK(TestMixedPropertyTypes() == EXIT_SUCCESS);
+  CHECK(TestGroupingFallback() == EXIT_SUCCESS);
   CHECK(TestTextureSeam() == EXIT_SUCCESS);
   return EXIT_SUCCESS;
 }

@@ -489,35 +489,15 @@ int vtkPLYReader::RequestData(vtkInformation* vtkNotUsed(request),
 
       customArrays.resize(customProperties.size());
       customComponents.resize(customProperties.size());
-      // Validate each group, allocate its array in numeric suffix order,
-      // and map its properties to their destination array and component.
-      for (auto& group : groups)
+      vtkPointData* pointData = output->GetPointData();
+      // Add an array for the given properties, one component each, and map
+      // the properties to it.
+      auto addArray = [&](const std::string& name, int type,
+                        const std::vector<std::pair<unsigned long long, size_t>>& properties)
       {
-        auto& properties = group.second;
-        std::sort(properties.begin(), properties.end());
-        const int type = GetVTKType(customProperties[properties.front().second].external_type);
-        for (const auto& entry : properties)
-        {
-          const auto& property = customProperties[entry.second];
-          const bool nameCollision = properties.size() > 1 && group.first == property.name;
-          if (GetVTKType(property.external_type) != type || nameCollision ||
-            output->GetPointData()->HasArray(group.first.c_str()))
-          {
-            vtkErrorMacro(
-              << "Cannot group vertex properties into '" << group.first
-              << "': properties must have the same numeric type and a unique array name.");
-            for (int elementIndex = 0; elementIndex < nelems; ++elementIndex)
-            {
-              free(elist[elementIndex]);
-            }
-            free(static_cast<void*>(elist));
-            vtkPLY::ply_close(ply);
-            return 0;
-          }
-        }
         vtkSmartPointer<vtkDataArray> array;
         array.TakeReference(vtkDataArray::CreateDataArray(type));
-        array->SetName(group.first.c_str());
+        array->SetName(name.c_str());
         array->SetNumberOfComponents(static_cast<int>(properties.size()));
         array->SetNumberOfTuples(numPts);
         for (size_t component = 0; component < properties.size(); ++component)
@@ -528,11 +508,56 @@ int vtkPLYReader::RequestData(vtkInformation* vtkNotUsed(request),
           array->SetComponentName(
             static_cast<int>(component), customProperties[propertyIndex].name);
         }
-        output->GetPointData()->AddArray(array);
+        pointData->AddArray(array);
+      };
+      // Validate each group and allocate its array in numeric suffix order.
+      // A group that cannot be formed falls back to one array per property,
+      // and a property whose name is already used is skipped.
+      for (auto& group : groups)
+      {
+        auto& properties = group.second;
+        std::sort(properties.begin(), properties.end());
+        const int type = GetVTKType(customProperties[properties.front().second].external_type);
+        bool canGroup = !pointData->HasArray(group.first.c_str());
+        for (const auto& entry : properties)
+        {
+          const auto& property = customProperties[entry.second];
+          const bool nameCollision = properties.size() > 1 && group.first == property.name;
+          if (GetVTKType(property.external_type) != type || nameCollision)
+          {
+            canGroup = false;
+          }
+        }
+        if (canGroup)
+        {
+          addArray(group.first, type, properties);
+          continue;
+        }
+        if (properties.size() > 1)
+        {
+          vtkWarningMacro(<< "Cannot group vertex properties into '" << group.first
+                          << "': properties must have the same numeric type and a unique "
+                             "array name. Reading them as separate arrays.");
+        }
+        for (const auto& entry : properties)
+        {
+          const auto& property = customProperties[entry.second];
+          if (pointData->HasArray(property.name))
+          {
+            vtkWarningMacro(<< "Skipping vertex property '" << property.name
+                            << "': a point-data array with that name already exists.");
+            continue;
+          }
+          addArray(property.name, GetVTKType(property.external_type), { entry });
+        }
       }
       // register properties for reading
       for (size_t propertyIndex = 0; propertyIndex < customProperties.size(); ++propertyIndex)
       {
+        if (!customArrays[propertyIndex])
+        {
+          continue;
+        }
         auto& property = customProperties[propertyIndex];
         property.internal_type = property.external_type;
         property.offset = static_cast<int>(sizeof(plyVertex) + propertyIndex * sizeof(double));
@@ -568,6 +593,10 @@ int vtkPLYReader::RequestData(vtkInformation* vtkNotUsed(request),
         }
         for (size_t k = 0; k < customArrays.size(); ++k)
         {
+          if (!customArrays[k])
+          {
+            continue;
+          }
           const double value =
             vtkPLY::get_item_value(vertexBuffer.data() + sizeof(plyVertex) + k * sizeof(double),
               customProperties[k].internal_type);
