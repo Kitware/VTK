@@ -29,8 +29,7 @@ def _windows_dll_path():
         # Relocatable install tree (or non-Windows).
         pass
 
-# CPython 3.8 added behaviors which modified the DLL search path on Windows to
-# only search "blessed" paths.
+# Add VTK DLL paths to the set of "blessed" paths on Windows.
 import sys
-if sys.version_info >= (3, 8) and sys.platform == 'win32':
+if sys.platform == 'win32':
     _windows_dll_path()

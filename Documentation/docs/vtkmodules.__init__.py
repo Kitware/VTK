@@ -40,10 +40,8 @@ def _windows_dll_path():
         pass
 
 
-# CPython 3.8 added behaviors which modified the DLL search path on Windows to
-# only search "blessed" paths. When importing SMTK, ensure that SMTK's DLLs are
-# in this set of "blessed" paths.
-if sys.version_info >= (3, 8) and sys.platform == 'win32':
+# Add VTK DLL paths to the set of "blessed" paths on Windows.
+if sys.platform == 'win32':
     _windows_dll_path()
 
 

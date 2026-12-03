@@ -117,25 +117,17 @@ static PyObject* PyVTKMethodDescriptor_GetDoc(PyObject* ob, void*)
   return PyUnicode_FromString(descr->meth_def->ml_doc);
 }
 
-#if PY_VERSION_HEX >= 0x03070000
-#define pystr(x) x
-#else
-#define pystr(x) const_cast<char*>(x)
-#endif
-
-static PyGetSetDef PyVTKMethodDescriptor_GetSet[] = {
-  { pystr("__doc__"), PyVTKMethodDescriptor_GetDoc, nullptr, nullptr, nullptr },
-  { nullptr, nullptr, nullptr, nullptr, nullptr }
-};
+static PyGetSetDef PyVTKMethodDescriptor_GetSet[] = { { "__doc__", PyVTKMethodDescriptor_GetDoc,
+                                                        nullptr, nullptr, nullptr },
+  { nullptr, nullptr, nullptr, nullptr, nullptr } };
 
 static PyMemberDef PyVTKMethodDescriptor_Members[] = {
   // T_OBJECT_EX (not T_OBJECT) is the member type that is part of the stable
   // ABI; both fields are always set after a successful PyVTKMethodDescriptor_New
   // so the only difference (raising AttributeError vs returning None when null)
   // never applies here.
-  { pystr("__objclass__"), T_OBJECT_EX, offsetof(PyVTKMethodDescriptor, meth_class), READONLY,
-    nullptr },
-  { pystr("__name__"), T_OBJECT_EX, offsetof(PyVTKMethodDescriptor, meth_name), READONLY, nullptr },
+  { "__objclass__", T_OBJECT_EX, offsetof(PyVTKMethodDescriptor, meth_class), READONLY, nullptr },
+  { "__name__", T_OBJECT_EX, offsetof(PyVTKMethodDescriptor, meth_name), READONLY, nullptr },
   { nullptr, 0, 0, 0, nullptr }
 };
 

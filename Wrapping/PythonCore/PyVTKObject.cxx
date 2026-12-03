@@ -827,15 +827,9 @@ static PyObject* PyVTKObject_GetThis(PyObject* op, void*)
   return PyUnicode_FromString(vtkPythonUtil::ManglePointer(self->vtk_ptr, buf));
 }
 
-#if PY_VERSION_HEX >= 0x03070000
-#define pystr(x) x
-#else
-#define pystr(x) const_cast<char*>(x)
-#endif
-
-PyGetSetDef PyVTKObject_GetSet[] = { { pystr("__dict__"), PyVTKObject_GetDict, nullptr,
-                                       pystr("Dictionary of attributes set by user."), nullptr },
-  { pystr("__this__"), PyVTKObject_GetThis, nullptr, pystr("Pointer to the C++ object."), nullptr },
+PyGetSetDef PyVTKObject_GetSet[] = { { "__dict__", PyVTKObject_GetDict, nullptr,
+                                       "Dictionary of attributes set by user.", nullptr },
+  { "__this__", PyVTKObject_GetThis, nullptr, "Pointer to the C++ object.", nullptr },
   { nullptr, nullptr, nullptr, nullptr, nullptr } };
 
 //------------------------------------------------------------------------------
