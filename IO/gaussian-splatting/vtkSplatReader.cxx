@@ -21,6 +21,7 @@
 #include <cmath>
 #include <iterator>
 #include <limits>
+#include <vector>
 
 VTK_ABI_NAMESPACE_BEGIN
 namespace
@@ -36,15 +37,31 @@ struct Splat
 };
 static_assert(sizeof(Splat) == 32);
 
-bool ReadSplat(vtkResourceStream* stream, Splat& splat)
+// Records decoded per stream read.
+constexpr vtkIdType BlockSize = 4096;
+
+// Read up to count records, retrying short reads; return the number of complete records.
+vtkIdType ReadSplats(vtkResourceStream* stream, Splat* splats, vtkIdType count)
 {
-  if (stream->Read(&splat, sizeof(Splat)) != sizeof(Splat))
+  const std::size_t bytes = static_cast<std::size_t>(count) * sizeof(Splat);
+  auto* data = reinterpret_cast<unsigned char*>(splats);
+  std::size_t total = 0;
+  while (total < bytes)
   {
-    return false;
+    const std::size_t read = stream->Read(data + total, bytes - total);
+    if (read == 0)
+    {
+      break;
+    }
+    total += read;
   }
-  vtkByteSwap::Swap4LERange(splat.Position, 3);
-  vtkByteSwap::Swap4LERange(splat.Scale, 3);
-  return true;
+  const vtkIdType complete = static_cast<vtkIdType>(total / sizeof(Splat));
+  for (vtkIdType i = 0; i < complete; ++i)
+  {
+    vtkByteSwap::Swap4LERange(splats[i].Position, 3);
+    vtkByteSwap::Swap4LERange(splats[i].Scale, 3);
+  }
+  return complete;
 }
 
 // A finite position and finite, positive scales.
@@ -125,25 +142,32 @@ int vtkSplatReader::RequestData(
   rotations->SetNumberOfTuples(numberOfSplats);
   // Trained scenes can contain a few degenerate splats; keep them as read.
   vtkIdType numberOfInvalidSplats = 0;
-  for (vtkIdType i = 0; i < numberOfSplats; ++i)
+  std::vector<Splat> block(static_cast<std::size_t>(std::min(BlockSize, numberOfSplats)));
+  for (vtkIdType first = 0; first < numberOfSplats; first += BlockSize)
   {
-    Splat splat;
-    if (!ReadSplat(stream, splat))
+    const vtkIdType count = std::min(BlockSize, numberOfSplats - first);
+    const vtkIdType read = ReadSplats(stream, block.data(), count);
+    if (read != count)
     {
       this->SetErrorCode(vtkErrorCode::PrematureEndOfFileError);
-      vtkErrorMacro("Truncated SPLAT record at point " << i);
+      vtkErrorMacro("Truncated SPLAT record at point " << first + read);
       return 0;
     }
-    if (!IsValidSplat(splat))
+    for (vtkIdType j = 0; j < count; ++j)
     {
-      ++numberOfInvalidSplats;
-    }
-    positions->SetTypedTuple(i, splat.Position);
-    scales->SetTypedTuple(i, splat.Scale);
-    colors->SetTypedTuple(i, splat.Color);
-    for (int c = 0; c < 4; ++c)
-    {
-      rotations->SetTypedComponent(i, c, (static_cast<float>(splat.Rotation[c]) - 128.f) / 128.f);
+      const Splat& splat = block[j];
+      const vtkIdType i = first + j;
+      if (!IsValidSplat(splat))
+      {
+        ++numberOfInvalidSplats;
+      }
+      positions->SetTypedTuple(i, splat.Position);
+      scales->SetTypedTuple(i, splat.Scale);
+      colors->SetTypedTuple(i, splat.Color);
+      for (int c = 0; c < 4; ++c)
+      {
+        rotations->SetTypedComponent(i, c, (static_cast<float>(splat.Rotation[c]) - 128.f) / 128.f);
+      }
     }
   }
   if (numberOfInvalidSplats > 0)
@@ -171,8 +195,8 @@ bool vtkSplatReader::CanReadFile(vtkResourceStream* stream)
   const auto length = stream->Seek(0, vtkResourceStream::SeekDirection::End);
   stream->Seek(0, vtkResourceStream::SeekDirection::Begin);
   Splat splat;
-  const bool readable =
-    length > 0 && length % sizeof(Splat) == 0 && ReadSplat(stream, splat) && IsValidSplat(splat);
+  const bool readable = length > 0 && length % sizeof(Splat) == 0 &&
+    ReadSplats(stream, &splat, 1) == 1 && IsValidSplat(splat);
   stream->Seek(originalPosition, vtkResourceStream::SeekDirection::Begin);
   return readable;
 }
