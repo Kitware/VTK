@@ -41,6 +41,7 @@ if (TARGET VTK::FiltersParallel AND TARGET VTK::RenderingParallel AND TARGET VTK
   vtk_add_test_mpi(vtkIOIOSSCxxTests tests
     TestIOSSExodusParallelWriter.cxx,TESTING_DATA
     TestIOSSExodusPartitionedFiles.cxx,TESTING_DATA
+    TestIOSSExodusRanksWithoutCells.cxx,NO_VALID,TESTING_DATA
     TestIOSSExodusRestarts.cxx,NO_VALID,TESTING_DATA
     TestIOSSExodusSingleFileParallel.cxx,NO_VALID,TESTING_DATA)
   if (TARGET VTK::catalyst)
