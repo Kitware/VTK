@@ -1398,10 +1398,15 @@ int getPickState(vtkRenderer* ren)
 void vtkOpenGLPointGaussianMapperHelper::GaussianRender(vtkRenderer* ren, vtkActor* actor)
 {
   // GaussianRender bypasses the base RenderPiece, which normally registers this
-  // callback. Register here so cleanup runs with the owning window's context;
-  // repeated registration with the same window is a no-op.
-  this->ResourceCallback->RegisterGraphicsResources(
-    static_cast<vtkOpenGLRenderWindow*>(ren->GetRenderWindow()));
+  // callback. Register here so cleanup runs with the owning window's context.
+  // Registering with a new window releases resources in the previous one, whose
+  // PopContext does not restore this window's context on OSMesa and EGL.
+  auto* renderWindow = static_cast<vtkOpenGLRenderWindow*>(ren->GetRenderWindow());
+  if (!this->ResourceCallback->IsWindowRegistered(renderWindow))
+  {
+    this->ResourceCallback->RegisterGraphicsResources(renderWindow);
+    renderWindow->MakeCurrent();
+  }
 
   int picking = getPickState(ren);
   if (this->LastSelectionState != picking)
