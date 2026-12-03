@@ -48,7 +48,12 @@
 #include <string> // For ivars
 
 VTK_ABI_NAMESPACE_BEGIN
+class vtkActor;
+class vtkCompositePolyDataMapper;
+class vtkExtractSelection;
+class vtkGeometryFilterDispatcher;
 class vtkRenderWindow;
+class vtkSelection;
 class vtkColorTransferFunction;
 class vtkDataArray;
 class vtkDataSet;
@@ -207,6 +212,17 @@ public:
   vtkAbstractVolumeMapper* GetMapperDelegate();
   ///@}
 
+  /**
+   * The actor that draws what is selected in the volume: the outer surface of the
+   * selected cells as a wireframe (points for a point selection), red by default.
+   * A volume is not drawn into the hardware selector's id buffers, so a surface pick
+   * selects nothing in it; a frustum selection does, as do selections handed to
+   * Select() in the input's ids.  For the highlight's look, use
+   * GetSelectionActor()->GetProperty().  An input the extraction cannot read (a
+   * vtkExternalDataObject) keeps the selection without a highlight.
+   */
+  vtkActor* GetSelectionActor();
+
 protected:
   vtkVolumeRepresentation();
   ~vtkVolumeRepresentation() override;
@@ -215,6 +231,8 @@ protected:
 
   bool AddToView(vtkScivisView* view) override;
   bool RemoveFromView(vtkScivisView* view) override;
+
+  vtkSelection* ConvertSelection(vtkScivisView* view, vtkSelection* selection) override;
 
 private:
   vtkVolumeRepresentation(const vtkVolumeRepresentation&) = delete;
@@ -277,6 +295,12 @@ private:
   bool DefaultTransferFunctionsCreated;
   bool UserSetColorTransferFunction;
   bool UserSetScalarOpacity;
+
+  // The selection's highlight: extracted, its outer surface, drawn.
+  vtkNew<vtkExtractSelection> SelectionExtractor;
+  vtkNew<vtkGeometryFilterDispatcher> SelectionGeometryFilter;
+  vtkNew<vtkCompositePolyDataMapper> SelectionMapper;
+  vtkNew<vtkActor> SelectionActor;
 };
 
 VTK_ABI_NAMESPACE_END

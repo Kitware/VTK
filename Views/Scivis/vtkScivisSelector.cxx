@@ -7,6 +7,7 @@
 #include "vtkDataObject.h"
 #include "vtkDoubleArray.h"
 #include "vtkHardwareSelector.h"
+#include "vtkIntArray.h"
 #include "vtkObjectFactory.h"
 #include "vtkRenderWindow.h"
 #include "vtkRenderer.h"
@@ -16,6 +17,7 @@
 #include "vtkSelectionNode.h"
 
 #include <algorithm>
+#include <vector>
 
 VTK_ABI_NAMESPACE_BEGIN
 vtkStandardNewMacro(vtkScivisSelector);
@@ -115,7 +117,12 @@ void vtkScivisSelector::SelectRegion(int x0, int y0, int x1, int y1, bool extend
 
   vtkNew<vtkSelection> selection;
   this->GenerateSelection(region, selection);
+  this->Apply(selection, extend);
+}
 
+//------------------------------------------------------------------------------
+void vtkScivisSelector::Apply(vtkSelection* selection, bool extend)
+{
   for (int i = 0; i < this->View->GetNumberOfRepresentations(); ++i)
   {
     // Only a representation with data behind it has anything to select.
@@ -129,8 +136,61 @@ void vtkScivisSelector::SelectRegion(int x0, int y0, int x1, int y1, bool extend
 
   // Fired here and nowhere else.  Selection is this object's concern, and the
   // same event on two objects only leaves an observer wondering which to trust.
-  this->InvokeEvent(vtkCommand::SelectionChangedEvent, selection.GetPointer());
+  this->InvokeEvent(vtkCommand::SelectionChangedEvent, selection);
   this->View->Render();
+}
+
+//------------------------------------------------------------------------------
+void vtkScivisSelector::SelectPolygon(vtkIntArray* points, bool extend)
+{
+  if (!this->View)
+  {
+    return;
+  }
+  if (!points || points->GetNumberOfComponents() != 2 || points->GetNumberOfTuples() < 3)
+  {
+    vtkErrorMacro("SelectPolygon takes three or more corners, two components each.");
+    return;
+  }
+  vtkRenderer* renderer = this->View->GetRenderer();
+  const int* size = renderer->GetSize();
+  const int limitX = size[0] > 0 ? size[0] - 1 : 0;
+  const int limitY = size[1] > 0 ? size[1] - 1 : 0;
+  const vtkIdType n = points->GetNumberOfTuples();
+  std::vector<int> polygon(2 * n);
+  int box[4] = { limitX, limitY, 0, 0 };
+  for (vtkIdType i = 0; i < n; ++i)
+  {
+    // Clamped to the renderer: a lasso dragged outside the window stays on its edge.
+    const int x = std::clamp(points->GetTypedComponent(i, 0), 0, limitX);
+    const int y = std::clamp(points->GetTypedComponent(i, 1), 0, limitY);
+    polygon[2 * i] = x;
+    polygon[2 * i + 1] = y;
+    box[0] = std::min(box[0], x);
+    box[1] = std::min(box[1], y);
+    box[2] = std::max(box[2], x);
+    box[3] = std::max(box[3], y);
+  }
+  vtkNew<vtkSelection> selection;
+  if (this->Mode == FRUSTUM)
+  {
+    vtkWarningMacro("A frustum lasso selects the frustum of the polygon's bounding rectangle.");
+    this->GenerateSelection(box, selection);
+  }
+  else
+  {
+    unsigned int area[4] = { 0, 0, static_cast<unsigned int>(limitX),
+      static_cast<unsigned int>(limitY) };
+    this->HardwareSelector->SetArea(area);
+    this->HardwareSelector->CaptureBuffers();
+    vtkSelection* vsel = this->HardwareSelector->GeneratePolygonSelection(polygon.data(), 2 * n);
+    if (vsel)
+    {
+      selection->ShallowCopy(vsel);
+      vsel->Delete();
+    }
+  }
+  this->Apply(selection, extend);
 }
 
 //------------------------------------------------------------------------------

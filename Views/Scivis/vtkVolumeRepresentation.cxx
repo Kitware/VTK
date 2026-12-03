@@ -4,22 +4,31 @@
 #include "vtkVolumeRepresentation.h"
 
 #include "vtkAbstractVolumeMapper.h"
+#include "vtkActor.h"
 #include "vtkAlgorithmOutput.h"
 #include "vtkCellData.h"
 #include "vtkColorTransferFunction.h"
+#include "vtkCompositeDataIterator.h"
+#include "vtkCompositeDataSet.h"
+#include "vtkCompositePolyDataMapper.h"
 #include "vtkDataArray.h"
 #include "vtkDataObjectSummary.h"
 #include "vtkDataSet.h"
 #include "vtkExternalDataObject.h"
+#include "vtkExtractSelection.h"
+#include "vtkGeometryFilterDispatcher.h"
 #include "vtkInformation.h"
 #include "vtkInformationVector.h"
 #include "vtkObjectFactory.h"
 #include "vtkPiecewiseFunction.h"
 #include "vtkPointData.h"
+#include "vtkProperty.h"
 #include "vtkRenderWindow.h"
 #include "vtkRenderer.h"
 #include "vtkScalarsToColors.h"
 #include "vtkScivisView.h"
+#include "vtkSelection.h"
+#include "vtkSelectionNode.h"
 #include "vtkSmartVolumeMapper.h"
 #include "vtkVolume.h"
 #include "vtkVolumeProperty.h"
@@ -69,8 +78,24 @@ vtkVolumeRepresentation::vtkVolumeRepresentation()
   this->Volume->SetProperty(this->VolumeProperty);
 
   // The clipping planes belong to the contract, which owns the collection; the
-  // mapper follows it from here on.
+  // mapper follows it from here on, and the highlight with it.
   this->VolumeMapper->SetClippingPlanes(this->GetClippingPlanes());
+
+  // The selection's highlight: the outer surface of what is selected, as the surface
+  // representation draws its own (red wireframe, or points).
+  this->SelectionGeometryFilter->UseOutlineOff();
+  this->SelectionGeometryFilter->SetInputConnection(this->SelectionExtractor->GetOutputPort());
+  this->SelectionMapper->ScalarVisibilityOff();
+  this->SelectionMapper->SetClippingPlanes(this->GetClippingPlanes());
+  this->SelectionActor->SetMapper(this->SelectionMapper);
+  this->SelectionActor->GetProperty()->SetColor(1.0, 0.0, 0.0);
+  this->SelectionActor->GetProperty()->SetLineWidth(2.0);
+  this->SelectionActor->GetProperty()->SetPointSize(8.0);
+  this->SelectionActor->GetProperty()->SetRenderPointsAsSpheres(true);
+  this->SelectionActor->GetProperty()->SetRepresentationToWireframe();
+  this->SelectionActor->GetProperty()->LightingOff();
+  this->SelectionActor->SetVisibility(false);
+  this->SelectionActor->SetPickable(false);
 }
 
 //------------------------------------------------------------------------------
@@ -204,6 +229,81 @@ bool vtkVolumeRepresentation::CanRenderIn(vtkRenderWindow* window)
 }
 
 //------------------------------------------------------------------------------
+vtkActor* vtkVolumeRepresentation::GetSelectionActor()
+{
+  return this->SelectionActor;
+}
+
+//------------------------------------------------------------------------------
+vtkSelection* vtkVolumeRepresentation::ConvertSelection(
+  vtkScivisView* vtkNotUsed(view), vtkSelection* selection)
+{
+  // What applies to the volume: a frustum, or a selection in the input's ids; a
+  // hardware pick names the prop it hit, never this volume (it is not drawn into the
+  // id buffers), so nodes naming a prop are another representation's.
+  vtkSelection* filtered = vtkSelection::New();
+  if (selection)
+  {
+    for (unsigned int i = 0; i < selection->GetNumberOfNodes(); ++i)
+    {
+      vtkSelectionNode* node = selection->GetNode(i);
+      if (!node->GetProperties()->Has(vtkSelectionNode::PROP()))
+      {
+        filtered->AddNode(node);
+      }
+    }
+  }
+  this->SelectionActor->SetVisibility(false);
+  vtkAlgorithmOutput* inputPort = this->GetInternalOutputPort();
+  vtkDataObject* input =
+    inputPort ? inputPort->GetProducer()->GetOutputDataObject(inputPort->GetIndex()) : nullptr;
+  if (filtered->GetNumberOfNodes() == 0 || !input ||
+    !(vtkDataSet::SafeDownCast(input) || vtkCompositeDataSet::SafeDownCast(input)))
+  {
+    return filtered; // kept (the base class stores it), not drawn
+  }
+  bool isPointSelection = false;
+  for (unsigned int i = 0; i < filtered->GetNumberOfNodes(); ++i)
+  {
+    if (filtered->GetNode(i)->GetFieldType() == vtkSelectionNode::POINT)
+    {
+      isPointSelection = true;
+    }
+  }
+  this->SelectionActor->GetProperty()->SetRepresentation(
+    isPointSelection ? VTK_POINTS : VTK_WIREFRAME);
+  this->SelectionExtractor->SetInputConnection(0, inputPort);
+  this->SelectionExtractor->SetInputData(1, filtered);
+  this->SelectionExtractor->Update();
+  vtkDataObject* extracted = this->SelectionExtractor->GetOutputDataObject(0);
+  vtkIdType count = 0;
+  if (auto* ds = vtkDataSet::SafeDownCast(extracted))
+  {
+    count = ds->GetNumberOfPoints();
+  }
+  else if (auto* cds = vtkCompositeDataSet::SafeDownCast(extracted))
+  {
+    vtkCompositeDataIterator* it = cds->NewIterator();
+    for (it->InitTraversal(); !it->IsDoneWithTraversal(); it->GoToNextItem())
+    {
+      if (auto* leaf = vtkDataSet::SafeDownCast(it->GetCurrentDataObject()))
+      {
+        count += leaf->GetNumberOfPoints();
+      }
+    }
+    it->Delete();
+  }
+  if (count == 0)
+  {
+    return filtered;
+  }
+  this->SelectionGeometryFilter->Update();
+  this->SelectionMapper->SetInputDataObject(this->SelectionGeometryFilter->GetOutputDataObject(0));
+  this->SelectionActor->SetVisibility(true);
+  return filtered;
+}
+
+//------------------------------------------------------------------------------
 bool vtkVolumeRepresentation::AddToView(vtkScivisView* view)
 {
   if (!view)
@@ -219,6 +319,7 @@ bool vtkVolumeRepresentation::AddToView(vtkScivisView* view)
     return false;
   }
   view->GetRenderer()->AddVolume(this->Volume);
+  view->GetRenderer()->AddActor(this->SelectionActor);
   return true;
 }
 
@@ -230,6 +331,7 @@ bool vtkVolumeRepresentation::RemoveFromView(vtkScivisView* view)
     return false;
   }
   view->GetRenderer()->RemoveVolume(this->Volume);
+  view->GetRenderer()->RemoveActor(this->SelectionActor);
   return true;
 }
 

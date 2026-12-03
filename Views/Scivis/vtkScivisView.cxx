@@ -11,7 +11,9 @@
 #include "vtkDataObject.h"
 #include "vtkDoubleArray.h"
 #include "vtkInformation.h"
+#include "vtkIntArray.h"
 #include "vtkInteractorObserver.h"
+#include "vtkInteractorStyleDrawPolygon.h"
 #include "vtkInteractorStyleRubberBand2D.h"
 #include "vtkInteractorStyleRubberBand3D.h"
 #include "vtkInteractorStyleTrackballCamera.h"
@@ -37,6 +39,7 @@
 #include "vtkSelection.h"
 #include "vtkSelectionNode.h"
 #include "vtkStreamingDemandDrivenPipeline.h"
+#include "vtkVector.h"
 
 #include <algorithm>
 #include <cmath>
@@ -152,6 +155,8 @@ vtkScivisView::vtkScivisView()
   this->TrackballStyle = vtkSmartPointer<vtkInteractorStyleTrackballCamera>::New();
   this->RubberBandStyle = vtkSmartPointer<vtkInteractorStyleRubberBand3D>::New();
   this->RubberBandStyle->AddObserver(vtkCommand::SelectionChangedEvent, this->GetObserver());
+  this->LassoStyle = vtkSmartPointer<vtkInteractorStyleDrawPolygon>::New();
+  this->LassoStyle->AddObserver(vtkCommand::SelectionChangedEvent, this->GetObserver());
   this->GetInteractor()->SetInteractorStyle(this->TrackballStyle);
 
   // Set sensible defaults
@@ -407,6 +412,9 @@ void vtkScivisView::SetInteractionMode(int mode)
     case INTERACTION_MODE_SELECTION:
       style = this->RubberBandStyle;
       break;
+    case INTERACTION_MODE_LASSO:
+      style = this->LassoStyle;
+      break;
     case INTERACTION_MODE_CUSTOM:
       if (!this->CustomStyle)
       {
@@ -478,7 +486,25 @@ void vtkScivisView::ProcessEvents(
     return;
   }
   vtkRenderWindowInteractor* interactor = this->GetInteractor();
-  if (interactor && caller == interactor->GetInteractorStyle() &&
+  if (interactor && caller == this->LassoStyle.GetPointer() &&
+    eventId == vtkCommand::SelectionChangedEvent)
+  {
+    // A lasso: its corners, from the style.
+    std::vector<vtkVector2i> corners = this->LassoStyle->GetPolygonPoints();
+    vtkNew<vtkIntArray> points;
+    points->SetNumberOfComponents(2);
+    points->SetNumberOfTuples(static_cast<vtkIdType>(corners.size()));
+    for (size_t i = 0; i < corners.size(); ++i)
+    {
+      points->SetTypedComponent(static_cast<vtkIdType>(i), 0, corners[i][0]);
+      points->SetTypedComponent(static_cast<vtkIdType>(i), 1, corners[i][1]);
+    }
+    if (points->GetNumberOfTuples() >= 3)
+    {
+      this->Selector->SelectPolygon(points, interactor->GetShiftKey() != 0);
+    }
+  }
+  else if (interactor && caller == interactor->GetInteractorStyle() &&
     eventId == vtkCommand::SelectionChangedEvent)
   {
     // The region is read from the style rather than from the event's call

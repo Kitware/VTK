@@ -4,4 +4,5 @@ vtk_add_test_python(
   TestLookupTableRangeHeld.py
   TestScivisDelegates.py
   TestPointLabelRepresentation.py
+  TestScivisSelectionLassoVolume.py
   )

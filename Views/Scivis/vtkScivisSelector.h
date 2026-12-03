@@ -49,6 +49,7 @@
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkHardwareSelector;
+class vtkIntArray;
 class vtkScivisView;
 
 class VTKVIEWSSCIVIS_EXPORT VTK_MARSHALAUTO vtkScivisSelector : public vtkObject
@@ -110,6 +111,16 @@ public:
   void SelectRegion(int x0, int y0, int x1, int y1, bool extend = false);
 
   /**
+   * Select inside a polygon (a lasso) of display coordinates, @a points a
+   * two-component array of its corners in order (three or more).  In SURFACE mode
+   * what is visible inside the polygon is selected (vtkHardwareSelector's polygon
+   * selection); in FRUSTUM mode, which has no polygonal form, the frustum of the
+   * polygon's bounding rectangle is, with a warning.  Otherwise as SelectRegion():
+   * every representation, the current selection, SelectionChangedEvent.
+   */
+  void SelectPolygon(vtkIntArray* points, bool extend = false);
+
+  /**
    * Drop the current selection, on every representation in the view.
    */
   void Clear();
@@ -149,6 +160,11 @@ private:
    * normalized and clamped to the renderer.
    */
   void GenerateSelection(const int region[4], vtkSelection* selection);
+
+  /**
+   * Hand a selection to every representation, make it current, tell observers, render.
+   */
+  void Apply(vtkSelection* selection, bool extend);
 
   vtkWeakPointer<vtkScivisView> View;
   vtkNew<vtkHardwareSelector> HardwareSelector;

@@ -77,6 +77,7 @@
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkInteractorObserver;
+class vtkInteractorStyleDrawPolygon;
 class vtkInteractorStyleRubberBand3D;
 class vtkInteractorStyleTrackballCamera;
 class vtkLight;
@@ -225,8 +226,10 @@ public:
    * Interaction mode constants.
    * INTERACTION_MODE_3D uses vtkInteractorStyleTrackballCamera (default).
    * INTERACTION_MODE_SELECTION uses vtkInteractorStyleRubberBand3D for
-   * rubber-band selection.  Mode switching is programmatic; applications
-   * typically expose it through a toolbar or keyboard shortcut.
+   * rubber-band selection; INTERACTION_MODE_LASSO uses
+   * vtkInteractorStyleDrawPolygon for a lasso (the selector's SelectPolygon()).
+   * Mode switching is programmatic; applications typically expose it through a
+   * toolbar or keyboard shortcut.
    * INTERACTION_MODE_CUSTOM reports that a style supplied through
    * SetInteractorStyle() is installed; it cannot be selected directly.
    *
@@ -237,12 +240,14 @@ public:
   {
     INTERACTION_MODE_3D = 0,
     INTERACTION_MODE_SELECTION = 1,
-    INTERACTION_MODE_CUSTOM = 2
+    INTERACTION_MODE_CUSTOM = 2,
+    INTERACTION_MODE_LASSO = 3
   };
   void SetInteractionMode(int mode);
   int GetInteractionMode();
   void SetInteractionModeTo3D() { this->SetInteractionMode(INTERACTION_MODE_3D); }
   void SetInteractionModeToSelection() { this->SetInteractionMode(INTERACTION_MODE_SELECTION); }
+  void SetInteractionModeToLasso() { this->SetInteractionMode(INTERACTION_MODE_LASSO); }
   ///@}
 
   ///@{
@@ -531,6 +536,7 @@ private:
   // the application configured on them.
   vtkSmartPointer<vtkInteractorStyleTrackballCamera> TrackballStyle;
   vtkSmartPointer<vtkInteractorStyleRubberBand3D> RubberBandStyle;
+  vtkSmartPointer<vtkInteractorStyleDrawPolygon> LassoStyle;
   vtkSmartPointer<vtkInteractorObserver> CustomStyle;
   bool UseLightKitFlag;
   bool FirstRender;
