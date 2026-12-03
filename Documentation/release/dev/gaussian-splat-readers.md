@@ -20,7 +20,8 @@ Both readers produce `vtkPolyData` with points and decoded point arrays:
   `l`, `m` ranges from `-l` to `+l`, identifying the `2l + 1` directional basis
   functions within that degree. Each basis function has consecutive red, green,
   and blue coefficients; for degree 1, the tuple stores RGB for `m = -1`, then
-  RGB for `m = 0`, then RGB for `m = +1`. Values in `[0, 255]` encode `[-1, 1]`.
+  RGB for `m = 0`, then RGB for `m = +1`. Each byte `b` encodes the coefficient
+  `(b - 128) / 128`, so 128 is zero and the range is `[-1, 127/128]`.
 
 The reader tests cover file and stream inputs, decoded arrays, malformed data,
 SPZ versions and SH degrees.

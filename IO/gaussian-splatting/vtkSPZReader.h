@@ -23,7 +23,8 @@
  * harmonic order m. For degree l, m ranges from -l to +l, identifying the
  * 2*l + 1 directional basis functions within that degree. For degree 1, the
  * tuple stores RGB for m=-1, then RGB for m=0, then RGB for m=+1.
- * Values in [0, 255] encode coefficients in [-1, 1].
+ * Each byte b encodes the coefficient (b - 128) / 128, so 128 is zero and
+ * the range is [-1, 127/128].
  *
  * With vtkOpenGLPointGaussianMapper, enable UseKnownArrays to select these
  * arrays automatically. For manual selection with vtkPointGaussianMapper, use
