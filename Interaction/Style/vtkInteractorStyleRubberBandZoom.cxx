@@ -85,6 +85,10 @@ void vtkInteractorStyleRubberBandZoom::OnMouseMove()
   this->EndPosition[0] = std::max(this->EndPosition[0], 0);
   this->EndPosition[1] = std::min(this->EndPosition[1], size[1] - 1);
   this->EndPosition[1] = std::max(this->EndPosition[1], 0);
+  if (this->PixelArray->GetNumberOfTuples() != static_cast<vtkIdType>(size[0]) * size[1])
+  {
+    return; // saved at another size (the window resized since): not drawn
+  }
 
   int startPosition[2] = { this->StartPosition[0], this->StartPosition[1] };
   int endPosition[2] = { this->EndPosition[0], this->EndPosition[1] };

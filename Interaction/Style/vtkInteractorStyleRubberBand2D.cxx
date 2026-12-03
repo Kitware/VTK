@@ -74,10 +74,20 @@ void vtkInteractorStyleRubberBand2D::OnLeftButtonUp()
 
     // Clear the rubber band
     const int* size = this->Interactor->GetRenderWindow()->GetSize();
-    unsigned char* pixels = this->PixelArray->GetPointer(0);
-    this->Interactor->GetRenderWindow()->SetRGBACharPixelData(
-      0, 0, size[0] - 1, size[1] - 1, pixels, 0);
-    this->Interactor->GetRenderWindow()->Frame();
+    // The pixels were saved at the window's size when the button went down; a
+    // window resized since (an application lowering its resolution while the
+    // user drags) would be written past their end.
+    if (this->PixelArray->GetNumberOfTuples() == static_cast<vtkIdType>(size[0]) * size[1])
+    {
+      unsigned char* pixels = this->PixelArray->GetPointer(0);
+      this->Interactor->GetRenderWindow()->SetRGBACharPixelData(
+        0, 0, size[0] - 1, size[1] - 1, pixels, 0);
+      this->Interactor->GetRenderWindow()->Frame();
+    }
+    else
+    {
+      this->Interactor->GetRenderWindow()->Render();
+    }
 
     unsigned int rect[5];
     rect[0] = this->StartPosition[0];
@@ -249,6 +259,10 @@ void vtkInteractorStyleRubberBand2D::RedrawRubberBand()
 {
   // Update the rubber band on the screen
   const int* size = this->Interactor->GetRenderWindow()->GetSize();
+  if (this->PixelArray->GetNumberOfTuples() != static_cast<vtkIdType>(size[0]) * size[1])
+  {
+    return; // saved at another size (the window resized since): not drawn
+  }
 
   vtkUnsignedCharArray* tmpPixelArray = vtkUnsignedCharArray::New();
   tmpPixelArray->DeepCopy(this->PixelArray);

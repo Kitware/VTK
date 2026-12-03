@@ -173,6 +173,10 @@ void vtkInteractorStyleRubberBandPick::RedrawRubberBand()
 {
   // update the rubber band on the screen
   const int* size = this->Interactor->GetRenderWindow()->GetSize();
+  if (this->PixelArray->GetNumberOfTuples() != static_cast<vtkIdType>(size[0]) * size[1])
+  {
+    return; // saved at another size (the window resized since): not drawn
+  }
 
   vtkUnsignedCharArray* tmpPixelArray = vtkUnsignedCharArray::New();
   tmpPixelArray->DeepCopy(this->PixelArray);
