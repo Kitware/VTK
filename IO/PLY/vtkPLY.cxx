@@ -1613,7 +1613,7 @@ bool vtkPLY::binary_get_element(PlyFile* plyfile, char* elem_ptr)
   double double_val;
   int list_count;
   int store_it;
-  char** store_array;
+  char** store_array = nullptr;
   char* other_data = nullptr;
   int other_flag;
 
@@ -1672,8 +1672,8 @@ bool vtkPLY::binary_get_element(PlyFile* plyfile, char* elem_ptr)
       if (store_it)
       {
         item_size = ply_type_size[prop->internal_type];
+        store_array = (char**)(elem_data + prop->offset);
       }
-      store_array = (char**)(elem_data + prop->offset);
       if (list_count == 0)
       {
         if (store_it)
