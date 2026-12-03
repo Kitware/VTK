@@ -351,10 +351,19 @@ int TestGroupingFallback()
             "property float foo\n"
             "property int foo\n",
             "1 2", "3 4") == EXIT_SUCCESS);
-    CHECK(errors->HasWarningMessage("Skipping vertex property 'foo'"));
+    CHECK(errors->HasWarningMessage("Skipping duplicate vertex property 'foo'"));
     CHECK(data->GetNumberOfArrays() == 1);
     CHECK(CheckArray(data, "foo", VTK_FLOAT, 1, 3) == EXIT_SUCCESS);
   }
+
+  // A repeated coordinate must not change where the first one is stored.
+  CHECK(ReadFallback(reader, errors,
+          "property float x\n"
+          "property float opacity\n",
+          "7 0.5", "8 1.5") == EXIT_SUCCESS);
+  CHECK(errors->HasWarningMessage("Skipping duplicate vertex property 'x'"));
+  CHECK(!data->HasArray("x"));
+  CHECK(CheckArray(data, "opacity", VTK_FLOAT, 0.5, 1.5) == EXIT_SUCCESS);
 
   return EXIT_SUCCESS;
 }

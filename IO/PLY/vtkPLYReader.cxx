@@ -464,6 +464,15 @@ int vtkPLYReader::RequestData(vtkInformation* vtkNotUsed(request),
         {
           continue;
         }
+        // Registration finds properties by name, so a repeated name would
+        // redirect the first property's storage. Keep only the first one.
+        int firstIndex = -1;
+        vtkPLY::find_property(elem, property->name, &firstIndex);
+        if (firstIndex != propertyIndex)
+        {
+          vtkWarningMacro(<< "Skipping duplicate vertex property '" << property->name << "'.");
+          continue;
+        }
         std::string name = property->name;
         unsigned long long component = 0;
         const auto separator = name.rfind('_');
