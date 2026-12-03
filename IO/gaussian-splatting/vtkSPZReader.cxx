@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -33,40 +34,74 @@ VTK_ABI_NAMESPACE_BEGIN
 namespace
 {
 //----------------------------------------------------------------------------
-bool UncompressGzip(
-  const std::vector<unsigned char>& compressed, std::vector<unsigned char>& uncompressed)
+// Inflates a gzip stream in steps, so the SPZ header can bound the output size.
+class GzipInflater
 {
-  std::vector<uint8_t> buffer(8192);
-
-  z_stream stream = {};
-  stream.next_in = const_cast<Bytef*>(compressed.data());
-  stream.avail_in = static_cast<unsigned int>(compressed.size());
-
-  if (inflateInit2(&stream, 16 | MAX_WBITS) != Z_OK)
+public:
+  enum class Status
   {
-    return false;
+    Full,
+    End,
+    Error,
+    OutOfMemory
+  };
+
+  explicit GzipInflater(const std::vector<unsigned char>& compressed)
+  {
+    this->Stream.next_in = const_cast<Bytef*>(compressed.data());
+    this->Stream.avail_in = static_cast<unsigned int>(compressed.size());
+    this->Initialized = inflateInit2(&this->Stream, 16 | MAX_WBITS) == Z_OK;
   }
 
-  int32_t res = Z_OK;
-
-  while (res != Z_STREAM_END)
+  ~GzipInflater()
   {
-    stream.next_out = buffer.data();
-    stream.avail_out = static_cast<unsigned int>(buffer.size());
-
-    res = inflate(&stream, Z_NO_FLUSH);
-    if (!(res == Z_OK || res == Z_STREAM_END))
+    if (this->Initialized)
     {
-      inflateEnd(&stream);
-      return false;
+      inflateEnd(&this->Stream);
     }
-
-    uncompressed.insert(
-      uncompressed.end(), buffer.data(), buffer.data() + buffer.size() - stream.avail_out);
   }
-  inflateEnd(&stream);
-  return true;
-}
+
+  GzipInflater(const GzipInflater&) = delete;
+  GzipInflater& operator=(const GzipInflater&) = delete;
+
+  // Append to out until the stream ends (End) or out holds maxSize bytes (Full).
+  Status Inflate(std::vector<unsigned char>& out, size_t maxSize)
+  {
+    if (!this->Initialized)
+    {
+      return Status::Error;
+    }
+    std::array<unsigned char, 8192> buffer;
+    while (out.size() < maxSize)
+    {
+      const size_t room = std::min(buffer.size(), maxSize - out.size());
+      this->Stream.next_out = buffer.data();
+      this->Stream.avail_out = static_cast<unsigned int>(room);
+      const int res = inflate(&this->Stream, Z_NO_FLUSH);
+      if (res != Z_OK && res != Z_STREAM_END)
+      {
+        return Status::Error;
+      }
+      try
+      {
+        out.insert(out.end(), buffer.data(), buffer.data() + room - this->Stream.avail_out);
+      }
+      catch (const std::bad_alloc&)
+      {
+        return Status::OutOfMemory;
+      }
+      if (res == Z_STREAM_END)
+      {
+        return Status::End;
+      }
+    }
+    return Status::Full;
+  }
+
+private:
+  z_stream Stream = {};
+  bool Initialized = false;
+};
 
 //----------------------------------------------------------------------------
 struct Header
@@ -249,7 +284,10 @@ int vtkSPZReader::RequestData(
     return 0;
   }
   std::vector<unsigned char> uncompressed;
-  if (!UncompressGzip(compressed, uncompressed))
+  GzipInflater inflater(compressed);
+  // Inflate only the header first; it bounds how much the payload may inflate.
+  auto status = inflater.Inflate(uncompressed, sizeof(Header));
+  if (status == GzipInflater::Status::Error || status == GzipInflater::Status::OutOfMemory)
   {
     vtkErrorMacro("Invalid GZIP file");
     return 0;
@@ -289,7 +327,27 @@ int vtkSPZReader::RequestData(
   const uint64_t shComponents = 3 * header->shDegree * (header->shDegree + 2);
   const uint64_t expectedSize = shOffset + shComponents * count;
   if (count > static_cast<uint64_t>(std::numeric_limits<vtkIdType>::max()) / 4 ||
-    expectedSize != uncompressed.size())
+    expectedSize >= std::numeric_limits<size_t>::max())
+  {
+    vtkErrorMacro("Invalid SPZ payload size.");
+    return 0;
+  }
+  if (status == GzipInflater::Status::Full)
+  {
+    // Allow one extra byte so that a payload longer than expected is detected.
+    status = inflater.Inflate(uncompressed, static_cast<size_t>(expectedSize) + 1);
+    if (status == GzipInflater::Status::Error)
+    {
+      vtkErrorMacro("Invalid GZIP file");
+      return 0;
+    }
+    if (status == GzipInflater::Status::OutOfMemory)
+    {
+      vtkErrorMacro("Not enough memory to decompress the SPZ payload.");
+      return 0;
+    }
+  }
+  if (status != GzipInflater::Status::End || expectedSize != uncompressed.size())
   {
     vtkErrorMacro("Invalid SPZ payload size.");
     return 0;

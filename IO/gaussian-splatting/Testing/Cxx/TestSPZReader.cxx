@@ -212,7 +212,7 @@ int TestVersion3Rotations()
 }
 
 /**
- * Reject incomplete payloads, invalid headers, and unsupported SH parameters.
+ * Reject incomplete or oversized payloads, invalid headers, and unsupported SH parameters.
  */
 int TestInvalidStreams()
 {
@@ -223,7 +223,7 @@ int TestInvalidStreams()
   vtkNew<vtkTest::ErrorObserver> executiveErrors;
   reader->AddObserver(vtkCommand::ErrorEvent, errors);
   reader->GetExecutive()->AddObserver(vtkCommand::ErrorEvent, executiveErrors);
-  for (int invalid = 0; invalid < 4; ++invalid)
+  for (int invalid = 0; invalid < 5; ++invalid)
   {
     std::vector<unsigned char> header(16, 0);
     header[0] = 'N';
@@ -238,12 +238,17 @@ int TestInvalidStreams()
     {
       header.resize(8);
     }
+    else if (invalid == 4)
+    {
+      // A highly compressible payload far larger than the header allows.
+      header.resize(64 << 20, 0);
+    }
     auto compressed = Gzip(header);
     CHECK(!compressed.empty());
     memory->SetBuffer(std::move(compressed));
     reader->Update();
     const char* message = "Invalid SPZ SH degree or fractional-bit count";
-    if (invalid == 0)
+    if (invalid == 0 || invalid == 4)
     {
       message = "Invalid SPZ payload size";
     }
