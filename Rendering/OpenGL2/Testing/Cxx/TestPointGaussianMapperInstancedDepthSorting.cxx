@@ -155,7 +155,8 @@ int TestPointGaussianMapperInstancedDepthSorting(int, char*[])
             colors->GetComponent(id, c) / 255.0 + 0.48860251 * viewZ * shCoefficient, 0.0, 1.0);
         }
       }
-      const int near = (change >= 3 ? viewZ < 0 : viewZ > 0) ? 0 : 1;
+      const bool firstIsNear = change >= 3 ? viewZ < 0 : viewZ > 0;
+      const int near = firstIsNear ? 0 : 1;
       const int far = 1 - near;
       vtkNew<vtkWindowToImageFilter> capture;
       capture->SetInput(window);
@@ -250,11 +251,15 @@ int TestPointGaussianMapperInstancedDepthSorting(int, char*[])
     capture->ReadFrontBufferOff();
     capture->ShouldRerenderOff();
     capture->Update();
+    // Red is the near splat and blue the far one. Sorting draws red over blue,
+    // while the Verts order draws blue over red.
+    const double over = 128.0;
+    const double under = 128.0 * 127 / 255;
+    const double expected[3] = { sorting ? over : under, 0.0, sorting ? under : over };
     for (int c = 0; c < 3; ++c)
     {
-      const double expected = c == 1 ? 0.0 : ((c == 0) == sorting ? 128.0 : 128.0 * 127 / 255);
       const double actual = capture->GetOutput()->GetScalarComponentAsDouble(32, 32, 0, c);
-      CHECK(std::abs(actual - expected) <= 3);
+      CHECK(std::abs(actual - expected[c]) <= 3);
     }
   }
   return EXIT_SUCCESS;
