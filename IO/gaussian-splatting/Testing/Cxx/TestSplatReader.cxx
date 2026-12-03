@@ -65,8 +65,8 @@ int TestFileAndStreamInput(int argc, char* argv[])
 }
 
 /**
- * Reject malformed, empty, and missing files, records with invalid scales, and
- * non-seekable streams, setting the matching error code.
+ * Reject malformed, empty, and missing files and non-seekable streams, setting
+ * the matching error code. Decode degenerate records with a warning.
  */
 int TestInvalidInput(int argc, char* argv[])
 {
@@ -75,6 +75,7 @@ int TestInvalidInput(int argc, char* argv[])
   vtkNew<vtkTest::ErrorObserver> errors;
   vtkNew<vtkTest::ErrorObserver> executiveErrors;
   reader->AddObserver(vtkCommand::ErrorEvent, errors);
+  reader->AddObserver(vtkCommand::WarningEvent, errors);
   reader->GetExecutive()->AddObserver(vtkCommand::ErrorEvent, executiveErrors);
   for (const char* file : { "invalid.splat", "empty.splat" })
   {
@@ -97,15 +98,17 @@ int TestInvalidInput(int argc, char* argv[])
   reader->Update();
   CHECK(errors->CheckErrorMessage("No file name or stream") == 0);
   CHECK(reader->GetErrorCode() == vtkErrorCode::NoFileNameError);
-  // A complete record with zero scales must fail both probing and decoding.
-  unsigned char invalid[32] = {};
+  // A record with zero scales fails probing but is decoded, with a warning.
+  unsigned char degenerate[32] = {};
   vtkNew<vtkMemoryResourceStream> memory;
-  memory->SetBuffer(invalid, sizeof(invalid));
+  memory->SetBuffer(degenerate, sizeof(degenerate));
+  CHECK(!vtkSplatReader::CanReadFile(memory));
   reader->SetStream(memory);
   reader->Update();
-  CHECK(!vtkSplatReader::CanReadFile(memory));
-  CHECK(errors->CheckErrorMessage("invalid SPLAT record") == 0);
-  CHECK(reader->GetErrorCode() == vtkErrorCode::FileFormatError);
+  CHECK(errors->CheckWarningMessage("1 of 1 SPLAT records") == 0);
+  CHECK(reader->GetErrorCode() == vtkErrorCode::NoError);
+  CHECK(reader->GetOutput()->GetNumberOfPoints() == 1);
+  CHECK(reader->GetOutput()->GetPointData()->GetArray("scale")->GetComponent(0, 0) == 0);
   vtkNew<NonSeekableStream> nonSeekable;
   CHECK(!vtkSplatReader::CanReadFile(nonSeekable));
   reader->SetStream(nonSeekable);

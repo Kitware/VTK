@@ -44,6 +44,12 @@ bool ReadSplat(vtkResourceStream* stream, Splat& splat)
   }
   vtkByteSwap::Swap4LERange(splat.Position, 3);
   vtkByteSwap::Swap4LERange(splat.Scale, 3);
+  return true;
+}
+
+// A finite position and finite, positive scales.
+bool IsValidSplat(const Splat& splat)
+{
   return std::all_of(std::begin(splat.Position), std::end(splat.Position),
            [](float value) { return std::isfinite(value); }) &&
     std::all_of(std::begin(splat.Scale), std::end(splat.Scale),
@@ -117,14 +123,20 @@ int vtkSplatReader::RequestData(
   rotations->SetName("rotation");
   rotations->SetNumberOfComponents(4);
   rotations->SetNumberOfTuples(numberOfSplats);
+  // Trained scenes can contain a few degenerate splats; keep them as read.
+  vtkIdType numberOfInvalidSplats = 0;
   for (vtkIdType i = 0; i < numberOfSplats; ++i)
   {
     Splat splat;
     if (!ReadSplat(stream, splat))
     {
-      this->SetErrorCode(vtkErrorCode::FileFormatError);
-      vtkErrorMacro("Truncated or invalid SPLAT record at point " << i);
+      this->SetErrorCode(vtkErrorCode::PrematureEndOfFileError);
+      vtkErrorMacro("Truncated SPLAT record at point " << i);
       return 0;
+    }
+    if (!IsValidSplat(splat))
+    {
+      ++numberOfInvalidSplats;
     }
     positions->SetTypedTuple(i, splat.Position);
     scales->SetTypedTuple(i, splat.Scale);
@@ -133,6 +145,11 @@ int vtkSplatReader::RequestData(
     {
       rotations->SetTypedComponent(i, c, (static_cast<float>(splat.Rotation[c]) - 128.f) / 128.f);
     }
+  }
+  if (numberOfInvalidSplats > 0)
+  {
+    vtkWarningMacro(<< numberOfInvalidSplats << " of " << numberOfSplats
+                    << " SPLAT records have a non-finite position or a non-positive scale.");
   }
   vtkNew<vtkPoints> points;
   points->SetData(positions);
@@ -154,7 +171,8 @@ bool vtkSplatReader::CanReadFile(vtkResourceStream* stream)
   const auto length = stream->Seek(0, vtkResourceStream::SeekDirection::End);
   stream->Seek(0, vtkResourceStream::SeekDirection::Begin);
   Splat splat;
-  const bool readable = length > 0 && length % sizeof(Splat) == 0 && ReadSplat(stream, splat);
+  const bool readable =
+    length > 0 && length % sizeof(Splat) == 0 && ReadSplat(stream, splat) && IsValidSplat(splat);
   stream->Seek(originalPosition, vtkResourceStream::SeekDirection::Begin);
   return readable;
 }

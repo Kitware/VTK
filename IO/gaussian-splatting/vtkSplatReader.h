@@ -22,7 +22,9 @@
  * AnisotropicOn(), SetScaleArray("scale"), SetRotationArray("rotation"), and
  * direct point colors.
  * No vertex cells are generated. A seekable Stream takes precedence over
- * FileName. Empty files and incomplete records are rejected.
+ * FileName. Empty files and incomplete records are rejected. Records with a
+ * non-finite position or a non-finite or non-positive scale are kept as read,
+ * and the reader warns with their count.
  *
  * @sa vtkSPZReader vtkPointGaussianMapper
  */
