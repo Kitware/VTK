@@ -369,12 +369,21 @@ int TestTextureSeam()
   // point; verify it copies vertex 0's grouped opacity tuple (0.25, 1).
   vtkNew<vtkPLYReader> reader;
   reader->ReadFromInputStringOn();
-  reader->SetInputString("ply\nformat ascii 1.0\nelement vertex 3\n"
-                         "property float x\nproperty float y\nproperty float z\n"
-                         "property float opacity_0\nproperty float opacity_1\nelement face 2\n"
+  reader->SetInputString("ply\n"
+                         "format ascii 1.0\n"
+                         "element vertex 3\n"
+                         "property float x\n"
+                         "property float y\n"
+                         "property float z\n"
+                         "property float opacity_0\n"
+                         "property float opacity_1\n"
+                         "element face 2\n"
                          "property list uchar int vertex_indices\n"
-                         "property list uchar float texcoord\nend_header\n"
-                         "0 0 0 0.25 1\n1 0 0 0.5 2\n0 1 0 0.75 3\n"
+                         "property list uchar float texcoord\n"
+                         "end_header\n"
+                         "0 0 0 0.25 1\n"
+                         "1 0 0 0.5 2\n"
+                         "0 1 0 0.75 3\n"
                          "3 0 1 2 6 0 0 1 0 0 1\n"
                          "3 0 1 2 6 0.5 0.5 1 0 0 1\n");
   reader->Update();
