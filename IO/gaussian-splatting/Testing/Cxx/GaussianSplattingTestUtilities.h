@@ -3,8 +3,10 @@
 #ifndef GaussianSplattingTestUtilities_h
 #define GaussianSplattingTestUtilities_h
 #include "vtkDataArray.h"
+#include "vtkObjectFactory.h"
 #include "vtkPointData.h"
 #include "vtkPolyData.h"
+#include "vtkResourceStream.h"
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -20,6 +22,23 @@ namespace
       return EXIT_FAILURE;                                                                         \
     }                                                                                              \
   } while (false)
+
+// An empty stream that cannot seek, which both readers reject.
+class NonSeekableStream : public vtkResourceStream
+{
+public:
+  static NonSeekableStream* New();
+  vtkTypeMacro(NonSeekableStream, vtkResourceStream);
+  std::size_t Read(void*, std::size_t) override { return 0; }
+  bool EndOfStream() override { return true; }
+
+protected:
+  NonSeekableStream()
+    : vtkResourceStream(false)
+  {
+  }
+};
+vtkStandardNewMacro(NonSeekableStream);
 
 /**
  * Validate decoded reader output: the expected point count with no cells,

@@ -25,5 +25,6 @@ PRIVATE_DEPENDS
   VTK::CommonMisc
   VTK::zlib
 TEST_DEPENDS
+  VTK::CommonMisc
   VTK::TestingCore
   VTK::zlib

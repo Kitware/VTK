@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "GaussianSplattingTestUtilities.h"
 #include "vtkCommand.h"
+#include "vtkErrorCode.h"
 #include "vtkExecutive.h"
 #include "vtkFileResourceStream.h"
 #include "vtkMemoryResourceStream.h"
@@ -118,7 +119,8 @@ int TestFileAndStreamInput(int argc, char* argv[])
 }
 
 /**
- * Reject malformed files and missing filenames, preserving empty output.
+ * Reject malformed files, missing filenames, and non-seekable streams, setting the
+ * matching error code and preserving empty output.
  */
 int TestInvalidFiles(int argc, char* argv[])
 {
@@ -132,6 +134,9 @@ int TestInvalidFiles(int argc, char* argv[])
     "invalid_spz_magic.spz", "invalid_spz_version.spz", "invalid.splat", "empty.splat" };
   const char* messages[] = { "Invalid GZIP file", "Invalid GZIP file", "Incompatible SPZ header",
     "Incompatible SPZ version", "Invalid GZIP file size", "Invalid GZIP file size" };
+  const unsigned long codes[] = { vtkErrorCode::FileFormatError, vtkErrorCode::FileFormatError,
+    vtkErrorCode::UnrecognizedFileTypeError, vtkErrorCode::FileFormatError,
+    vtkErrorCode::FileFormatError, vtkErrorCode::FileFormatError };
   for (int i = 0; i < static_cast<int>(std::size(badFiles)); ++i)
   {
     const std::string relative = std::string("Data/GaussianSplatting/") + badFiles[i];
@@ -142,14 +147,23 @@ int TestInvalidFiles(int argc, char* argv[])
     reader->SetFileName(name.get());
     reader->Update();
     CHECK(errors->CheckErrorMessage(messages[i]) == 0);
+    CHECK(reader->GetErrorCode() == codes[i]);
     CHECK(reader->GetOutput()->GetNumberOfPoints() == 0);
   }
   reader->SetFileName("does-not-exist.spz");
   reader->Update();
   CHECK(errors->CheckErrorMessage("Cannot open file") == 0);
+  CHECK(reader->GetErrorCode() == vtkErrorCode::CannotOpenFileError);
   reader->SetFileName(nullptr);
   reader->Update();
   CHECK(errors->CheckErrorMessage("No file name or stream") == 0);
+  CHECK(reader->GetErrorCode() == vtkErrorCode::NoFileNameError);
+  vtkNew<NonSeekableStream> nonSeekable;
+  CHECK(!vtkSPZReader::CanReadFile(nonSeekable));
+  reader->SetStream(nonSeekable);
+  reader->Update();
+  CHECK(errors->CheckErrorMessage("requires a seekable stream") == 0);
+  CHECK(reader->GetErrorCode() == vtkErrorCode::CannotOpenFileError);
   return EXIT_SUCCESS;
 }
 
@@ -248,6 +262,7 @@ int TestInvalidStreams()
     memory->SetBuffer(std::move(compressed));
     reader->Update();
     const char* message = "Invalid SPZ SH degree or fractional-bit count";
+    unsigned long code = vtkErrorCode::FileFormatError;
     if (invalid == 0 || invalid == 4)
     {
       message = "Invalid SPZ payload size";
@@ -255,8 +270,10 @@ int TestInvalidStreams()
     else if (invalid == 3)
     {
       message = "Truncated SPZ header";
+      code = vtkErrorCode::PrematureEndOfFileError;
     }
     CHECK(errors->CheckErrorMessage(message) == 0);
+    CHECK(reader->GetErrorCode() == code);
     CHECK(reader->GetOutput()->GetNumberOfPoints() == 0);
   }
   return EXIT_SUCCESS;

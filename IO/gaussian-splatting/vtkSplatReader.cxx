@@ -86,6 +86,7 @@ int vtkSplatReader::RequestData(
   }
   if (!stream->SupportSeek())
   {
+    this->SetErrorCode(vtkErrorCode::CannotOpenFileError);
     vtkErrorMacro("The SPLAT reader requires a seekable stream.");
     return 0;
   }

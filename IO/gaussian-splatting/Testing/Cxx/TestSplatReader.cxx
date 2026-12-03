@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "GaussianSplattingTestUtilities.h"
 #include "vtkCommand.h"
+#include "vtkErrorCode.h"
 #include "vtkExecutive.h"
 #include "vtkFileResourceStream.h"
 #include "vtkMemoryResourceStream.h"
@@ -64,7 +65,8 @@ int TestFileAndStreamInput(int argc, char* argv[])
 }
 
 /**
- * Reject malformed, empty, and missing files and records with invalid scales.
+ * Reject malformed, empty, and missing files, records with invalid scales, and
+ * non-seekable streams, setting the matching error code.
  */
 int TestInvalidInput(int argc, char* argv[])
 {
@@ -84,14 +86,17 @@ int TestInvalidInput(int argc, char* argv[])
     reader->SetFileName(name.get());
     reader->Update();
     CHECK(errors->CheckErrorMessage("Invalid SPLAT size") == 0);
+    CHECK(reader->GetErrorCode() == vtkErrorCode::FileFormatError);
     CHECK(reader->GetOutput()->GetNumberOfPoints() == 0);
   }
   reader->SetFileName("does-not-exist.splat");
   reader->Update();
   CHECK(errors->CheckErrorMessage("Cannot open file") == 0);
+  CHECK(reader->GetErrorCode() == vtkErrorCode::CannotOpenFileError);
   reader->SetFileName(nullptr);
   reader->Update();
   CHECK(errors->CheckErrorMessage("No file name or stream") == 0);
+  CHECK(reader->GetErrorCode() == vtkErrorCode::NoFileNameError);
   // A complete record with zero scales must fail both probing and decoding.
   unsigned char invalid[32] = {};
   vtkNew<vtkMemoryResourceStream> memory;
@@ -100,6 +105,13 @@ int TestInvalidInput(int argc, char* argv[])
   reader->Update();
   CHECK(!vtkSplatReader::CanReadFile(memory));
   CHECK(errors->CheckErrorMessage("invalid SPLAT record") == 0);
+  CHECK(reader->GetErrorCode() == vtkErrorCode::FileFormatError);
+  vtkNew<NonSeekableStream> nonSeekable;
+  CHECK(!vtkSplatReader::CanReadFile(nonSeekable));
+  reader->SetStream(nonSeekable);
+  reader->Update();
+  CHECK(errors->CheckErrorMessage("requires a seekable stream") == 0);
+  CHECK(reader->GetErrorCode() == vtkErrorCode::CannotOpenFileError);
   return EXIT_SUCCESS;
 }
 }

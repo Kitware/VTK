@@ -266,6 +266,7 @@ int vtkSPZReader::RequestData(
   }
   if (!stream->SupportSeek())
   {
+    this->SetErrorCode(vtkErrorCode::CannotOpenFileError);
     vtkErrorMacro("The SPZ reader requires a seekable stream.");
     return 0;
   }
@@ -273,6 +274,7 @@ int vtkSPZReader::RequestData(
   // A gzip member needs a header and trailer; zlib's input count is an unsigned int.
   if (length < 18 || static_cast<vtkTypeUInt64>(length) > std::numeric_limits<unsigned int>::max())
   {
+    this->SetErrorCode(vtkErrorCode::FileFormatError);
     vtkErrorMacro("Invalid GZIP file size.");
     return 0;
   }
@@ -280,6 +282,7 @@ int vtkSPZReader::RequestData(
   std::vector<unsigned char> compressed(static_cast<size_t>(length));
   if (stream->Read(compressed.data(), compressed.size()) != compressed.size())
   {
+    this->SetErrorCode(vtkErrorCode::PrematureEndOfFileError);
     vtkErrorMacro("Truncated GZIP file.");
     return 0;
   }
@@ -289,11 +292,13 @@ int vtkSPZReader::RequestData(
   auto status = inflater.Inflate(uncompressed, sizeof(Header));
   if (status == GzipInflater::Status::Error || status == GzipInflater::Status::OutOfMemory)
   {
+    this->SetErrorCode(vtkErrorCode::FileFormatError);
     vtkErrorMacro("Invalid GZIP file");
     return 0;
   }
   if (uncompressed.size() < sizeof(Header))
   {
+    this->SetErrorCode(vtkErrorCode::PrematureEndOfFileError);
     vtkErrorMacro("Truncated SPZ header.");
     return 0;
   }
@@ -306,16 +311,19 @@ int vtkSPZReader::RequestData(
   const Header* header = &decodedHeader;
   if (header->magic != 0x5053474e)
   {
+    this->SetErrorCode(vtkErrorCode::UnrecognizedFileTypeError);
     vtkErrorMacro("Incompatible SPZ header");
     return 0;
   }
   if (header->version < 2 || header->version > 3)
   {
+    this->SetErrorCode(vtkErrorCode::FileFormatError);
     vtkErrorMacro("Incompatible SPZ version. Only 2 and 3 are supported");
     return 0;
   }
   if (header->shDegree > 3 || header->fractionalBits > 24)
   {
+    this->SetErrorCode(vtkErrorCode::FileFormatError);
     vtkErrorMacro("Invalid SPZ SH degree or fractional-bit count.");
     return 0;
   }
@@ -329,6 +337,7 @@ int vtkSPZReader::RequestData(
   if (count > static_cast<uint64_t>(std::numeric_limits<vtkIdType>::max()) / 4 ||
     expectedSize >= std::numeric_limits<size_t>::max())
   {
+    this->SetErrorCode(vtkErrorCode::FileFormatError);
     vtkErrorMacro("Invalid SPZ payload size.");
     return 0;
   }
@@ -338,17 +347,20 @@ int vtkSPZReader::RequestData(
     status = inflater.Inflate(uncompressed, static_cast<size_t>(expectedSize) + 1);
     if (status == GzipInflater::Status::Error)
     {
+      this->SetErrorCode(vtkErrorCode::FileFormatError);
       vtkErrorMacro("Invalid GZIP file");
       return 0;
     }
     if (status == GzipInflater::Status::OutOfMemory)
     {
+      this->SetErrorCode(vtkErrorCode::UnknownError);
       vtkErrorMacro("Not enough memory to decompress the SPZ payload.");
       return 0;
     }
   }
   if (status != GzipInflater::Status::End || expectedSize != uncompressed.size())
   {
+    this->SetErrorCode(vtkErrorCode::FileFormatError);
     vtkErrorMacro("Invalid SPZ payload size.");
     return 0;
   }
