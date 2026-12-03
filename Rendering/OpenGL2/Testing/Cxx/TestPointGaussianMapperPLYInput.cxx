@@ -1,16 +1,23 @@
 // SPDX-FileCopyrightText: Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
 // SPDX-License-Identifier: BSD-3-Clause
 
+#include "vtkActor.h"
 #include "vtkCellArray.h"
 #include "vtkCommand.h"
 #include "vtkFloatArray.h"
 #include "vtkNew.h"
 #include "vtkObjectFactory.h"
+#include "vtkOpenGLBufferObject.h"
 #include "vtkOpenGLPointGaussianMapper.h"
 #include "vtkOpenGLPointGaussianMapperHelper.h"
+#include "vtkOpenGLVertexBufferObject.h"
+#include "vtkOpenGLVertexBufferObjectGroup.h"
+#include "vtkPiecewiseFunction.h"
 #include "vtkPointData.h"
 #include "vtkPoints.h"
 #include "vtkPolyData.h"
+#include "vtkRenderWindow.h"
+#include "vtkRenderer.h"
 #include "vtkTestErrorObserver.h"
 #include "vtkUnsignedCharArray.h"
 
@@ -18,6 +25,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <vector>
 
 namespace
 {
@@ -40,6 +48,46 @@ public:
   using vtkOpenGLPointGaussianMapper::PrepareInput;
 };
 vtkStandardNewMacro(InputMapper);
+
+class ColorHelper : public vtkOpenGLPointGaussianMapperHelper
+{
+public:
+  static ColorHelper* New();
+  vtkTypeMacro(ColorHelper, vtkOpenGLPointGaussianMapperHelper);
+  // The RGBA colors uploaded for drawing, with opacity in alpha.
+  std::vector<unsigned char> GetColors(vtkIdType count)
+  {
+    std::vector<unsigned char> colors(4 * count);
+    auto* vbo = this->VBOs->GetVBO("scalarColor");
+    if (!vbo || !vbo->Download(colors.data(), colors.size()))
+    {
+      colors.clear();
+    }
+    return colors;
+  }
+};
+vtkStandardNewMacro(ColorHelper);
+
+class ColorMapper : public vtkOpenGLPointGaussianMapper
+{
+public:
+  static ColorMapper* New();
+  vtkTypeMacro(ColorMapper, vtkOpenGLPointGaussianMapper);
+  std::vector<unsigned char> GetColors(vtkIdType count)
+  {
+    return this->Helpers.empty() ? std::vector<unsigned char>{}
+                                 : static_cast<ColorHelper*>(this->Helpers[0])->GetColors(count);
+  }
+
+protected:
+  vtkOpenGLPointGaussianMapperHelper* CreateHelper() override
+  {
+    auto* helper = ColorHelper::New();
+    helper->Owner = this;
+    return helper;
+  }
+};
+vtkStandardNewMacro(ColorMapper);
 
 vtkSmartPointer<vtkFloatArray> MakeArray(const char* name, int components)
 {
@@ -356,11 +404,60 @@ int TestDecodedInput()
   CHECK(errors->CheckErrorMessage("unsigned-char RGBA") == 0);
   return EXIT_SUCCESS;
 }
+
+/**
+ * Check that known opacities are drawn as decoded. A manual opacity array and
+ * ScalarOpacityFunction must not remap them while UseKnownArrays is on.
+ */
+int TestKnownOpacityIgnoresOpacityFunction()
+{
+  vtkNew<vtkPoints> points;
+  points->InsertNextPoint(0, 0, 0);
+  points->InsertNextPoint(0, 0, 1);
+  vtkNew<vtkPolyData> input;
+  input->SetPoints(points);
+  input->GetPointData()->AddArray(MakeArray("scale", 3));
+  auto rotations = MakeArray("rot", 4);
+  rotations->SetComponent(0, 0, 1);
+  rotations->SetComponent(1, 0, 1);
+  input->GetPointData()->AddArray(rotations);
+  // Opacity logits 0 and log(3) decode to 0.5 and 0.75.
+  auto opacities = MakeArray("opacity", 1);
+  opacities->SetValue(1, std::log(3.0));
+  input->GetPointData()->AddArray(opacities);
+  input->GetPointData()->AddArray(MakeArray("f_dc", 3));
+
+  // A manual opacity function that would map every opacity to 0.1.
+  vtkNew<vtkPiecewiseFunction> opacityFunction;
+  opacityFunction->AddPoint(0, 0.1);
+  opacityFunction->AddPoint(1, 0.1);
+  vtkNew<ColorMapper> mapper;
+  mapper->SetInputData(input);
+  mapper->SetOpacityArray("opacity");
+  mapper->SetScalarOpacityFunction(opacityFunction);
+  mapper->UseKnownArraysOn();
+  vtkNew<vtkActor> actor;
+  actor->SetMapper(mapper);
+  vtkNew<vtkRenderer> renderer;
+  renderer->AddActor(actor);
+  vtkNew<vtkRenderWindow> window;
+  window->AddRenderer(renderer);
+  window->SetSize(64, 64);
+  window->Render();
+
+  // Alpha is opacity * 255, truncated.
+  auto colors = mapper->GetColors(2);
+  CHECK(colors.size() == 8);
+  CHECK(colors[3] == 127);
+  CHECK(colors[7] == 191);
+  return EXIT_SUCCESS;
+}
 }
 
 int TestPointGaussianMapperPLYInput(int, char*[])
 {
   CHECK(TestRawInput() == EXIT_SUCCESS);
   CHECK(TestDecodedInput() == EXIT_SUCCESS);
+  CHECK(TestKnownOpacityIgnoresOpacityFunction() == EXIT_SUCCESS);
   return EXIT_SUCCESS;
 }

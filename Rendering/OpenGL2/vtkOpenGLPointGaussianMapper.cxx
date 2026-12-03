@@ -1508,8 +1508,8 @@ void vtkOpenGLPointGaussianMapper::Render(vtkRenderer* ren, vtkActor* actor)
     return;
   }
 
-  // update tables
-  if (this->GetScaleFunction() && this->GetScaleArray())
+  // Tables map the manual arrays, which are ignored while UseKnownArrays is on.
+  if (!this->UseKnownArrays && this->GetScaleFunction() && this->GetScaleArray())
   {
     if (this->ScaleTableUpdateTime < this->GetScaleFunction()->GetMTime() ||
       this->ScaleTableUpdateTime < this->GetMTime())
@@ -1524,7 +1524,7 @@ void vtkOpenGLPointGaussianMapper::Render(vtkRenderer* ren, vtkActor* actor)
     this->ScaleTable = nullptr;
   }
 
-  if (this->GetScalarOpacityFunction() && this->GetOpacityArray())
+  if (!this->UseKnownArrays && this->GetScalarOpacityFunction() && this->GetOpacityArray())
   {
     if (this->OpacityTableUpdateTime < this->GetScalarOpacityFunction()->GetMTime() ||
       this->OpacityTableUpdateTime < this->GetMTime())
