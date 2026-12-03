@@ -681,7 +681,11 @@ static bool SwizzleComponents(vtkDataArray* array, const std::vector<int>& order
 vtkSmartPointer<vtkCellArray> GetConnectivity(
   Ioss::GroupingEntity* group_entity, int& vtk_topology_type, Cache* cache /*=nullptr*/)
 {
-  if (group_entity->get_property("entity_count").get_int() <= 0)
+  // When IOSS decomposes a single file across the ranks, reading the connectivity is collective, so
+  // a rank that owns no entities of this block still has to take part in it.
+  const bool isEmpty = group_entity->get_property("entity_count").get_int() <= 0;
+  const bool isCollective = group_entity->get_database()->parallel_size() > 1;
+  if (isEmpty && !isCollective)
   {
     vtk_topology_type = VTK_EMPTY_CELL;
     return nullptr;
@@ -692,7 +696,20 @@ vtkSmartPointer<vtkCellArray> GetConnectivity(
   {
     auto topology_type = group_entity->get_property("topology_type").get_string();
     auto topology_element = Ioss::ElementTopology::factory(topology_type);
-    vtk_topology_type = vtkIOSSUtilities::GetCellType(topology_element);
+    try
+    {
+      vtk_topology_type = vtkIOSSUtilities::GetCellType(topology_element);
+    }
+    catch (const std::runtime_error&)
+    {
+      if (!isEmpty)
+      {
+        throw;
+      }
+      // There are no cells to convert. All the ranks get here, since they share the topology.
+      vtk_topology_type = VTK_EMPTY_CELL;
+      return nullptr;
+    }
     ioss_cell_points = static_cast<vtkIdType>(topology_element->number_nodes());
 
     vtkLogF(TRACE, "topology_type=%s, number_nodes=%d", topology_type.c_str(),

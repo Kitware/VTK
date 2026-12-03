@@ -1433,6 +1433,13 @@ std::vector<vtkSmartPointer<vtkDataSet>> vtkIOSSReaderInternal::GetExodusDataSet
       dataset->GetCellData(), dataset->GetNumberOfCells(), blockname, vtk_entity_type, handle);
   }
 
+  if (dataset->GetNumberOfCells() == 0)
+  {
+    // When IOSS decomposes a single file, a rank without cells had to read everything above with
+    // the others, but it has no partition to give.
+    return {};
+  }
+
   return { dataset.GetPointer() };
 }
 
@@ -1597,7 +1604,9 @@ bool vtkIOSSReaderInternal::GetMesh(vtkUnstructuredGrid* dataset, const std::str
     return false;
   }
 
-  if (remove_unused_points)
+  // A rank has no cells of the block when IOSS decomposes a single file. There are no points to
+  // prune, but the rank still has to read the fields with the others, so it keeps the empty grid.
+  if (remove_unused_points && dataset->GetNumberOfCells() > 0)
   {
     // let's prune unused points.
     vtkNew<vtkRemoveUnusedPoints> pruner;
@@ -1831,16 +1840,23 @@ vtkIOSSReaderInternal::CombineTopologies(
     {
       // all blocks have same cell type.
       vtkNew<vtkCellArray> appendedCellArray;
-      auto& firstBlock = topologicalBlocks[0];
-      auto firstCellArray = firstBlock.second;
-      if (firstCellArray->IsStorageFixedSize64Bit())
+      // A block can be empty on a rank when IOSS decomposes a single file, and then it has no cell
+      // size. The cell size comes from a block with cells, if there is one.
+      auto nonEmptyBlock = std::find_if(topologicalBlocks.begin(), topologicalBlocks.end(),
+        [](const std::pair<int, vtkSmartPointer<vtkCellArray>>& block)
+        { return block.second->GetNumberOfCells() > 0; });
+      if (nonEmptyBlock != topologicalBlocks.end())
       {
-        appendedCellArray->UseFixedSize64BitStorage(firstCellArray->GetCellSize(0));
-      }
-      else
-      {
-        assert(firstCellArray->IsStorageFixedSize32Bit());
-        appendedCellArray->UseFixedSize32BitStorage(firstCellArray->GetCellSize(0));
+        auto firstCellArray = nonEmptyBlock->second;
+        if (firstCellArray->IsStorageFixedSize64Bit())
+        {
+          appendedCellArray->UseFixedSize64BitStorage(firstCellArray->GetCellSize(0));
+        }
+        else
+        {
+          assert(firstCellArray->IsStorageFixedSize32Bit());
+          appendedCellArray->UseFixedSize32BitStorage(firstCellArray->GetCellSize(0));
+        }
       }
       appendedCellArray->AllocateExact(numCells, connectivitySize);
       for (auto& block : topologicalBlocks)
@@ -1849,7 +1865,7 @@ vtkIOSSReaderInternal::CombineTopologies(
         appendedCellArray->Append(cellarray);
       }
       vtkNew<vtkConstantArray<unsigned char>> cellTypesArray;
-      cellTypesArray->ConstructBackend(static_cast<unsigned char>(firstBlock.first));
+      cellTypesArray->ConstructBackend(static_cast<unsigned char>(topologicalBlocks[0].first));
       cellTypesArray->SetNumberOfValues(numCells);
       return { cellTypesArray, appendedCellArray };
     }
