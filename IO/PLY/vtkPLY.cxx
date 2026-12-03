@@ -78,7 +78,9 @@ void* plyAllocateMemory(size_t n)
 const char* type_names[] = { "invalid", "char", "short", "int", "int8", "int16", "int32", "uchar",
   "ushort", "uint", "uint8", "uint16", "uint32", "float", "float32", "double", "float64" };
 
-constexpr int ply_type_size[] = { 0, 1, 2, 4, 1, 2, 4, 1, 2, 4, 1, 2, 4, 4, 4, 8 };
+constexpr int ply_type_size[] = { 0, 1, 2, 4, 1, 2, 4, 1, 2, 4, 1, 2, 4, 4, 4, 8, 8 };
+static_assert(sizeof(ply_type_size) / sizeof(ply_type_size[0]) == PLY_END_TYPE,
+  "ply_type_size needs one entry per PLY type");
 }
 
 #define NO_OTHER_PROPS (-1)

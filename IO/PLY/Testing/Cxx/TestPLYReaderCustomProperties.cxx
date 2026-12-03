@@ -14,6 +14,7 @@
 #include "vtkStringFormatter.h"
 #include "vtkTestErrorObserver.h"
 
+#include <cstddef>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -203,6 +204,51 @@ int TestCustomFields()
     }
   }
 
+  return EXIT_SUCCESS;
+}
+
+/**
+ * Read a float64 list, whose item size comes from the last entry of the
+ * PLY type-size table.
+ */
+int TestFloat64List()
+{
+  int numberOfElements = 0;
+  char** elementNames = nullptr;
+  const std::string input = "ply\n"
+                            "format ascii 1.0\n"
+                            "element vertex 1\n"
+                            "property list uchar float64 values\n"
+                            "end_header\n"
+                            "3 1.5 2.5 3.5\n";
+  std::unique_ptr<PlyFile, decltype(&vtkPLY::ply_close)> ply(
+    vtkPLY::ply_open_for_reading_from_string(input, &numberOfElements, &elementNames),
+    vtkPLY::ply_close);
+  CHECK(ply);
+  for (int i = 0; i < numberOfElements; ++i)
+  {
+    free(elementNames[i]);
+  }
+  free(static_cast<void*>(elementNames));
+
+  struct Vertex
+  {
+    int count;
+    double* values;
+  };
+  PlyProperty valuesProperty = { "values", PLY_FLOAT64, PLY_FLOAT64,
+    static_cast<int>(offsetof(Vertex, values)), 1, PLY_UCHAR, PLY_INT,
+    static_cast<int>(offsetof(Vertex, count)) };
+  vtkPLY::ply_get_property(ply.get(), "vertex", &valuesProperty);
+
+  Vertex vertex = { 0, nullptr };
+  CHECK(vtkPLY::ascii_get_element(ply.get(), reinterpret_cast<char*>(&vertex)));
+  std::unique_ptr<double, decltype(&free)> values(vertex.values, free);
+  CHECK(vertex.count == 3);
+  CHECK(values);
+  CHECK(values.get()[0] == 1.5);
+  CHECK(values.get()[1] == 2.5);
+  CHECK(values.get()[2] == 3.5);
   return EXIT_SUCCESS;
 }
 
@@ -411,6 +457,7 @@ int TestTextureSeam()
 int TestPLYReaderCustomProperties(int, char*[])
 {
   CHECK(TestUnstoredList() == EXIT_SUCCESS);
+  CHECK(TestFloat64List() == EXIT_SUCCESS);
   CHECK(TestCustomFields() == EXIT_SUCCESS);
   CHECK(TestGroupingFallback() == EXIT_SUCCESS);
   CHECK(TestTextureSeam() == EXIT_SUCCESS);
