@@ -66,9 +66,12 @@ vox.SetOrigin(-0.5,-0.5,-0.5)
 vox.SetSpacing(1,1,1)
 
 # Cut the voxel to produce a polygon
+cutPlane = vtkPlane()
+cutPlane.SetOrigin(center)
+cutPlane.SetNormal([-n for n in normal])
 cut = vtkCutter()
 cut.SetInputData(vox)
-cut.SetCutFunction(plane)
+cut.SetCutFunction(cutPlane)
 cut.Update()
 
 # Now create points on the polygon

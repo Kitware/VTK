@@ -26,6 +26,8 @@
 #include "vtkSMPTools.h"
 #include "vtkStaticElementLocator.h"
 
+#include <utility> // For std::swap
+
 VTK_ABI_NAMESPACE_BEGIN
 vtkObjectFactoryNewMacro(vtkPolyDataPlaneCutter);
 VTK_ABI_NAMESPACE_END
@@ -384,6 +386,7 @@ struct ExtractLines
         {
           cellIter->GetCellAtId(cellId, npts, cell);
           vtkIdType numEdgeCuts = 0;
+          bool firstCutGoesUp = false;
           for (auto i = 0; i < npts && numEdgeCuts < 2; ++i) // loop over all cell points and edges
           {
             vtkIdType ptId = cell[i];
@@ -394,12 +397,23 @@ struct ExtractLines
             // (as a result of the convex requirement on the cell).
             if (ptMap[ptId] != ptMap[nextId])
             {
+              if (numEdgeCuts == 0)
+              {
+                firstCutGoesUp = ptMap[nextId] > 0;
+              }
               EdgeTupleType& edge = edges[2 * lineNum + numEdgeCuts++];
               edge.Define(ptId, nextId);
               edge.Data.LIdx = lineConnIdx++;
             } // if edge cut
 
           } // over all cell edges, with no more than 2 cuts
+          // Start the line at the edge that goes from above to below the plane, like
+          // the case tables of the 2D cells do, so that the side the plane normal
+          // points to is on the left of the line when looking down the cell normal.
+          if (firstCutGoesUp)
+          {
+            std::swap(edges[2 * lineNum].Data.LIdx, edges[2 * lineNum + 1].Data.LIdx);
+          }
           if (arrays) // generate cell data if requested
           {
             arrays->Copy(cellId, lineNum);

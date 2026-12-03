@@ -60,7 +60,7 @@ input = convert.GetOutput()
 # Create a cutting plane
 plane = vtkPlane()
 plane.SetOrigin(input.GetCenter())
-plane.SetNormal(1, 1, 1)
+plane.SetNormal(-1, -1, -1)
 
 # First create the usual cutter
 cutter = vtkCutter()
