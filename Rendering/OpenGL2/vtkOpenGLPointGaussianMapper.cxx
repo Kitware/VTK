@@ -726,10 +726,13 @@ bool vtkOpenGLPointGaussianMapperHelper::SortSplatsGPU(vtkRenderer* ren, const d
     indices->Upload(ids, vtkOpenGLBufferObject::ElementArrayBuffer);
     this->Internals->GPUIndicesPadded = true;
   }
-  if (this->Internals->DepthBuffer->GetSize() != paddedCount * sizeof(float))
+  // A released buffer keeps its old size, so also allocate when it has no handle.
+  auto* depths = this->Internals->DepthBuffer.GetPointer();
+  if ((depths->GetHandle() == 0 || depths->GetSize() != paddedCount * sizeof(float)) &&
+    !depths->Allocate(paddedCount * sizeof(float), vtkOpenGLBufferObject::ArrayBuffer,
+      vtkOpenGLBufferObject::DynamicCopy))
   {
-    this->Internals->DepthBuffer->Allocate(paddedCount * sizeof(float),
-      vtkOpenGLBufferObject::ArrayBuffer, vtkOpenGLBufferObject::DynamicCopy);
+    return false;
   }
   double adjustedDirection[3] = { direction[0], direction[1], direction[2] };
   if (positions->GetCoordShiftAndScaleEnabled())
@@ -744,12 +747,24 @@ bool vtkOpenGLPointGaussianMapperHelper::SortSplatsGPU(vtkRenderer* ren, const d
   depthProgram->SetUniform3f("viewDirection", adjustedDirection);
   depthProgram->SetUniformi("count", count);
   depthProgram->SetUniformi("paddedCount", paddedCount);
-  positions->BindShaderStorage(0);
-  indices->BindShaderStorage(1);
-  this->Internals->DepthBuffer->BindShaderStorage(2);
+  auto unbindStorage = []()
+  {
+    for (int i = 0; i < 3; ++i)
+    {
+      glBindBufferBase(GL_SHADER_STORAGE_BUFFER, i, 0);
+    }
+  };
+  // A failed bind leaves an earlier buffer bound, which the kernels would
+  // then overwrite. Fall back to the CPU sort instead.
+  if (!positions->BindShaderStorage(0) || !indices->BindShaderStorage(1) ||
+    !depths->BindShaderStorage(2))
+  {
+    unbindStorage();
+    return false;
+  }
   glDispatchCompute(std::min((paddedCount + 31) / 32, static_cast<unsigned int>(maxGroups)), 1, 1);
   glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
-  this->Internals->DepthBuffer->BindShaderStorage(0);
+  depths->BindShaderStorage(0);
   const unsigned int groups = std::max(paddedCount / (workgroupSize * 2), 1u);
   auto dispatch = [&](int programIndex, unsigned int height)
   {
@@ -775,10 +790,7 @@ bool vtkOpenGLPointGaussianMapperHelper::SortSplatsGPU(vtkRenderer* ren, const d
   }
   // The next consumer is an indexed draw, rather than another storage-buffer access.
   glMemoryBarrier(GL_ELEMENT_ARRAY_BARRIER_BIT | GL_BUFFER_UPDATE_BARRIER_BIT);
-  for (int i = 0; i < 3; ++i)
-  {
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, i, 0);
-  }
+  unbindStorage();
   return true;
 #endif
 }

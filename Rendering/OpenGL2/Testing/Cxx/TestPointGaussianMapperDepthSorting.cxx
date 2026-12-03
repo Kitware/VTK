@@ -128,6 +128,16 @@ int TestDepthOrder()
   window->SetSize(64, 64);
   window->SetMultiSamples(0);
   vtkCamera* camera = renderer->GetActiveCamera();
+  // A second window showing the same actor and camera. Switching windows
+  // releases the helper's resources without modifying the mapper, so the same
+  // helper must recreate them, including the GPU sort's depth buffer.
+  vtkNew<vtkRenderer> otherRenderer;
+  otherRenderer->AddActor(actor);
+  otherRenderer->SetActiveCamera(camera);
+  vtkNew<vtkRenderWindow> otherWindow;
+  otherWindow->AddRenderer(otherRenderer);
+  otherWindow->SetSize(64, 64);
+  otherWindow->SetMultiSamples(0);
 
   // Iterate over point counts covering empty and single-point inputs, a small
   // non-power-of-two input, and a larger input spanning multiple GPU workgroups.
@@ -198,6 +208,11 @@ int TestDepthOrder()
       }
       // Recreate the buffers and compute programs without rebuilding the helper.
       mapper->ReleaseGraphicsResources(window);
+      window->Render();
+      CHECK(mapper->GetOrder() == order);
+      // Render the same actor in the other window, then back in this one.
+      otherWindow->Render();
+      CHECK(mapper->GetOrder() == order);
       window->Render();
       CHECK(mapper->GetOrder() == order);
     }
