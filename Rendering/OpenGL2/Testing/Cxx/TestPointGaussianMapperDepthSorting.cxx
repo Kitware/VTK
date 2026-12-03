@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <numeric>
 #include <vector>
 
@@ -199,6 +200,54 @@ int TestDepthOrder()
       mapper->ReleaseGraphicsResources(window);
       window->Render();
       CHECK(mapper->GetOrder() == order);
+    }
+  }
+  {
+    // Nonfinite depths must not push real splats out of the drawn range, and
+    // the finite splats must stay in depth order.
+    const double inf = std::numeric_limits<double>::infinity();
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double depths[] = { 0.5, nan, -0.5, inf, 0.25, -inf, -0.25 };
+    vtkNew<vtkPoints> points;
+    for (double z : depths)
+    {
+      points->InsertNextPoint(0, 0, z);
+    }
+    vtkNew<vtkPolyData> data;
+    data->SetPoints(points);
+    mapper->SetInputData(data);
+    actor->SetOrientation(0, 0, 0);
+    actor->SetScale(1, 1, 1);
+    std::vector<unsigned int> expected(points->GetNumberOfPoints());
+    std::iota(expected.begin(), expected.end(), 0);
+    // View from +z, from -z, then from +z again. The GPU sort starts from the
+    // previous sorted indices, so the last view checks that resorting an
+    // already sorted buffer still gives a correct order.
+    for (int sign : { 1, -1, 1 })
+    {
+      camera->SetPosition(0, 0, 4 * sign);
+      // Set by hand, since the bounds used to reset it contain inf and NaN.
+      camera->SetClippingRange(0.1, 10);
+      window->Render();
+      // GetOrder returns the drawn indices only, without the padding.
+      auto order = mapper->GetOrder();
+      // Every point is drawn exactly once. Padding that sorted into the drawn
+      // range would show up as a repeated index 0 and a missing point.
+      auto ids = order;
+      std::sort(ids.begin(), ids.end());
+      CHECK(ids == expected);
+      // Depth along the view direction is sign * z, larger meaning nearer.
+      // Splats must be drawn back to front, so these depths must be ascending.
+      // NaN and +/-inf have no meaningful depth and are left out.
+      std::vector<double> finite;
+      for (const auto id : order)
+      {
+        if (std::isfinite(depths[id]))
+        {
+          finite.push_back(sign * depths[id]);
+        }
+      }
+      CHECK(std::is_sorted(finite.begin(), finite.end()));
     }
   }
   if (!vtkShader::IsComputeShaderSupported())

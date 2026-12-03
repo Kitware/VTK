@@ -22,7 +22,19 @@ void main()
     if (i < uint(count))
     {
       uint j = 3u * index[i];
-      depth[i] = dot(viewDirection, vec3(point[j], point[j + 1u], point[j + 2u]));
+      float d = dot(viewDirection, vec3(point[j], point[j + 1u], point[j + 2u]));
+      // Padding entries have depth FLT_MAX and must sort after every splat, or
+      // they take splats' places in the drawn range. Cap splat depths one step
+      // below FLT_MAX.
+      const float maxDepth = uintBitsToFloat(0x7f7ffffeu);
+      // Only NaN and +/-inf have all exponent bits set. Test the bits directly,
+      // since compilers may assume no NaNs and optimize isnan/isinf away.
+      if ((floatBitsToUint(d) & 0x7f800000u) == 0x7f800000u)
+      {
+        // NaN compares false with everything; send it last, as the CPU sort does.
+        d = d < 0.0 ? -maxDepth : maxDepth;
+      }
+      depth[i] = min(d, maxDepth);
     }
   }
 }
