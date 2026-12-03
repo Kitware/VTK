@@ -30,7 +30,7 @@
  * arrays automatically. For manual selection with vtkPointGaussianMapper, use
  * AnisotropicOn(), SetScaleArray("scale"), SetRotationArray("rotation"), and
  * direct point colors. Select optional SH arrays with SetSHDegree1Array(),
- * SetSHDegree2Array(), and SetSHDegree3Array() on vtkOpenGLPointGaussianMapper.
+ * SetSHDegree2Array(), and SetSHDegree3Array() on vtkPointGaussianMapper.
  * No vertex cells are generated. A seekable Stream takes precedence over
  * FileName. Compressed data and the decoded payload are read into memory.
  *
