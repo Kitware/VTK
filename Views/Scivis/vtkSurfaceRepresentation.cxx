@@ -689,10 +689,11 @@ vtkSelection* vtkSurfaceRepresentation::ConvertSelection(
   // Hardware-selector results tag each node with PROP identifying the picked actor.
   // Frustum selections have no PROP and apply to all representations.
   //
-  // For INDICES selections (hardware pick), the IDs refer to the rendered
-  // polydata (geometry filter output), not the original dataset.  Map them
-  // back using vtkOriginalCellIds / vtkOriginalPointIds arrays that the
-  // geometry filter produces when PassThroughCellIds/PointIds is on.
+  // For INDICES selections from a hardware pick (they name the prop picked), the
+  // IDs refer to the rendered polydata (geometry filter output), not the original
+  // dataset.  Map them back using vtkOriginalCellIds / vtkOriginalPointIds arrays
+  // that the geometry filter produces when PassThroughCellIds/PointIds is on.
+  // INDICES naming no prop are the input's ids already.
   //
   // When the geometry filter output is a composite dataset (e.g. from a
   // vtkPartitionedDataSet input), each selection node carries a
@@ -769,8 +770,11 @@ vtkSelection* vtkSurfaceRepresentation::ConvertSelection(
       }
     }
 
-    // For INDICES nodes, map surface IDs back to original dataset IDs.
-    if (node->GetContentType() == vtkSelectionNode::INDICES)
+    // For INDICES nodes of a pick, map surface IDs back to original dataset IDs.
+    // A node naming no prop names the input's own ids (a selection made by id, a
+    // spreadsheet's row): passed through, as a volume representation takes it.
+    if (node->GetContentType() == vtkSelectionNode::INDICES &&
+      nodeProps->Has(vtkSelectionNode::PROP()))
     {
       vtkIdTypeArray* selList = vtkIdTypeArray::SafeDownCast(node->GetSelectionList());
       if (!selList || selList->GetNumberOfTuples() == 0)

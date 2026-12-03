@@ -8,8 +8,8 @@ The view is drawn before each pick: the selector reads what the window drew.
 
 import unittest
 
-from vtkmodules.vtkCommonCore import vtkIntArray, vtkObject
-from vtkmodules.vtkCommonDataModel import vtkSelectionNode
+from vtkmodules.vtkCommonCore import vtkIdTypeArray, vtkIntArray, vtkObject
+from vtkmodules.vtkCommonDataModel import vtkSelection, vtkSelectionNode
 from vtkmodules.vtkFiltersSources import vtkSphereSource
 from vtkmodules.vtkImagingCore import vtkRTAnalyticSource
 from vtkmodules.vtkViewsScivis import (vtkScivisView, vtkSurfaceRepresentation,
@@ -100,6 +100,36 @@ class TestVolumeHighlight(unittest.TestCase):
         sel = self.rep.GetCurrentSelection()
         self.assertTrue(sel is None or sel.GetNumberOfNodes() == 0)
         self.assertFalse(self.rep.GetSelectionActor().GetVisibility())
+
+
+class TestSelectById(unittest.TestCase):
+    """A selection of the input's ids (no prop named: a spreadsheet's row, say) is
+    taken as it is, not as ids of the surface drawn."""
+
+    def test_an_interior_cell_by_its_id(self):
+        wavelet = vtkRTAnalyticSource(whole_extent=[-5, 5, -5, 5, -5, 5])
+        rep = vtkSurfaceRepresentation()
+        rep.SetInputConnection(wavelet.GetOutputPort())
+        view = vtkScivisView()
+        view.GetRenderWindow().SetOffScreenRendering(True)
+        view.SetWindowSize(200, 200)
+        view.AddRepresentation(rep)
+        view.ResetCamera()
+        view.Render()
+        center = 5 + 10 * (5 + 10 * 5)              # cell (5, 5, 5), inside
+        ids = vtkIdTypeArray()
+        ids.InsertNextValue(center)
+        node = vtkSelectionNode()
+        node.SetContentType(vtkSelectionNode.INDICES)
+        node.SetFieldType(vtkSelectionNode.CELL)
+        node.SetSelectionList(ids)
+        sel = vtkSelection()
+        sel.AddNode(node)
+        rep.Select(view, sel)
+        current = rep.GetCurrentSelection()
+        self.assertEqual(current.GetNumberOfNodes(), 1)
+        self.assertEqual(current.GetNode(0).GetSelectionList().GetValue(0), center)
+        self.assertTrue(rep.GetSelectionActor().GetVisibility())
 
 
 if __name__ == "__main__":
