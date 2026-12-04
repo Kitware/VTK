@@ -20,6 +20,7 @@
 #include "vtkRenderer.h"
 #include "vtkTestErrorObserver.h"
 #include "vtkUnsignedCharArray.h"
+#include "vtk_glad.h" // for GLES3 detection support
 
 #include <cmath>
 #include <cstdlib>
@@ -405,6 +406,8 @@ int TestDecodedInput()
   return EXIT_SUCCESS;
 }
 
+// WebGL2 cannot read the color buffer back.
+#if !VTK_MODULE_vtkglad_GLES3
 /**
  * Check that known opacities are drawn as decoded. A manual opacity array and
  * ScalarOpacityFunction must not remap them while UseKnownArrays is on.
@@ -452,12 +455,15 @@ int TestKnownOpacityIgnoresOpacityFunction()
   CHECK(colors[7] == 191);
   return EXIT_SUCCESS;
 }
+#endif
 }
 
 int TestPointGaussianMapperPLYInput(int, char*[])
 {
   CHECK(TestRawInput() == EXIT_SUCCESS);
   CHECK(TestDecodedInput() == EXIT_SUCCESS);
+#if !VTK_MODULE_vtkglad_GLES3
   CHECK(TestKnownOpacityIgnoresOpacityFunction() == EXIT_SUCCESS);
+#endif
   return EXIT_SUCCESS;
 }
