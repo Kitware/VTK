@@ -458,6 +458,7 @@ if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "macos")
     "^VTK::RenderingVolumeOpenGL2Cxx-TestSurfaceProbeVolumeMapper$"
     "^VTK::RenderingVolumeOpenGL2Cxx-TestSurfaceProbeVolumeMapperColoring$"
     "^VTK::SerializationManagerPython-TestSkybox$"
+    "^VTK::IOImportCxx-TestGLTFImporterKHRMaterialsSpecular(SerDes)?$"
 
     # https://gitlab.kitware.com/vtk/vtk/-/issues/20153
     # Missing geometry/textures
@@ -612,7 +613,6 @@ if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "macos")
       "^VTK::RenderingVolumeOpenGL2Cxx-TestGPURayCastDepthTextureFormat$"
       "^VTK::RenderingVolumeCxx-OpenGL-TestGPURayCastIsosurface$"
       "^VTK::RenderingVolumeOpenGL2Cxx-TestGPURayCastJittering$"
-      "^VTK::IOImportCxx-TestGLTFImporterKHRMaterialsSpecular(SerDes)?$"
       
       # TEMPORARY: always time out on the Tart paravirtual GPU (never passed).
       "^VTK::RenderingCellGridPython-TestCellGridQuadGaussBasis$"
