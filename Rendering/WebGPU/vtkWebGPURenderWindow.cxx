@@ -1720,7 +1720,9 @@ void vtkWebGPURenderWindow::StereoMidpoint()
   }
   if (twoEyes)
   {
-    // Submit all consumers of the left eye's buffers before the right eye writes them.
+    // Submit the left eye's remaining commands before right-eye preparation can enqueue
+    // WriteBuffer updates to shared uniforms. Encoding commands does not order them ahead
+    // of queue writes; submission establishes that order without waiting for GPU completion.
     this->SubmitCommandEncoder();
     this->CreateCommandEncoder();
   }

@@ -16,3 +16,6 @@ vtk_add_test_cxx(vtkRenderingVolumeWebGPUCxxTests tests
 vtk_test_cxx_executable(vtkRenderingVolumeWebGPUCxxTests tests
   RENDERING_FACTORY
   )
+
+set_property(TEST VTK::RenderingVolumeWebGPUCxx-TestWebGPUVolumeStereoEyes
+  APPEND PROPERTY FAIL_REGULAR_EXPRESSION "Validation error")
