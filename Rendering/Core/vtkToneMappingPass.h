@@ -183,6 +183,7 @@ private:
   vtkToneMappingPass(const vtkToneMappingPass&) = delete;
   void operator=(const vtkToneMappingPass&) = delete;
 
+  // VTK_DEPRECATED_IN_9_8_0 Remove with the warning in Render().
   bool WarnedAboutMissingImplementation = false; // Warn once, not on every frame
 };
 

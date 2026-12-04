@@ -10,3 +10,6 @@ This happens with a subclass that derives from one of these classes directly and
 inherited `Render()`, which used to be the OpenGL implementation. Such a subclass must derive from
 the class of a backend instead. It also happens when a pass is created without a rendering backend
 loaded, since `New()` then returns the class in `RenderingCore`.
+
+The warning helps code written for VTK 9.7 move to the classes of the backends. It follows the
+deprecation cycle, and will be removed with the APIs deprecated in this release.

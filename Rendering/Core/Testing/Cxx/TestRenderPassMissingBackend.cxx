@@ -78,6 +78,7 @@ bool HasNoWarning(vtkTest::ErrorObserver* observer, const char* coreClass)
 
 // Renders a pass that derives from the core class twice, and expects one warning that names the
 // backend classes to derive from.
+// VTK_DEPRECATED_IN_9_8_0 Remove with the warning in the Render() of the core classes.
 template <class PassT>
 bool WarnsOnce(vtkRenderer* renderer, const char* coreClass, const std::string& backendClass)
 {
@@ -147,6 +148,7 @@ int TestRenderPassMissingBackend(int, char*[])
   success &= HasNoWarning(cameraObserver, "vtkCameraPass");
   success &= HasNoWarning(toneMappingObserver, "vtkToneMappingPass");
 
+  // VTK_DEPRECATED_IN_9_8_0 Remove these checks with the warning.
   success &= WarnsOnce<DirectCameraPass>(renderer, "vtkCameraPass", "vtkOpenGLCameraPass");
   success &= WarnsOnce<DirectClearRGBPass>(renderer, "vtkClearRGBPass", "vtkOpenGLClearRGBPass");
   success &=
