@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "Private/vtkWebGPUConfigurationInternals.h"
 
+#include <iostream>
+
 VTK_ABI_NAMESPACE_BEGIN
 
 double vtkWebGPUConfigurationInternals::DefaultTimeout = 60000;

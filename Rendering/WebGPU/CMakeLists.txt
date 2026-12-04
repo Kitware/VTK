@@ -26,6 +26,7 @@ set(classes
   vtkWebGPUComputePass
   vtkWebGPUComputePipeline
   vtkWebGPUComputePointCloudMapper
+  vtkWebGPUAMRMapper
   vtkWebGPUComputeRenderBuffer
   vtkWebGPUComputeRenderTexture
   vtkWebGPUComputeTexture
@@ -74,6 +75,10 @@ set(private_headers
   "Private/vtkWebGPUMipmapGenerator.h"
   "Private/vtkWebGPUPipelineLayoutInternals.h"
   "Private/vtkWebGPUPointCloudMapperInternals.h"
+  "Private/vtkWebGPUAMRMapperInternals.h"
+  "Private/vtkAMRToBricksHelper.h"
+  "Private/vtkHyperTreeGridToBricksHelper.h"
+  "Private/vtkOverlappingAMRToBricksHelper.h"
   "Private/vtkWebGPUPolyDataMapper2DInternals.h"
   "Private/vtkWebGPUProcLoader.h"
   "Private/vtkWebGPURenderPassCreateInfoInternals.h"
@@ -99,6 +104,10 @@ set(private_sources
   "Private/vtkWebGPUEnvironmentMap.cxx"
   "Private/vtkWebGPUPipelineLayoutInternals.cxx"
   "Private/vtkWebGPUPointCloudMapperInternals.cxx"
+  "Private/vtkWebGPUAMRMapperInternals.cxx"
+  "Private/vtkAMRToBricksHelper.cxx"
+  "Private/vtkHyperTreeGridToBricksHelper.cxx"
+  "Private/vtkOverlappingAMRToBricksHelper.cxx"
   "Private/vtkWebGPUPolyDataMapper2DInternals.cxx"
   "Private/vtkWebGPUProcLoader.cxx"
   "Private/vtkWebGPURenderPassCreateInfoInternals.cxx"
@@ -166,6 +175,7 @@ set(private_shader_files
   wgsl/PointCloudMapperCopyDepthFromWindow.wgsl
   wgsl/PointCloudMapperCopyDepthToWindow.wgsl
   wgsl/PointCloudMapperShader.wgsl
+  wgsl/ComputeAMRVolume.wgsl
   wgsl/SceneLight.wgsl
   wgsl/SceneTransform.wgsl
   wgsl/Utilities.wgsl
