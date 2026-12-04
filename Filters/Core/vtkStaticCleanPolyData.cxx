@@ -51,6 +51,12 @@ vtkStaticCleanPolyData::vtkStaticCleanPolyData()
 }
 
 //------------------------------------------------------------------------------
+vtkStaticCleanPolyData::~vtkStaticCleanPolyData()
+{
+  this->SetMergingArray(nullptr);
+}
+
+//------------------------------------------------------------------------------
 int vtkStaticCleanPolyData::RequestUpdateExtent(vtkInformation* vtkNotUsed(request),
   vtkInformationVector** inputVector, vtkInformationVector* outputVector)
 {
