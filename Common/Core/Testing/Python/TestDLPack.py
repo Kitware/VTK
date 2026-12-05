@@ -613,6 +613,37 @@ class TestDLPack(Testing.vtkTest):
         gc.collect()
         self.assertEqual(len(dlpack_support._adopted), before)
 
+    def testArraysAreDLPackProducers(self):
+        """A VTK array exports itself, with its own shape, without a copy."""
+        one = make_array([1.0, 2.0, 3.0, 4.0])
+        three = make_array(list(range(12)), n_components=3)
+        soa = numpy_support.numpy_to_vtk_soa([numpy.arange(4.0)])
+        for array in (one, three, soa):
+            view = numpy.from_dlpack(array)
+            self.assertEqual(view.shape, array.shape)
+            self.assertTrue(numpy.shares_memory(view, numpy.asarray(array)))
+            numpy.testing.assert_array_equal(view, numpy.asarray(array))
+        self.assertEqual(one.__dlpack_device__(), (dlpack_support.kDLCPU, 0))
+
+    def testArraysWithoutOneBufferHaveNoDLPack(self):
+        """Arrays that cannot be exported have no __dlpack__ at all, so
+        consumers that try DLPack first (torch.asarray, say) fall back to
+        __array__, as they do for any object without it."""
+        soa = numpy_support.numpy_to_vtk_soa([numpy.arange(4.0)] * 3)
+        constant = vtkConstantArray[numpy.float64](4, 7.0)
+        for array in (soa, constant):
+            self.assertFalse(hasattr(array, "__dlpack__"))
+            self.assertFalse(hasattr(array, "__dlpack_device__"))
+        with self.assertRaisesRegex(AttributeError, "VTKConstantArray_float64 exposes no memory"):
+            constant.__dlpack__
+
+    def testArrayExportRefusesCopiesAndOtherDevices(self):
+        array = make_array([1.0, 2.0])
+        with self.assertRaises(BufferError):
+            array.__dlpack__(copy=True)
+        with self.assertRaises(BufferError):
+            array.__dlpack__(dl_device=(dlpack_support.kDLCUDA, 0))
+
 
 if __name__ == "__main__":
     Testing.main([(TestDLPack, "test")])
