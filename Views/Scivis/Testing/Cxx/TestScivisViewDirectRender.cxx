@@ -27,6 +27,7 @@ int TestScivisViewDirectRender(int, char*[])
   elevation->SetInputConnection(sphere->GetOutputPort());
   vtkNew<vtkSurfaceRepresentation> rep;
   rep->SetInputConnection(elevation->GetOutputPort());
+  rep->ColorByPointArray("Elevation");
   view->AddRepresentation(rep);
 
   view->GetRenderWindow()->Render();
