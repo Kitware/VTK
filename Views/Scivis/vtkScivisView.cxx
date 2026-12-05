@@ -126,6 +126,9 @@ vtkScivisView::vtkScivisView()
   this->AnnotationRenderer->SetInteractive(false);
   this->AnnotationRenderer->AutomaticLightCreationOff();
   this->AnnotationRenderer->SetActiveCamera(this->Renderer->GetActiveCamera());
+  // The scene's depth stays: the annotation layer has no use for depth of its own,
+  // and what is drawn after it may need the scene's.
+  this->AnnotationRenderer->PreserveDepthBufferOn();
   this->RenderWindow->SetNumberOfLayers(std::max(2, this->RenderWindow->GetNumberOfLayers()));
   this->RenderWindow->AddRenderer(this->AnnotationRenderer);
   // Whoever renders the window -- the view, an interactor, or an application

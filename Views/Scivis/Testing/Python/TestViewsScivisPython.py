@@ -466,5 +466,19 @@ class TestFirstRenderKeepsAPlacedCamera(unittest.TestCase):
         self.assertEqual(camera.GetViewAngle(), 20.0)
 
 
+class TestAnnotationLayerKeepsDepth(unittest.TestCase):
+    """The annotation layer draws over the scene without clearing its depth."""
+
+    def test_the_scenes_depth_is_left(self):
+        sphere, elevation, representation = colored_surface()
+        view = offscreen_view()
+        view.orientation_axes_visibility = False
+        view.AddRepresentation(representation)
+        view.Render()
+        window = view.render_window
+        w, h = window.GetSize()
+        self.assertLess(window.GetZbufferDataAtPoint(w // 2, h // 2), 1.0)
+
+
 if __name__ == "__main__":
     unittest.main()
