@@ -34,6 +34,10 @@ renderer->SetPass(anariPass);
 interactor->Start();
 ```
 
+## Hardware selection
+
+`vtkHardwareSelector`, and the pickers built on it such as `vtkPropPicker`, work on a renderer that draws through `vtkAnariPass`. The pass draws the selection buffers from the object and primitive id channels of the ANARI frame, so the device has to support the `ANARI_KHR_FRAME_CHANNEL_OBJECT_ID` and `ANARI_KHR_FRAME_CHANNEL_PRIMITIVE_ID` extensions. A selection identifies props, blocks of composite datasets and cells. It does not identify points.
+
 ## Factory preferences
 
 When both ANARI and OpenGL are activated on a VTK build, the factory may not pick the right class for `vtkRenderWindow`. In this case, the override attribute `SupportRenderPass=true` helps the factory to select the `vtkOpenGLRenderWindow`. See [](/advanced/runtime_settings.md#override-attributes) for more information about this topic.

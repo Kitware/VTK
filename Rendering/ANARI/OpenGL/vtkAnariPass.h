@@ -104,7 +104,8 @@ private:
 
   void RenderAnariFrame(vtkRenderer* renderer, const vtkFrameInformation& frameInfo);
 
-  void BlitAnariFrameToOpenGLFrame(vtkRenderer* renderer, const vtkFrameInformation& frameInfo);
+  void BlitAnariFrameToOpenGLFrame(
+    vtkRenderer* renderer, const vtkFrameInformation& frameInfo, bool selection = false);
   void SetupFrame(vtkOpenGLRenderWindow* openGLRenderWindow, vtkRenderer* renderer,
     const anari::Extensions& extensions);
 

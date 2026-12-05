@@ -80,8 +80,14 @@ protected:
     this->SetInheritInterface(interface);
   }
 
+  /**
+   * Create the ANARI surfaces of \c poly. \c compositeIndex is the flat index
+   * of the block that \c poly is in its composite dataset, which a hardware
+   * selection reports. It is 1 for a dataset on its own, as it is with the
+   * OpenGL mappers.
+   */
   void AnariRenderPoly(vtkAnariActorNode* anariActorNode, vtkPolyData* poly, double* diffuse,
-    double opacity, const std::string& materialName);
+    double opacity, const std::string& materialName, unsigned int compositeIndex = 1);
 
   vtkAnariPolyDataMapperNodeInternals* Internal{ nullptr };
   vtkAnariSceneGraph* RendererNode{ nullptr };

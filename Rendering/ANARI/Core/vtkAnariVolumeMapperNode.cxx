@@ -106,7 +106,7 @@ public:
   void UpdateTransferFunction(vtkVolume*, double, double);
   vtkDataArray* ConvertScalarData(vtkDataArray*, int, int);
 
-  void StageVolume();
+  void StageVolume(vtkProp*);
 
   vtkTimeStamp BuildTime;
   vtkTimeStamp PropertyTime;
@@ -138,14 +138,14 @@ vtkAnariVolumeMapperNodeInternals::~vtkAnariVolumeMapperNodeInternals()
 }
 
 //----------------------------------------------------------------------------
-void vtkAnariVolumeMapperNodeInternals::StageVolume()
+void vtkAnariVolumeMapperNodeInternals::StageVolume(vtkProp* prop)
 {
   vtkAnariProfiling startProfiling(
     "vtkAnariVolumeMapperNode::RenderVolumes", vtkAnariProfiling::GREEN);
 
   if (this->AnariSceneGraph != nullptr)
   {
-    this->AnariSceneGraph->AddVolume(this->AnariVolume);
+    this->AnariSceneGraph->AddVolume(this->AnariVolume, prop);
   }
 }
 
@@ -518,7 +518,7 @@ void vtkAnariVolumeMapperNode::Render(bool prepass)
     return;
   }
 
-  this->Internal->StageVolume();
+  this->Internal->StageVolume(vtkProp::SafeDownCast(this->Parent->GetRenderable()));
 }
 
 //----------------------------------------------------------------------------
