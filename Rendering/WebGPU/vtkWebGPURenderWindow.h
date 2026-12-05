@@ -124,6 +124,14 @@ public:
    * Complete the right eye and compose supported stereo modes on the GPU.
    */
   void StereoRenderComplete() override;
+
+  /**
+   * Submit the frame and, with a surface, present it. Then invoke
+   * vtkCommand::WindowFrameEvent, as vtkGenericOpenGLRenderWindow does, so that
+   * an application showing the offscreen image elsewhere knows when it changed.
+   * That includes an image drawn with SetRGBACharPixelData() followed by
+   * Frame(), as interactor styles draw rubber bands, with no render around it.
+   */
   void Frame() override;
 
   const char* GetRenderingBackend() override;

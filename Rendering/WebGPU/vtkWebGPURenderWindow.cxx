@@ -1730,6 +1730,8 @@ void vtkWebGPURenderWindow::Frame()
   this->WGPUConfiguration->ProcessEvents();
 #endif
   this->EyeCompleted = false;
+
+  this->InvokeEvent(vtkCommand::WindowFrameEvent, nullptr);
 }
 
 //------------------------------------------------------------------------------
