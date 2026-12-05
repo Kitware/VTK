@@ -5,11 +5,16 @@ vtk_add_test_cxx(vtkGUISupportQtWebGPUCxxTests tests
 
 vtk_add_test_cxx(vtkGUISupportQtWebGPUCxxTests tests
   NO_VALID
+  TestQVTKWebGPUWidgetComposited.cxx
   TestQVTKWebGPUWidgetHiDPI.cxx
   TestQVTKWebGPUWidgetMultipleRenderers.cxx
   TestQVTKWebGPUWidgetPicking.cxx
   TestQVTKWebGPUWidgetSwapWindows.cxx
   )
+
+vtk_add_test_cxx(vtkGUISupportQtWebGPUCxxTests tests
+  --opengl
+  TestQVTKWebGPUWidgetCompositedOpenGL,TestQVTKWebGPUWidgetComposited.cxx,NO_VALID)
 
 find_package("Qt${vtk_qt_major_version}" COMPONENTS Widgets REQUIRED)
 

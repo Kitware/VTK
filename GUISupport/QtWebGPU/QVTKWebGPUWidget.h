@@ -2,11 +2,37 @@
 // SPDX-License-Identifier: BSD-3-Clause
 /**
  * @class QVTKWebGPUWidget
- * @brief QWidget subclass to house a vtkWebGPURenderWindow in a Qt application.
+ * @brief QRhiWidget subclass to house a vtkWebGPURenderWindow in a Qt application.
  *
- * QVTKWebGPUWidget extends QWidget to make it work with a vtkWebGPURenderWindow.
- * It creates a WebGPU surface from the native Qt window handle and sets it on
- * the render window using a custom surface descriptor.
+ * QVTKWebGPUWidget shows a vtkWebGPURenderWindow inside a Qt widget hierarchy.
+ * The render window draws off screen, with no window or WebGPU surface of its
+ * own. After each render the widget hands the image to Qt, which composites it
+ * with the rest of the window, as QVTKOpenGLNativeWidget's framebuffer is.
+ *
+ * The widget is therefore never a native window. It does not turn its parent
+ * or sibling widgets into native windows, so it can be used in a QMainWindow
+ * with dock widgets, a QScrollArea or a QMdiArea; sibling widgets placed on top
+ * of it are drawn on top of it; and events reach it through the regular QWidget
+ * event path, so event filters, context menus and focus handling work as for
+ * any other widget.
+ *
+ * How the image reaches Qt depends on the platform. On macOS, when Qt draws
+ * the window with Metal and VTK runs on Dawn (built with `VTK_USE_DAWN_WEBGPU`),
+ * the image is copied on the GPU into an IOSurface that Qt reads directly; see
+ * vtkWebGPUSharedTexture. Everywhere else, and whenever that is not possible,
+ * the image is read back to the CPU and uploaded to Qt. `isZeroCopy()` tells
+ * which path the last frame took.
+ *
+ * As a QRhiWidget, it needs Qt 6.7 or newer. Like every QRhiWidget, it makes
+ * Qt draw its top-level window with one graphics API, by default Metal on
+ * macOS, Direct3D on Windows and OpenGL elsewhere. A window that also holds an
+ * OpenGL widget, such as QVTKOpenGLNativeWidget, must use OpenGL for this widget
+ * too: call `setApi(QRhiWidget::Api::OpenGL)`.
+ *
+ * As with QVTKOpenGLNativeWidget, the widget renders the render window itself
+ * only when it needs an image of a new size, for instance after a resize. To
+ * update the image after changing the scene, call `Render()` on the render
+ * window or the interactor; the widget picks up the new image and repaints.
  *
  * A typical usage for QVTKWebGPUWidget is as follows:
  * @code{.cpp}
@@ -20,30 +46,34 @@
  *
  * @endcode
  *
- * @sa vtkWebGPURenderWindow
+ * The widget sets the render window to render off screen (`ShowWindow` off,
+ * `UseOffScreenBuffers` on). Leave both as they are and do not give the render
+ * window a custom surface descriptor, or it creates a window or surface of its
+ * own.
+ *
+ * @sa vtkWebGPURenderWindow vtkWebGPUSharedTexture QVTKOpenGLNativeWidget
  */
 
 #ifndef QVTKWebGPUWidget_h
 #define QVTKWebGPUWidget_h
 
-#include <QWidget>
+#include <QRhiWidget>
 #include <memory> // for std::unique_ptr
 
 #include "QVTKInteractor.h"              // needed for QVTKInteractor
 #include "vtkGUISupportQtWebGPUModule.h" // for export macro
 #include "vtkSmartPointer.h"             // needed for vtkSmartPointer
 
-#include "vtk_wgpu.h" // for webgpu
-
 VTK_ABI_NAMESPACE_BEGIN
 class QVTKInteractor;
 class QVTKInteractorAdapter;
+class vtkObject;
 class vtkWebGPURenderWindow;
 
-class VTKGUISUPPORTQTWEBGPU_EXPORT QVTKWebGPUWidget : public QWidget
+class VTKGUISUPPORTQTWEBGPU_EXPORT QVTKWebGPUWidget : public QRhiWidget
 {
   Q_OBJECT
-  typedef QWidget Superclass;
+  typedef QRhiWidget Superclass;
 
 public:
   QVTKWebGPUWidget(QWidget* parent = nullptr, Qt::WindowFlags f = Qt::WindowFlags());
@@ -106,20 +136,23 @@ public:
   const QCursor& defaultCursor() const { return this->DefaultCursor; }
   ///@}
 
+  /**
+   * Whether the last frame reached Qt through a copy on the GPU, rather than
+   * through a read back to the CPU.
+   */
+  bool isZeroCopy() const;
+
 protected:
+  void initialize(QRhiCommandBuffer* cb) override;
+  void render(QRhiCommandBuffer* cb) override;
+  void releaseResources() override;
   void resizeEvent(QResizeEvent* event) override;
-  void paintEvent(QPaintEvent* event) override;
   bool event(QEvent* evt) override;
 
   /**
-   * Initialize the WebGPU render window with the native window handle.
+   * Initialize the WebGPU render window and the interactor.
    */
   void initializeWebGPU();
-
-  /**
-   * Create the WebGPU surface descriptor from the native window handle.
-   */
-  void createSurfaceDescriptor();
 
   /**
    * Update the render window size based on the widget size.
@@ -132,18 +165,23 @@ protected:
 private:
   Q_DISABLE_COPY(QVTKWebGPUWidget);
 
+  /**
+   * Called at the end of every render of the render window. Schedules a repaint
+   * that hands the new image to Qt.
+   */
+  void renderWindowEnded(vtkObject* caller, unsigned long eventId, void* callData);
+
   bool Initialized = false;
   bool InPaint = false;
+  bool DoRenderInPaint = true;
   bool EnableHiDPI = true;
   int UnscaledDPI = 72;
   double CustomDevicePixelRatio = 0.0;
+  unsigned long EndEventObserverId = 0;
   QCursor DefaultCursor;
 
-  // Platform-specific surface descriptor
-  struct PlatformSurface;
-  std::unique_ptr<PlatformSurface> Platform;
-
-  WGPUSurfaceDescriptor SurfaceDescriptor = WGPU_SURFACE_DESCRIPTOR_INIT;
+  struct QVTKInternals;
+  std::unique_ptr<QVTKInternals> Internals;
 };
 
 VTK_ABI_NAMESPACE_END
