@@ -180,6 +180,20 @@ int TestSlangSurfaceShadingCustomization(int, char*[])
   {
     return Fail("IVertexModifier with a zero offset changed the image", At(pixels, 100, 100));
   }
+  // A field has one value for both stages: the fragment value wins, with a warning.
+  vtkNew<vtkTest::ErrorObserver> actorObserver;
+  actor->AddObserver(vtkCommand::WarningEvent, actorObserver);
+  sp->GetVertexCustomUniforms()->SetUniformf("vertex.offset", 10.f);
+  sp->GetFragmentCustomUniforms()->SetUniformf("vertex.offset", 0.f);
+  if (!Near(Grab(renWin, pixels), original) || !actorObserver->GetWarning() ||
+    actorObserver->GetWarningMessage().find("both fragment and vertex") == std::string::npos ||
+    actorObserver->GetWarningMessage().find("'vertex.offset'") == std::string::npos)
+  {
+    return Fail("a field set in both stages did not take the fragment value with a warning",
+      At(pixels, 100, 100));
+  }
+  actor->RemoveObserver(actorObserver);
+  sp->GetFragmentCustomUniforms()->RemoveAllUniforms();
   sp->GetVertexCustomUniforms()->RemoveAllUniforms();
   sp->RemoveAllSlangSpecializations();
 

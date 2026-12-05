@@ -359,24 +359,28 @@ int vtkWebGPUSlangInternals::GetDimensions(const Parameters::Resource& resource)
 //------------------------------------------------------------------------------
 std::vector<std::uint8_t> vtkWebGPUSlangInternals::Pack(const Parameters& parameters,
   std::size_t block, vtkUniforms* fragment, vtkUniforms* vertex,
-  std::vector<std::string>* mismatched)
+  std::vector<std::string>* mismatched, std::vector<std::string>* duplicated)
 {
   std::vector<std::uint8_t> data = vtkSlangShaderManager::BlockBytes(parameters, block);
+  auto isSet = [](vtkUniforms* uniforms, const char* name)
+  {
+    const int type = uniforms ? uniforms->GetUniformScalarType(name) : VTK_VOID;
+    return type == VTK_FLOAT || type == VTK_INT;
+  };
   for (const auto& field : parameters.Blocks[block].Fields)
   {
     const char* name = field.Name.c_str();
-    vtkUniforms* uniforms = nullptr;
-    for (vtkUniforms* candidate : { fragment, vertex })
-    {
-      if (!uniforms && candidate)
-      {
-        const int type = candidate->GetUniformScalarType(name);
-        uniforms = (type == VTK_FLOAT || type == VTK_INT) ? candidate : nullptr;
-      }
-    }
-    if (!uniforms)
+    const bool inFragment = isSet(fragment, name);
+    const bool inVertex = isSet(vertex, name);
+    if (!inFragment && !inVertex)
     {
       continue;
+    }
+    // A field has one value for both stages, so the fragment value wins.
+    vtkUniforms* uniforms = inFragment ? fragment : vertex;
+    if (inFragment && inVertex && duplicated)
+    {
+      duplicated->push_back(field.Name);
     }
     const int components = uniforms->GetUniformNumberOfComponents(name);
     int rowsPerTuple = 1;

@@ -38,7 +38,9 @@ prop->GetFragmentCustomUniforms()->SetUniform3f("hooks.tint", rgb);
 ```
 
 Fields of the selected types are parameters, set as custom uniforms named by
-path (`hooks.tint`, `material.tint`, `vertex.amplitude`). Texture fields are
+path (`hooks.tint`, `material.tint`, `vertex.amplitude`). Each field has one
+value for both stages, so a field set both as a fragment and as a vertex custom
+uniform takes the fragment value, with a warning. Texture fields are
 the textures of the same path set with
 `vtkWebGPUShaderProperty::SetSlangTexture` or on the actor's `vtkProperty`, as
 with OpenGL. A property texture named by such a path is bound to its field

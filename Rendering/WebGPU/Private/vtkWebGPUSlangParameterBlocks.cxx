@@ -206,9 +206,11 @@ void vtkWebGPUSlangParameterBlocks::Upload(
     return;
   }
   std::vector<std::string> problems;
+  std::vector<std::string> duplicated;
   for (std::size_t i = 0; i < this->Plan.Blocks.size(); ++i)
   {
-    const auto data = vtkWebGPUSlangInternals::Pack(this->Plan, i, fragment, vertex, &problems);
+    const auto data =
+      vtkWebGPUSlangInternals::Pack(this->Plan, i, fragment, vertex, &problems, &duplicated);
     configuration->WriteBuffer(
       this->UniformBuffers[i].Get(), 0, data.data(), data.size(), "SlangUniformsUpdate");
   }
@@ -219,18 +221,32 @@ void vtkWebGPUSlangParameterBlocks::Upload(
       problems.push_back(name);
     }
   }
-  std::string message;
-  for (const auto& name : problems)
+  auto list = [](const std::vector<std::string>& names)
   {
-    message += "\n  '" + name + "'";
+    std::string text;
+    for (const auto& name : names)
+    {
+      text += "\n  '" + name + "'";
+    }
+    return text;
+  };
+  std::string message;
+  if (!problems.empty())
+  {
+    message += "\nCustom uniforms that do not match a field of the Slang shaders' parameters:" +
+      list(problems);
+  }
+  if (!duplicated.empty())
+  {
+    message +=
+      "\nCustom uniforms set as both fragment and vertex uniforms (the fragment value is used):" +
+      list(duplicated);
   }
   if (message != this->UniformProblems)
   {
     if (!message.empty())
     {
-      vtkWarningWithObjectMacro(
-        reporter, << "Custom uniforms that do not match a field of the Slang shaders' parameters:"
-                  << message);
+      vtkWarningWithObjectMacro(reporter, << message.substr(1));
     }
     this->UniformProblems = message;
   }
