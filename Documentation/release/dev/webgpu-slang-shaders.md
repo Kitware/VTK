@@ -65,7 +65,8 @@ only: it is not the actor's color texture, and it can be 1D or 3D.
 - `vtkWebGPUActor::GetSlangParameterSchema()` returns the parameters of the
   selected types as JSON: each field's type, shape, and `[Range]`/`[Label]`
   attributes, and each texture and sampler. A UI can build its controls from
-  it.
+  it once the actor has been rendered with Slang shading; the mapper fills it
+  in when it prepares the shaders, so it is empty before the first render.
 - With `SLANGKIT_DUMP_DIR` set, every Slang compile writes a reproducer
   bundle (program, modules, defines, specializations, diagnostics, WGSL) to
   a directory named after the pipeline. SlangKit's `skc --replay
