@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
 // SPDX-License-Identifier: BSD-3-Clause
-// Tests that QVTKWebGPUWidget is composited like any other widget inside a
-// QMainWindow with a dock widget: it makes no widget native, a sibling placed
-// over it is drawn over it, and a new render shows up in the window, as does an
-// image drawn and framed without a render. The image Qt shows is the last one
-// rendered, even when the render window was resized or finalized since, or the
-// widget was hidden, and not the one of a render for a selection. The image is
-// opaque. The widget survives a move to another top-level window.
+// Tests QVTKWebGPUWidget as built with VTK_QTWEBGPU_USE_QRHIWIDGET: a
+// QRhiWidget. It is composited like any other widget inside a QMainWindow with
+// a dock widget: it makes no widget native, a sibling placed over it is drawn
+// over it, and a new render shows up in the window, as does an image drawn and
+// framed without a render. The image Qt shows is the last one rendered, even
+// when the render window was resized or finalized since, or the widget was
+// hidden, and not the one of a render for a selection. The image is opaque. The
+// widget survives a move to another top-level window.
 //
 // With `--opengl`, Qt draws the window with OpenGL, so the image goes through
 // the CPU; otherwise it is copied on the GPU wherever vtkWebGPUSharedTexture
@@ -207,6 +208,11 @@ int TestQVTKWebGPUWidgetComposited(int argc, char* argv[])
   auto* layout = new QVBoxLayout(central);
   layout->setContentsMargins(0, 0, 0, 0);
   auto* vtkWidget = new TestWidget(central);
+  if (!vtkWidget->inherits("QRhiWidget"))
+  {
+    vtkLog(ERROR, << "QVTKWebGPUWidget is not a QRhiWidget");
+    return EXIT_FAILURE;
+  }
   if (useOpenGL)
   {
     vtkWidget->setApi(QRhiWidget::Api::OpenGL);

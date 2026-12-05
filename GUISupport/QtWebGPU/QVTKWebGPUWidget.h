@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 /**
  * @class QVTKWebGPUWidget
- * @brief QRhiWidget subclass to house a vtkWebGPURenderWindow in a Qt application.
+ * @brief Qt widget to house a vtkWebGPURenderWindow in a Qt application.
  *
  * QVTKWebGPUWidget shows a vtkWebGPURenderWindow inside a Qt widget hierarchy.
  * The render window draws off screen, with no window or WebGPU surface of its
@@ -16,18 +16,26 @@
  * event path, so event filters, context menus and focus handling work as for
  * any other widget.
  *
- * How the image reaches Qt depends on the platform. On macOS, when Qt draws
- * the window with Metal and VTK runs on Dawn (built with `VTK_USE_DAWN_WEBGPU`),
- * the image is copied on the GPU into an IOSurface that Qt reads directly; see
- * vtkWebGPUSharedTexture. Everywhere else, and whenever that is not possible,
- * the image is read back to the CPU and uploaded to Qt. `isZeroCopy()` tells
- * which path the last frame took.
+ * The widget's base class depends on how VTK was built, which
+ * `VTK_QTWEBGPU_USE_QRHIWIDGET` in vtkGUISupportQtWebGPUConfigure.h records:
  *
- * As a QRhiWidget, it needs Qt 6.7 or newer. Like every QRhiWidget, it makes
- * Qt draw its top-level window with one graphics API, by default Metal on
- * macOS, Direct3D on Windows and OpenGL elsewhere. A window that also holds an
- * OpenGL widget, such as QVTKOpenGLNativeWidget, must use OpenGL for this widget
- * too: call `setApi(QRhiWidget::Api::OpenGL)`.
+ * - With Qt 6.7 or newer, by default, it is a QRhiWidget (QVTKWebGPUWidgetBase
+ *   is QRhiWidget). On macOS, when Qt draws the window with Metal and VTK runs
+ *   on Dawn (built with `VTK_USE_DAWN_WEBGPU`), the image is copied on the GPU
+ *   into an IOSurface that Qt reads directly; see vtkWebGPUSharedTexture.
+ *   Everywhere else, and whenever that is not possible, the image is read back
+ *   to the CPU and uploaded to Qt. Like every QRhiWidget, it makes Qt draw its
+ *   top-level window with one graphics API, by default Metal on macOS,
+ *   Direct3D on Windows and OpenGL elsewhere. A window that also holds an
+ *   OpenGL widget, such as QVTKOpenGLNativeWidget, must use OpenGL for this
+ *   widget too: call `setApi(QRhiWidget::Api::OpenGL)`.
+ * - With an older Qt, or when VTK is built with `VTK_QTWEBGPU_USE_QRHIWIDGET`
+ *   off, it is a QWidget (QVTKWebGPUWidgetBase is QWidget) that reads every
+ *   image back to the CPU and paints it.
+ *
+ * Both have the API below. An application that calls QRhiWidget's own methods
+ * must check `VTK_QTWEBGPU_USE_QRHIWIDGET` first. `isZeroCopy()` tells whether
+ * the last frame reached Qt without going through the CPU.
  *
  * As with QVTKOpenGLNativeWidget, the widget renders the render window itself
  * only when it needs an image of a new size, for instance after a resize. To
@@ -57,7 +65,13 @@
 #ifndef QVTKWebGPUWidget_h
 #define QVTKWebGPUWidget_h
 
+#include "vtkGUISupportQtWebGPUConfigure.h" // for VTK_QTWEBGPU_USE_QRHIWIDGET
+
+#ifdef VTK_QTWEBGPU_USE_QRHIWIDGET
 #include <QRhiWidget>
+#else
+#include <QWidget>
+#endif
 #include <memory> // for std::unique_ptr
 
 #include "QVTKInteractor.h"              // needed for QVTKInteractor
@@ -70,10 +84,20 @@ class QVTKInteractorAdapter;
 class vtkObject;
 class vtkWebGPURenderWindow;
 
-class VTKGUISUPPORTQTWEBGPU_EXPORT QVTKWebGPUWidget : public QRhiWidget
+/**
+ * The base class of QVTKWebGPUWidget: QRhiWidget when VTK is built with
+ * `VTK_QTWEBGPU_USE_QRHIWIDGET`, QWidget otherwise.
+ */
+#ifdef VTK_QTWEBGPU_USE_QRHIWIDGET
+using QVTKWebGPUWidgetBase = QRhiWidget;
+#else
+using QVTKWebGPUWidgetBase = QWidget;
+#endif
+
+class VTKGUISUPPORTQTWEBGPU_EXPORT QVTKWebGPUWidget : public QVTKWebGPUWidgetBase
 {
   Q_OBJECT
-  typedef QRhiWidget Superclass;
+  typedef QVTKWebGPUWidgetBase Superclass;
 
 public:
   QVTKWebGPUWidget(QWidget* parent = nullptr, Qt::WindowFlags f = Qt::WindowFlags());
@@ -138,14 +162,18 @@ public:
 
   /**
    * Whether the last frame reached Qt through a copy on the GPU, rather than
-   * through a read back to the CPU.
+   * through a read back to the CPU. Always false when the widget is a QWidget.
    */
   bool isZeroCopy() const;
 
 protected:
+#ifdef VTK_QTWEBGPU_USE_QRHIWIDGET
   void initialize(QRhiCommandBuffer* cb) override;
   void render(QRhiCommandBuffer* cb) override;
   void releaseResources() override;
+#else
+  void paintEvent(QPaintEvent* event) override;
+#endif
   void resizeEvent(QResizeEvent* event) override;
   bool event(QEvent* evt) override;
 
@@ -172,6 +200,18 @@ private:
    * to Qt.
    */
   void renderWindowFrame(vtkObject* caller, unsigned long eventId, void* callData);
+
+  /**
+   * Keep the image that the render window just rendered, in whichever form the
+   * widget hands it to Qt. Returns false when there is none to keep.
+   */
+  bool keepFrame();
+
+  /**
+   * At paint time: initialize the render window if needed, and render it when
+   * the widget needs an image of a new size.
+   */
+  void renderForPaint();
 
   bool Initialized = false;
   bool InPaint = false;

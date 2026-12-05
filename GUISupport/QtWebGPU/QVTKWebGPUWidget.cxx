@@ -6,12 +6,17 @@
 #include <QImage>
 #include <QResizeEvent>
 #include <QScopedValueRollback>
+
+#ifdef VTK_QTWEBGPU_USE_QRHIWIDGET
 #include <QtDebug>
 #include <rhi/qrhi.h>
-
 #ifdef __APPLE__
 #include "QVTKWebGPUMetalTexture.h"
 #include <rhi/qrhi_platform.h>
+#endif
+#else
+#include <QPaintEvent>
+#include <QPainter>
 #endif
 
 #include "QVTKInteractor.h"
@@ -25,7 +30,9 @@
 #include "vtkRendererCollection.h"
 #include "vtkWebGPUConfiguration.h"
 #include "vtkWebGPURenderWindow.h"
+#ifdef VTK_QTWEBGPU_USE_QRHIWIDGET
 #include "vtkWebGPUSharedTexture.h"
+#endif
 
 #include <cstring>
 #include <string>
@@ -67,6 +74,7 @@ void EnsureWebGPUObjectFactoryPreference()
 }
 }
 
+#ifdef VTK_QTWEBGPU_USE_QRHIWIDGET
 //------------------------------------------------------------------------------
 // The widget keeps the last image the render window rendered, its frame, from
 // the end of that render until the next one. What Qt shows then depends neither
@@ -276,6 +284,68 @@ struct QVTKWebGPUWidget::QVTKInternals
     return true;
   }
 };
+#else
+//------------------------------------------------------------------------------
+// The widget keeps the last image the render window rendered, read back into a
+// QImage, from the end of that render until the next one, and paints it. What
+// it paints then depends neither on the state of the render window at paint
+// time nor on renders that are not meant to be seen.
+struct QVTKWebGPUWidget::QVTKInternals
+{
+  QImage Image;
+
+  // Read the image that `renderWindow` just rendered into Image. Returns false
+  // when there is none.
+  bool keepFrame(vtkWebGPURenderWindow* renderWindow, double devicePixelRatio)
+  {
+    // The size of the color attachment. GetSize() multiplies it by the tile
+    // scale, which vtkWindowToImageFilter raises to capture an enlarged image.
+    const int* size = renderWindow->GetActualSize();
+    const int width = size[0];
+    const int height = size[1];
+    // There is nothing to read when the render did not happen, for instance
+    // because there is no device.
+    vtkWebGPUConfiguration* configuration = renderWindow->GetWGPUConfiguration();
+    if (width <= 0 || height <= 0 || configuration == nullptr ||
+      configuration->GetDevice() == nullptr ||
+      renderWindow->GetOffscreenColorAttachmentView() == nullptr)
+    {
+      return false;
+    }
+
+    // Rows come back bottom to top, as VTK orders them.
+    unsigned char* pixels =
+      renderWindow->GetRGBACharPixelData(0, 0, width - 1, height - 1, /*front=*/1);
+    if (pixels == nullptr)
+    {
+      return false;
+    }
+
+    if (this->Image.width() != width || this->Image.height() != height)
+    {
+      this->Image = QImage(width, height, QImage::Format_RGBX8888);
+    }
+    const std::size_t rowBytes = static_cast<std::size_t>(width) * 4;
+    for (int row = 0; row < height; ++row)
+    {
+      uchar* line = this->Image.scanLine(height - 1 - row);
+      std::memcpy(line, pixels + row * rowBytes, rowBytes);
+      // The widget is opaque, as QVTKOpenGLNativeWidget is, which sets the
+      // alpha of its framebuffer to 1. VTK leaves the alpha of the background
+      // at the renderer's background alpha, 0 by default, which shows when the
+      // widget is drawn into a transparent image or under a
+      // QGraphicsOpacityEffect.
+      for (std::size_t alpha = 3; alpha < rowBytes; alpha += 4)
+      {
+        line[alpha] = 255;
+      }
+    }
+    delete[] pixels;
+    this->Image.setDevicePixelRatio(devicePixelRatio);
+    return true;
+  }
+};
+#endif
 
 //------------------------------------------------------------------------------
 QVTKWebGPUWidget::QVTKWebGPUWidget(QWidget* parentWdg, Qt::WindowFlags f)
@@ -284,6 +354,11 @@ QVTKWebGPUWidget::QVTKWebGPUWidget(QWidget* parentWdg, Qt::WindowFlags f)
   , Internals(std::make_unique<QVTKInternals>())
 {
   EnsureWebGPUObjectFactoryPreference();
+
+#ifndef VTK_QTWEBGPU_USE_QRHIWIDGET
+  // paintEvent() covers the whole widget with the rendered image.
+  this->setAttribute(Qt::WA_OpaquePaintEvent);
+#endif
 
   // default to strong focus
   this->setFocusPolicy(Qt::StrongFocus);
@@ -295,8 +370,10 @@ QVTKWebGPUWidget::QVTKWebGPUWidget(QWidget* parentWdg, Qt::WindowFlags f)
   this->RenderWindow = vtkSmartPointer<vtkWebGPURenderWindow>::New();
   this->RenderWindow->SetShowWindow(false);
   this->RenderWindow->SetUseOffScreenBuffers(true);
+#ifdef VTK_QTWEBGPU_USE_QRHIWIDGET
   // Lets the device share textures with Qt where the platform allows it.
   vtkWebGPUSharedTexture::RequestFeatures(this->RenderWindow->GetWGPUConfiguration());
+#endif
   this->FrameObserverId = this->RenderWindow->AddObserver(
     vtkCommand::WindowFrameEvent, this, &QVTKWebGPUWidget::renderWindowFrame);
 
@@ -327,8 +404,10 @@ QVTKWebGPUWidget::~QVTKWebGPUWidget()
   // Qt sends a ChildRemoved event which could otherwise try to use the adapter.
   this->InteractorAdapter.reset();
 
+#ifdef VTK_QTWEBGPU_USE_QRHIWIDGET
   // The shared texture lives on the render window's device.
   this->Internals->releaseGPUCopy();
+#endif
 
   if (this->RenderWindow)
   {
@@ -391,7 +470,11 @@ void QVTKWebGPUWidget::setDefaultCursor(const QCursor& cursor)
 //------------------------------------------------------------------------------
 bool QVTKWebGPUWidget::isZeroCopy() const
 {
+#ifdef VTK_QTWEBGPU_USE_QRHIWIDGET
   return this->Internals->ZeroCopy;
+#else
+  return false;
+#endif
 }
 
 //------------------------------------------------------------------------------
@@ -449,7 +532,7 @@ void QVTKWebGPUWidget::updateSize()
     this->RenderWindow->SetDPI(this->UnscaledDPI);
   }
 
-  // The image no longer matches the widget; render a new one in render().
+  // The image no longer matches the widget; render a new one at the next paint.
   this->DoRenderInPaint = true;
 }
 
@@ -483,18 +566,11 @@ void QVTKWebGPUWidget::renderWindowFrame(vtkObject*, unsigned long, void*)
     return;
   }
 
-  auto& internals = *this->Internals;
-  internals.keepFrame(internals.Rhi, this->RenderWindow);
-  if (!internals.hasFrame())
+  // Keep the image even while the widget is hidden: an application that
+  // disabled rendering on the interactor may not render again when it is shown.
+  if (!this->keepFrame())
   {
     return;
-  }
-  // Qt's texture takes the size of the frame, which is copied into it as is.
-  // When the widget's size differs, because rendering is disabled after a
-  // resize or a custom device pixel ratio is set, Qt scales the texture.
-  if (this->fixedColorBufferSize() != internals.FrameSize)
-  {
-    this->setFixedColorBufferSize(internals.FrameSize);
   }
   this->DoRenderInPaint = false;
   if (!this->InPaint)
@@ -504,14 +580,7 @@ void QVTKWebGPUWidget::renderWindowFrame(vtkObject*, unsigned long, void*)
 }
 
 //------------------------------------------------------------------------------
-void QVTKWebGPUWidget::initialize(QRhiCommandBuffer*)
-{
-  this->Internals->Rhi = this->rhi();
-  this->Internals->TextureIsNew = true;
-}
-
-//------------------------------------------------------------------------------
-void QVTKWebGPUWidget::render(QRhiCommandBuffer* cb)
+void QVTKWebGPUWidget::renderForPaint()
 {
   if (!this->Initialized)
   {
@@ -534,6 +603,39 @@ void QVTKWebGPUWidget::render(QRhiCommandBuffer* cb)
     }
   }
   this->DoRenderInPaint = false;
+}
+
+#ifdef VTK_QTWEBGPU_USE_QRHIWIDGET
+//------------------------------------------------------------------------------
+bool QVTKWebGPUWidget::keepFrame()
+{
+  auto& internals = *this->Internals;
+  internals.keepFrame(internals.Rhi, this->RenderWindow);
+  if (!internals.hasFrame())
+  {
+    return false;
+  }
+  // Qt's texture takes the size of the frame, which is copied into it as is.
+  // When the widget's size differs, because rendering is disabled after a
+  // resize or a custom device pixel ratio is set, Qt scales the texture.
+  if (this->fixedColorBufferSize() != internals.FrameSize)
+  {
+    this->setFixedColorBufferSize(internals.FrameSize);
+  }
+  return true;
+}
+
+//------------------------------------------------------------------------------
+void QVTKWebGPUWidget::initialize(QRhiCommandBuffer*)
+{
+  this->Internals->Rhi = this->rhi();
+  this->Internals->TextureIsNew = true;
+}
+
+//------------------------------------------------------------------------------
+void QVTKWebGPUWidget::render(QRhiCommandBuffer* cb)
+{
+  this->renderForPaint();
 
   auto& internals = *this->Internals;
   const bool textureIsNew = internals.TextureIsNew;
@@ -587,12 +689,43 @@ void QVTKWebGPUWidget::releaseResources()
   this->Internals->TryMetal = true;
 #endif
 }
+#else
+//------------------------------------------------------------------------------
+bool QVTKWebGPUWidget::keepFrame()
+{
+  return this->Internals->keepFrame(this->RenderWindow, this->effectiveDevicePixelRatio());
+}
+
+//------------------------------------------------------------------------------
+void QVTKWebGPUWidget::paintEvent(QPaintEvent* event)
+{
+  if (this->InPaint)
+  {
+    return;
+  }
+
+  this->renderForPaint();
+
+  QPainter painter(this);
+  const QImage& image = this->Internals->Image;
+  if (image.isNull())
+  {
+    painter.fillRect(event->rect(), Qt::black);
+  }
+  else
+  {
+    // An image of an older size, kept because rendering is disabled, is
+    // stretched over the widget.
+    painter.drawImage(QRectF(this->rect()), image);
+  }
+}
+#endif
 
 //------------------------------------------------------------------------------
 void QVTKWebGPUWidget::resizeEvent(QResizeEvent* event)
 {
-  // QRhiWidget paints right away on a resize; resize the render window first,
-  // as QOpenGLWidget calls resizeGL() before it paints.
+  // Resize the render window first: a QRhiWidget paints right away on a resize,
+  // as QOpenGLWidget does after calling resizeGL().
   this->updateSize();
   this->Superclass::resizeEvent(event);
 }
@@ -603,7 +736,9 @@ bool QVTKWebGPUWidget::event(QEvent* evt)
   switch (evt->type())
   {
     case QEvent::ScreenChangeInternal:
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
     case QEvent::DevicePixelRatioChange:
+#endif
       // A new device pixel ratio changes the render window size.
       this->updateSize();
       this->update();
