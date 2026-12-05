@@ -127,6 +127,8 @@ public:
    * IsA(name), unless the type is not a C++ class. Executives check a filter's
    * INPUT_REQUIRED_DATA_TYPE() and an output port's DATA_TYPE_NAME() with it.
    * IsA(), which SafeDownCast() relies on, answers for C++ classes only.
+   * vtkDataObjectTypes makes only C++ classes, so an algorithm whose output
+   * port's DATA_TYPE_NAME() is not one makes its output in REQUEST_DATA_OBJECT.
    */
   virtual bool IsDataType(const char* name) { return this->IsA(name) != 0; }
 

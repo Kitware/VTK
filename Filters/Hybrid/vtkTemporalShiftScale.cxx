@@ -118,7 +118,7 @@ int vtkTemporalShiftScale::RequestDataObject(
       vtkInformation* info = outputVector->GetInformationObject(i);
       vtkDataObject* output = info->Get(vtkDataObject::DATA_OBJECT());
 
-      if (!output || !output->IsA(input->GetClassName()))
+      if (!output || !output->IsDataType(input->GetDataTypeName()))
       {
         vtkDataObject* newOutput = input->NewInstance();
         info->Set(vtkDataObject::DATA_OBJECT(), newOutput);

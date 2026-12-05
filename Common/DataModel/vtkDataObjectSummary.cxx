@@ -244,6 +244,9 @@ void vtkDataObjectSummary::Merge(vtkDataObjectSummary* other)
       continue;
     }
     auto& mine = this->Internals->Arrays[index];
+    // As in ParaView's data information, an array with more components in one piece than in
+    // another gets the larger number; the data type stays this summary's.
+    mine.Components = std::max(mine.Components, theirs.Components);
     for (const auto& range : theirs.Ranges)
     {
       auto found = mine.Ranges.find(range.first);

@@ -265,6 +265,7 @@ Common/DataModel/vtkDataAssemblyUtilities.h
 Common/DataModel/vtkDataAssemblyVisitor.h
 Common/DataModel/vtkDataObjectCollection.h
 Common/DataModel/vtkDataObjectImplicitBackendInterface.h
+Common/DataModel/vtkDataObjectSummary.h
 Common/DataModel/vtkDataObjectTreeInternals.h
 Common/DataModel/vtkDataObjectTreeIterator.h
 Common/DataModel/vtkDataObjectTreeRange.h
@@ -277,6 +278,7 @@ Common/DataModel/vtkEdgeListIterator.h
 Common/DataModel/vtkEdgeTable.h
 Common/DataModel/vtkEmptyCell.h
 Common/DataModel/vtkExplicitStructuredGrid.h
+Common/DataModel/vtkExternalDataObject.h
 Common/DataModel/vtkExtractStructuredGridHelper.h
 Common/DataModel/vtkFindCellStrategy.h
 Common/DataModel/vtkFrustum.h
@@ -537,6 +539,7 @@ Common/Transforms/vtkSphericalTransform.h
 Common/Transforms/vtkThinPlateSplineTransform.h
 Common/Transforms/vtkTransformCollection.h
 Common/Transforms/vtkWarpTransform.h
+Filters/Core/vtkExternalDataToDataObject.h
 Filters/Core/vtkFiltersCorePCH.h
 Filters/Core/vtkHyperTreeGridProbeFilterUtilities.h
 Filters/Core/vtkSurfaceNets3DNonManifoldCases.h

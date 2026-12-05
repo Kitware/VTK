@@ -767,7 +767,7 @@ int vtkDemandDrivenPipeline::InputTypeIsValid(int port, int index, vtkInformatio
     {
       vtkErrorMacro("Input for connection index "
         << index << " on input port index " << port << " for algorithm "
-        << this->Algorithm->GetObjectDescription() << " is of type " << input->GetClassName()
+        << this->Algorithm->GetObjectDescription() << " is of type " << input->GetDataTypeName()
         << ", but a " << info->Get(vtkAlgorithm::INPUT_REQUIRED_DATA_TYPE(), 0) << " is required.");
       return 0;
     }

@@ -12,8 +12,8 @@
  * maps and camera resets need.
  *
  * Summaries of the pieces of one data set, on one process or on several, merge:
- * bounds are unioned, counts summed, arrays matched by name and association,
- * and their ranges unioned (Merge()).
+ * bounds are unioned, counts summed, arrays matched by name and association
+ * (the larger number of components kept), and their ranges unioned (Merge()).
  *
  * @sa
  * vtkExternalDataObject
@@ -93,7 +93,8 @@ public:
 
   /**
    * Add another piece's summary to this one: bounds unioned, counts summed,
-   * arrays matched by name and association (added where missing), ranges
+   * arrays matched by name and association (added where missing, the larger
+   * number of components kept, the data type left as this summary's), ranges
    * unioned. An unset kind takes the other's; two kinds that differ make it
    * empty.
    */

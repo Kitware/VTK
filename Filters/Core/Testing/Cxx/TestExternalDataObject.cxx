@@ -2,26 +2,37 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Tests vtkExternalDataObject, vtkDataObjectSummary and vtkExternalDataToDataObject
 // with a data object whose contents VTK does not see: points kept in a vector,
-// shared by shallow copies.
+// shared by shallow copies. Also tests data types that are not C++ classes, as a
+// Python subclass's are, in the executives and in a filter that keeps its input's type.
 
+#include "vtkAlgorithm.h"
+#include "vtkCommand.h"
 #include "vtkDataArray.h"
 #include "vtkDataObjectSummary.h"
 #include "vtkDataObjectTypes.h"
+#include "vtkDemandDrivenPipeline.h"
 #include "vtkDoubleArray.h"
+#include "vtkExecutive.h"
 #include "vtkExternalDataObject.h"
 #include "vtkExternalDataToDataObject.h"
+#include "vtkInformation.h"
+#include "vtkInformationVector.h"
+#include "vtkMultiBlockDataSet.h"
 #include "vtkNew.h"
 #include "vtkObjectFactory.h"
 #include "vtkPassThrough.h"
 #include "vtkPointData.h"
 #include "vtkPoints.h"
 #include "vtkPolyData.h"
+#include "vtkSmartPointer.h"
+#include "vtkTestErrorObserver.h"
 #include "vtkTrivialProducer.h"
 
 #include <algorithm>
 #include <cstring>
 #include <iostream>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace
@@ -139,6 +150,103 @@ private:
 };
 vtkStandardNewMacro(vtkTestExternalPoints);
 
+// A data object whose type is not a C++ class, as a Python subclass's is: the type
+// name is data, so objects of one C++ class can be of different types.
+class vtkTestExternalTyped : public vtkExternalDataObject
+{
+public:
+  static vtkTestExternalTyped* New();
+  vtkTypeMacro(vtkTestExternalTyped, vtkExternalDataObject);
+
+  std::string TypeName;
+
+  const char* GetDataTypeName() override
+  {
+    return this->TypeName.empty() ? this->GetClassName() : this->TypeName.c_str();
+  }
+
+  bool IsDataType(const char* name) override
+  {
+    return (name && !this->TypeName.empty() && this->TypeName == name) ||
+      this->Superclass::IsDataType(name);
+  }
+
+  void ShallowCopy(vtkDataObject* source) override
+  {
+    this->Superclass::ShallowCopy(source);
+    if (auto* other = vtkTestExternalTyped::SafeDownCast(source))
+    {
+      this->TypeName = other->TypeName;
+    }
+  }
+
+protected:
+  vtkTestExternalTyped() = default;
+  ~vtkTestExternalTyped() override = default;
+
+private:
+  vtkTestExternalTyped(const vtkTestExternalTyped&) = delete;
+  void operator=(const vtkTestExternalTyped&) = delete;
+};
+vtkStandardNewMacro(vtkTestExternalTyped);
+
+// A filter that requires and makes data of type "test.mesh". vtkDataObjectTypes cannot
+// make that type, so the filter makes its output in REQUEST_DATA_OBJECT.
+class vtkTestMeshFilter : public vtkAlgorithm
+{
+public:
+  static vtkTestMeshFilter* New();
+  vtkTypeMacro(vtkTestMeshFilter, vtkAlgorithm);
+
+  vtkTypeBool ProcessRequest(
+    vtkInformation* request, vtkInformationVector** inInfo, vtkInformationVector* outInfo) override
+  {
+    if (request->Has(vtkDemandDrivenPipeline::REQUEST_DATA_OBJECT()))
+    {
+      vtkInformation* info = outInfo->GetInformationObject(0);
+      vtkDataObject* output = info->Get(vtkDataObject::DATA_OBJECT());
+      if (!output || !output->IsDataType("test.mesh"))
+      {
+        vtkNew<vtkTestExternalTyped> made;
+        made->TypeName = "test.mesh";
+        info->Set(vtkDataObject::DATA_OBJECT(), made);
+      }
+      return 1;
+    }
+    if (request->Has(vtkDemandDrivenPipeline::REQUEST_DATA()))
+    {
+      vtkDataObject::GetData(outInfo)->ShallowCopy(vtkDataObject::GetData(inInfo[0]));
+      return 1;
+    }
+    return this->Superclass::ProcessRequest(request, inInfo, outInfo);
+  }
+
+protected:
+  vtkTestMeshFilter()
+  {
+    this->SetNumberOfInputPorts(1);
+    this->SetNumberOfOutputPorts(1);
+  }
+  ~vtkTestMeshFilter() override = default;
+
+  int FillInputPortInformation(int, vtkInformation* info) override
+  {
+    info->Set(vtkAlgorithm::INPUT_REQUIRED_DATA_TYPE(), "test.mesh");
+    return 1;
+  }
+
+  int FillOutputPortInformation(int, vtkInformation* info) override
+  {
+    info->Set(vtkDataObject::DATA_TYPE_NAME(), "test.mesh");
+    return 1;
+  }
+
+private:
+  vtkTestMeshFilter(const vtkTestMeshFilter&) = delete;
+  void operator=(const vtkTestMeshFilter&) = delete;
+};
+vtkStandardNewMacro(vtkTestMeshFilter);
+
 namespace
 {
 bool TestTypes()
@@ -227,6 +335,16 @@ bool TestMerge()
   whole->Merge(other);
   CHECK(whole->GetKind() && whole->GetKind()[0] == '\0');
 
+  // An array with more components in one piece than in another gets the larger
+  // number; its data type stays the first piece's.
+  vtkNew<vtkDataObjectSummary> one;
+  one->SetArrayRange(one->AddArray("w", points, 1, VTK_DOUBLE), 0, 0.0, 1.0);
+  vtkNew<vtkDataObjectSummary> three;
+  three->SetArrayRange(three->AddArray("w", points, 3, VTK_FLOAT), 0, -1.0, 0.5);
+  one->Merge(three);
+  CHECK(one->GetArrayNumberOfComponents(0) == 3 && one->GetArrayDataType(0) == VTK_DOUBLE);
+  CHECK(one->GetArrayRange(0, 0, range) && range[0] == -1.0 && range[1] == 1.0);
+
   // Adding an array again replaces its description and forgets its range.
   CHECK(a->AddArray("x", points, 1, VTK_FLOAT) == 0);
   CHECK(!a->GetArrayRange(0, 0, range));
@@ -261,12 +379,81 @@ bool TestPipeline()
   CHECK(polyData->GetNumberOfPoints() == 3);
   vtkDataArray* x = polyData->GetPointData()->GetArray("x");
   CHECK(x && x->GetTuple1(2) == -2.0);
+
+  // A multiblock of external objects converts block by block.
+  vtkNew<vtkMultiBlockDataSet> blocks;
+  blocks->SetNumberOfBlocks(2);
+  for (unsigned int i = 0; i < 2; ++i)
+  {
+    vtkNew<vtkTestExternalPoints> piece;
+    piece->Points = data->Points;
+    blocks->SetBlock(i, piece);
+  }
+  vtkNew<vtkExternalDataToDataObject> convertBlocks;
+  convertBlocks->SetInputDataObject(blocks);
+  convertBlocks->Update();
+  auto* converted = vtkMultiBlockDataSet::SafeDownCast(convertBlocks->GetOutputDataObject(0));
+  CHECK(converted != nullptr && converted->GetNumberOfBlocks() == 2);
+  for (unsigned int i = 0; i < 2; ++i)
+  {
+    auto* block = vtkPolyData::SafeDownCast(converted->GetBlock(i));
+    CHECK(block != nullptr && block->GetNumberOfPoints() == 3);
+  }
+  return true;
+}
+
+bool TestDataTypes()
+{
+  vtkNew<vtkTestExternalTyped> mesh;
+  mesh->TypeName = "test.mesh";
+  CHECK(mesh->IsDataType("test.mesh"));
+  CHECK(mesh->IsDataType("vtkExternalDataObject"));
+  CHECK(!mesh->IsDataType("test.lines"));
+  CHECK(!mesh->IsA("test.mesh"));
+  CHECK(std::strcmp(mesh->GetDataTypeName(), "test.mesh") == 0);
+
+  // The executive accepts an input of the required type and the output the filter
+  // made, though neither type is a C++ class.
+  vtkNew<vtkTrivialProducer> producer;
+  producer->SetOutput(mesh);
+  vtkNew<vtkTestMeshFilter> filter;
+  filter->SetInputConnection(producer->GetOutputPort());
+  vtkNew<vtkTest::ErrorObserver> errors;
+  filter->AddObserver(vtkCommand::ErrorEvent, errors);
+  filter->GetExecutive()->AddObserver(vtkCommand::ErrorEvent, errors);
+  filter->Update();
+  CHECK(!errors->GetError());
+  vtkDataObject* output = filter->GetOutputDataObject(0);
+  CHECK(output != nullptr && output->IsDataType("test.mesh"));
+
+  // It rejects an input of another type of the same C++ class, and names that type.
+  vtkNew<vtkTestExternalTyped> lines;
+  lines->TypeName = "test.lines";
+  producer->SetOutput(lines);
+  filter->Update();
+  CHECK(errors->GetError());
+  CHECK(errors->GetErrorMessage().find("is of type test.lines") != std::string::npos);
+
+  // A filter that keeps its input's type makes a new output when the type changes,
+  // though the C++ class does not.
+  producer->SetOutput(mesh);
+  vtkNew<vtkPassThrough> pass;
+  pass->SetInputConnection(producer->GetOutputPort());
+  pass->Update();
+  vtkSmartPointer<vtkDataObject> first = pass->GetOutputDataObject(0);
+  CHECK(first != nullptr && first->IsDataType("test.mesh"));
+  producer->SetOutput(lines);
+  pass->Update();
+  vtkDataObject* second = pass->GetOutputDataObject(0);
+  CHECK(second != first.Get());
+  CHECK(second->IsDataType("test.lines") && !second->IsDataType("test.mesh"));
   return true;
 }
 }
 
 int TestExternalDataObject(int, char*[])
 {
-  const bool passed = TestTypes() && TestDescribe() && TestMerge() && TestPipeline();
+  const bool passed =
+    TestTypes() && TestDescribe() && TestMerge() && TestPipeline() && TestDataTypes();
   return passed ? EXIT_SUCCESS : EXIT_FAILURE;
 }
