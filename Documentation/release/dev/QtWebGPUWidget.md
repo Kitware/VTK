@@ -27,7 +27,9 @@ that also holds an OpenGL widget must use OpenGL for this widget too:
 - `vtkWebGPUConfiguration::RequestFeature()` asks for an optional device
   feature on top of the ones VTK requests itself.
 - `vtkWebGPURenderWindow::GetOffscreenColorAttachmentTexture()` returns the
-  texture that holds the rendered image.
+  texture that holds the rendered image, and
+  `GetOffscreenColorAttachmentSize()` its size, which keeps the old size after
+  a resize until the next render.
 - `vtkWebGPUSharedTexture` imports memory that another graphics API allocated,
   so far a macOS IOSurface, and copies the render window's image into it on the
   GPU. With `OpaqueOn()`, the copy sets every alpha to 1.

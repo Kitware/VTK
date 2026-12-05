@@ -417,6 +417,38 @@ int TestQVTKWebGPUWidgetComposited(int argc, char* argv[])
     return EXIT_FAILURE;
   }
 
+  // An image uploaded at the window's size, as SetRGBACharPixelData() can, gives
+  // the render window an image of that size, which shows up. Resized back
+  // without a render, the window no longer matches that image, and a frame
+  // leaves the widget's image as it is.
+  {
+    const int* actualSize = renWin->GetActualSize();
+    std::vector<unsigned char> red(static_cast<std::size_t>(actualSize[0]) * actualSize[1] * 4, 0);
+    for (std::size_t pixel = 0; pixel < red.size(); pixel += 4)
+    {
+      red[pixel] = 255;
+      red[pixel + 3] = 255;
+    }
+    paints = vtkWidget->Paints;
+    renWin->SetRGBACharPixelData(0, 0, actualSize[0] - 1, actualSize[1] - 1, red.data(), 0);
+    renWin->Frame();
+    if (!WaitForPaint(vtkWidget, paints, "Upload at a new size") ||
+      !CheckVTKColors(vtkWidget, Qt::red, Qt::red, "VTK widget after an upload at a new size"))
+    {
+      return EXIT_FAILURE;
+    }
+    vtkWidget->resize(vtkWidget->width() - 100, vtkWidget->height() - 60);
+    renWin->Frame();
+    paints = vtkWidget->Paints;
+    vtkWidget->update();
+    if (!WaitForPaint(vtkWidget, paints, "update() after an upload, a resize and Frame()") ||
+      !CheckVTKColors(
+        vtkWidget, Qt::red, Qt::red, "VTK widget after an upload, a resize and Frame()"))
+    {
+      return EXIT_FAILURE;
+    }
+  }
+
   // An image rendered while the widget is hidden shows up once it is shown.
   vtkWidget->hide();
   top->SetBackground(1.0, 1.0, 0.0);
