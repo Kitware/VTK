@@ -40,12 +40,35 @@ if (VTK_QTWEBGPU_USE_QRHIWIDGET)
       PACKAGE "Qt${vtk_qt_major_version}"
       OPTIONAL_COMPONENTS GuiPrivate)
   endif ()
-  if (NOT TARGET "Qt${vtk_qt_major_version}::GuiPrivate")
+  set(_vtk_qtwebgpu_has_gui_private OFF)
+  if (TARGET "Qt${vtk_qt_major_version}::GuiPrivate")
+    set(_vtk_qtwebgpu_has_gui_private ON)
+    # Before Qt 6.9 the Gui package defines the target even when the private
+    # headers are packaged separately and not installed. Its include
+    # directories are then missing, which CMake only reports later, as a
+    # generic error. Qt makes each directory conditional on the module having
+    # private headers; other generator expressions are left to CMake.
+    get_target_property(_vtk_qtwebgpu_gui_private_includes
+      "Qt${vtk_qt_major_version}::GuiPrivate" INTERFACE_INCLUDE_DIRECTORIES)
+    if (_vtk_qtwebgpu_gui_private_includes)
+      foreach (_vtk_qtwebgpu_include IN LISTS _vtk_qtwebgpu_gui_private_includes)
+        string(REGEX REPLACE "^\\$<\\$<BOOL:\\$<TARGET_PROPERTY:[^>]*>>:(.*)>$" "\\1"
+          _vtk_qtwebgpu_include "${_vtk_qtwebgpu_include}")
+        if (_vtk_qtwebgpu_include AND
+            NOT _vtk_qtwebgpu_include MATCHES "\\$<" AND
+            NOT IS_DIRECTORY "${_vtk_qtwebgpu_include}")
+          set(_vtk_qtwebgpu_has_gui_private OFF)
+        endif ()
+      endforeach ()
+    endif ()
+  endif ()
+  if (NOT _vtk_qtwebgpu_has_gui_private)
     message(FATAL_ERROR
-      "VTK_QTWEBGPU_USE_QRHIWIDGET needs Qt's private Gui module, which was not "
-      "found. Install it (some distributions package it separately, for instance "
-      "as qt6-base-private-dev), or turn VTK_QTWEBGPU_USE_QRHIWIDGET off to build "
-      "QVTKWebGPUWidget as a QWidget that reads every image back to the CPU.")
+      "VTK_QTWEBGPU_USE_QRHIWIDGET needs Qt's private Gui module and its headers, "
+      "which were not found. Install them (some distributions package them "
+      "separately, for instance as qt6-base-private-dev), or turn "
+      "VTK_QTWEBGPU_USE_QRHIWIDGET off to build QVTKWebGPUWidget as a QWidget "
+      "that reads every image back to the CPU.")
   endif ()
 
   if (APPLE)
