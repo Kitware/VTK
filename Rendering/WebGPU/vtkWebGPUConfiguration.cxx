@@ -520,6 +520,16 @@ bool vtkWebGPUConfiguration::HasFeature(WGPUFeatureName feature)
 }
 
 //------------------------------------------------------------------------------
+void vtkWebGPUConfiguration::RequestFeature(WGPUFeatureName feature)
+{
+  auto& requested = this->Internals->RequestedFeatures;
+  if (std::find(requested.begin(), requested.end(), feature) == requested.end())
+  {
+    requested.push_back(feature);
+  }
+}
+
+//------------------------------------------------------------------------------
 bool vtkWebGPUConfiguration::Initialize()
 {
   vtkDebugMacro(<< __func__);

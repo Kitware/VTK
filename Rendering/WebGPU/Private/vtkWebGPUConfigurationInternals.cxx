@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "Private/vtkWebGPUConfigurationInternals.h"
 
+#include <algorithm>
 #include <iostream>
 
 VTK_ABI_NAMESPACE_BEGIN
@@ -139,6 +140,8 @@ bool vtkWebGPUConfigurationInternals::PopulateRequiredLimits(WGPUAdapter adapter
 //------------------------------------------------------------------------------
 void vtkWebGPUConfigurationInternals::PopulateRequiredFeatures(WGPUAdapter adapter)
 {
+  // A configuration can create its device more than once.
+  RequiredFeatures.clear();
   if (wgpuAdapterHasFeature(adapter, WGPUFeatureName_Float32Filterable))
   {
     RequiredFeatures.push_back(WGPUFeatureName_Float32Filterable);
@@ -146,6 +149,15 @@ void vtkWebGPUConfigurationInternals::PopulateRequiredFeatures(WGPUAdapter adapt
   if (wgpuAdapterHasFeature(adapter, WGPUFeatureName_PrimitiveIndex))
   {
     RequiredFeatures.push_back(WGPUFeatureName_PrimitiveIndex);
+  }
+  for (const WGPUFeatureName feature : RequestedFeatures)
+  {
+    if (std::find(RequiredFeatures.begin(), RequiredFeatures.end(), feature) ==
+        RequiredFeatures.end() &&
+      wgpuAdapterHasFeature(adapter, feature))
+    {
+      RequiredFeatures.push_back(feature);
+    }
   }
 }
 VTK_ABI_NAMESPACE_END

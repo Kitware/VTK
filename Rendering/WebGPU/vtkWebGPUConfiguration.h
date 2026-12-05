@@ -161,6 +161,16 @@ public:
   bool HasFeature(WGPUFeatureName feature);
 
   /**
+   * Ask for an optional device feature on top of the ones VTK requests itself.
+   *
+   * Every requested feature that the adapter supports is enabled when the device is created;
+   * HasFeature() tells afterwards which ones were. A request made once the device exists applies
+   * to the next device this configuration creates. This lets code that hands the device's
+   * resources to other graphics APIs, which needs implementation-specific features, opt in.
+   */
+  void RequestFeature(WGPUFeatureName feature);
+
+  /**
    * Initializes the class.
    * 1. This method creates a `WGPUInstance`.
    *    If a `WGPUInstance` was already created by a previous call to `Initialize`

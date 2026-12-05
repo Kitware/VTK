@@ -32,6 +32,8 @@ public:
 
   WGPULimits RequiredLimits = WGPU_LIMITS_INIT;
   std::vector<WGPUFeatureName> RequiredFeatures;
+  // Optional features asked for through vtkWebGPUConfiguration::RequestFeature().
+  std::vector<WGPUFeatureName> RequestedFeatures;
 
   // Buffers whose last reference must not be dropped inside a WebGPU callback.
   // See vtkWebGPUConfiguration::DeferBufferRelease.
@@ -59,7 +61,8 @@ public:
    * Stores the required features for querying the device in the RequiredFeatures vector of this
    * ConfigurationInternals.
    *
-   * Optional features are requested only when `adapter` reports support for them.
+   * Optional features, including the ones in RequestedFeatures, are requested only when `adapter`
+   * reports support for them.
    */
   void PopulateRequiredFeatures(WGPUAdapter adapter);
 };
