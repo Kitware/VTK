@@ -47,8 +47,8 @@ public:
   bool isCreated() const { return this->Surface != nullptr; }
 
   /**
-   * Copy the render window's last image into the IOSurface. When this returns true, the GPU has
-   * finished the copy.
+   * Copy the render window's last image into the IOSurface, with an alpha of 1. When this returns
+   * true, the GPU has finished the copy.
    */
   bool copyFromRenderWindow();
 

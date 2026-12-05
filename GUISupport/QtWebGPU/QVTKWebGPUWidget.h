@@ -166,10 +166,12 @@ private:
   Q_DISABLE_COPY(QVTKWebGPUWidget);
 
   /**
-   * Called at the end of every render of the render window. Schedules a repaint
-   * that hands the new image to Qt.
+   * Called at the end of every frame of the render window, on its
+   * WindowFrameEvent, unless the frame is not meant to be seen, as a render for
+   * a selection is not. Keeps the image and schedules a repaint that hands it
+   * to Qt.
    */
-  void renderWindowEnded(vtkObject* caller, unsigned long eventId, void* callData);
+  void renderWindowFrame(vtkObject* caller, unsigned long eventId, void* callData);
 
   bool Initialized = false;
   bool InPaint = false;
@@ -177,7 +179,7 @@ private:
   bool EnableHiDPI = true;
   int UnscaledDPI = 72;
   double CustomDevicePixelRatio = 0.0;
-  unsigned long EndEventObserverId = 0;
+  unsigned long FrameObserverId = 0;
   QCursor DefaultCursor;
 
   struct QVTKInternals;

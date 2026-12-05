@@ -60,6 +60,11 @@ bool QVTKWebGPUMetalTexture::create(vtkWebGPURenderWindow* renderWindow, int wid
     return false;
   }
   this->Surface = const_cast<void*>(static_cast<const void*>(surface));
+  // The widget is opaque, as QVTKOpenGLNativeWidget is, which sets the alpha of
+  // its framebuffer to 1. VTK leaves the alpha of the background at the
+  // renderers' background alpha, 0 by default, which would show in
+  // grabFramebuffer() and in a translucent window.
+  this->Shared->OpaqueOn();
   if (!this->Shared->ImportIOSurface(renderWindow, this->Surface))
   {
     this->release();

@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Tests that QVTKWebGPUWidget is composited like any other widget inside a
 // QMainWindow with a dock widget: it makes no widget native, a sibling placed
-// over it is drawn over it, and a new render shows up in the window. The image
-// Qt shows is the last one rendered, even when the render window was resized or
-// finalized since.
+// over it is drawn over it, and a new render shows up in the window, as does an
+// image drawn and framed without a render. The image Qt shows is the last one
+// rendered, even when the render window was resized or finalized since, or the
+// widget was hidden, and not the one of a render for a selection. The image is
+// opaque.
 //
 // With `--opengl`, Qt draws the window with OpenGL, so the image goes through
 // the CPU; otherwise it is copied on the GPU wherever vtkWebGPUSharedTexture
@@ -12,8 +14,16 @@
 
 #include "QVTKWebGPUWidget.h"
 
+#include "vtkActor.h"
+#include "vtkDataObject.h"
+#include "vtkHardwareSelector.h"
 #include "vtkLogger.h"
 #include "vtkNew.h"
+#include "vtkPolyDataMapper.h"
+#include "vtkProperty.h"
+#include "vtkSelection.h"
+#include "vtkSmartPointer.h"
+#include "vtkSphereSource.h"
 #include "vtkWebGPURenderWindow.h"
 #include "vtkWebGPURenderer.h"
 #include "vtkWebGPUSharedTexture.h"
@@ -33,6 +43,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <vector>
 
 namespace
 {
@@ -144,6 +155,7 @@ bool CheckWidgetColor(
   return CheckColor(image.pixelColor(inWindow), expected, what);
 }
 
+// Check the opaque colors in the middle of the top and bottom halves of `image`.
 bool CheckTopAndBottom(
   const QImage& image, const QColor& top, const QColor& bottom, const std::string& what)
 {
@@ -153,6 +165,15 @@ bool CheckTopAndBottom(
     return false;
   }
   const int x = image.width() / 2;
+  for (const int y : { image.height() / 4, 3 * image.height() / 4 })
+  {
+    const int alpha = image.pixelColor(x, y).alpha();
+    if (alpha != 255)
+    {
+      vtkLog(ERROR, << what << ": alpha " << alpha << " in an opaque image.");
+      return false;
+    }
+  }
   return CheckColor(image.pixelColor(x, image.height() / 4), top, what.c_str()) &&
     CheckColor(image.pixelColor(x, 3 * image.height() / 4), bottom, what.c_str());
 }
@@ -256,6 +277,31 @@ int TestQVTKWebGPUWidgetComposited(int argc, char* argv[])
     return EXIT_FAILURE;
   }
 
+  // An image drawn into the render window and shown with Frame(), with no render
+  // around it, as interactor styles draw rubber bands, shows up.
+  {
+    const int* size = renWin->GetSize();
+    // In the middle of the top half; VTK's rows go up.
+    const int x = size[0] / 2;
+    const int y = 3 * size[1] / 4;
+    const int half = 8;
+    std::vector<unsigned char> black(
+      static_cast<std::size_t>(2 * half + 1) * (2 * half + 1) * 4, 0);
+    for (std::size_t alpha = 3; alpha < black.size(); alpha += 4)
+    {
+      black[alpha] = 255;
+    }
+    paints = vtkWidget->Paints;
+    renWin->SetRGBACharPixelData(x - half, y - half, x + half, y + half, black.data(), 0);
+    renWin->Frame();
+    if (!WaitForPaint(vtkWidget, paints, "Frame()") ||
+      !CheckVTKColors(
+        vtkWidget, Qt::black, Qt::cyan, "VTK widget after SetRGBACharPixelData() and Frame()"))
+    {
+      return EXIT_FAILURE;
+    }
+  }
+
   // The render window follows the widget's size in device pixels.
   mainWindow.resize(500, 350);
   ProcessEventsAndWait(500);
@@ -321,6 +367,59 @@ int TestQVTKWebGPUWidgetComposited(int argc, char* argv[])
   }
   if (!WaitForPaint(vtkWidget, paints, "Render() before a resize") ||
     !CheckVTKColors(vtkWidget, Qt::green, Qt::white, "VTK widget after Render() and a resize"))
+  {
+    return EXIT_FAILURE;
+  }
+
+  // An image rendered while the widget is hidden shows up once it is shown.
+  vtkWidget->hide();
+  top->SetBackground(1.0, 1.0, 0.0);
+  bottom->SetBackground(0.0, 1.0, 1.0);
+  renWin->Render();
+  paints = vtkWidget->Paints;
+  vtkWidget->show();
+  if (!WaitForPaint(vtkWidget, paints, "show()") ||
+    !CheckVTKColors(vtkWidget, Qt::yellow, Qt::cyan, "VTK widget rendered while hidden"))
+  {
+    return EXIT_FAILURE;
+  }
+
+  // A point selection renders the scene again with the selector set, drawing
+  // only what can be picked. That render is not shown: a sphere that cannot be
+  // picked stays visible.
+  vtkNew<vtkSphereSource> sphere;
+  vtkNew<vtkPolyDataMapper> mapper;
+  mapper->SetInputConnection(sphere->GetOutputPort());
+  vtkNew<vtkActor> actor;
+  actor->SetMapper(mapper);
+  actor->GetProperty()->SetColor(1.0, 0.0, 0.0);
+  actor->PickableOff();
+  top->AddActor(actor);
+  top->ResetCamera();
+  paints = vtkWidget->Paints;
+  renWin->Render();
+  if (!WaitForPaint(vtkWidget, paints, "Render() with a sphere"))
+  {
+    return EXIT_FAILURE;
+  }
+  const QImage withSphere = vtkWidget->displayedImage();
+  const QColor sphereColor = withSphere.pixelColor(withSphere.width() / 2, withSphere.height() / 4);
+  if (sphereColor == QColor(Qt::yellow))
+  {
+    vtkLog(ERROR, << "The sphere does not show.");
+    return EXIT_FAILURE;
+  }
+  vtkNew<vtkHardwareSelector> selector;
+  selector->SetRenderer(top);
+  selector->SetFieldAssociation(vtkDataObject::FIELD_ASSOCIATION_POINTS);
+  const int* windowSize = renWin->GetSize();
+  selector->SetArea(0, 0, windowSize[0] - 1, windowSize[1] - 1);
+  vtkSmartPointer<vtkSelection> selection;
+  selection.TakeReference(selector->Select());
+  paints = vtkWidget->Paints;
+  vtkWidget->update();
+  if (!WaitForPaint(vtkWidget, paints, "update() after a selection") ||
+    !CheckVTKColors(vtkWidget, sphereColor, Qt::cyan, "VTK widget after a selection"))
   {
     return EXIT_FAILURE;
   }

@@ -16,10 +16,13 @@
 
 #include "QVTKInteractor.h"
 #include "QVTKInteractorAdapter.h"
+#include "vtkCollectionRange.h"
 #include "vtkCommand.h"
 #include "vtkInteractorStyleTrackballCamera.h"
 #include "vtkNew.h"
 #include "vtkObjectFactory.h"
+#include "vtkRenderer.h"
+#include "vtkRendererCollection.h"
 #include "vtkWebGPUConfiguration.h"
 #include "vtkWebGPURenderWindow.h"
 #include "vtkWebGPUSharedTexture.h"
@@ -198,8 +201,13 @@ struct QVTKWebGPUWidget::QVTKInternals
     const std::size_t rowBytes = static_cast<std::size_t>(width) * 4;
     for (int row = 0; row < height; ++row)
     {
-      std::memcpy(this->Image.scanLine(this->ImageBottomRowFirst ? row : height - 1 - row),
-        pixels + row * rowBytes, rowBytes);
+      uchar* line = this->Image.scanLine(this->ImageBottomRowFirst ? row : height - 1 - row);
+      std::memcpy(line, pixels + row * rowBytes, rowBytes);
+      // The widget is opaque; see QVTKWebGPUMetalTexture::create().
+      for (std::size_t alpha = 3; alpha < rowBytes; alpha += 4)
+      {
+        line[alpha] = 255;
+      }
     }
     delete[] pixels;
     return true;
@@ -285,8 +293,8 @@ QVTKWebGPUWidget::QVTKWebGPUWidget(QWidget* parentWdg, Qt::WindowFlags f)
   this->RenderWindow->SetUseOffScreenBuffers(true);
   // Lets the device share textures with Qt where the platform allows it.
   vtkWebGPUSharedTexture::RequestFeatures(this->RenderWindow->GetWGPUConfiguration());
-  this->EndEventObserverId = this->RenderWindow->AddObserver(
-    vtkCommand::EndEvent, this, &QVTKWebGPUWidget::renderWindowEnded);
+  this->FrameObserverId = this->RenderWindow->AddObserver(
+    vtkCommand::WindowFrameEvent, this, &QVTKWebGPUWidget::renderWindowFrame);
 
   // Create interactor adapter
   this->InteractorAdapter = std::make_unique<QVTKInteractorAdapter>(this);
@@ -320,7 +328,7 @@ QVTKWebGPUWidget::~QVTKWebGPUWidget()
 
   if (this->RenderWindow)
   {
-    this->RenderWindow->RemoveObserver(this->EndEventObserverId);
+    this->RenderWindow->RemoveObserver(this->FrameObserverId);
     this->RenderWindow->Finalize();
   }
 }
@@ -442,13 +450,21 @@ void QVTKWebGPUWidget::updateSize()
 }
 
 //------------------------------------------------------------------------------
-void QVTKWebGPUWidget::renderWindowEnded(vtkObject*, unsigned long, void*)
+void QVTKWebGPUWidget::renderWindowFrame(vtkObject*, unsigned long, void*)
 {
-  // A render into the back buffer that is not swapped, as the hardware selector
-  // does, is not meant to be seen.
+  // A frame in the back buffer that is not swapped is not meant to be seen. The
+  // OpenGL hardware selector renders so; the WebGPU one keeps swapping on, so a
+  // render for a selection is recognized by the selector set on its renderer.
   if (this->RenderWindow->GetDoubleBuffer() && !this->RenderWindow->GetSwapBuffers())
   {
     return;
+  }
+  for (vtkRenderer* renderer : vtk::Range(this->RenderWindow->GetRenderers()))
+  {
+    if (renderer->GetSelector() != nullptr)
+    {
+      return;
+    }
   }
 
   auto& internals = *this->Internals;

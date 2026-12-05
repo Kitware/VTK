@@ -30,7 +30,11 @@ that also holds an OpenGL widget must use OpenGL for this widget too:
   texture that holds the rendered image.
 - `vtkWebGPUSharedTexture` imports memory that another graphics API allocated,
   so far a macOS IOSurface, and copies the render window's image into it on the
-  GPU.
+  GPU. With `OpaqueOn()`, the copy sets every alpha to 1.
+- `vtkWebGPURenderWindow::Frame()` now invokes `vtkCommand::WindowFrameEvent`,
+  as `vtkGenericOpenGLRenderWindow` does. The widget takes each image on that
+  event, so an image drawn with `SetRGBACharPixelData()` and `Frame()`, such as
+  the rubber band of an interactor style, shows up too.
 
 ## Custom surfaces
 
