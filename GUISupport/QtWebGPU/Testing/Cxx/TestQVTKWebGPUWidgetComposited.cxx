@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Tests that QVTKWebGPUWidget is composited like any other widget inside a
 // QMainWindow with a dock widget: it makes no widget native, a sibling placed
-// over it is drawn over it, and a new render shows up in the window.
+// over it is drawn over it, and a new render shows up in the window. The image
+// Qt shows is the last one rendered, even when the render window was resized or
+// finalized since.
 //
 // With `--opengl`, Qt draws the window with OpenGL, so the image goes through
 // the CPU; otherwise it is copied on the GPU wherever vtkWebGPUSharedTexture
@@ -18,6 +20,7 @@
 
 #include <QApplication>
 #include <QDockWidget>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QImage>
 #include <QMainWindow>
@@ -25,9 +28,11 @@
 #include <QPixmap>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <rhi/qrhi.h>
 
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 namespace
 {
@@ -36,6 +41,72 @@ void ProcessEventsAndWait(int msec)
   QEventLoop loop;
   QTimer::singleShot(msec, &loop, SLOT(quit()));
   loop.exec();
+}
+
+// Counts the paints of the widget, and reads back the texture that Qt
+// composites, as it is, without painting.
+class TestWidget : public QVTKWebGPUWidget
+{
+public:
+  using QVTKWebGPUWidget::QVTKWebGPUWidget;
+
+  int Paints = 0;
+
+  QImage displayedImage() const
+  {
+    QRhi* rhi = this->rhi();
+    QRhiTexture* texture = this->colorTexture();
+    QRhiCommandBuffer* cb = nullptr;
+    if (rhi == nullptr || texture == nullptr ||
+      rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess)
+    {
+      return QImage();
+    }
+    QRhiReadbackResult result;
+    QRhiResourceUpdateBatch* batch = rhi->nextResourceUpdateBatch();
+    batch->readBackTexture(QRhiReadbackDescription(texture), &result);
+    cb->resourceUpdate(batch);
+    rhi->endOffscreenFrame();
+    if (result.format != QRhiTexture::RGBA8)
+    {
+      return QImage();
+    }
+    const QSize size = result.pixelSize;
+    QImage image(size, QImage::Format_RGBA8888);
+    const auto* pixels = reinterpret_cast<const uchar*>(result.data.constData());
+    const qsizetype rowBytes = static_cast<qsizetype>(size.width()) * 4;
+    for (int row = 0; row < size.height(); ++row)
+    {
+      // OpenGL puts the bottom row first.
+      const int sourceRow = rhi->isYUpInFramebuffer() ? size.height() - 1 - row : row;
+      std::memcpy(image.scanLine(row), pixels + sourceRow * rowBytes, rowBytes);
+    }
+    return image;
+  }
+
+protected:
+  void render(QRhiCommandBuffer* cb) override
+  {
+    ++this->Paints;
+    this->QVTKWebGPUWidget::render(cb);
+  }
+};
+
+// Process events until Qt paints the widget again.
+bool WaitForPaint(TestWidget* widget, int paintsBefore, const char* what)
+{
+  QElapsedTimer timer;
+  timer.start();
+  while (widget->Paints == paintsBefore && timer.elapsed() < 5000)
+  {
+    ProcessEventsAndWait(20);
+  }
+  if (widget->Paints == paintsBefore)
+  {
+    vtkLog(ERROR, << what << ": Qt did not paint the widget.");
+    return false;
+  }
+  return true;
 }
 
 QWidget* MakeColoredWidget(const QColor& color, QWidget* parent)
@@ -73,15 +144,26 @@ bool CheckWidgetColor(
   return CheckColor(image.pixelColor(inWindow), expected, what);
 }
 
-// Check the colors in the middle of the top and bottom halves of the image that
-// the VTK widget hands to Qt.
-bool CheckVTKColors(
-  QVTKWebGPUWidget* widget, const QColor& top, const QColor& bottom, const char* what)
+bool CheckTopAndBottom(
+  const QImage& image, const QColor& top, const QColor& bottom, const std::string& what)
 {
-  const QImage image = widget->grabFramebuffer();
+  if (image.isNull())
+  {
+    vtkLog(ERROR, << what << ": no image.");
+    return false;
+  }
   const int x = image.width() / 2;
-  return CheckColor(image.pixelColor(x, image.height() / 4), top, what) &&
-    CheckColor(image.pixelColor(x, 3 * image.height() / 4), bottom, what);
+  return CheckColor(image.pixelColor(x, image.height() / 4), top, what.c_str()) &&
+    CheckColor(image.pixelColor(x, 3 * image.height() / 4), bottom, what.c_str());
+}
+
+// Check the colors in the middle of the top and bottom halves of the image that
+// the VTK widget handed to Qt, then of the image of a new paint.
+bool CheckVTKColors(TestWidget* widget, const QColor& top, const QColor& bottom, const char* what)
+{
+  return CheckTopAndBottom(widget->displayedImage(), top, bottom, std::string(what)) &&
+    CheckTopAndBottom(
+      widget->grabFramebuffer(), top, bottom, std::string(what) + ", painted again");
 }
 }
 
@@ -101,7 +183,7 @@ int TestQVTKWebGPUWidgetComposited(int argc, char* argv[])
   auto* central = new QWidget(&mainWindow);
   auto* layout = new QVBoxLayout(central);
   layout->setContentsMargins(0, 0, 0, 0);
-  auto* vtkWidget = new QVTKWebGPUWidget(central);
+  auto* vtkWidget = new TestWidget(central);
   if (useOpenGL)
   {
     vtkWidget->setApi(QRhiWidget::Api::OpenGL);
@@ -162,12 +244,14 @@ int TestQVTKWebGPUWidgetComposited(int argc, char* argv[])
   }
   vtkLog(INFO, << "Image copied " << (expectZeroCopy ? "on the GPU" : "through the CPU") << '.');
 
-  // A render of the render window, not requested through Qt, shows up.
+  // A render of the render window, not requested through Qt, makes Qt paint
+  // the widget, which shows the new image.
   top->SetBackground(1.0, 1.0, 0.0);
   bottom->SetBackground(0.0, 1.0, 1.0);
+  int paints = vtkWidget->Paints;
   renWin->Render();
-  ProcessEventsAndWait(100);
-  if (!CheckVTKColors(vtkWidget, Qt::yellow, Qt::cyan, "VTK widget after Render()"))
+  if (!WaitForPaint(vtkWidget, paints, "Render()") ||
+    !CheckVTKColors(vtkWidget, Qt::yellow, Qt::cyan, "VTK widget after Render()"))
   {
     return EXIT_FAILURE;
   }
@@ -186,6 +270,57 @@ int TestQVTKWebGPUWidgetComposited(int argc, char* argv[])
     return EXIT_FAILURE;
   }
   if (!CheckVTKColors(vtkWidget, Qt::yellow, Qt::cyan, "VTK widget after resize"))
+  {
+    return EXIT_FAILURE;
+  }
+
+  // Once the render window is finalized, the widget keeps showing its last
+  // image when Qt paints it again.
+  renWin->Finalize();
+  paints = vtkWidget->Paints;
+  vtkWidget->update();
+  if (!WaitForPaint(vtkWidget, paints, "Finalize()") ||
+    !CheckVTKColors(vtkWidget, Qt::yellow, Qt::cyan, "VTK widget after Finalize()"))
+  {
+    return EXIT_FAILURE;
+  }
+
+  // Rendering again initializes the render window on a new device, which the
+  // widget shares the image with as it did with the first one.
+  top->SetBackground(0.0, 0.0, 1.0);
+  bottom->SetBackground(1.0, 0.0, 1.0);
+  paints = vtkWidget->Paints;
+  renWin->Render();
+  if (!WaitForPaint(vtkWidget, paints, "Render() after Finalize()") ||
+    !CheckVTKColors(vtkWidget, Qt::blue, Qt::magenta, "VTK widget after Finalize() and Render()"))
+  {
+    return EXIT_FAILURE;
+  }
+  if (vtkWidget->isZeroCopy() != expectZeroCopy)
+  {
+    vtkLog(ERROR, << "After Finalize(), the image was " << (vtkWidget->isZeroCopy() ? "" : "not ")
+                  << "copied on the GPU.");
+    return EXIT_FAILURE;
+  }
+
+  // With rendering disabled on the interactor, the application renders the
+  // render window itself. An image it renders right before the widget is
+  // resized, which Qt has not painted yet, still shows up, scaled to the new
+  // size. The widget is resized directly, so that it paints at once, while a
+  // resize of the window reaches it only once events are processed.
+  vtkWidget->interactor()->EnableRenderOff();
+  top->SetBackground(0.0, 1.0, 0.0);
+  bottom->SetBackground(1.0, 1.0, 1.0);
+  paints = vtkWidget->Paints;
+  renWin->Render();
+  vtkWidget->resize(vtkWidget->width() - 50, vtkWidget->height() - 30);
+  if (renWin->GetSize()[0] != static_cast<int>(vtkWidget->width() * dpr))
+  {
+    vtkLog(ERROR, << "The render window was not resized with the widget.");
+    return EXIT_FAILURE;
+  }
+  if (!WaitForPaint(vtkWidget, paints, "Render() before a resize") ||
+    !CheckVTKColors(vtkWidget, Qt::green, Qt::white, "VTK widget after Render() and a resize"))
   {
     return EXIT_FAILURE;
   }

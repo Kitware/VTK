@@ -20,6 +20,7 @@
 #include "vtkInteractorStyleTrackballCamera.h"
 #include "vtkNew.h"
 #include "vtkObjectFactory.h"
+#include "vtkWebGPUConfiguration.h"
 #include "vtkWebGPURenderWindow.h"
 #include "vtkWebGPUSharedTexture.h"
 
@@ -64,21 +65,43 @@ void EnsureWebGPUObjectFactoryPreference()
 }
 
 //------------------------------------------------------------------------------
+// The widget keeps the last image the render window rendered, its frame, from
+// the end of that render until the next one. What Qt shows then depends neither
+// on the state of the render window at paint time, which a resize or Finalize()
+// changes, nor on renders that are not meant to be seen. The frame is in an
+// IOSurface that Qt reads on the GPU when possible, in a QImage otherwise.
 struct QVTKWebGPUWidget::QVTKInternals
 {
-  // Size of the last image the render window rendered, in pixels.
-  QSize RenderedSize;
-  bool HasImage = false;
+  // Size of the frame in pixels; empty when there is none.
+  QSize FrameSize;
+  // The frame was not handed to Qt yet.
+  bool FrameIsNew = false;
   // The color texture was created in this paint and holds nothing yet.
   bool TextureIsNew = false;
+  // The frame is in the IOSurface rather than in Image.
   bool ZeroCopy = false;
+  QImage Image;
+  // Image has its bottom row first, as an OpenGL texture does, rather than its top row.
+  bool ImageBottomRowFirst = false;
 
 #ifdef __APPLE__
   // Off for good once the IOSurface cannot be set up, so that it is not retried every frame.
   bool TryMetal = true;
   QVTKWebGPUMetalTexture Metal;
+  // The IOSurface's texture on Qt's device.
   std::unique_ptr<QRhiTexture> MetalRhiTexture;
 #endif
+
+  bool hasFrame() const { return !this->FrameSize.isEmpty(); }
+
+  // Release the textures that belong to Qt's QRhi. The frame stays.
+  void releaseQtResources()
+  {
+#ifdef __APPLE__
+    this->MetalRhiTexture.reset();
+    this->Metal.releaseMetalTexture();
+#endif
+  }
 
   void releaseGPUCopy()
   {
@@ -86,69 +109,81 @@ struct QVTKWebGPUWidget::QVTKInternals
     this->MetalRhiTexture.reset();
     this->Metal.release();
 #endif
+    this->ZeroCopy = false;
   }
 
-  // Copy the image into `target` on the GPU. Returns false when that is not possible.
-  bool copyOnGPU(QRhi* rhi, vtkWebGPURenderWindow* renderWindow, QRhiTexture* target,
-    QRhiResourceUpdateBatch* batch)
+  // Keep the image that `renderWindow` just rendered. `rhi` is Qt's QRhi, or
+  // nullptr before the widget is first painted.
+  void keepFrame(QRhi* rhi, vtkWebGPURenderWindow* renderWindow)
+  {
+    this->FrameSize = QSize();
+    this->FrameIsNew = false;
+    this->Image = QImage();
+    const int* size = renderWindow->GetSize();
+    const QSize frameSize(size[0], size[1]);
+    // There is nothing to keep when the render did not happen, for instance
+    // because there is no device.
+    vtkWebGPUConfiguration* configuration = renderWindow->GetWGPUConfiguration();
+    if (frameSize.isEmpty() || configuration == nullptr || configuration->GetDevice() == nullptr ||
+      renderWindow->GetOffscreenColorAttachmentTexture() == nullptr)
+    {
+      this->releaseGPUCopy();
+      return;
+    }
+    this->ZeroCopy = this->copyOnGPU(rhi, renderWindow, frameSize);
+    if (!this->ZeroCopy && !this->copyThroughCPU(rhi, renderWindow, frameSize))
+    {
+      return;
+    }
+    this->FrameSize = frameSize;
+    this->FrameIsNew = true;
+  }
+
+  // Copy the image into the IOSurface. Returns false when that is not possible.
+  bool copyOnGPU(QRhi* rhi, vtkWebGPURenderWindow* renderWindow, const QSize& size)
   {
 #ifdef __APPLE__
-    if (!this->TryMetal || rhi->backend() != QRhi::Metal ||
+    if (!this->TryMetal || rhi == nullptr || rhi->backend() != QRhi::Metal ||
       !vtkWebGPUSharedTexture::IsIOSurfaceSupported(renderWindow))
     {
+      this->releaseGPUCopy();
       return false;
     }
-    const QSize size = this->RenderedSize;
-    if (!this->MetalRhiTexture || this->Metal.width() != size.width() ||
+    if (!this->Metal.isCreated() || this->Metal.width() != size.width() ||
       this->Metal.height() != size.height())
     {
       this->releaseGPUCopy();
-      const auto* handles = static_cast<const QRhiMetalNativeHandles*>(rhi->nativeHandles());
-      if (handles == nullptr ||
-        !this->Metal.create(handles->dev, renderWindow, size.width(), size.height()))
-      {
-        qWarning() << "QVTKWebGPUWidget: cannot share an IOSurface with Qt; reading every frame "
-                      "back to the CPU instead.";
-        this->TryMetal = false;
-        this->releaseGPUCopy();
-        return false;
-      }
-      this->MetalRhiTexture.reset(
-        rhi->newTexture(QRhiTexture::RGBA8, size, 1, QRhiTexture::UsedAsTransferSource));
-      if (!this->MetalRhiTexture->createFrom(
-            { static_cast<quint64>(reinterpret_cast<quintptr>(this->Metal.metalTexture())), 0 }))
-      {
-        qWarning() << "QVTKWebGPUWidget: Qt cannot use the IOSurface's Metal texture; reading "
-                      "every frame back to the CPU instead.";
-        this->TryMetal = false;
-        this->releaseGPUCopy();
-        return false;
-      }
+      this->Metal.create(renderWindow, size.width(), size.height());
     }
-    if (!this->Metal.copyFromRenderWindow())
+    // The copy fails when the render window's device changed since the import,
+    // for instance because it was finalized and initialized again. Import again.
+    if (this->Metal.isCreated() && !this->Metal.copyFromRenderWindow())
     {
-      // The render window's device changed since the import, for instance because it was
-      // finalized and initialized again. Import again next frame.
+      this->releaseGPUCopy();
+      this->Metal.create(renderWindow, size.width(), size.height());
+    }
+    if (!this->Metal.isCreated() || !this->Metal.copyFromRenderWindow())
+    {
+      qWarning() << "QVTKWebGPUWidget: cannot share an IOSurface with Qt; reading every frame "
+                    "back to the CPU instead.";
+      this->TryMetal = false;
       this->releaseGPUCopy();
       return false;
     }
-    batch->copyTexture(target, this->MetalRhiTexture.get());
     return true;
 #else
     (void)rhi;
     (void)renderWindow;
-    (void)target;
-    (void)batch;
+    (void)size;
     return false;
 #endif
   }
 
-  // Read the image back and upload it to `target`.
-  bool copyThroughCPU(QRhi* rhi, vtkWebGPURenderWindow* renderWindow, QRhiTexture* target,
-    QRhiResourceUpdateBatch* batch)
+  // Read the image back into Image.
+  bool copyThroughCPU(QRhi* rhi, vtkWebGPURenderWindow* renderWindow, const QSize& size)
   {
-    const int width = this->RenderedSize.width();
-    const int height = this->RenderedSize.height();
+    const int width = size.width();
+    const int height = size.height();
     // Rows come back bottom to top, as VTK orders them.
     unsigned char* pixels =
       renderWindow->GetRGBACharPixelData(0, 0, width - 1, height - 1, /*front=*/1);
@@ -156,18 +191,76 @@ struct QVTKWebGPUWidget::QVTKInternals
     {
       return false;
     }
-    // A texture that OpenGL renders into has its bottom row first, as VTK's pixels do. The
-    // other APIs put the top row first.
-    const bool bottomRowFirst = rhi->isYUpInFramebuffer();
-    QImage image(width, height, QImage::Format_RGBA8888);
+    // A texture that OpenGL renders into has its bottom row first, as VTK's
+    // pixels do. The other APIs put the top row first.
+    this->ImageBottomRowFirst = rhi != nullptr && rhi->isYUpInFramebuffer();
+    this->Image = QImage(width, height, QImage::Format_RGBA8888);
     const std::size_t rowBytes = static_cast<std::size_t>(width) * 4;
     for (int row = 0; row < height; ++row)
     {
-      std::memcpy(
-        image.scanLine(bottomRowFirst ? row : height - 1 - row), pixels + row * rowBytes, rowBytes);
+      std::memcpy(this->Image.scanLine(this->ImageBottomRowFirst ? row : height - 1 - row),
+        pixels + row * rowBytes, rowBytes);
     }
     delete[] pixels;
-    batch->uploadTexture(target, image);
+    return true;
+  }
+
+  // Copy the frame into `target`, which has the frame's size. Returns false
+  // when that is not possible.
+  bool copyFrame(QRhi* rhi, QRhiTexture* target, QRhiResourceUpdateBatch* batch)
+  {
+#ifdef __APPLE__
+    if (this->ZeroCopy)
+    {
+      if (!this->MetalRhiTexture)
+      {
+        const auto* handles = rhi->backend() == QRhi::Metal
+          ? static_cast<const QRhiMetalNativeHandles*>(rhi->nativeHandles())
+          : nullptr;
+        if (handles != nullptr && this->Metal.createMetalTexture(handles->dev))
+        {
+          this->MetalRhiTexture.reset(rhi->newTexture(
+            QRhiTexture::RGBA8, this->FrameSize, 1, QRhiTexture::UsedAsTransferSource));
+          if (!this->MetalRhiTexture->createFrom(
+                { static_cast<quint64>(reinterpret_cast<quintptr>(this->Metal.metalTexture())),
+                  0 }))
+          {
+            this->releaseQtResources();
+          }
+        }
+        if (!this->MetalRhiTexture)
+        {
+          qWarning() << "QVTKWebGPUWidget: Qt cannot use the IOSurface; reading every frame back "
+                        "to the CPU instead.";
+          this->TryMetal = false;
+          this->releaseGPUCopy();
+          this->FrameSize = QSize();
+          return false;
+        }
+      }
+      batch->copyTexture(target, this->MetalRhiTexture.get());
+      return true;
+    }
+#endif
+    if (this->Image.isNull())
+    {
+      return false;
+    }
+    if (this->ImageBottomRowFirst == rhi->isYUpInFramebuffer())
+    {
+      batch->uploadTexture(target, this->Image);
+      return true;
+    }
+    // The frame was read back before the widget was first painted, or for
+    // another QRhi.
+    const int height = this->Image.height();
+    QImage flipped(this->Image.size(), this->Image.format());
+    for (int row = 0; row < height; ++row)
+    {
+      std::memcpy(flipped.scanLine(row), this->Image.constScanLine(height - 1 - row),
+        static_cast<std::size_t>(this->Image.bytesPerLine()));
+    }
+    batch->uploadTexture(target, flipped);
     return true;
   }
 };
@@ -359,15 +452,17 @@ void QVTKWebGPUWidget::renderWindowEnded(vtkObject*, unsigned long, void*)
   }
 
   auto& internals = *this->Internals;
-  const int* size = this->RenderWindow->GetSize();
-  internals.RenderedSize = QSize(size[0], size[1]);
-  internals.HasImage = true;
-  // Qt's texture takes the size of the image, which is copied into it as is.
+  internals.keepFrame(this->rhi(), this->RenderWindow);
+  if (!internals.hasFrame())
+  {
+    return;
+  }
+  // Qt's texture takes the size of the frame, which is copied into it as is.
   // When the widget's size differs, because rendering is disabled after a
   // resize or a custom device pixel ratio is set, Qt scales the texture.
-  if (this->fixedColorBufferSize() != internals.RenderedSize)
+  if (this->fixedColorBufferSize() != internals.FrameSize)
   {
-    this->setFixedColorBufferSize(internals.RenderedSize);
+    this->setFixedColorBufferSize(internals.FrameSize);
   }
   this->DoRenderInPaint = false;
   if (!this->InPaint)
@@ -414,19 +509,23 @@ void QVTKWebGPUWidget::render(QRhiCommandBuffer* cb)
   QRhi* rhi = this->rhi();
   QRhiTexture* target = this->colorTexture();
   QRhiResourceUpdateBatch* batch = rhi->nextResourceUpdateBatch();
-  const int* size = this->RenderWindow->GetSize();
-  // The color attachment holds the last image only until the render window is
-  // resized; the texture takes the image's size at the next paint.
-  const bool canCopy = internals.HasImage && target != nullptr &&
-    target->pixelSize() == internals.RenderedSize &&
-    QSize(size[0], size[1]) == internals.RenderedSize;
-  if (canCopy)
+  // Copy the frame when it or the texture is new, once the texture has taken
+  // the frame's size.
+  if ((internals.FrameIsNew || textureIsNew) && internals.hasFrame() && target != nullptr &&
+    target->pixelSize() == internals.FrameSize)
   {
-    internals.ZeroCopy = internals.copyOnGPU(rhi, this->RenderWindow, target, batch);
-    if (internals.ZeroCopy || internals.copyThroughCPU(rhi, this->RenderWindow, target, batch))
+    if (internals.copyFrame(rhi, target, batch))
     {
+      internals.FrameIsNew = false;
       cb->resourceUpdate(batch);
       return;
+    }
+    if (!internals.hasFrame())
+    {
+      // Qt could not take the frame from the IOSurface; render one that goes
+      // through the CPU.
+      this->DoRenderInPaint = true;
+      this->update();
     }
   }
 
@@ -447,8 +546,8 @@ void QVTKWebGPUWidget::render(QRhiCommandBuffer* cb)
 void QVTKWebGPUWidget::releaseResources()
 {
   // Qt's QRhi is going away, for instance because the widget moves to another
-  // top-level window.
-  this->Internals->releaseGPUCopy();
+  // top-level window. The frame stays, for the next QRhi.
+  this->Internals->releaseQtResources();
 #ifdef __APPLE__
   this->Internals->TryMetal = true;
 #endif
@@ -457,8 +556,10 @@ void QVTKWebGPUWidget::releaseResources()
 //------------------------------------------------------------------------------
 void QVTKWebGPUWidget::resizeEvent(QResizeEvent* event)
 {
-  this->Superclass::resizeEvent(event);
+  // QRhiWidget paints right away on a resize; resize the render window first,
+  // as QOpenGLWidget calls resizeGL() before it paints.
   this->updateSize();
+  this->Superclass::resizeEvent(event);
 }
 
 //------------------------------------------------------------------------------

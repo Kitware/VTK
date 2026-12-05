@@ -46,11 +46,10 @@ QVTKWebGPUMetalTexture::~QVTKWebGPUMetalTexture()
 }
 
 //------------------------------------------------------------------------------
-bool QVTKWebGPUMetalTexture::create(
-  void* metalDevice, vtkWebGPURenderWindow* renderWindow, int width, int height)
+bool QVTKWebGPUMetalTexture::create(vtkWebGPURenderWindow* renderWindow, int width, int height)
 {
   this->release();
-  if (metalDevice == nullptr || renderWindow == nullptr || width <= 0 || height <= 0)
+  if (renderWindow == nullptr || width <= 0 || height <= 0)
   {
     return false;
   }
@@ -61,26 +60,6 @@ bool QVTKWebGPUMetalTexture::create(
     return false;
   }
   this->Surface = const_cast<void*>(static_cast<const void*>(surface));
-
-  id<MTLDevice> device = (QVTK_BRIDGE id<MTLDevice>)metalDevice;
-  MTLTextureDescriptor* descriptor =
-    [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
-                                                       width:static_cast<NSUInteger>(width)
-                                                      height:static_cast<NSUInteger>(height)
-                                                   mipmapped:NO];
-  descriptor.usage = MTLTextureUsageShaderRead;
-  id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor iosurface:surface plane:0];
-  if (texture == nil)
-  {
-    this->release();
-    return false;
-  }
-  this->MetalTexture = const_cast<void*>(CFBridgingRetain(texture));
-#if !__has_feature(objc_arc)
-  // CFBridgingRetain took a reference of its own.
-  [texture release];
-#endif
-
   if (!this->Shared->ImportIOSurface(renderWindow, this->Surface))
   {
     this->release();
@@ -94,12 +73,8 @@ bool QVTKWebGPUMetalTexture::create(
 //------------------------------------------------------------------------------
 void QVTKWebGPUMetalTexture::release()
 {
+  this->releaseMetalTexture();
   this->Shared->ReleaseResources();
-  if (this->MetalTexture != nullptr)
-  {
-    CFRelease(this->MetalTexture);
-    this->MetalTexture = nullptr;
-  }
   if (this->Surface != nullptr)
   {
     CFRelease(this->Surface);
@@ -113,6 +88,47 @@ void QVTKWebGPUMetalTexture::release()
 bool QVTKWebGPUMetalTexture::copyFromRenderWindow()
 {
   return this->Shared->CopyFromRenderWindow();
+}
+
+//------------------------------------------------------------------------------
+bool QVTKWebGPUMetalTexture::createMetalTexture(void* metalDevice)
+{
+  this->releaseMetalTexture();
+  if (this->Surface == nullptr || metalDevice == nullptr)
+  {
+    return false;
+  }
+
+  id<MTLDevice> device = (QVTK_BRIDGE id<MTLDevice>)metalDevice;
+  MTLTextureDescriptor* descriptor =
+    [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                       width:static_cast<NSUInteger>(this->Width)
+                                                      height:static_cast<NSUInteger>(this->Height)
+                                                   mipmapped:NO];
+  descriptor.usage = MTLTextureUsageShaderRead;
+  id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor
+                                                  iosurface:static_cast<IOSurfaceRef>(this->Surface)
+                                                      plane:0];
+  if (texture == nil)
+  {
+    return false;
+  }
+  this->MetalTexture = const_cast<void*>(CFBridgingRetain(texture));
+#if !__has_feature(objc_arc)
+  // CFBridgingRetain took a reference of its own.
+  [texture release];
+#endif
+  return true;
+}
+
+//------------------------------------------------------------------------------
+void QVTKWebGPUMetalTexture::releaseMetalTexture()
+{
+  if (this->MetalTexture != nullptr)
+  {
+    CFRelease(this->MetalTexture);
+    this->MetalTexture = nullptr;
+  }
 }
 
 VTK_ABI_NAMESPACE_END
