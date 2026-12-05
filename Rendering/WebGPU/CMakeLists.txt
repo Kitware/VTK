@@ -52,6 +52,7 @@ set(classes
   vtkWebGPUSSAAPass
   vtkWebGPUShaderDatabase
   vtkWebGPUShaderProperty
+  vtkWebGPUSharedTexture
   vtkWebGPUSkybox
   vtkWebGPUTexture
   vtkWebGPUTextureDeviceResource

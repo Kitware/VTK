@@ -584,6 +584,12 @@ WGPUTextureView vtkWebGPURenderWindow::GetOffscreenColorAttachmentView()
 }
 
 //------------------------------------------------------------------------------
+WGPUTexture vtkWebGPURenderWindow::GetOffscreenColorAttachmentTexture()
+{
+  return this->ColorAttachment.Texture;
+}
+
+//------------------------------------------------------------------------------
 WGPUTextureView vtkWebGPURenderWindow::GetHardwareSelectorAttachmentView()
 {
   return this->IdsAttachment.View;

@@ -293,6 +293,13 @@ public:
    * Get a view of the color attachment used in the offscreen render target.
    */
   WGPUTextureView GetOffscreenColorAttachmentView();
+
+  /**
+   * Get the color attachment used in the offscreen render target. Once a render has finished it
+   * holds the rendered image, in GetOffscreenColorTextureFormat(), with the first row at the top.
+   * It is recreated when the render window is resized.
+   */
+  WGPUTexture GetOffscreenColorAttachmentTexture();
   WGPUTextureView GetHardwareSelectorAttachmentView();
 
   /**

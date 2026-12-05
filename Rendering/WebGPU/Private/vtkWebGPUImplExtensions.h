@@ -61,6 +61,66 @@ typedef struct VTKWGPUDawnAdapterPropertiesPowerPreference
       /*.sType=*/VTK_WGPUSType_DawnAdapterPropertiesPowerPreference },                             \
       /*.powerPreference=*/WGPUPowerPreference_Undefined                                           \
   }
+
+// Shared texture memory: textures whose memory another graphics API allocated, such as a macOS
+// IOSurface. Used by vtkWebGPUSharedTexture.
+#define VTK_WGPUFeatureName_SharedTextureMemoryIOSurface ((WGPUFeatureName)0x00050024)
+#define VTK_WGPUFeatureName_SharedFenceMTLSharedEvent ((WGPUFeatureName)0x0005002A)
+#define VTK_WGPUSType_SharedTextureMemoryIOSurfaceDescriptor ((WGPUSType)0x00050023)
+
+typedef struct VTKWGPUSharedTextureMemoryImpl* VTKWGPUSharedTextureMemory;
+typedef struct VTKWGPUSharedFenceImpl* VTKWGPUSharedFence;
+
+typedef struct VTKWGPUSharedTextureMemoryDescriptor
+{
+  WGPUChainedStruct* nextInChain;
+  WGPUStringView label;
+} VTKWGPUSharedTextureMemoryDescriptor;
+
+// Chained onto VTKWGPUSharedTextureMemoryDescriptor.
+typedef struct VTKWGPUSharedTextureMemoryIOSurfaceDescriptor
+{
+  WGPUChainedStruct chain;
+  void* ioSurface;
+  WGPUBool allowStorageBinding;
+} VTKWGPUSharedTextureMemoryIOSurfaceDescriptor;
+
+typedef struct VTKWGPUSharedTextureMemoryBeginAccessDescriptor
+{
+  WGPUChainedStruct* nextInChain;
+  WGPUBool concurrentRead;
+  WGPUBool initialized;
+  size_t fenceCount;
+  VTKWGPUSharedFence const* fences;
+  size_t signaledValueCount;
+  uint64_t const* signaledValues;
+} VTKWGPUSharedTextureMemoryBeginAccessDescriptor;
+
+typedef struct VTKWGPUSharedTextureMemoryEndAccessState
+{
+  WGPUChainedStruct* nextInChain;
+  WGPUBool initialized;
+  size_t fenceCount;
+  VTKWGPUSharedFence const* fences;
+  size_t signaledValueCount;
+  uint64_t const* signaledValues;
+} VTKWGPUSharedTextureMemoryEndAccessState;
+
+// Not part of the proc dispatch table; resolve them by name from the loaded library.
+typedef VTKWGPUSharedTextureMemory (*VTKWGPUProcDeviceImportSharedTextureMemory)(
+  WGPUDevice device, VTKWGPUSharedTextureMemoryDescriptor const* descriptor);
+typedef WGPUTexture (*VTKWGPUProcSharedTextureMemoryCreateTexture)(
+  VTKWGPUSharedTextureMemory sharedTextureMemory, WGPUTextureDescriptor const* descriptor);
+typedef WGPUStatus (*VTKWGPUProcSharedTextureMemoryBeginAccess)(
+  VTKWGPUSharedTextureMemory sharedTextureMemory, WGPUTexture texture,
+  VTKWGPUSharedTextureMemoryBeginAccessDescriptor const* descriptor);
+typedef WGPUStatus (*VTKWGPUProcSharedTextureMemoryEndAccess)(
+  VTKWGPUSharedTextureMemory sharedTextureMemory, WGPUTexture texture,
+  VTKWGPUSharedTextureMemoryEndAccessState* descriptor);
+typedef void (*VTKWGPUProcSharedTextureMemoryEndAccessStateFreeMembers)(
+  VTKWGPUSharedTextureMemoryEndAccessState state);
+typedef void (*VTKWGPUProcSharedTextureMemoryRelease)(
+  VTKWGPUSharedTextureMemory sharedTextureMemory);
 #endif // VTK_USE_DAWN_WEBGPU
 
 #endif

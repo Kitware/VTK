@@ -97,6 +97,12 @@ if (NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
     TestSlangShaderTools.cxx,NO_DATA,NO_VALID)
 endif ()
 
+# IOSurfaces are imported through a Dawn extension.
+if (APPLE AND VTK_USE_DAWN_WEBGPU)
+  vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
+    TestWebGPUSharedTextureIOSurface.cxx,NO_DATA,NO_VALID,NO_SERDES)
+endif ()
+
 vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   --verify
   TestComputeTriangulationVerifyPointIds,TestComputeTriangulation.cxx,NO_DATA,NO_VALID)
@@ -107,6 +113,13 @@ if (NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten" AND TARGET VTK::RenderingOpenGL2
 endif ()
 
 vtk_test_cxx_executable(vtkRenderingWebGPUCxxTests tests)
+
+if (APPLE AND VTK_USE_DAWN_WEBGPU)
+  target_link_libraries(vtkRenderingWebGPUCxxTests
+    PRIVATE
+      "-framework CoreFoundation"
+      "-framework IOSurface")
+endif ()
 
 set_property(TEST
   VTK::RenderingWebGPUCxx-TestComputeOcclusionCullingSkyboxBlur
