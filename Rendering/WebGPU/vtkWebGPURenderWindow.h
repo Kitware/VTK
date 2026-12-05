@@ -303,6 +303,14 @@ public:
   WGPUTextureView GetOffscreenColorAttachmentView();
 
   /**
+   * Get the size in pixels of the color attachment used in the offscreen render target, which
+   * holds the last image; 0 by 0 when there is none. The attachment takes the window's size at the
+   * start of a render or of SetPixelData(), so after a resize it keeps the old size until then,
+   * while GetActualSize() reports the new one.
+   */
+  void GetOffscreenColorAttachmentSize(int size[2]);
+
+  /**
    * Get the color attachment used in the offscreen render target. Once a render has finished it
    * holds the rendered image, in GetOffscreenColorTextureFormat(), with the first row at the top.
    * It is recreated when the render window is resized.
@@ -504,7 +512,6 @@ private:
    * after the main rasterization pass
    */
   void PostRasterizationRender();
-  void GetOffscreenColorAttachmentSize(int size[2]);
 
   struct ComponentMapping
   {
