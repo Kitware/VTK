@@ -75,6 +75,10 @@ void EnsureWebGPUObjectFactoryPreference()
 // IOSurface that Qt reads on the GPU when possible, in a QImage otherwise.
 struct QVTKWebGPUWidget::QVTKInternals
 {
+  // Qt's QRhi from initialize() to releaseResources(), the only time a frame
+  // may use it outside of render(). Qt keeps returning the old one from rhi()
+  // after releasing it, for instance once the widget moved to another window.
+  QRhi* Rhi = nullptr;
   // Size of the frame in pixels; empty when there is none.
   QSize FrameSize;
   // The frame was not handed to Qt yet.
@@ -122,7 +126,9 @@ struct QVTKWebGPUWidget::QVTKInternals
     this->FrameSize = QSize();
     this->FrameIsNew = false;
     this->Image = QImage();
-    const int* size = renderWindow->GetSize();
+    // The size of the color attachment. GetSize() multiplies it by the tile
+    // scale, which vtkWindowToImageFilter raises to capture an enlarged image.
+    const int* size = renderWindow->GetActualSize();
     const QSize frameSize(size[0], size[1]);
     // There is nothing to keep when the render did not happen, for instance
     // because there is no device.
@@ -152,20 +158,18 @@ struct QVTKWebGPUWidget::QVTKInternals
       this->releaseGPUCopy();
       return false;
     }
-    if (!this->Metal.isCreated() || this->Metal.width() != size.width() ||
-      this->Metal.height() != size.height())
+    bool copied = this->Metal.isCreated() && this->Metal.width() == size.width() &&
+      this->Metal.height() == size.height() && this->Metal.copyFromRenderWindow();
+    if (!copied)
     {
+      // There is no IOSurface of that size yet, or the copy failed because the
+      // render window's device changed since the import, for instance because
+      // it was finalized and initialized again. Import a new one.
       this->releaseGPUCopy();
-      this->Metal.create(renderWindow, size.width(), size.height());
+      copied = this->Metal.create(renderWindow, size.width(), size.height()) &&
+        this->Metal.copyFromRenderWindow();
     }
-    // The copy fails when the render window's device changed since the import,
-    // for instance because it was finalized and initialized again. Import again.
-    if (this->Metal.isCreated() && !this->Metal.copyFromRenderWindow())
-    {
-      this->releaseGPUCopy();
-      this->Metal.create(renderWindow, size.width(), size.height());
-    }
-    if (!this->Metal.isCreated() || !this->Metal.copyFromRenderWindow())
+    if (!copied)
     {
       qWarning() << "QVTKWebGPUWidget: cannot share an IOSurface with Qt; reading every frame "
                     "back to the CPU instead.";
@@ -468,7 +472,7 @@ void QVTKWebGPUWidget::renderWindowFrame(vtkObject*, unsigned long, void*)
   }
 
   auto& internals = *this->Internals;
-  internals.keepFrame(this->rhi(), this->RenderWindow);
+  internals.keepFrame(internals.Rhi, this->RenderWindow);
   if (!internals.hasFrame())
   {
     return;
@@ -490,6 +494,7 @@ void QVTKWebGPUWidget::renderWindowFrame(vtkObject*, unsigned long, void*)
 //------------------------------------------------------------------------------
 void QVTKWebGPUWidget::initialize(QRhiCommandBuffer*)
 {
+  this->Internals->Rhi = this->rhi();
   this->Internals->TextureIsNew = true;
 }
 
@@ -562,8 +567,10 @@ void QVTKWebGPUWidget::render(QRhiCommandBuffer* cb)
 void QVTKWebGPUWidget::releaseResources()
 {
   // Qt's QRhi is going away, for instance because the widget moves to another
-  // top-level window. The frame stays, for the next QRhi.
+  // top-level window. The frame stays, for the next QRhi; until then, frames
+  // go through the CPU.
   this->Internals->releaseQtResources();
+  this->Internals->Rhi = nullptr;
 #ifdef __APPLE__
   this->Internals->TryMetal = true;
 #endif

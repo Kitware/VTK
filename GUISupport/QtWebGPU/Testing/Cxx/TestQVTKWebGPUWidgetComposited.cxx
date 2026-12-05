@@ -6,7 +6,7 @@
 // image drawn and framed without a render. The image Qt shows is the last one
 // rendered, even when the render window was resized or finalized since, or the
 // widget was hidden, and not the one of a render for a selection. The image is
-// opaque.
+// opaque. The widget survives a move to another top-level window.
 //
 // With `--opengl`, Qt draws the window with OpenGL, so the image goes through
 // the CPU; otherwise it is copied on the GPU wherever vtkWebGPUSharedTexture
@@ -17,6 +17,7 @@
 #include "vtkActor.h"
 #include "vtkDataObject.h"
 #include "vtkHardwareSelector.h"
+#include "vtkImageData.h"
 #include "vtkLogger.h"
 #include "vtkNew.h"
 #include "vtkPolyDataMapper.h"
@@ -27,6 +28,7 @@
 #include "vtkWebGPURenderWindow.h"
 #include "vtkWebGPURenderer.h"
 #include "vtkWebGPUSharedTexture.h"
+#include "vtkWindowToImageFilter.h"
 
 #include <QApplication>
 #include <QDockWidget>
@@ -302,6 +304,36 @@ int TestQVTKWebGPUWidgetComposited(int argc, char* argv[])
     }
   }
 
+  // A capture enlarged by vtkWindowToImageFilter renders tiles of the window's
+  // size while GetSize() reports the enlarged size. The widget takes each tile
+  // as it is, as QVTKOpenGLNativeWidget shows it, then the next render.
+  {
+    vtkNew<vtkWindowToImageFilter> capture;
+    capture->SetInput(renWin);
+    capture->SetScale(2);
+    capture->Update();
+    const int* dimensions = capture->GetOutput()->GetDimensions();
+    const int* actualSize = renWin->GetActualSize();
+    if (dimensions[0] != 2 * actualSize[0] || dimensions[1] != 2 * actualSize[1])
+    {
+      vtkLog(ERROR, << "The enlarged capture is " << dimensions[0] << "x" << dimensions[1]);
+      return EXIT_FAILURE;
+    }
+    if (vtkWidget->isZeroCopy() != expectZeroCopy)
+    {
+      vtkLog(ERROR, << "During an enlarged capture, the image was "
+                    << (vtkWidget->isZeroCopy() ? "" : "not ") << "copied on the GPU.");
+      return EXIT_FAILURE;
+    }
+    paints = vtkWidget->Paints;
+    renWin->Render();
+    if (!WaitForPaint(vtkWidget, paints, "Render() after an enlarged capture") ||
+      !CheckVTKColors(vtkWidget, Qt::yellow, Qt::cyan, "VTK widget after an enlarged capture"))
+    {
+      return EXIT_FAILURE;
+    }
+  }
+
   // The render window follows the widget's size in device pixels.
   mainWindow.resize(500, 350);
   ProcessEventsAndWait(500);
@@ -422,6 +454,59 @@ int TestQVTKWebGPUWidgetComposited(int argc, char* argv[])
     !CheckVTKColors(vtkWidget, sphereColor, Qt::cyan, "VTK widget after a selection"))
   {
     return EXIT_FAILURE;
+  }
+
+  // Moved to another top-level window, the widget takes that window's QRhi. A
+  // render before Qt paints it there must not use the QRhi of the window it
+  // left, which goes away with that window.
+  {
+    vtkNew<vtkWebGPURenderer> renderer;
+    renderer->SetBackground(0.0, 1.0, 0.0);
+    QWidget secondWindow;
+    secondWindow.resize(200, 150);
+    auto* firstWindow = new QWidget;
+    firstWindow->resize(200, 150);
+    auto* moved = new TestWidget(firstWindow);
+    if (useOpenGL)
+    {
+      moved->setApi(QRhiWidget::Api::OpenGL);
+    }
+    moved->resize(200, 150);
+    moved->renderWindow()->AddRenderer(renderer);
+    firstWindow->show();
+    if (!WaitForPaint(moved, 0, "Second widget") ||
+      !CheckVTKColors(moved, Qt::green, Qt::green, "Second widget"))
+    {
+      delete firstWindow;
+      return EXIT_FAILURE;
+    }
+    moved->setParent(&secondWindow);
+    delete firstWindow;
+    renderer->SetBackground(1.0, 1.0, 1.0);
+    moved->renderWindow()->Render();
+    paints = moved->Paints;
+    moved->show();
+    secondWindow.show();
+    if (!WaitForPaint(moved, paints, "Second widget after a move") ||
+      !CheckVTKColors(moved, Qt::white, Qt::white, "Second widget after a move"))
+    {
+      return EXIT_FAILURE;
+    }
+    // The next frames take the GPU path again where it applies.
+    renderer->SetBackground(0.0, 0.0, 1.0);
+    paints = moved->Paints;
+    moved->renderWindow()->Render();
+    if (!WaitForPaint(moved, paints, "Render() after a move") ||
+      !CheckVTKColors(moved, Qt::blue, Qt::blue, "Second widget after a move and Render()"))
+    {
+      return EXIT_FAILURE;
+    }
+    if (moved->isZeroCopy() != expectZeroCopy)
+    {
+      vtkLog(ERROR, << "After a move, the image was " << (moved->isZeroCopy() ? "" : "not ")
+                    << "copied on the GPU.");
+      return EXIT_FAILURE;
+    }
   }
 
   return EXIT_SUCCESS;
