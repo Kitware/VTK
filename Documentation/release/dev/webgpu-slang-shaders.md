@@ -80,3 +80,8 @@ only: it is not the actor's color texture, and it can be 1D or 3D.
   compiling the same shaders. Shader properties with search paths
   (`AddSlangSearchPath`) are not cached, because the key cannot cover the
   imported files. VTK reads the variable once per process.
+
+`vtkWebGPURenderPipelineCache::GetPipelineKey()`, `CreateRenderPipeline()` and
+`CreateRenderPipelineAsync()` take an optional layout key, for bind group
+entries that the shader sources do not determine, such as an actor's Slang
+parameters and textures.

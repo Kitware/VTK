@@ -2600,20 +2600,18 @@ void vtkWebGPUPolyDataMapper::SetupGraphicsPipelines(
         fragmentShaderSource = std::move(slangShaders);
       }
     }
+    // The actor's Slang parameters and textures add group 1 entries that the shader
+    // source alone does not determine, so they go into the key.
     const std::string& actorLayout = wgpuActor->Internals->Slang.LayoutSignature;
-    if (!actorLayout.empty())
-    {
-      fragmentShaderSource += "\n// vtkWebGPUActor group 1 entries:" + actorLayout + "\n";
-    }
     // generate a unique key for the pipeline descriptor and shader source pointer
     this->GraphicsPipelineKeys[i] = wgpuPipelineCache->GetPipelineKey(
-      (&descriptor), vertexShaderSource.c_str(), fragmentShaderSource.c_str());
+      (&descriptor), vertexShaderSource.c_str(), fragmentShaderSource.c_str(), actorLayout);
 
     // create a pipeline if it does not already exist
     if (wgpuPipelineCache->GetRenderPipeline(this->GraphicsPipelineKeys[i]) == nullptr)
     {
-      wgpuPipelineCache->CreateRenderPipelineAsync(
-        (&descriptor), wgpuRenderWindow, vertexShaderSource.c_str(), fragmentShaderSource.c_str());
+      wgpuPipelineCache->CreateRenderPipelineAsync((&descriptor), wgpuRenderWindow,
+        vertexShaderSource.c_str(), fragmentShaderSource.c_str(), actorLayout);
     }
 
     this->PointSelectionDepthKeys[i].clear();
@@ -2633,17 +2631,13 @@ void vtkWebGPUPolyDataMapper::SetupGraphicsPipelines(
           depthFragmentShaderSource = std::move(slangShaders);
         }
       }
-      if (!actorLayout.empty())
-      {
-        depthFragmentShaderSource += "\n// vtkWebGPUActor group 1 entries:" + actorLayout + "\n";
-      }
       this->BuildingPointSelectionDepthPass = false;
-      this->PointSelectionDepthKeys[i] = wgpuPipelineCache->GetPipelineKey(
-        (&descriptor), depthVertexShaderSource.c_str(), depthFragmentShaderSource.c_str());
+      this->PointSelectionDepthKeys[i] = wgpuPipelineCache->GetPipelineKey((&descriptor),
+        depthVertexShaderSource.c_str(), depthFragmentShaderSource.c_str(), actorLayout);
       if (wgpuPipelineCache->GetRenderPipeline(this->PointSelectionDepthKeys[i]) == nullptr)
       {
         wgpuPipelineCache->CreateRenderPipeline((&descriptor), wgpuRenderWindow,
-          depthVertexShaderSource.c_str(), depthFragmentShaderSource.c_str());
+          depthVertexShaderSource.c_str(), depthFragmentShaderSource.c_str(), actorLayout);
       }
     }
   }
