@@ -403,6 +403,20 @@ int TestQVTKWebGPUWidgetComposited(int argc, char* argv[])
     return EXIT_FAILURE;
   }
 
+  // Enlarged, the render window has the widget's new size, but nothing rendered
+  // at that size: its image is still of the old size. A frame without a render,
+  // as a rubber band can draw, leaves the widget's image as it is rather than
+  // reading past the old image.
+  vtkWidget->resize(vtkWidget->width() + 100, vtkWidget->height() + 60);
+  renWin->Frame();
+  paints = vtkWidget->Paints;
+  vtkWidget->update();
+  if (!WaitForPaint(vtkWidget, paints, "update() after a resize and Frame()") ||
+    !CheckVTKColors(vtkWidget, Qt::green, Qt::white, "VTK widget after a resize and Frame()"))
+  {
+    return EXIT_FAILURE;
+  }
+
   // An image rendered while the widget is hidden shows up once it is shown.
   vtkWidget->hide();
   top->SetBackground(1.0, 1.0, 0.0);

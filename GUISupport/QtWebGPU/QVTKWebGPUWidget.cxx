@@ -79,6 +79,8 @@ struct QVTKWebGPUWidget::QVTKInternals
   // may use it outside of render(). Qt keeps returning the old one from rhi()
   // after releasing it, for instance once the widget moved to another window.
   QRhi* Rhi = nullptr;
+  // Size of the render window's color attachment, as of the last render.
+  QSize AttachmentSize;
   // Size of the frame in pixels; empty when there is none.
   QSize FrameSize;
   // The frame was not handed to Qt yet.
@@ -469,6 +471,20 @@ void QVTKWebGPUWidget::renderWindowFrame(vtkObject*, unsigned long, void*)
     {
       return;
     }
+  }
+
+  // The color attachment takes the window's size at the start of each render.
+  // A frame drawn without a render after a resize, as a rubber band can be, is
+  // still of the old size, which the window no longer reports; keep the image
+  // shown until the next render.
+  const int* actualSize = this->RenderWindow->GetActualSize();
+  if (this->RenderWindow->CheckInRenderStatus())
+  {
+    this->Internals->AttachmentSize = QSize(actualSize[0], actualSize[1]);
+  }
+  else if (this->Internals->AttachmentSize != QSize(actualSize[0], actualSize[1]))
+  {
+    return;
   }
 
   auto& internals = *this->Internals;
