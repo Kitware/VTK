@@ -100,6 +100,7 @@
 #include "vtkObject.h"
 #include "vtkRenderingCoreModule.h" // For export macro
 
+#include <map>    // for std::map
 #include <string> // for std::string
 
 VTK_ABI_NAMESPACE_BEGIN
@@ -254,6 +255,24 @@ public:
    * Returns the number of props rendered.
    */
   int Render(vtkRenderer* renderer, vtkProp** propArray, int propArrayCount);
+
+  ///@{
+  /**
+   * Called in place of Render() by a render pass that draws the buffer of the
+   * current pass for all props at once, as a ray tracing backend does.
+   *
+   * RegisterProps() registers the props that take part in the current pass
+   * without rendering them. The props are those of \c propArray, or those of
+   * the pick list of the renderer when it has one. It returns the id of each
+   * registered prop. The ACTOR_PASS buffer holds that id plus one in the pixels
+   * that show the prop, and zero in the other pixels.
+   *
+   * CapturePass() saves the buffer of the current pass once it is drawn. The
+   * ids in the buffer are final, so the props do not get to process it.
+   */
+  VTK_WRAPEXCLUDE std::map<vtkProp*, int> RegisterProps(vtkProp** propArray, int propArrayCount);
+  void CapturePass();
+  ///@}
 
   ///@{
   /**

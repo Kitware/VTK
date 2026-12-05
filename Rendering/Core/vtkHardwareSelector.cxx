@@ -12,6 +12,7 @@
 #include "vtkMapper.h"
 #include "vtkObjectFactory.h"
 #include "vtkProp.h"
+#include "vtkPropCollection.h"
 #include "vtkRange.h"
 #include "vtkRenderWindow.h"
 #include "vtkRenderer.h"
@@ -23,6 +24,7 @@
 #include <cassert>
 #include <map>
 #include <set>
+#include <vector>
 
 #define ID_OFFSET 1
 
@@ -755,6 +757,49 @@ int vtkHardwareSelector::Render(vtkRenderer* renderer, vtkProp** propArray, int 
   this->ProcessPixelBuffers();
 
   return propsRendered;
+}
+
+//------------------------------------------------------------------------------
+std::map<vtkProp*, int> vtkHardwareSelector::RegisterProps(vtkProp** propArray, int propArrayCount)
+{
+  std::vector<vtkProp*> props(propArray, propArray + propArrayCount);
+  if (this->Renderer->PickFromProps)
+  {
+    props.clear();
+    vtkCollectionSimpleIterator pit;
+    vtkPropCollection* pickFromProps = this->Renderer->PickFromProps;
+    for (pickFromProps->InitTraversal(pit); vtkProp* prop = pickFromProps->GetNextProp(pit);)
+    {
+      if (prop->GetVisibility())
+      {
+        props.push_back(prop);
+      }
+    }
+  }
+
+  std::map<vtkProp*, int> propIds;
+  for (int i = 0; i < static_cast<int>(props.size()); i++)
+  {
+    if (!props[i]->GetPickable() ||
+      !IsPropCompatibleWithSelectorPass(props[i], PassTypes(this->CurrentPass)))
+    {
+      continue;
+    }
+    const int propId = this->GetPropID(i, props[i]);
+    this->Internals->Props[propId] = props[i];
+    propIds[props[i]] = propId;
+  }
+  return propIds;
+}
+
+//------------------------------------------------------------------------------
+void vtkHardwareSelector::CapturePass()
+{
+  this->SavePixelBuffer(this->CurrentPass);
+  if (this->CurrentPass == ACTOR_PASS)
+  {
+    this->BuildPropHitList(this->RawPixBuffer[this->CurrentPass]);
+  }
 }
 
 //------------------------------------------------------------------------------
