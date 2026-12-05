@@ -167,6 +167,13 @@ that the above condition is always met on all supported platforms.
     the module at configure time when it can run target executables. With
     `VTK_USE_SLANG` off, the WebGPU backend renders with its WGSL shaders and
     requests for Slang shading report that Slang is unavailable.
+  * `VTK_QTWEBGPU_USE_QRHIWIDGET` (default `ON`; requires the
+    `VTK::GUISupportQtWebGPU` module and Qt 6.7 or newer): Make
+    `QVTKWebGPUWidget` a `QRhiWidget`, which shares each image with Qt on the
+    GPU where it can. It needs Qt's private Gui module, which some
+    distributions package separately; configuration fails if it is not found.
+    When off, or with an older Qt, `QVTKWebGPUWidget` is a `QWidget` that
+    reads every image back to the CPU.
   * `VTK_DEFAULT_RENDER_WINDOW_OFFSCREEN` (default `OFF`): Whether to default
     to offscreen render windows by default or not.
   * `VTK_USE_OPENGL_DELAYED_LOAD` (default `OFF`; requires Windows and CMake >=
