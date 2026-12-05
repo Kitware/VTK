@@ -25,7 +25,8 @@
  * The class is abstract: a library subclasses it. Every subclass has the type
  * id VTK_EXTERNAL_DATA_OBJECT; algorithms tell the subclasses apart by
  * IsDataType(), which a subclass whose types are not C++ classes overrides
- * (with GetDataTypeName()).
+ * (with GetDataTypeName()). Such a subclass also keeps its type through
+ * NewInstance(), ShallowCopy() and DeepCopy() (see vtkDataObject::IsDataType()).
  *
  * @sa
  * vtkDataObjectSummary vtkExternalDataToDataObject

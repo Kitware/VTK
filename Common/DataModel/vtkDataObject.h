@@ -129,6 +129,12 @@ public:
    * IsA(), which SafeDownCast() relies on, answers for C++ classes only.
    * vtkDataObjectTypes makes only C++ classes, so an algorithm whose output
    * port's DATA_TYPE_NAME() is not one makes its output in REQUEST_DATA_OBJECT.
+   *
+   * A subclass whose type is not a C++ class keeps it through NewInstance()
+   * (by overriding NewInstanceInternal(), with vtkAbstractTypeMacro in place of
+   * vtkTypeMacro), ShallowCopy() and DeepCopy(). Filters that keep their input's
+   * type make their output with NewInstance(), and the next filter checks the
+   * output's type before any data is copied into it.
    */
   virtual bool IsDataType(const char* name) { return this->IsA(name) != 0; }
 

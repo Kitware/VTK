@@ -151,12 +151,14 @@ private:
 vtkStandardNewMacro(vtkTestExternalPoints);
 
 // A data object whose type is not a C++ class, as a Python subclass's is: the type
-// name is data, so objects of one C++ class can be of different types.
+// name is data, so objects of one C++ class can be of different types. NewInstance(),
+// ShallowCopy() and DeepCopy() keep the type.
 class vtkTestExternalTyped : public vtkExternalDataObject
 {
 public:
   static vtkTestExternalTyped* New();
-  vtkTypeMacro(vtkTestExternalTyped, vtkExternalDataObject);
+  // vtkTypeMacro without NewInstanceInternal(), which this class defines.
+  vtkAbstractTypeMacro(vtkTestExternalTyped, vtkExternalDataObject);
 
   std::string TypeName;
 
@@ -180,7 +182,23 @@ public:
     }
   }
 
+  void DeepCopy(vtkDataObject* source) override
+  {
+    this->Superclass::DeepCopy(source);
+    if (auto* other = vtkTestExternalTyped::SafeDownCast(source))
+    {
+      this->TypeName = other->TypeName;
+    }
+  }
+
 protected:
+  vtkObjectBase* NewInstanceInternal() const override
+  {
+    vtkTestExternalTyped* made = vtkTestExternalTyped::New();
+    made->TypeName = this->TypeName;
+    return made;
+  }
+
   vtkTestExternalTyped() = default;
   ~vtkTestExternalTyped() override = default;
 
@@ -411,6 +429,11 @@ bool TestDataTypes()
   CHECK(!mesh->IsDataType("test.lines"));
   CHECK(!mesh->IsA("test.mesh"));
   CHECK(std::strcmp(mesh->GetDataTypeName(), "test.mesh") == 0);
+  vtkSmartPointer<vtkDataObject> made = vtkSmartPointer<vtkDataObject>::Take(mesh->NewInstance());
+  CHECK(made->IsDataType("test.mesh"));
+  vtkNew<vtkTestExternalTyped> deep;
+  deep->DeepCopy(mesh);
+  CHECK(deep->IsDataType("test.mesh"));
 
   // The executive accepts an input of the required type and the output the filter
   // made, though neither type is a C++ class.
@@ -447,6 +470,18 @@ bool TestDataTypes()
   vtkDataObject* second = pass->GetOutputDataObject(0);
   CHECK(second != first.Get());
   CHECK(second->IsDataType("test.lines") && !second->IsDataType("test.mesh"));
+
+  // The type survives a filter that makes its output with NewInstance(): the next
+  // filter checks it before the ShallowCopy() that would set it.
+  producer->SetOutput(mesh);
+  vtkNew<vtkTestMeshFilter> after;
+  after->SetInputConnection(pass->GetOutputPort());
+  vtkNew<vtkTest::ErrorObserver> chainErrors;
+  after->AddObserver(vtkCommand::ErrorEvent, chainErrors);
+  after->GetExecutive()->AddObserver(vtkCommand::ErrorEvent, chainErrors);
+  after->Update();
+  CHECK(!chainErrors->GetError());
+  CHECK(after->GetOutputDataObject(0)->IsDataType("test.mesh"));
   return true;
 }
 }
