@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // Copies an off-screen render into an IOSurface with vtkWebGPUSharedTexture, then reads the
-// IOSurface on the CPU, which sees it as another graphics API would.
+// IOSurface on the CPU, which sees it as another graphics API would. The copy keeps the alpha of
+// the image, 0 for the renderers' backgrounds, unless the shared texture is made opaque.
 
 #include "vtkNew.h"
 #include "vtkRenderWindow.h"
@@ -42,21 +43,23 @@ IOSurfaceRef CreateRGBASurface(int width, int height)
   return surface;
 }
 
-// Compare the pixel in the middle of the given row with an RGB color.
-bool CheckRow(IOSurfaceRef surface, int row, const unsigned char expected[3], const char* what)
+// Compare the pixel in the middle of the given row with an RGB color and an alpha.
+bool CheckRow(IOSurfaceRef surface, int row, const unsigned char expected[3], int expectedAlpha,
+  const char* what)
 {
   IOSurfaceLock(surface, kIOSurfaceLockReadOnly, nullptr);
   const auto* base = static_cast<const unsigned char*>(IOSurfaceGetBaseAddress(surface));
   const unsigned char* pixel = base + row * IOSurfaceGetBytesPerRow(surface) + (Width / 2) * 4;
-  const unsigned char actual[3] = { pixel[0], pixel[1], pixel[2] };
+  const unsigned char actual[4] = { pixel[0], pixel[1], pixel[2], pixel[3] };
   IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, nullptr);
-  for (int i = 0; i < 3; ++i)
+  const int wanted[4] = { expected[0], expected[1], expected[2], expectedAlpha };
+  for (int i = 0; i < 4; ++i)
   {
-    if (std::abs(static_cast<int>(actual[i]) - static_cast<int>(expected[i])) > 2)
+    if (std::abs(static_cast<int>(actual[i]) - wanted[i]) > 2)
     {
-      std::cerr << what << ": expected " << int(expected[0]) << ',' << int(expected[1]) << ','
-                << int(expected[2]) << ", found " << int(actual[0]) << ',' << int(actual[1]) << ','
-                << int(actual[2]) << '\n';
+      std::cerr << what << ": expected " << wanted[0] << ',' << wanted[1] << ',' << wanted[2] << ','
+                << wanted[3] << ", found " << int(actual[0]) << ',' << int(actual[1]) << ','
+                << int(actual[2]) << ',' << int(actual[3]) << '\n';
       return false;
     }
   }
@@ -113,20 +116,21 @@ int TestWebGPUSharedTextureIOSurface(int, char*[])
       result = EXIT_FAILURE;
     }
     else if (!shared->CopyFromRenderWindow() ||
-      !CheckRow(surface, Height / 4, red, "Top half, first copy") ||
-      !CheckRow(surface, 3 * Height / 4, blue, "Bottom half, first copy"))
+      !CheckRow(surface, Height / 4, red, 0, "Top half, first copy") ||
+      !CheckRow(surface, 3 * Height / 4, blue, 0, "Bottom half, first copy"))
     {
       result = EXIT_FAILURE;
     }
     else
     {
-      // A second copy writes into memory that already holds an image.
+      // A second copy writes into memory that already holds an image, this time opaque.
       top->SetBackground(0.0, 0.0, 1.0);
       bottom->SetBackground(1.0, 0.0, 0.0);
       renWin->Render();
+      shared->OpaqueOn();
       if (!shared->CopyFromRenderWindow() ||
-        !CheckRow(surface, Height / 4, blue, "Top half, second copy") ||
-        !CheckRow(surface, 3 * Height / 4, red, "Bottom half, second copy"))
+        !CheckRow(surface, Height / 4, blue, 255, "Top half, second copy") ||
+        !CheckRow(surface, 3 * Height / 4, red, 255, "Bottom half, second copy"))
       {
         result = EXIT_FAILURE;
       }

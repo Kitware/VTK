@@ -3,9 +3,11 @@
 #include "vtkWebGPUSharedTexture.h"
 
 #include "Private/vtkWebGPUImplExtensions.h"
+#include "Private/vtkWebGPURenderPipelineDescriptorInternals.h"
 #include "vtkObjectFactory.h"
 #include "vtkWeakPointer.h"
 #include "vtkWebGPUConfiguration.h"
+#include "vtkWebGPURenderPipelineCache.h"
 #include "vtkWebGPURenderWindow.h"
 
 // IOSurfaces are imported through Dawn's shared texture memory, resolved from the loaded library.
@@ -18,6 +20,7 @@
 #endif
 
 #include <cstdint>
+#include <string>
 
 VTK_ABI_NAMESPACE_BEGIN
 
@@ -76,6 +79,62 @@ const SharedTextureMemoryProcs* GetSharedTextureMemoryProcs()
   }();
   return procs.IsComplete() ? &procs : nullptr;
 }
+
+// Encode a pass that sets the alpha of every pixel of `texture` to 1, keeping its color.
+bool EncodeOpaqueAlpha(
+  vtkWebGPURenderWindow* renderWindow, WGPUTexture texture, WGPUCommandEncoder encoder)
+{
+  const char* shaderSource = R"(
+    @vertex
+    fn vertexMain(@builtin(vertex_index) vertexId: u32) -> @builtin(position) vec4<f32> {
+      // One triangle that covers the whole texture.
+      let xy = vec2<f32>(f32((vertexId << 1u) & 2u), f32(vertexId & 2u));
+      return vec4<f32>(xy * 2.0 - 1.0, 0.0, 1.0);
+    }
+
+    @fragment
+    fn fragmentMain() -> @location(0) vec4<f32> {
+      return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    }
+  )";
+  vtkWebGPURenderPipelineDescriptorInternals pipelineDescriptor;
+  pipelineDescriptor.label = WGPUStringView{ "vtkWebGPUSharedTexture opaque alpha", WGPU_STRLEN };
+  pipelineDescriptor.vertex.entryPoint = WGPUStringView{ "vertexMain", WGPU_STRLEN };
+  pipelineDescriptor.cFragment.entryPoint = WGPUStringView{ "fragmentMain", WGPU_STRLEN };
+  pipelineDescriptor.cTargets[0].format = wgpuTextureGetFormat(texture);
+  pipelineDescriptor.cTargets[0].writeMask = WGPUColorWriteMask_Alpha;
+  pipelineDescriptor.DisableDepthStencil();
+
+  vtkWebGPURenderPipelineCache* cache = renderWindow->GetWGPUPipelineCache();
+  const std::string key = cache->GetPipelineKey(&pipelineDescriptor, shaderSource);
+  WGPURenderPipeline pipeline = cache->GetRenderPipeline(key);
+  if (pipeline == nullptr)
+  {
+    cache->CreateRenderPipeline(&pipelineDescriptor, renderWindow, shaderSource);
+    pipeline = cache->GetRenderPipeline(key);
+  }
+  if (pipeline == nullptr)
+  {
+    return false;
+  }
+
+  WGPUTextureView view = wgpuTextureCreateView(texture, nullptr);
+  WGPURenderPassColorAttachment colorAttachment = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+  colorAttachment.view = view;
+  colorAttachment.loadOp = WGPULoadOp_Load;
+  colorAttachment.storeOp = WGPUStoreOp_Store;
+  WGPURenderPassDescriptor passDescriptor = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+  passDescriptor.label = WGPUStringView{ "vtkWebGPUSharedTexture opaque alpha", WGPU_STRLEN };
+  passDescriptor.colorAttachmentCount = 1;
+  passDescriptor.colorAttachments = &colorAttachment;
+  WGPURenderPassEncoder pass = wgpuCommandEncoderBeginRenderPass(encoder, &passDescriptor);
+  wgpuRenderPassEncoderSetPipeline(pass, pipeline);
+  wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
+  wgpuRenderPassEncoderEnd(pass);
+  wgpuRenderPassEncoderRelease(pass);
+  wgpuTextureViewRelease(view);
+  return true;
+}
 #endif
 }
 
@@ -115,6 +174,7 @@ void vtkWebGPUSharedTexture::PrintSelf(ostream& os, vtkIndent indent)
   this->Superclass::PrintSelf(os, indent);
   os << indent << "Width: " << this->GetWidth() << '\n';
   os << indent << "Height: " << this->GetHeight() << '\n';
+  os << indent << "Opaque: " << this->Opaque << '\n';
 }
 
 //------------------------------------------------------------------------------
@@ -224,6 +284,12 @@ bool vtkWebGPUSharedTexture::CopyFromRenderWindow()
   {
     return false;
   }
+  if (this->Opaque &&
+    (wgpuTextureGetUsage(internals.Texture) & WGPUTextureUsage_RenderAttachment) == 0)
+  {
+    vtkErrorMacro(<< "Cannot make the shared memory opaque: it does not allow rendering into it.");
+    return false;
+  }
   const SharedTextureMemoryProcs* procs = GetSharedTextureMemoryProcs();
 
   // The other API reads the memory only between calls of this method, after the wait below, so
@@ -246,6 +312,8 @@ bool vtkWebGPUSharedTexture::CopyFromRenderWindow()
   copyDestination.texture = internals.Texture;
   const WGPUExtent3D extent = { internals.Width, internals.Height, 1 };
   wgpuCommandEncoderCopyTextureToTexture(encoder, &copySource, &copyDestination, &extent);
+  const bool madeOpaque =
+    !this->Opaque || EncodeOpaqueAlpha(renderWindow, internals.Texture, encoder);
   WGPUCommandBuffer commands = wgpuCommandEncoderFinish(encoder, nullptr);
   renderWindow->FlushCommandBuffers(1, &commands);
   wgpuCommandBufferRelease(commands);
@@ -264,7 +332,11 @@ bool vtkWebGPUSharedTexture::CopyFromRenderWindow()
   }
 
   renderWindow->WaitForCompletion();
-  return true;
+  if (!madeOpaque)
+  {
+    vtkErrorMacro(<< "Failed to make the shared memory opaque.");
+  }
+  return madeOpaque;
 #else
   return false;
 #endif

@@ -79,6 +79,18 @@ public:
    */
   bool CopyFromRenderWindow();
 
+  ///@{
+  /**
+   * When on, CopyFromRenderWindow() also sets the alpha of every pixel of the shared memory to 1,
+   * as an opaque window shows the image whatever the background alpha of its renderers, 0 by
+   * default. The shared memory must then allow rendering into it, as an IOSurface does. Off by
+   * default: the copy keeps the alpha of the render window's image.
+   */
+  vtkSetMacro(Opaque, bool);
+  vtkGetMacro(Opaque, bool);
+  vtkBooleanMacro(Opaque, bool);
+  ///@}
+
   /**
    * Release the imported memory.
    */
@@ -95,6 +107,8 @@ public:
 protected:
   vtkWebGPUSharedTexture();
   ~vtkWebGPUSharedTexture() override;
+
+  bool Opaque = false;
 
 private:
   vtkWebGPUSharedTexture(const vtkWebGPUSharedTexture&) = delete;
