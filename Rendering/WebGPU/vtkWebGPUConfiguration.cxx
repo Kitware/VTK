@@ -349,6 +349,38 @@ void PrintAdapter(ostream& os, vtkIndent indent, WGPUAdapter adapter)
   PrintAdapterLimits(os, indent.GetNextIndent(), adapter);
 }
 
+// The backend a name designates, in any case; false when it names none.
+bool BackendFromName(const std::string& name, vtkWebGPUConfiguration::BackendType& backend)
+{
+  using BackendType = vtkWebGPUConfiguration::BackendType;
+  const struct
+  {
+    const char* Name;
+    BackendType Backend;
+  } backends[] = { { "undefined", BackendType::Undefined }, { "null", BackendType::Null },
+    { "webgpu", BackendType::WebGPU }, { "d3d11", BackendType::D3D11 },
+    { "d3d12", BackendType::D3D12 }, { "metal", BackendType::Metal },
+    { "vulkan", BackendType::Vulkan }, { "opengl", BackendType::OpenGL },
+    { "opengles", BackendType::OpenGLES } };
+  const std::string lower = vtksys::SystemTools::LowerCase(name);
+  for (const auto& entry : backends)
+  {
+    if (lower == entry.Name)
+    {
+      backend = entry.Backend;
+      return true;
+    }
+  }
+  return false;
+}
+
+// Whether an environment variable's value turns a setting on.
+bool IsOn(const char* value)
+{
+  const std::string lower = vtksys::SystemTools::LowerCase(value);
+  return lower == "1" || lower == "on" || lower == "true" || lower == "yes";
+}
+
 } // end anon namespace
 
 //------------------------------------------------------------------------------
@@ -371,6 +403,21 @@ vtkWebGPUConfiguration::vtkWebGPUConfiguration()
   {
     this->Backend = BackendType::Vulkan;
   }
+  // The environment may override the defaults, so that an application or a test can choose its
+  // adapter without code changes.
+  if (const char* backend = vtksys::SystemTools::GetEnv("VTK_WEBGPU_BACKEND"))
+  {
+    if (!::BackendFromName(backend, this->Backend))
+    {
+      vtkWarningMacro(<< "VTK_WEBGPU_BACKEND=" << backend
+                      << " names no backend; expected one of undefined, null, webgpu, d3d11, "
+                         "d3d12, metal, vulkan, opengl or opengles.");
+    }
+  }
+  if (const char* fallback = vtksys::SystemTools::GetEnv("VTK_WEBGPU_FORCE_FALLBACK_ADAPTER"))
+  {
+    this->ForceFallbackAdapter = ::IsOn(fallback);
+  }
   this->Timeout = vtkWebGPUConfigurationInternals::DefaultTimeout;
 }
 
@@ -386,6 +433,7 @@ void vtkWebGPUConfiguration::PrintSelf(ostream& os, vtkIndent indent)
   os << "Backend: " << this->Backend << '\n';
   os << "BackendInUse: " << this->GetBackendInUseAsString() << '\n';
   os << "PowerPreference: " << this->PowerPreference << '\n';
+  os << "ForceFallbackAdapter: " << (this->ForceFallbackAdapter ? "on\n" : "off\n");
   os << "DeviceReady: " << (this->Internals->DeviceReady ? "yes\n" : "no\n");
   os << "Timeout:" << this->Timeout << "ms\n";
   os << "Instance: " << vtkWebGPUConfigurationInternals::Instance << '\n';
@@ -483,6 +531,7 @@ bool vtkWebGPUConfiguration::Initialize()
   WGPURequestAdapterOptions adapterOptions = WGPU_REQUEST_ADAPTER_OPTIONS_INIT;
   adapterOptions.backendType = internals.ToWGPUBackendType(this->Backend);
   adapterOptions.powerPreference = internals.ToWGPUPowerPreferenceType(this->PowerPreference);
+  adapterOptions.forceFallbackAdapter = static_cast<WGPUBool>(this->ForceFallbackAdapter);
 
   internals.Timedout = false;
   internals.RequestComplete.store(false);

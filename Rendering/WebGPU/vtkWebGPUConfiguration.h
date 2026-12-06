@@ -88,10 +88,26 @@ public:
    * - `Vulkan`
    * - `OpenGL`
    * - `OpenGLES`
-   * The default value is determined at runtime based on the operating system.
+   * The default value is determined at runtime based on the operating system. The environment
+   * variable `VTK_WEBGPU_BACKEND` overrides that default; its value is one of the names above,
+   * in any case (for example `vulkan`).
    */
   vtkSetEnumMacro(Backend, BackendType);
   vtkGetEnumMacro(Backend, BackendType);
+  ///@}
+
+  ///@{
+  /**
+   * Set/Get whether to request the WebGPU implementation's fallback adapter, a software
+   * rasterizer, instead of a hardware one. With Dawn this is SwiftShader, on the `Vulkan`
+   * backend; useful on machines without a GPU and for testing. The request fails when the
+   * selected backend offers no fallback adapter.
+   * The default value is false. The environment variable `VTK_WEBGPU_FORCE_FALLBACK_ADAPTER`
+   * set to `1`, `on`, `true` or `yes` makes the default true.
+   */
+  vtkSetMacro(ForceFallbackAdapter, bool);
+  vtkGetMacro(ForceFallbackAdapter, bool);
+  vtkBooleanMacro(ForceFallbackAdapter, bool);
   ///@}
 
   ///@{
@@ -358,6 +374,7 @@ private:
   PowerPreferenceType PowerPreference = PowerPreferenceType::HighPerformance;
   // Initialized in constructor at runtime based on the operating system.
   BackendType Backend;
+  bool ForceFallbackAdapter = false;
   // In milliseconds
   double Timeout;
 
