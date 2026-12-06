@@ -142,6 +142,13 @@ void vtkWebGPUCameraPass::Render(const vtkRenderState* s)
     wgpuRenderPassEncoderEnd(rpassEncoder);
     vtkWebGPU::ReleaseAndNull(rpassEncoder, wgpuRenderPassEncoderRelease);
     ren->SetRenderPassEncoder(nullptr);
+
+    // This pass began the encoder, so it composites the translucent fragments that the
+    // delegate collected in the deep framebuffer.
+    auto rw = vtkWebGPURenderWindow::SafeDownCast(ren->GetRenderWindow());
+    auto [originX, originY, width, height] = this->ComputeYInvertedViewport(ren);
+    ren->ResolveDeepFramebuffer(ren->GetColorTextureView(), rw->GetHardwareSelectorAttachmentView(),
+      rw->GetDepthStencilTexture(), originX, originY, width, height);
     ren->SetUseRenderBundles(previousUseBundles);
   }
 }

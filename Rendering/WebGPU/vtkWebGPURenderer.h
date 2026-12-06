@@ -190,6 +190,16 @@ public:
       !this->BackgroundRecorded;
   }
 
+  /**
+   * Composite the translucent fragments that this frame collected in the deep framebuffer over
+   * `colorView` and `idsView`, in a render pass of its own. `depthTexture` holds the depth of the
+   * opaque geometry, and the rectangle is the viewport that the geometry was drawn with. A render
+   * pass that begins a render pass encoder for the geometry of this renderer calls this after it
+   * ends that encoder. Does nothing when the frame collected no translucent fragments.
+   */
+  void ResolveDeepFramebuffer(WGPUTextureView colorView, WGPUTextureView idsView,
+    WGPUTexture depthTexture, int x, int y, int width, int height);
+
   WGPURenderBundleEncoder GetRenderBundleEncoder() { return this->WGPUBundleEncoder; }
   WGPUBindGroup GetSceneBindGroup() { return this->SceneBindGroup; }
 
@@ -564,10 +574,11 @@ private:
   WGPUBuffer DeepFramebufferPlaceholders[3] = { nullptr, nullptr, nullptr };
 
   /**
-   * Composite the collected translucent fragments over the opaque image. Draws a
-   * full-screen triangle strip into `encoder`; a no-op when transparency is off.
+   * Composite the collected translucent fragments over the opaque image, whose depth is in
+   * `depthTexture`. Draws a full-screen triangle strip into `encoder`; a no-op when
+   * transparency is off.
    */
-  void ResolveDeepFramebuffer(WGPURenderPassEncoder encoder);
+  void ResolveDeepFramebuffer(WGPURenderPassEncoder encoder, WGPUTexture depthTexture);
 
   std::string DeepFramebufferResolveKey;
   WGPUBindGroupLayout DeepFramebufferResolveBindGroupLayout = nullptr;
