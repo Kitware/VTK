@@ -12,6 +12,7 @@ vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   TestDeepFramebufferMappers.cxx,NO_DATA,NO_VALID
   TestDeepFramebufferOpaqueOcclusion.cxx,NO_DATA,NO_VALID
   TestDeepFramebufferPicking.cxx,NO_DATA,NO_VALID
+  TestDeepFramebufferRenderPasses.cxx,NO_DATA,NO_VALID
   TestDeepFramebufferSelection.cxx,NO_DATA,NO_VALID
   TestDeepFramebufferTransparency.cxx,NO_DATA,NO_VALID
   TestComputeFrustumCulling.cxx,NO_DATA,NO_VALID
@@ -87,6 +88,7 @@ set_property(TEST
   VTK::RenderingWebGPUCxx-TestComputeOcclusionCullingSkyboxBlur
   VTK::RenderingWebGPUCxx-TestDeepFramebufferImageBasedLighting
   VTK::RenderingWebGPUCxx-TestDeepFramebufferOpaqueOcclusion
+  VTK::RenderingWebGPUCxx-TestDeepFramebufferRenderPasses
   VTK::RenderingWebGPUCxx-TestEdgeFlagsTriangleStrips
   VTK::RenderingWebGPUCxx-TestToneMappingSSAAPass
   VTK::RenderingWebGPUCxx-TestTriangleStrips
