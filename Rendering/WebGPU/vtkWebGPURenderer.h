@@ -191,6 +191,17 @@ public:
   }
 
   /**
+   * Set the size of the attachments that a render pass draws the geometry of this frame into,
+   * when it is not the size of the render window. The deep framebuffer is allocated for this
+   * size. The pass calls this while the renderer configures its render passes.
+   */
+  void SetDeepFramebufferSize(int width, int height)
+  {
+    this->DeepFramebufferSize[0] = width;
+    this->DeepFramebufferSize[1] = height;
+  }
+
+  /**
    * Composite the translucent fragments that this frame collected in the deep framebuffer over
    * `colorView` and `idsView`, in a render pass of its own. `depthTexture` holds the depth of the
    * opaque geometry, and the rectangle is the viewport that the geometry was drawn with. A render
@@ -572,6 +583,8 @@ private:
   int DeepFramebufferMaximumLayersPerPixel = 16;
   vtkSmartPointer<vtkWebGPUDeepFramebuffer> DeepFramebuffer;
   WGPUBuffer DeepFramebufferPlaceholders[3] = { nullptr, nullptr, nullptr };
+  // Size of the attachments of a render pass, or zeros for the size of the render window.
+  int DeepFramebufferSize[2] = { 0, 0 };
 
   /**
    * Composite the collected translucent fragments over the opaque image, whose depth is in

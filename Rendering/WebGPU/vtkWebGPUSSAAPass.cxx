@@ -110,6 +110,12 @@ void vtkWebGPUSSAAPass::Render(const vtkRenderState* s)
   int modifiedWidth = width * sqrt(5.0);
   int modifiedHeight = height * sqrt(5.0);
 
+  if (ren->GetRenderStage() == vtkWebGPURenderer::RenderStageEnum::ConfiguringPasses)
+  {
+    // The delegate draws at the supersampled size, so the deep framebuffer has to cover it.
+    ren->SetDeepFramebufferSize(modifiedWidth, modifiedHeight);
+  }
+
   auto rpassEncoder = ren->GetRenderPassEncoder();
   if (rpassEncoder)
   {
@@ -370,6 +376,11 @@ void vtkWebGPUSSAAPass::Render(const vtkRenderState* s)
 
     wgpuRenderPassEncoderEnd(rpassEncoder);
     vtkWebGPU::ReleaseAndNull(rpassEncoder, wgpuRenderPassEncoderRelease);
+
+    // Composite the translucent fragments at the supersampled size, before the image is
+    // downsampled.
+    ren->ResolveDeepFramebuffer(internals.FullColorTextureView, internals.FullIDTextureView,
+      internals.FullDepthTexture, 0, 0, modifiedWidth, modifiedHeight);
 
     this->NumberOfRenderedProps += this->DelegatePass->GetNumberOfRenderedProps();
 

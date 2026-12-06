@@ -1173,6 +1173,8 @@ void vtkWebGPURenderer::ConfigurePasses()
 {
   this->ImageProcessingStages.clear();
   this->BackgroundImageProcessingStages.clear();
+  this->DeepFramebufferSize[0] = 0;
+  this->DeepFramebufferSize[1] = 0;
   this->RenderStage = RenderStageEnum::ConfiguringPasses;
   vtkRenderState s(this);
   s.SetPropArrayAndCount(nullptr, 0);
@@ -1823,7 +1825,10 @@ bool vtkWebGPURenderer::PrepareDeepFramebuffer()
 
   this->GetDeepFramebuffer()->SetWGPUConfiguration(wgpuRenderWindow->GetWGPUConfiguration());
 
-  const int* size = wgpuRenderWindow->GetSize();
+  // A render pass may draw the geometry into attachments of its own size.
+  const int* size = (this->DeepFramebufferSize[0] > 0 && this->DeepFramebufferSize[1] > 0)
+    ? this->DeepFramebufferSize
+    : wgpuRenderWindow->GetSize();
   const int width = size[0];
   const int height = size[1];
   const auto generation = this->DeepFramebuffer->GetAllocationGeneration();
