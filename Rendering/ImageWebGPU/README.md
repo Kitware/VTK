@@ -211,6 +211,26 @@ slice the pattern is therefore shifted, on the CPU and here alike. If
 `CheckerboardImage()` is corrected, the term `firstPixel - outputOrigin` in
 `FillUniforms()` has to go with it.
 
+## Where the result differs from the CPU
+
+Within what the shader does, the colors are those of the CPU to a level of gray
+or an entry of the table, apart from three things.
+
+- The shader samples the image once per pixel of the screen whatever
+  `ResampleToScreenPixels` says, and `AutoAdjustImageQuality` switches that
+  option off while the view is being interacted with. Without it the CPU
+  reslices the image at its own resolution and the slice mapper stretches the
+  result over the screen, interpolating the colors between voxels. Here cubic
+  interpolation stays cubic between voxels, and a lookup table with few entries
+  shows its bins with sharp edges where the CPU, with linear or cubic
+  interpolation, blends the colors of neighboring voxels.
+- The arithmetic is in 32 bit floats. See "Why `textureLoad`".
+- A NaN voxel whose weight is zero is left out of the sample, as
+  `vtkImageInterpolator` leaves it out in linear interpolation and on slices
+  aligned with the image. Its cubic interpolation on other slices multiplies
+  such a voxel by its weight, which gives NaN, so there a NaN can reach a voxel
+  further on the CPU. A shader cannot rely on NaN arithmetic to do the same.
+
 ## What falls back to the CPU
 
 The mapper calls the superclass, which reslices on the CPU, when the shader
@@ -218,7 +238,8 @@ could not give the same result:
 
 - `UseGPUReslice` is off.
 - The interpolator is not a plain `vtkImageInterpolator`, or it selects some of
-  the components.
+  the components. A `vtkImageInterpolator` set with `SetInterpolator()` is
+  fine: `vtkImageReslice` sets its mode, its border and its tolerance.
 - The reslice filter is a subclass of `vtkImageResliceToColors`.
 - The lookup table has a logarithmic scale or indexed lookup, or is a
   `vtkLookupTable` with more entries than a texture of the device is wide, or

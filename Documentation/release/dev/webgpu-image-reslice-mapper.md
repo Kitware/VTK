@@ -90,8 +90,9 @@ the class behind `vtkImageResliceMapper::New()`:
 | --- | --- | --- |
 | `GetClassName()` | Returns `vtkWebGPUImageResliceMapper`. | Use `IsA()` or `SafeDownCast()`. |
 | `GetImageReslice()->GetOutput()` | The filter is configured for the current slice but not executed, so its output is not the slice on the screen. | Call `UpdateWholeExtent()` on the filter after a render, or call `UseGPUResliceOff()`. |
-| `SetInterpolator()` with a custom interpolator | The mapper slices on the CPU and warns once. | Nothing. |
+| `SetInterpolator()` with an interpolator other than `vtkImageInterpolator` | The mapper slices on the CPU and warns once. | Nothing. |
 | `ImageSampleFactor`, `NumberOfThreads` | No effect. The image is always sampled once per screen pixel. | Nothing. |
+| `ResampleToScreenPixels` off, as `AutoAdjustImageQuality` sets it during interaction | The image is still sampled once per screen pixel with the full kernel, where the CPU mapper reslices at the resolution of the image and stretches the colors over the screen. Cubic interpolation and lookup tables with few entries look sharper than on the CPU. | Nothing. |
 | `ResampleToScreenPixels`, `SeparateWindowLevelOperation` | No effect on the sampling: the image is always sampled once per screen pixel and colored after the interpolation. They keep the rest of what they decide in the CPU mapper. With a slice that faces the camera, `ResampleToScreenPixels` on and `SeparateWindowLevelOperation` off, the background is as transparent as the image and the checkerboard of the property is drawn. Otherwise the background is opaque and there is no checkerboard. Without a lookup table, `SeparateWindowLevelOperation` also turns a window below zero into a threshold. | Nothing. |
 | Pixel values | Computed in 32 bit instead of 64 bit floating point. | Compare with a tolerance. |
 | Device memory | The image is also held in a 3D texture, while a prop of the window draws it on the GPU. | Turn `Streaming` on for an image that does not fit. |

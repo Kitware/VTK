@@ -287,6 +287,14 @@ int TestWebGPUImageResliceMapperFallback(int, char*[])
   mapper->SetInterpolator(nullptr);
   window->Render();
   ok &= Expect(mapper->GetGPUResliceActive(), "removing the interpolator goes back to the GPU");
+  // vtkImageReslice sets the mode, the border and the tolerance of a vtkImageInterpolator, so
+  // one set by the application gives what the shader computes.
+  vtkNew<vtkImageInterpolator> plain;
+  plain->SetInterpolationModeToCubic();
+  mapper->SetInterpolator(plain);
+  window->Render();
+  ok &= Expect(mapper->GetGPUResliceActive(), "a vtkImageInterpolator slices on the GPU");
+  mapper->SetInterpolator(nullptr);
 
   vtkNew<vtkLookupTable> table;
   table->SetRange(1.0, 200.0);

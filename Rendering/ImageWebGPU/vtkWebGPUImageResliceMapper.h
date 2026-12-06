@@ -48,8 +48,10 @@
  * frames where one of these holds:
  *
  * - UseGPUReslice is off.
- * - A custom interpolator was set with SetInterpolator(), or the interpolator
- *   selects some of the components.
+ * - The interpolator set with SetInterpolator() is not a vtkImageInterpolator,
+ *   or it selects some of the components.  vtkImageReslice sets the mode, the
+ *   border and the tolerance of a vtkImageInterpolator itself, so one of those
+ *   is sliced on the GPU.
  * - The image has more than four components, or one of its dimensions exceeds
  *   the `maxTextureDimension3D` limit of the device.
  * - 32 bit floats do not resolve the values within the window.
