@@ -1251,11 +1251,31 @@ LagrangePointMapType BuildLagrangePointMap()
     { +.5, +.5,  .5 },
     { -.5, +.5,  .5 },
   };
-  // NB: The 18-node quadratic pyramid has no entry here. Unlike its I2 and F2
-  //     siblings it is not a nodal basis: its face functions reach only 8/9 at
-  //     the corresponding face centroid, so there is no set of points at which
-  //     its degrees of freedom are the values taken on. Callers must fall back
-  //     to sampling the basis wherever they need it.
+  lagrangePointMap[vtkDGCell::Shape::Pyramid]["C"_token][2] = {
+    // corners
+    { +1., +1.,  0. },
+    { -1., +1.,  0. },
+    { -1., -1.,  0. },
+    { +1., -1.,  0. },
+    {  0.,  0., +1. },
+    // mid-edge nodes of base
+    {  0., +1.,  0. },
+    { -1.,  0.,  0. },
+    {  0., -1.,  0. },
+    { +1.,  0.,  0. },
+    // mid-edge nodes of center
+    { +0.5, +0.5, 0.5 },
+    { -0.5, +0.5, 0.5 },
+    { -0.5, -0.5, 0.5 },
+    { +0.5, -0.5, 0.5 },
+    // mid-face (bottom)
+    {  0.,  0.,  0. },
+    // mid-face (sides)
+    {   0.,  2/3., 1/3. },
+    { -2/3.,  0,   1/3. },
+    {   0,  -2/3., 1/3. },
+    {  2/3.,  0.,  1/3. }
+  };
   lagrangePointMap[vtkDGCell::Shape::Pyramid]["F"_token][2] = {
     // corners
     { +1., +1.,  0. },
