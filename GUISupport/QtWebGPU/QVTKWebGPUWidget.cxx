@@ -327,7 +327,8 @@ struct QVTKWebGPUWidget::QVTKInternals
       inTexture =
         this->copyFrame(rhi, cb, texture, rhi->nextResourceUpdateBatch()) && this->ZeroCopy;
     }
-    QRhiReadbackResult result;
+    // Value-initialized: a readback that does not complete leaves it as is.
+    QRhiReadbackResult result{};
     if (inTexture)
     {
       QRhiResourceUpdateBatch* batch = rhi->nextResourceUpdateBatch();
@@ -335,7 +336,7 @@ struct QVTKWebGPUWidget::QVTKInternals
       cb->resourceUpdate(batch);
     }
     rhi->endOffscreenFrame();
-    if (!inTexture || result.format != QRhiTexture::RGBA8 || result.pixelSize != this->FrameSize)
+    if (!inTexture || result.pixelSize != this->FrameSize || result.format != QRhiTexture::RGBA8)
     {
       return;
     }
@@ -343,11 +344,11 @@ struct QVTKWebGPUWidget::QVTKInternals
     const int width = this->FrameSize.width();
     const int height = this->FrameSize.height();
     const std::size_t rowBytes = static_cast<std::size_t>(width) * 4;
-    const auto* data = reinterpret_cast<const uchar*>(result.data.constData());
+    const auto* pixels = reinterpret_cast<const uchar*>(result.data.constData());
     this->Image = QImage(width, height, QImage::Format_RGBA8888);
     for (int row = 0; row < height; ++row)
     {
-      std::memcpy(this->Image.scanLine(row), data + row * rowBytes, rowBytes);
+      std::memcpy(this->Image.scanLine(row), pixels + row * rowBytes, rowBytes);
     }
     this->ImageBottomRowFirst = rhi->isYUpInFramebuffer();
   }
