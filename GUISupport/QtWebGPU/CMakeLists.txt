@@ -97,7 +97,8 @@ if (VTK_QTWEBGPU_USE_QRHIWIDGET)
     list(APPEND sources
       QVTKWebGPUSharedFrameOpenGL.cxx)
     list(APPEND private_headers
-      QVTKWebGPUVulkan.h)
+      QVTKWebGPUVulkan.h
+      QVTKWebGPUVulkanAllocator.h)
     set(_vtk_qtwebgpu_share_with_opengl ON)
   endif ()
 endif ()

@@ -64,7 +64,11 @@ constexpr std::int32_t VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL = 7;
 constexpr VkFlags VK_IMAGE_USAGE_TRANSFER_SRC_BIT = 0x1;
 constexpr VkFlags VK_IMAGE_USAGE_TRANSFER_DST_BIT = 0x2;
 constexpr VkFlags VK_IMAGE_USAGE_SAMPLED_BIT = 0x4;
+constexpr VkFlags VK_IMAGE_USAGE_STORAGE_BIT = 0x8;
 constexpr VkFlags VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT = 0x10;
+constexpr VkFlags VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT = 0x80;
+constexpr VkFlags VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT = 0x8;
+constexpr VkFlags VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT = 0x2;
 constexpr VkFlags VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT = 0x1;
 constexpr VkFlags VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT = 0x1;
 
@@ -163,6 +167,13 @@ struct VkPhysicalDeviceMemoryProperties
   VkMemoryHeap memoryHeaps[16];
 };
 
+struct VkFormatProperties
+{
+  VkFlags linearTilingFeatures;
+  VkFlags optimalTilingFeatures;
+  VkFlags bufferFeatures;
+};
+
 struct VkExtent3D
 {
   std::uint32_t width;
@@ -243,6 +254,8 @@ typedef VkResult (*PFN_vkEnumeratePhysicalDevices)(VkInstance, std::uint32_t*, V
 typedef void (*PFN_vkGetPhysicalDeviceProperties2)(VkPhysicalDevice, VkPhysicalDeviceProperties2*);
 typedef void (*PFN_vkGetPhysicalDeviceMemoryProperties)(
   VkPhysicalDevice, VkPhysicalDeviceMemoryProperties*);
+typedef void (*PFN_vkGetPhysicalDeviceFormatProperties)(
+  VkPhysicalDevice, std::int32_t, VkFormatProperties*);
 typedef VkResult (*PFN_vkCreateDevice)(
   VkPhysicalDevice, const VkDeviceCreateInfo*, const void*, VkDevice*);
 typedef void (*PFN_vkDestroyDevice)(VkDevice, const void*);

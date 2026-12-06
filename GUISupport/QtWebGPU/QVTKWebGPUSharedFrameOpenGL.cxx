@@ -9,7 +9,7 @@
 #include <QtGui/qtguiglobal.h>
 
 #if QT_CONFIG(opengl)
-#include "QVTKWebGPUVulkan.h"
+#include "QVTKWebGPUVulkanAllocator.h"
 #include "vtkNew.h"
 #include "vtkWebGPUConfiguration.h"
 #include "vtkWebGPURenderWindow.h"
@@ -20,7 +20,6 @@
 #include <QtDebug>
 #include <rhi/qrhi.h>
 
-#include <dlfcn.h>
 #include <unistd.h>
 
 #include <cstring>
@@ -109,8 +108,8 @@ struct GLInterop
   GetUnsignedBytei_v glGetUnsignedBytei_vEXT = nullptr;
 
   // The UUIDs of the devices the context may run on, and of its driver.
-  std::vector<std::vector<GLubyte>> DeviceUUIDs;
-  std::vector<GLubyte> DriverUUID;
+  std::vector<std::vector<std::uint8_t>> DeviceUUIDs;
+  std::vector<std::uint8_t> DriverUUID;
 
   // Resolve everything for the current context, `context`. Returns false when it lacks an
   // extension, or the framebuffer blit that copies the image (OpenGL 3, OpenGL ES 3).
@@ -155,7 +154,7 @@ struct GLInterop
     this->DeviceUUIDs.clear();
     for (GLint i = 0; i < deviceCount; ++i)
     {
-      std::vector<GLubyte> uuid(QVTKVulkan::VulkanUUIDSize);
+      std::vector<std::uint8_t> uuid(QVTKVulkan::VulkanUUIDSize);
       this->glGetUnsignedBytei_vEXT(GL_DEVICE_UUID_EXT_, static_cast<GLuint>(i), uuid.data());
       this->DeviceUUIDs.push_back(uuid);
     }
@@ -165,294 +164,6 @@ struct GLInterop
   }
 };
 
-}
-
-// In the namespace of the Vulkan declarations, which Qt's own placeholders for Vulkan types
-// would otherwise make ambiguous.
-namespace QVTKVulkan
-{
-//------------------------------------------------------------------------------
-// A Vulkan device on the GPU that both Dawn and OpenGL use, to allocate memory they can import.
-class VulkanAllocator
-{
-public:
-  ~VulkanAllocator()
-  {
-    if (this->Device != nullptr)
-    {
-      this->vkDestroyDevice(this->Device, nullptr);
-    }
-    if (this->Instance != nullptr)
-    {
-      this->vkDestroyInstance(this->Instance, nullptr);
-    }
-    if (this->Library != nullptr)
-    {
-      ::dlclose(this->Library);
-    }
-  }
-
-  bool isReady() const { return this->Device != nullptr; }
-
-  // Create a device on the physical device that has the given IDs and one of `deviceUUIDs`, and
-  // whose driver has `driverUUID`. Returns false when there is none, or Vulkan is missing.
-  bool createDevice(std::uint32_t vendorID, std::uint32_t deviceID,
-    const std::vector<std::vector<GLubyte>>& deviceUUIDs, const std::vector<GLubyte>& driverUUID)
-  {
-    if (!this->createInstance())
-    {
-      return false;
-    }
-    std::uint32_t count = 0;
-    this->vkEnumeratePhysicalDevices(this->Instance, &count, nullptr);
-    std::vector<VkPhysicalDevice> physicalDevices(count);
-    if (count == 0 ||
-      this->vkEnumeratePhysicalDevices(this->Instance, &count, physicalDevices.data()) !=
-        VK_SUCCESS)
-    {
-      return false;
-    }
-    for (VkPhysicalDevice physicalDevice : physicalDevices)
-    {
-      VkPhysicalDeviceIDProperties ids = {};
-      ids.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;
-      VkPhysicalDeviceProperties2 properties = {};
-      properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
-      properties.pNext = &ids;
-      this->vkGetPhysicalDeviceProperties2(physicalDevice, &properties);
-      bool sameDevice = false;
-      for (const auto& uuid : deviceUUIDs)
-      {
-        sameDevice = sameDevice || std::memcmp(uuid.data(), ids.deviceUUID, VulkanUUIDSize) == 0;
-      }
-      if (sameDevice && std::memcmp(driverUUID.data(), ids.driverUUID, VulkanUUIDSize) == 0 &&
-        properties.properties.vendorID == vendorID && properties.properties.deviceID == deviceID)
-      {
-        return this->createLogicalDevice(physicalDevice);
-      }
-    }
-    return false;
-  }
-
-  struct Image
-  {
-    VkImageCreateInfo CreateInfo = {};
-    VkExternalMemoryImageCreateInfo ExternalInfo = {};
-    VkImage Handle = 0;
-    VkDeviceMemory Memory = 0;
-    VkDeviceSize Size = 0;
-    std::uint32_t MemoryTypeIndex = 0;
-  };
-
-  // Allocate exportable memory dedicated to an image of the render window's format and the given
-  // size, and export it. `image` must stay where it is, as its create info points into it. Returns
-  // the file descriptor, or -1.
-  int allocate(int width, int height, Image& image)
-  {
-    image.ExternalInfo.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO;
-    image.ExternalInfo.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
-    VkImageCreateInfo& info = image.CreateInfo;
-    info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-    info.pNext = &image.ExternalInfo;
-    info.imageType = VK_IMAGE_TYPE_2D;
-    info.format = VK_FORMAT_R8G8B8A8_UNORM;
-    info.extent = { static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), 1 };
-    info.mipLevels = 1;
-    info.arrayLayers = 1;
-    info.samples = VK_SAMPLE_COUNT_1_BIT;
-    info.tiling = VK_IMAGE_TILING_OPTIMAL;
-    // Copy into it, render the alpha into it (Dawn), and read it (OpenGL).
-    info.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-      VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-    info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    if (this->vkCreateImage(this->Device, &info, nullptr, &image.Handle) != VK_SUCCESS)
-    {
-      image.Handle = 0;
-      return -1;
-    }
-    VkMemoryRequirements requirements = {};
-    this->vkGetImageMemoryRequirements(this->Device, image.Handle, &requirements);
-    std::uint32_t typeIndex = 0;
-    while (typeIndex < this->MemoryProperties.memoryTypeCount &&
-      !((requirements.memoryTypeBits & (1u << typeIndex)) != 0 &&
-        (this->MemoryProperties.memoryTypes[typeIndex].propertyFlags &
-          VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0))
-    {
-      ++typeIndex;
-    }
-    if (typeIndex == this->MemoryProperties.memoryTypeCount)
-    {
-      this->free(image);
-      return -1;
-    }
-    VkMemoryDedicatedAllocateInfo dedicated = {};
-    dedicated.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO;
-    dedicated.image = image.Handle;
-    VkExportMemoryAllocateInfo exportInfo = {};
-    exportInfo.sType = VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO;
-    exportInfo.pNext = &dedicated;
-    exportInfo.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
-    VkMemoryAllocateInfo allocateInfo = {};
-    allocateInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-    allocateInfo.pNext = &exportInfo;
-    allocateInfo.allocationSize = requirements.size;
-    allocateInfo.memoryTypeIndex = typeIndex;
-    if (this->vkAllocateMemory(this->Device, &allocateInfo, nullptr, &image.Memory) != VK_SUCCESS)
-    {
-      image.Memory = 0;
-      this->free(image);
-      return -1;
-    }
-    image.Size = requirements.size;
-    image.MemoryTypeIndex = typeIndex;
-    VkMemoryGetFdInfoKHR fdInfo = {};
-    fdInfo.sType = VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR;
-    fdInfo.memory = image.Memory;
-    fdInfo.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
-    int fd = -1;
-    if (this->vkGetMemoryFdKHR(this->Device, &fdInfo, &fd) != VK_SUCCESS)
-    {
-      this->free(image);
-      return -1;
-    }
-    return fd;
-  }
-
-  // Free what allocate() created. Exported memory stays while a file descriptor or an import
-  // refers to it.
-  void free(Image& image)
-  {
-    if (image.Handle != 0)
-    {
-      this->vkDestroyImage(this->Device, image.Handle, nullptr);
-    }
-    if (image.Memory != 0)
-    {
-      this->vkFreeMemory(this->Device, image.Memory, nullptr);
-    }
-    image = Image();
-  }
-
-private:
-  template <typename T>
-  bool getInstanceProc(T& function, const char* name)
-  {
-    function = reinterpret_cast<T>(this->vkGetInstanceProcAddr(this->Instance, name));
-    return function != nullptr;
-  }
-
-  template <typename T>
-  bool getDeviceProc(T& function, const char* name)
-  {
-    function = reinterpret_cast<T>(this->vkGetDeviceProcAddr(this->Device, name));
-    return function != nullptr;
-  }
-
-  bool createInstance()
-  {
-    if (this->Instance != nullptr)
-    {
-      return true;
-    }
-    this->Library = ::dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
-    if (this->Library == nullptr)
-    {
-      return false;
-    }
-    this->vkGetInstanceProcAddr =
-      reinterpret_cast<PFN_vkGetInstanceProcAddr>(::dlsym(this->Library, "vkGetInstanceProcAddr"));
-    if (this->vkGetInstanceProcAddr == nullptr ||
-      !this->getInstanceProc(this->vkCreateInstance, "vkCreateInstance"))
-    {
-      return false;
-    }
-    VkApplicationInfo application = {};
-    application.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    application.pApplicationName = "QVTKWebGPUWidget";
-    application.apiVersion = VulkanApiVersion1_1;
-    VkInstanceCreateInfo info = {};
-    info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-    info.pApplicationInfo = &application;
-    if (this->vkCreateInstance(&info, nullptr, &this->Instance) != VK_SUCCESS)
-    {
-      this->Instance = nullptr;
-      return false;
-    }
-    return this->getInstanceProc(this->vkDestroyInstance, "vkDestroyInstance") &&
-      this->getInstanceProc(this->vkEnumeratePhysicalDevices, "vkEnumeratePhysicalDevices") &&
-      this->getInstanceProc(
-        this->vkGetPhysicalDeviceProperties2, "vkGetPhysicalDeviceProperties2") &&
-      this->getInstanceProc(
-        this->vkGetPhysicalDeviceMemoryProperties, "vkGetPhysicalDeviceMemoryProperties") &&
-      this->getInstanceProc(this->vkCreateDevice, "vkCreateDevice") &&
-      this->getInstanceProc(this->vkGetDeviceProcAddr, "vkGetDeviceProcAddr");
-  }
-
-  bool createLogicalDevice(VkPhysicalDevice physicalDevice)
-  {
-    // The device never submits work; it only needs a queue to exist.
-    const float priority = 1.0f;
-    VkDeviceQueueCreateInfo queue = {};
-    queue.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
-    queue.queueFamilyIndex = 0;
-    queue.queueCount = 1;
-    queue.pQueuePriorities = &priority;
-    const char* extensions[] = { "VK_KHR_external_memory_fd" };
-    VkDeviceCreateInfo info = {};
-    info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-    info.queueCreateInfoCount = 1;
-    info.pQueueCreateInfos = &queue;
-    info.enabledExtensionCount = 1;
-    info.ppEnabledExtensionNames = extensions;
-    if (this->vkCreateDevice(physicalDevice, &info, nullptr, &this->Device) != VK_SUCCESS)
-    {
-      this->Device = nullptr;
-      return false;
-    }
-    this->vkGetPhysicalDeviceMemoryProperties(physicalDevice, &this->MemoryProperties);
-    if (!this->getDeviceProc(this->vkDestroyDevice, "vkDestroyDevice") ||
-      !this->getDeviceProc(this->vkCreateImage, "vkCreateImage") ||
-      !this->getDeviceProc(this->vkDestroyImage, "vkDestroyImage") ||
-      !this->getDeviceProc(this->vkGetImageMemoryRequirements, "vkGetImageMemoryRequirements") ||
-      !this->getDeviceProc(this->vkAllocateMemory, "vkAllocateMemory") ||
-      !this->getDeviceProc(this->vkFreeMemory, "vkFreeMemory") ||
-      !this->getDeviceProc(this->vkGetMemoryFdKHR, "vkGetMemoryFdKHR"))
-    {
-      if (this->vkDestroyDevice != nullptr)
-      {
-        this->vkDestroyDevice(this->Device, nullptr);
-      }
-      this->Device = nullptr;
-      return false;
-    }
-    return true;
-  }
-
-  void* Library = nullptr;
-  VkInstance Instance = nullptr;
-  VkDevice Device = nullptr;
-  VkPhysicalDeviceMemoryProperties MemoryProperties = {};
-  PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr = nullptr;
-  PFN_vkGetDeviceProcAddr vkGetDeviceProcAddr = nullptr;
-  PFN_vkCreateInstance vkCreateInstance = nullptr;
-  PFN_vkDestroyInstance vkDestroyInstance = nullptr;
-  PFN_vkEnumeratePhysicalDevices vkEnumeratePhysicalDevices = nullptr;
-  PFN_vkGetPhysicalDeviceProperties2 vkGetPhysicalDeviceProperties2 = nullptr;
-  PFN_vkGetPhysicalDeviceMemoryProperties vkGetPhysicalDeviceMemoryProperties = nullptr;
-  PFN_vkCreateDevice vkCreateDevice = nullptr;
-  PFN_vkDestroyDevice vkDestroyDevice = nullptr;
-  PFN_vkCreateImage vkCreateImage = nullptr;
-  PFN_vkDestroyImage vkDestroyImage = nullptr;
-  PFN_vkGetImageMemoryRequirements vkGetImageMemoryRequirements = nullptr;
-  PFN_vkAllocateMemory vkAllocateMemory = nullptr;
-  PFN_vkFreeMemory vkFreeMemory = nullptr;
-  PFN_vkGetMemoryFdKHR vkGetMemoryFdKHR = nullptr;
-};
-}
-
-namespace
-{
 using QVTKVulkan::VulkanAllocator;
 
 void CloseFD(int& fd)
@@ -669,6 +380,10 @@ private:
       this->SemaphoreFD = -1;
       this->GL.glWaitSemaphoreEXT(this->Semaphore, 0, nullptr, 1, &this->Texture, &this->Layout);
     }
+    // A blit is clipped by the scissor test, which another user of Qt's context may have left
+    // enabled; QRhi does not reset it in beginExternal().
+    const GLboolean scissor = gl->glIsEnabled(GL_SCISSOR_TEST);
+    gl->glDisable(GL_SCISSOR_TEST);
     GLint readBinding = 0;
     GLint drawBinding = 0;
     gl->glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING_, &readBinding);
@@ -685,6 +400,10 @@ private:
       0, 0, width, height, 0, height, width, 0, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     gl->glBindFramebuffer(GL_READ_FRAMEBUFFER_, static_cast<GLuint>(readBinding));
     gl->glBindFramebuffer(GL_DRAW_FRAMEBUFFER_, static_cast<GLuint>(drawBinding));
+    if (scissor)
+    {
+      gl->glEnable(GL_SCISSOR_TEST);
+    }
     // Qt's OpenGL backend only flushes at the end of a frame, but the next copy from the render
     // window must not start before OpenGL has read the memory.
     gl->glFinish();

@@ -44,6 +44,10 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <rhi/qrhi.h>
+#if QT_CONFIG(opengl)
+#include <QOpenGLContext>
+#include <QOpenGLFunctions>
+#endif
 
 #include <cstdlib>
 #include <cstring>
@@ -114,7 +118,40 @@ protected:
   void render(QRhiCommandBuffer* cb) override
   {
     ++this->Paints;
+    // With OpenGL, another user of Qt's context may leave state behind, such
+    // as a scissor rectangle. It must not clip the image.
+    this->setScissor(cb, true);
     this->QVTKWebGPUWidget::render(cb);
+    this->setScissor(cb, false);
+  }
+
+private:
+  void setScissor(QRhiCommandBuffer* cb, bool enable)
+  {
+#if QT_CONFIG(opengl)
+    if (this->backend() != QRhi::OpenGLES2)
+    {
+      return;
+    }
+    cb->beginExternal();
+    if (QOpenGLContext* context = QOpenGLContext::currentContext())
+    {
+      QOpenGLFunctions* gl = context->functions();
+      if (enable)
+      {
+        gl->glEnable(GL_SCISSOR_TEST);
+        gl->glScissor(0, 0, 2, 2);
+      }
+      else
+      {
+        gl->glDisable(GL_SCISSOR_TEST);
+      }
+    }
+    cb->endExternal();
+#else
+    (void)cb;
+    (void)enable;
+#endif
   }
 };
 

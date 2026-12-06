@@ -36,6 +36,16 @@ if (_vtk_qtwebgpu_use_qrhiwidget)
   endif ()
   list(APPEND qt_test_libraries
     "Qt${vtk_qt_major_version}::GuiPrivate")
+
+  # On Linux, the widget shares frames with OpenGL through memory that Vulkan
+  # allocates and Dawn imports; this checks the Vulkan and Dawn side.
+  if (VTK_USE_DAWN_WEBGPU AND UNIX AND NOT APPLE AND NOT ANDROID AND NOT EMSCRIPTEN)
+    vtk_add_test_cxx(vtkGUISupportQtWebGPUCxxTests tests
+      NO_VALID
+      TestQVTKWebGPUOpaqueFD.cxx)
+    list(APPEND qt_test_libraries
+      ${CMAKE_DL_LIBS})
+  endif ()
 else ()
   vtk_add_test_cxx(vtkGUISupportQtWebGPUCxxTests tests
     NO_VALID
