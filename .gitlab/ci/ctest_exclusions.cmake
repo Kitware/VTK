@@ -869,11 +869,18 @@ if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "^wasm(32|64)")
     # WebGPU implementation draws a textured quad and ignores the background, the pass flags of
     # vtkImageStack and the hardware selector. The vtkImageResliceMapper tests pass.
     # see https://gitlab.kitware.com/vtk/vtk/-/issues/19921
-    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperAlpha(SerDes)?$"
-    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperBackground(SerDes)?$"
-    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperLargeImage(SerDes)?$"
-    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperSelection(SerDes)?$"
-    "^VTK::RenderingImageCxx-WebGPU-TestImageStack(SerDes)?$")
+    # The SerDes variants are listed by name: the exclusions become one regular expression,
+    # which takes at most 31 groups, and macos_arm64_webgpu is at or near that limit.
+    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperAlpha$"
+    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperAlphaSerDes$"
+    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperBackground$"
+    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperBackgroundSerDes$"
+    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperLargeImage$"
+    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperLargeImageSerDes$"
+    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperSelection$"
+    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperSelectionSerDes$"
+    "^VTK::RenderingImageCxx-WebGPU-TestImageStack$"
+    "^VTK::RenderingImageCxx-WebGPU-TestImageStackSerDes$")
 endif ()
 
 if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "webgpu")
@@ -925,11 +932,18 @@ if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "webgpu")
     # WebGPU implementation draws a textured quad and ignores the background, the pass flags of
     # vtkImageStack and the hardware selector. The vtkImageResliceMapper tests pass.
     # see https://gitlab.kitware.com/vtk/vtk/-/issues/19921
-    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperAlpha(SerDes)?$"
-    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperBackground(SerDes)?$"
-    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperLargeImage(SerDes)?$"
-    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperSelection(SerDes)?$"
-    "^VTK::RenderingImageCxx-WebGPU-TestImageStack(SerDes)?$")
+    # The SerDes variants are listed by name: the exclusions become one regular expression,
+    # which takes at most 31 groups, and macos_arm64_webgpu is at or near that limit.
+    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperAlpha$"
+    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperAlphaSerDes$"
+    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperBackground$"
+    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperBackgroundSerDes$"
+    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperLargeImage$"
+    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperLargeImageSerDes$"
+    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperSelection$"
+    "^VTK::RenderingImageCxx-WebGPU-TestImageSliceMapperSelectionSerDes$"
+    "^VTK::RenderingImageCxx-WebGPU-TestImageStack$"
+    "^VTK::RenderingImageCxx-WebGPU-TestImageStackSerDes$")
 endif ()
 
 # Kept separate from the shared webgpu list above on purpose: this one is a
