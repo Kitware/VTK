@@ -721,8 +721,12 @@ std::string vtkWebGPUImageResliceMapper::vtkInternals::GetFallbackReason(
   wgpuDeviceGetLimits(window->GetDevice(), &limits);
   for (int i = 0; i < 3; ++i)
   {
-    if (dimensions[i] < 1 ||
-      static_cast<std::uint32_t>(dimensions[i]) > limits.maxTextureDimension3D)
+    // vtkImageSlice does not call the mapper for an empty image, but a caller may.
+    if (dimensions[i] < 1)
+    {
+      return "the image is empty";
+    }
+    if (static_cast<std::uint32_t>(dimensions[i]) > limits.maxTextureDimension3D)
     {
       return "the image is larger than the 3D texture limit of the device, " +
         vtk::to_string(limits.maxTextureDimension3D);
