@@ -33,6 +33,7 @@
 #endif
 
 #include <cstring>
+#include <memory>
 #include <string>
 
 VTK_ABI_NAMESPACE_BEGIN
@@ -289,25 +290,38 @@ struct QVTKWebGPUWidget::QVTKInternals
   }
 
   // Read a frame that is in shared memory back into Image, through `texture`,
-  // Qt's texture of the frame's size on `rhi`, which is going away. The memory
-  // may not reach the next QRhi, which can then show this copy rather than
-  // nothing until the next render, which an application that disabled
-  // rendering on the interactor does not do on its own.
+  // Qt's color texture on `rhi`, which is going away. The memory may not reach
+  // the next QRhi, which can then show this copy rather than nothing until the
+  // next render, which an application that disabled rendering on the
+  // interactor does not do on its own.
   void readBackBeforeRelease(QRhi* rhi, QRhiTexture* texture)
   {
-    if (!this->ZeroCopy || !this->hasFrame() || rhi == nullptr || texture == nullptr ||
-      texture->pixelSize() != this->FrameSize)
+    if (!this->ZeroCopy || !this->hasFrame() || rhi == nullptr)
     {
       return;
+    }
+    // A frame rendered at another size since the last paint, for instance
+    // after a change of the custom device pixel ratio, does not fit Qt's
+    // texture yet; it goes through a texture of its own size.
+    std::unique_ptr<QRhiTexture> frameTexture;
+    if (texture == nullptr || texture->pixelSize() != this->FrameSize)
+    {
+      frameTexture.reset(rhi->newTexture(QRhiTexture::RGBA8, this->FrameSize, 1,
+        QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource));
+      if (!frameTexture->create())
+      {
+        return;
+      }
+      texture = frameTexture.get();
     }
     QRhiCommandBuffer* cb = nullptr;
     if (rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess)
     {
       return;
     }
-    // The texture holds the frame unless the frame is newer than the last
+    // Qt's texture holds the frame unless the frame is newer than the last
     // paint, or the texture newer than the frame.
-    bool inTexture = !this->FrameIsNew && !this->TextureIsNew;
+    bool inTexture = !frameTexture && !this->FrameIsNew && !this->TextureIsNew;
     if (!inTexture)
     {
       inTexture =

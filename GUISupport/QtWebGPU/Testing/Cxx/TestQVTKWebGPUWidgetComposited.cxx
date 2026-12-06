@@ -656,16 +656,21 @@ int TestQVTKWebGPUWidgetComposited(int argc, char* argv[])
     }
 
     // Moved to a window that Qt draws with OpenGL, which is another graphics
-    // API than the default except on Linux, the image still shows.
+    // API than the default except on Linux, the image still shows, even one
+    // rendered at another size just before the move, which Qt's texture in the
+    // window it leaves does not fit yet.
     QWidget fourthWindow;
     fourthWindow.resize(200, 150);
+    moved->setCustomDevicePixelRatio(2.0 * moved->effectiveDevicePixelRatio());
+    renderer->SetBackground(1.0, 1.0, 0.0);
+    moved->renderWindow()->Render();
     moved->setApi(QRhiWidget::Api::OpenGL);
     paints = moved->Paints;
     moved->setParent(&fourthWindow);
     moved->show();
     fourthWindow.show();
     if (!WaitForPaint(moved, paints, "Move to an OpenGL window") ||
-      !CheckVTKColors(moved, Qt::blue, Qt::blue, "Second widget in an OpenGL window"))
+      !CheckVTKColors(moved, Qt::yellow, Qt::yellow, "Second widget in an OpenGL window"))
     {
       return EXIT_FAILURE;
     }
