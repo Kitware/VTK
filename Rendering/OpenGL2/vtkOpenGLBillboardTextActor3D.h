@@ -10,11 +10,13 @@
 
 #include "vtkBillboardTextActor3D.h"
 #include "vtkRenderingOpenGL2Module.h" // For export macro
+#include "vtkWrappingHints.h"          // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkOpenGLGL2PSHelper;
 class vtkOverrideAttribute;
-class VTKRENDERINGOPENGL2_EXPORT vtkOpenGLBillboardTextActor3D : public vtkBillboardTextActor3D
+class VTKRENDERINGOPENGL2_EXPORT VTK_MARSHALAUTO vtkOpenGLBillboardTextActor3D
+  : public vtkBillboardTextActor3D
 {
 public:
   static vtkOpenGLBillboardTextActor3D* New();
