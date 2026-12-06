@@ -928,8 +928,6 @@ if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "webgpu")
     "^VTK::RenderingCoreCxx-WebGPU-TestPointSelection$"
     "^VTK::RenderingCoreCxx-WebGPU-TestPointSelectionWithCellData$"
     "^VTK::RenderingCoreCxx-WebGPU-TestPolyDataMapperNormals$"
-    "^VTK::RenderingCoreCxx-WebGPU-TestRenderPointsAsSpheres$"
-    "^VTK::RenderingCoreCxx-WebGPU-TestRenderPointsAsSpheresOrthoCamera$"
     "^VTK::RenderingCoreCxx-WebGPU-TestRenderLinesAsTubes$"
     "^VTK::RenderingCoreCxx-WebGPU-TestRenderLinesAsTubesOrthoCamera$"
     "^VTK::RenderingCoreCxx-WebGPU-TestResizingWindowToImageFilter$"
@@ -945,7 +943,6 @@ if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "webgpu")
     "^VTK::RenderingCoreCxx-WebGPU-TestTranslucentLUTDepthPeeling$"
     "^VTK::RenderingCoreCxx-WebGPU-TestTranslucentLUTTextureAlphaBlending$"
     "^VTK::RenderingCoreCxx-WebGPU-TestTranslucentLUTTextureDepthPeeling$"
-    "^VTK::RenderingCoreCxx-WebGPU-TestVertexVisibility$"
     "^VTK::RenderingCoreCxx-WebGPU-TestWindowToImageFilter$"
     # RenderingLabelCxx tests that fail with WebGPU.
     # see https://gitlab.kitware.com/vtk/vtk/-/issues/19921
