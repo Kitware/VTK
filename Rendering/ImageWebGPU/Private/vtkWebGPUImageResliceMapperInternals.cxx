@@ -359,10 +359,27 @@ void vtkWebGPUImageResliceMapper::vtkInternals::DeviceResources::ReleaseVolume()
   this->VolumeTexture = nullptr;
   this->Format = VolumeFormat();
   std::fill_n(this->VolumeDimensions, 3, 0);
+  std::fill_n(this->TextureDimensions, 3, 0);
   this->VolumeComponents = 0;
   this->UploadedScalars = nullptr;
   this->UploadTime = 0;
   this->VolumeReadFor = 0;
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUImageResliceMapper::vtkInternals::IsDrawn(const PassResources& pass) const
+{
+  // A prop that is hidden, or that its renderer no longer draws, as one taken out of it, does
+  // not use the texture now, though its draw call stays until the prop or the renderer goes.
+  vtkImageSlice* prop = pass.Prop;
+  vtkProp* owner = pass.Owner;
+  if (pass.Renderer == nullptr || prop == nullptr || !prop->GetVisibility() ||
+    (owner != nullptr && !owner->GetVisibility()))
+  {
+    return false;
+  }
+  const auto state = this->Renderers.find(pass.Renderer);
+  return state != this->Renderers.end() && pass.PreparedFrame + 1 >= state->second.Frame;
 }
 
 //------------------------------------------------------------------------------
@@ -780,8 +797,8 @@ std::string vtkWebGPUImageResliceMapper::vtkInternals::GetFallbackReason(
     {
       for (const auto& pass : device->second.Passes)
       {
-        if (pass.second.Renderer != nullptr && pass.second.Prop != nullptr &&
-          (pass.second.Renderer != renderer || pass.second.Prop != prop))
+        if ((pass.second.Renderer != renderer || pass.second.Prop != prop) &&
+          this->IsDrawn(pass.second))
         {
           return "Streaming is on and the mapper is shared by several props or renderers";
         }
@@ -1058,7 +1075,7 @@ vtkWebGPUImageResliceMapper::vtkInternals::ChooseVolumeFormat(int scalarType, in
 //------------------------------------------------------------------------------
 bool vtkWebGPUImageResliceMapper::vtkInternals::DeviceResources::UpdateVolumeTexture(
   vtkWebGPURenderWindow* window, const void* renderer, std::uint64_t frame, vtkImageData* input,
-  vtkDataArray* scalars)
+  vtkDataArray* scalars, const int* largest)
 {
   int dimensions[3];
   input->GetDimensions(dimensions);
@@ -1066,9 +1083,32 @@ bool vtkWebGPUImageResliceMapper::vtkInternals::DeviceResources::UpdateVolumeTex
   const VolumeFormat format = ChooseVolumeFormat(scalars->GetDataType(), components);
   const vtkMTimeType dataTime = std::max(scalars->GetMTime(), input->GetMTime());
 
+  // With Streaming the part of the image a slice needs changes its size as the slice moves, by
+  // a voxel or so at a time. A texture with some room to spare is made for it, and taken again
+  // as long as the part fits, without holding much more than the part. Otherwise the texture
+  // has the size of the image.
+  int allocation[3];
+  std::copy_n(dimensions, 3, allocation);
+  vtkTypeInt64 allocated = 1;
+  vtkTypeInt64 needed = 1;
+  bool fits = true;
+  for (int i = 0; i < 3; ++i)
+  {
+    if (largest != nullptr)
+    {
+      allocation[i] = std::max(
+        dimensions[i], std::min(largest[i], dimensions[i] + std::max(16, dimensions[i] / 8)));
+    }
+    fits = fits &&
+      (largest != nullptr ? dimensions[i] <= this->TextureDimensions[i]
+                          : dimensions[i] == this->TextureDimensions[i]);
+    allocated *= this->TextureDimensions[i];
+    needed *= allocation[i];
+  }
   const bool sameTexture = this->VolumeTexture != nullptr && this->Format.Format == format.Format &&
-    std::equal(dimensions, dimensions + 3, this->VolumeDimensions);
-  if (sameTexture && this->UploadedScalars == scalars && this->UploadTime >= dataTime)
+    fits && allocated <= 2 * needed;
+  if (sameTexture && this->UploadedScalars == scalars && this->UploadTime >= dataTime &&
+    std::equal(dimensions, dimensions + 3, this->VolumeDimensions))
   {
     return true;
   }
@@ -1081,7 +1121,7 @@ bool vtkWebGPUImageResliceMapper::vtkInternals::DeviceResources::UpdateVolumeTex
   if (!sameTexture || this->VolumeReadFor == this->EncoderCount)
   {
     const bool refusedBefore = this->RefusedFormat == format.Format &&
-      std::equal(dimensions, dimensions + 3, this->RefusedDimensions);
+      std::equal(allocation, allocation + 3, this->RefusedDimensions);
     if (refusedBefore && this->RefusalConfirmed)
     {
       // The device has no room for this texture. Asking again every frame would not help.
@@ -1095,8 +1135,8 @@ bool vtkWebGPUImageResliceMapper::vtkInternals::DeviceResources::UpdateVolumeTex
     WGPUTextureDescriptor descriptor = WGPU_TEXTURE_DESCRIPTOR_INIT;
     descriptor.label = WGPUStringView{ "ImageResliceVolume", WGPU_STRLEN };
     descriptor.dimension = WGPUTextureDimension_3D;
-    descriptor.size = { static_cast<std::uint32_t>(dimensions[0]),
-      static_cast<std::uint32_t>(dimensions[1]), static_cast<std::uint32_t>(dimensions[2]) };
+    descriptor.size = { static_cast<std::uint32_t>(allocation[0]),
+      static_cast<std::uint32_t>(allocation[1]), static_cast<std::uint32_t>(allocation[2]) };
     descriptor.format = format.Format;
     descriptor.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
     descriptor.mipLevelCount = 1;
@@ -1141,7 +1181,7 @@ bool vtkWebGPUImageResliceMapper::vtkInternals::DeviceResources::UpdateVolumeTex
       if (!refusedBefore)
       {
         this->RefusedFormat = format.Format;
-        std::copy(dimensions, dimensions + 3, this->RefusedDimensions);
+        std::copy(allocation, allocation + 3, this->RefusedDimensions);
         this->RefusedIn.clear();
         this->RefusalConfirmed = false;
       }
@@ -1160,7 +1200,7 @@ bool vtkWebGPUImageResliceMapper::vtkInternals::DeviceResources::UpdateVolumeTex
     this->RefusedIn.clear();
     this->RefusalConfirmed = false;
     this->Format = format;
-    std::copy(dimensions, dimensions + 3, this->VolumeDimensions);
+    std::copy(allocation, allocation + 3, this->TextureDimensions);
   }
   this->VolumeComponents = components;
 
@@ -1219,6 +1259,7 @@ bool vtkWebGPUImageResliceMapper::vtkInternals::DeviceResources::UpdateVolumeTex
     wgpuQueueWriteTexture(queue, &destination, chunk, voxels * textureVoxelBytes, &layout, &extent);
   }
 
+  std::copy(dimensions, dimensions + 3, this->VolumeDimensions);
   this->UploadedScalars = scalars;
   this->UploadTime = dataTime;
   return true;
@@ -1909,6 +1950,7 @@ void vtkWebGPUImageResliceMapper::vtkInternals::FillUniforms(Uniforms& uniforms,
     uniforms.WholeDimensions[i] =
       static_cast<std::uint32_t>(wholeExtent[2 * i + 1] - wholeExtent[2 * i] + 1);
     uniforms.TexelOffset[i] = extent[2 * i] - wholeExtent[2 * i];
+    uniforms.LastTexel[i] = device.VolumeDimensions[i] - 1;
   }
 }
 
@@ -2004,15 +2046,24 @@ bool vtkWebGPUImageResliceMapper::vtkInternals::SyncDeviceResources(
     table->Build();
   }
 
-  if (!device.UpdateVolumeTexture(
-        window, renderer, this->Renderers[renderer].Frame, input, scalars) ||
+  // With Streaming the texture may be larger than the part of the image it holds, up to the
+  // whole image.
+  WGPULimits limits = WGPU_LIMITS_INIT;
+  wgpuDeviceGetLimits(window->GetDevice(), &limits);
+  int largest[3];
+  for (int i = 0; i < 3; ++i)
+  {
+    largest[i] = static_cast<int>(std::min<vtkTypeInt64>(
+      vtkTypeInt64(self->DataWholeExtent[2 * i + 1]) - self->DataWholeExtent[2 * i] + 1,
+      limits.maxTextureDimension3D));
+  }
+  if (!device.UpdateVolumeTexture(window, renderer, this->Renderers[renderer].Frame, input, scalars,
+        self->Streaming ? largest : nullptr) ||
     !device.EnsureBindGroupLayout(window))
   {
     return false;
   }
 
-  WGPULimits limits = WGPU_LIMITS_INIT;
-  wgpuDeviceGetLimits(window->GetDevice(), &limits);
   std::string reason;
   bool tableInterpolated = false;
   const std::uint32_t tableSize =
@@ -2112,6 +2163,7 @@ bool vtkWebGPUImageResliceMapper::vtkInternals::SyncDeviceResources(
     pass.HasWritten = true;
   }
   device.MarkRead(window, prop);
+  pass.PreparedFrame = this->Renderers[renderer].Frame;
   pass.Owner = GetOwner(renderer, prop);
   pass.HasOwner = pass.Owner != nullptr;
   this->Renderers[renderer].Prepared[{ prop, std::get<2>(passKey) }].push_back(passKey);

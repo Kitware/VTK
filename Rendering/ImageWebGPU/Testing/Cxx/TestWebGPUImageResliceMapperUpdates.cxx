@@ -14,13 +14,19 @@
 #include "vtkActor.h"
 #include "vtkCamera.h"
 #include "vtkImageShiftScale.h"
+#include "vtkLogger.h"
 #include "vtkLookupTable.h"
 #include "vtkPolyDataMapper.h"
 #include "vtkProperty.h"
 #include "vtkRenderer.h"
 #include "vtkSphereSource.h"
+#include "vtkWebGPUConfiguration.h"
 #include "vtkWebGPUImageResliceMapper.h"
+#include "vtkWebGPURenderWindow.h"
 #include "vtkWebGPURenderer.h"
+
+#include <algorithm>
+#include <string>
 
 namespace
 {
@@ -190,6 +196,114 @@ int TestWebGPUImageResliceMapperUpdates(int, char*[])
   camera->SetFocalPoint(focalPoint);
   camera->SetPosition(position);
   frame("streaming, slice moved");
+
+  // A slice that moves a little at a time near the end of a long image asks for parts of it of
+  // slightly different sizes. The texture has room for them, so it is not made again for each.
+  {
+    double savedFocalPoint[3];
+    double savedPosition[3];
+    double savedViewUp[3];
+    camera->GetFocalPoint(savedFocalPoint);
+    camera->GetPosition(savedPosition);
+    camera->GetViewUp(savedViewUp);
+    const double savedScale = camera->GetParallelScale();
+    const int tallDimensions[3] = { 40, 36, 90 };
+    auto tall = MakeImage(VTK_SHORT, 1, 1000.0, tallDimensions);
+    passThrough->SetInputData(tall);
+    renderer->ResetCamera();
+    camera->Elevation(20.0);
+    camera->OrthogonalizeViewUp();
+    camera->Zoom(2.5);
+    camera->GetDirectionOfProjection(direction);
+    camera->GetFocalPoint(focalPoint);
+    camera->GetPosition(position);
+    for (int i = 0; i < 3; ++i)
+    {
+      focalPoint[i] += 72.0 * direction[i];
+      position[i] += 72.0 * direction[i];
+    }
+    camera->SetFocalPoint(focalPoint);
+    camera->SetPosition(position);
+
+    int texturesMade = 0;
+    auto* wgpuWindow = vtkWebGPURenderWindow::SafeDownCast(window);
+    const bool countTextures = vtkLogger::IsEnabled() && wgpuWindow != nullptr;
+    if (countTextures)
+    {
+      wgpuWindow->GetWGPUConfiguration()->SetGPUMemoryLogVerbosity(vtkLogger::VERBOSITY_INFO);
+      vtkLogger::AddCallback(
+        "TestWebGPUImageResliceMapperUpdates",
+        [](void* count, const vtkLogger::Message& message)
+        {
+          if (std::string(message.message).find("Create texture {label: \"ImageResliceVolume\"") !=
+            std::string::npos)
+          {
+            ++*static_cast<int*>(count);
+          }
+        },
+        &texturesMade, vtkLogger::VERBOSITY_INFO);
+    }
+    int sizes = 0;
+    int lastSize[3] = { 0, 0, 0 };
+    for (int step = 0; step < 12; ++step)
+    {
+      for (int i = 0; i < 3; ++i)
+      {
+        focalPoint[i] -= 3.0 * direction[i];
+        position[i] -= 3.0 * direction[i];
+      }
+      camera->SetFocalPoint(focalPoint);
+      camera->SetPosition(position);
+      renderer->ResetCameraClippingRange();
+      window->Render();
+      // The slice starts as a sliver at the end of the image.
+      Comparison sliver;
+      sliver.MinimumInside = 300;
+      const std::string name = "streaming, slice swept, step " + std::to_string(step);
+      passed &= mapper->GetGPUResliceActive() && CompareWithCPU(name, window, slice, sliver);
+      int size[3];
+      mapper->GetInput()->GetDimensions(size);
+      sizes += std::equal(size, size + 3, lastSize) ? 0 : 1;
+      std::copy_n(size, 3, lastSize);
+    }
+    if (countTextures)
+    {
+      vtkLogger::RemoveCallback("TestWebGPUImageResliceMapperUpdates");
+      wgpuWindow->GetWGPUConfiguration()->SetGPUMemoryLogVerbosity(vtkLogger::VERBOSITY_TRACE);
+      const bool reused = sizes > 3 && texturesMade <= 3;
+      std::cout << (reused ? "passed " : "FAILED ") << "streaming, slice swept: " << sizes
+                << " sizes of the part of the image took " << texturesMade << " textures\n";
+      passed &= reused;
+    }
+    passThrough->SetInputData(image);
+    camera->SetFocalPoint(savedFocalPoint);
+    camera->SetPosition(savedPosition);
+    camera->SetViewUp(savedViewUp);
+    camera->SetParallelScale(savedScale);
+  }
+  frame("streaming, slice back");
+
+  // A prop that shares the mapper takes the GPU path only while no other prop draws it, but a
+  // hidden prop draws nothing.
+  {
+    vtkNew<vtkImageSlice> partner;
+    partner->SetMapper(mapper);
+    partner->SetProperty(property);
+    renderer->AddViewProp(partner);
+    window->Render();
+    slice->VisibilityOff();
+    window->Render();
+    const bool partnerOnGPU = mapper->GetGPUResliceActive();
+    std::cout << (partnerOnGPU ? "passed " : "FAILED ")
+              << "streaming: a prop takes the GPU path once the other one is hidden\n";
+    passed &= partnerOnGPU && CompareWithCPU("streaming, other prop hidden", window, partner);
+    partner->VisibilityOff();
+    slice->VisibilityOn();
+    window->Render();
+    renderer->RemoveViewProp(partner);
+  }
+  frame("streaming, back to one prop");
+
   property->SetInterpolationTypeToCubic();
   mapper->SetSlabThickness(5.0);
   mapper->SetSlabTypeToMean();

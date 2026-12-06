@@ -114,7 +114,8 @@ the same result as `vtkImageResliceToColors`:
   other than the identity, a stencil, a scalar shift, an output format other
   than RGBA, an output dimensionality other than 3, an information input, or
   the wrap, mirror or automatic cropping options;
-- `Streaming` is on and the mapper is shared by several props or renderers.
+- `Streaming` is on and the mapper is shared by several visible props or
+  renderers.
 
 `GetGPUResliceActive()` says which path the last render took.
 

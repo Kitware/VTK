@@ -88,6 +88,9 @@ struct ResliceUniforms
   // from the texture when it only holds a part of the image.
   whole_dimensions: vec4<u32>,
   texel_offset: vec4<i32>,
+  // The last texel of the part of the image the texture holds, which with Streaming may be
+  // smaller than the texture.
+  last_texel: vec4<i32>,
   // Clipping planes in slice coordinates. A fragment is kept where (x, y, 0, 1) is on the
   // positive side of all of them.
   clipping_planes: array<vec4<f32>, 6>,
@@ -172,8 +175,7 @@ fn vertexMain(@builtin(vertex_index) vertex_id: u32) -> VertexOutput
 
 fn fetch(index: vec3<i32>) -> vec4<f32>
 {
-  let last = vec3<i32>(textureDimensions(volume)) - vec3<i32>(1);
-  return vec4<f32>(textureLoad(volume, clamp(index, vec3<i32>(0), last), 0));
+  return vec4<f32>(textureLoad(volume, clamp(index, vec3<i32>(0), reslice.last_texel.xyz), 0));
 }
 
 // vtkInterpolationMath adds a large bias to a position before it takes the voxel and the

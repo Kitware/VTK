@@ -127,6 +127,13 @@ until the frame is submitted, so a refusal of the new one may only mean that
 the two did not fit together. The mapper therefore asks again, and gives up on
 a texture only when a renderer has been refused it in two of its frames.
 
+With `Streaming` the part of the image a slice needs changes its size as the
+slice moves, often by a voxel or two. The texture for it is made larger than
+the part, by an eighth or by 16 voxels along each axis and at most to the size
+of the whole image, and taken again as long as the next part fits in it and it
+holds no more than twice what the part would take. The part goes into its
+corner, and the shader reads no further than the part reaches.
+
 Voxels that change in an image of the same size are written into the texture
 that is there, and so are the colors of a lookup table that keeps its width. A
 table whose range is all that changed keeps its texture as it is: the range
@@ -230,7 +237,9 @@ could not give the same result:
   output dimensionality other than 3, an information input, or the wrap,
   mirror or automatic cropping options.
 - `Streaming` is on and the mapper is shared by several props or renderers,
-  since the texture then only holds the part of the image one slice needs.
+  since the texture then only holds the part of the image one slice needs. A
+  prop that is hidden, or was not drawn in the last frame of its renderer, does
+  not count.
 
 The choice is made per prop and per frame. `GetGPUResliceActive()` reports the
 path of the last call to `Render()`. When the last prop that draws the image on

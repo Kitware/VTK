@@ -121,10 +121,11 @@ private:
     std::uint32_t Ids[4];
     std::uint32_t WholeDimensions[4];
     std::int32_t TexelOffset[4];
+    std::int32_t LastTexel[4];
     float ClippingPlanes[6][4];
     float Points[32][4];
   };
-  static_assert(sizeof(Uniforms) == 944, "Uniforms must match ResliceUniforms in the shader");
+  static_assert(sizeof(Uniforms) == 960, "Uniforms must match ResliceUniforms in the shader");
 
   // How the voxels are stored, which decides how the shader declares the texture.
   enum class SampleKind
@@ -202,8 +203,9 @@ private:
     // generation, or when it does not hold this draw call at all, which is generation zero.
     std::uint64_t Generation = 1;
     std::uint64_t RecordedGeneration = 0;
-    // The frame of the renderer in which the draw call was last recorded.
+    // The frame of the renderer in which the draw call was last recorded, and prepared.
     std::uint64_t RecordedFrame = 0;
+    std::uint64_t PreparedFrame = 0;
     // Whether the renderer draws the prop with its translucent props, which come after the
     // opaque ones whatever the order of the props.
     bool Translucent = false;
@@ -231,7 +233,10 @@ private:
     vtkWebGPU::Texture VolumeTexture;
     vtkWebGPU::TextureView VolumeView;
     VolumeFormat Format;
+    // The size of the image the texture holds, and of the texture, which with Streaming may be
+    // larger so that the part of the image the next slice needs still fits.
     int VolumeDimensions[3] = { 0, 0, 0 };
+    int TextureDimensions[3] = { 0, 0, 0 };
     int VolumeComponents = 0;
     vtkDataArray* UploadedScalars = nullptr;
     vtkMTimeType UploadTime = 0;
@@ -256,9 +261,10 @@ private:
     std::map<PassKey, PassResources> Passes;
 
     // \a renderer is the one that is preparing its frame, and \a frame counts its frames. The
-    // renderer is only compared.
+    // renderer is only compared. \a largest is how large a texture may be made for an input
+    // that changes its size, as with Streaming, or null for a texture of the size of the input.
     bool UpdateVolumeTexture(vtkWebGPURenderWindow* window, const void* renderer,
-      std::uint64_t frame, vtkImageData* input, vtkDataArray* scalars);
+      std::uint64_t frame, vtkImageData* input, vtkDataArray* scalars, const int* largest);
     bool EnsureBindGroupLayout(vtkWebGPURenderWindow* window);
     WGPURenderPipeline EnsurePipeline(vtkWebGPURenderWindow* window, vtkWebGPURenderer* renderer,
       bool colorWrite, bool depthWrite, bool idsWrite);
@@ -319,6 +325,9 @@ private:
   // The key of the draw call the last counted call is about.
   PassKey GetCurrentPassKey(vtkWebGPURenderer* renderer, vtkImageSlice* prop) const;
 
+  // Whether a draw call is still in use: its prop is visible and was drawn in the current or the
+  // previous frame of its renderer.
+  bool IsDrawn(const PassResources& pass) const;
   // Drop what was made with a device its window no longer has.
   void DropReplacedDevices();
   // Drop that, and what belongs to windows, renderers and props that no longer exist.

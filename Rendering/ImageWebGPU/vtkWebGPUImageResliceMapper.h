@@ -39,8 +39,10 @@
  *
  * The whole image is uploaded when it changes.  With Streaming on, the mapper
  * asks the pipeline for the part of the image the slice needs, as the
- * superclass does, and uploads that part each time the slice moves.  An image
- * that does not fit the device as one texture can be sliced that way.
+ * superclass does, and uploads that part each time the slice moves, into a
+ * texture with some room to spare so that it is made again only when the part
+ * outgrows it.  An image that does not fit the device as one texture can be
+ * sliced that way.
  *
  * The mapper falls back to the CPU implementation of the superclass, for the
  * frames where one of these holds:
@@ -59,7 +61,8 @@
  * - The vtkImageResliceToColors filter was given a transform, a stencil, a
  *   scalar shift, an output format other than RGBA, or the wrap or mirror
  *   options.
- * - Streaming is on and the mapper is shared by several props or renderers.
+ * - Streaming is on and the mapper is shared by several visible props or
+ *   renderers.
  *
  * A mapper may be used by several vtkImageSlice props and in several render
  * windows.  Each prop is drawn with its own property and lookup table, and
