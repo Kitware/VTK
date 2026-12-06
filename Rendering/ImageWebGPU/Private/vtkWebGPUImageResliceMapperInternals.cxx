@@ -1183,6 +1183,36 @@ bool vtkWebGPUImageResliceMapper::vtkInternals::TableResources::Update(
     table->MapScalarsThroughTable(values, colors.data(), VTK_RGBA);
   }
 
+  // The range of a vtkLookupTable decides where its entries are read, which the uniforms say,
+  // and not what they are. So when the range is all that changed, as when the images of a
+  // vtkImageStack share the table under different windows and levels and each sets its own
+  // range, the texture stays. Replacing it would also take the bind groups of the passes of
+  // this prop that were prepared earlier in the frame.
+  const bool sameColors =
+    this->Texture != nullptr && this->Width == width && colors == this->Colors;
+  if (!sameColors)
+  {
+    if (!this->Upload(window, colors, width, keepContents, viewChanged))
+    {
+      return false;
+    }
+  }
+
+  this->Uploaded = table;
+  this->UploadTime = tableTime;
+  this->Size = size;
+  this->Interpolated = interpolated;
+  this->Alpha = alpha;
+  this->Range[0] = range[0];
+  this->Range[1] = range[1];
+  return true;
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUImageResliceMapper::vtkInternals::TableResources::Upload(
+  vtkWebGPURenderWindow* window, std::vector<unsigned char>& colors, std::uint32_t width,
+  bool keepContents, bool& viewChanged)
+{
   // A texture that a draw call of this frame already reads is left as it is. See
   // DeviceResources::UpdateVolumeTexture().
   auto* configuration = window->GetWGPUConfiguration();
@@ -1230,14 +1260,7 @@ bool vtkWebGPUImageResliceMapper::vtkInternals::TableResources::Update(
   const WGPUExtent3D extent = { width, 1, 1 };
   auto queue = vtkWebGPU::Queue::Acquire(wgpuDeviceGetQueue(window->GetDevice()));
   wgpuQueueWriteTexture(queue, &destination, colors.data(), colors.size(), &layout, &extent);
-
-  this->Uploaded = table;
-  this->UploadTime = tableTime;
-  this->Size = size;
-  this->Interpolated = interpolated;
-  this->Alpha = alpha;
-  this->Range[0] = range[0];
-  this->Range[1] = range[1];
+  this->Colors = std::move(colors);
   return true;
 }
 

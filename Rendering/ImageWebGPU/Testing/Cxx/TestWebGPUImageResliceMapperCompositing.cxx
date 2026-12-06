@@ -519,6 +519,69 @@ bool TestImageStack()
   return passed;
 }
 
+// Two images of a stack share one lookup table, each under its own window and level. Each sets
+// the range of the table in turn, which modifies the table between the passes of the other.
+bool TestSharedTableInStack()
+{
+  auto lower = MakeImage(VTK_SHORT, 1, 1000.0);
+  const int upperDimensions[3] = { 22, 30, 28 };
+  auto upper = MakeImage(VTK_UNSIGNED_SHORT, 1, 5000.0, upperDimensions);
+
+  vtkNew<vtkLookupTable> table;
+  table->SetNumberOfTableValues(64);
+  table->SetHueRange(0.0, 0.66);
+  table->Build();
+
+  Scene scene(lower);
+  vtkImageProperty* lowerProperty = scene.Slice->GetProperty();
+  lowerProperty->SetLookupTable(table);
+  lowerProperty->SetLayerNumber(0);
+
+  vtkNew<vtkImageResliceMapper> upperMapper;
+  upperMapper->SetInputData(upper);
+  ConfigureForComparison(upperMapper);
+  vtkNew<vtkImageSlice> upperSlice;
+  upperSlice->SetMapper(upperMapper);
+  vtkImageProperty* upperProperty = upperSlice->GetProperty();
+  upperProperty->SetInterpolationTypeToLinear();
+  upperProperty->SetColorWindow(2.0 * Amplitude(VTK_UNSIGNED_SHORT));
+  upperProperty->SetColorLevel(Middle(VTK_UNSIGNED_SHORT, 5000.0));
+  upperProperty->SetLookupTable(table);
+  upperProperty->SetOpacity(0.5);
+  upperProperty->SetLayerNumber(1);
+
+  vtkNew<vtkImageStack> stack;
+  stack->AddImage(scene.Slice);
+  stack->AddImage(upperSlice);
+  scene.Renderer->AddViewProp(stack);
+  scene.PlaceCamera();
+  scene.Window->Render();
+
+  auto* upperWebGPU = vtkWebGPUImageResliceMapper::SafeDownCast(upperMapper);
+  if (!scene.SlicedOnGPU("shared table") || upperWebGPU == nullptr ||
+    !upperWebGPU->GetGPUResliceActive())
+  {
+    std::cout << "FAILED shared table: an image of the stack was not sliced on the GPU\n";
+    return false;
+  }
+  // The filter of each mapper maps through the table as it is, so it gets the range of its
+  // property before it computes the colors.
+  const auto layer = [&](vtkImageSlice* slice)
+  {
+    vtkImageProperty* property = slice->GetProperty();
+    table->SetRange(property->GetColorLevel() - 0.5 * property->GetColorWindow(),
+      property->GetColorLevel() + 0.5 * property->GetColorWindow());
+    return MakeLayer(scene.Window, slice);
+  };
+  Comparison comparison;
+  comparison.AllowedOutliers = 0.001;
+  bool passed = CompareLayers("image stack with a shared lookup table", scene.Window,
+    { layer(scene.Slice), layer(upperSlice) }, comparison);
+  // Nothing about the colors changes from one frame to the next.
+  passed &= BundleIsReused("image stack with a shared lookup table", scene);
+  return passed;
+}
+
 // Around an image that the superclass would draw with vtkImageSliceMapper, as it does with a
 // separate window and level operation, the background is an opaque polygon whatever the opacity
 // of the image.
@@ -1893,6 +1956,7 @@ int TestWebGPUImageResliceMapperCompositing(int argc, char* argv[])
     passed &= TestCheckerboard();
     passed &= TestClippingPlane();
     passed &= TestImageStack();
+    passed &= TestSharedTableInStack();
     passed &= TestBackgroundPolygon();
     passed &= TestForceTranslucent();
     passed &= TestTransparentPixels();

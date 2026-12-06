@@ -160,6 +160,9 @@ private:
     // The entries are samples at regular steps from one end of the range to the other, to
     // interpolate between, instead of one color per bin.
     bool Interpolated = false;
+    // What the texture holds. A table is modified each time it gets a range, which props that
+    // share it under different windows and levels give it in turn, and its colors stay the same.
+    std::vector<unsigned char> Colors;
 
     // Which of the command encoders of the window a draw call that reads the texture was last
     // prepared or recorded for, as DeviceResources counts them. Zero for a texture nothing has
@@ -171,6 +174,10 @@ private:
     // colors go into a texture of their own and the one in use is left as it is.
     bool Update(vtkWebGPURenderWindow* window, vtkScalarsToColors* table, std::uint32_t size,
       bool interpolated, bool keepContents, bool& viewChanged);
+    // Write \a colors, \a width texels of them, into the texture, or into a new one. Takes the
+    // colors over.
+    bool Upload(vtkWebGPURenderWindow* window, std::vector<unsigned char>& colors,
+      std::uint32_t width, bool keepContents, bool& viewChanged);
   };
 
   // What one kind of pass draws one prop with, in one renderer.

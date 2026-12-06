@@ -119,7 +119,11 @@ the two did not fit together. The mapper therefore asks again, and gives up on
 a texture only when a renderer has been refused it in two of its frames.
 
 Voxels that change in an image of the same size are written into the texture
-that is there, and so are the colors of a lookup table that keeps its width.
+that is there, and so are the colors of a lookup table that keeps its width. A
+table whose range is all that changed keeps its texture as it is: the range
+says where the entries are read, which is in the uniforms. That matters when
+the images of a `vtkImageStack` share a table under different windows and
+levels, since each of them sets the range of the table in turn.
 Such a write is carried out at once, while the draw calls of a frame wait until
 the window submits them. A mapper that two renderers of one window draw can
 have its image or its table changed between the two, in an observer of the
