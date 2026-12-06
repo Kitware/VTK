@@ -186,7 +186,8 @@ public:
   Status copyFromRenderWindow(
     QRhi* rhi, vtkWebGPURenderWindow* renderWindow, const QSize& size) override
   {
-    if (!vtkWebGPUSharedTexture::IsOpaqueFDSupported(renderWindow) ||
+    if (rhi->backend() != QRhi::OpenGLES2 ||
+      !vtkWebGPUSharedTexture::IsOpaqueFDSupported(renderWindow) ||
       !this->checkContext(rhi, renderWindow))
     {
       return Status::Unsupported;
@@ -218,6 +219,11 @@ public:
   Status copyToTexture(
     QRhi* rhi, QRhiCommandBuffer* cb, QRhiTexture* target, QRhiResourceUpdateBatch* batch) override
   {
+    if (rhi->backend() != QRhi::OpenGLES2)
+    {
+      batch->release();
+      return Status::NeedsNewFrame;
+    }
     // OpenGL only receives the image with the semaphore of a copy. Without one, the memory cannot
     // be imported into a new context: a new copy is needed.
     const bool needsImport = this->Texture == 0 || this->Context != this->contextOf(rhi);
@@ -238,8 +244,30 @@ public:
 
   void releaseQtResources(QRhi* rhi) override
   {
-    if (this->Context != nullptr && rhi != nullptr && rhi->makeThreadLocalNativeContextCurrent() &&
-      QOpenGLContext::currentContext() == this->Context)
+    QOpenGLContext* current =
+      this->Context != nullptr && rhi != nullptr && rhi->makeThreadLocalNativeContextCurrent()
+      ? QOpenGLContext::currentContext()
+      : nullptr;
+    this->deleteGLObjects(current);
+    this->CheckedRhi = nullptr;
+  }
+
+  void release(QRhi* rhi) override
+  {
+    this->releaseQtResources(rhi);
+    this->Shared->ReleaseResources();
+    CloseFD(this->MemoryFD);
+    CloseFD(this->SemaphoreFD);
+    this->Allocator.free(this->VulkanImage);
+    this->Size = QSize();
+  }
+
+private:
+  // Forget the objects of the context the memory was imported into, deleting them when that
+  // context is `current`; otherwise they go away with their context.
+  void deleteGLObjects(QOpenGLContext* current)
+  {
+    if (current != nullptr && current == this->Context)
     {
       QOpenGLExtraFunctions* gl = this->Context->extraFunctions();
       if (this->Texture != 0)
@@ -259,26 +287,13 @@ public:
         gl->glDeleteFramebuffers(2, this->Framebuffers);
       }
     }
-    // Otherwise the objects go away with their context.
     this->Texture = 0;
     this->MemoryObject = 0;
     this->Semaphore = 0;
     this->Framebuffers[0] = this->Framebuffers[1] = 0;
     this->Context = nullptr;
-    this->CheckedRhi = nullptr;
   }
 
-  void release(QRhi* rhi) override
-  {
-    this->releaseQtResources(rhi);
-    this->Shared->ReleaseResources();
-    CloseFD(this->MemoryFD);
-    CloseFD(this->SemaphoreFD);
-    this->Allocator.free(this->VulkanImage);
-    this->Size = QSize();
-  }
-
-private:
   QOpenGLContext* contextOf(QRhi* rhi) const
   {
     return rhi != nullptr && rhi->makeThreadLocalNativeContextCurrent()
@@ -319,7 +334,7 @@ private:
   // Import the memory into `context`, current, as a texture.
   bool import(QOpenGLContext* context)
   {
-    this->releaseQtResources(nullptr);
+    this->deleteGLObjects(context);
     QOpenGLExtraFunctions* gl = context->extraFunctions();
     ClearGLErrors(gl);
     const int fd = ::dup(this->MemoryFD);
@@ -338,7 +353,7 @@ private:
     if (gl->glGetError() != GL_NO_ERROR)
     {
       ::close(fd);
-      this->releaseQtResources(nullptr);
+      this->deleteGLObjects(context);
       return false;
     }
     gl->glGenTextures(1, &this->Texture);
@@ -350,7 +365,7 @@ private:
     gl->glGenFramebuffers(2, this->Framebuffers);
     if (gl->glGetError() != GL_NO_ERROR)
     {
-      this->releaseQtResources(nullptr);
+      this->deleteGLObjects(context);
       return false;
     }
     return true;

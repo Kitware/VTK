@@ -229,13 +229,24 @@ struct QVTKWebGPUWidget::QVTKInternals
   {
     if (this->ZeroCopy)
     {
-      switch (this->GPUFrame->copyToTexture(rhi, cb, target, batch))
+      // After a move to another top-level window, Qt may draw with another
+      // graphics API, which the shared memory cannot reach.
+      QVTKWebGPUSharedFrame::Status status = QVTKWebGPUSharedFrame::Status::NeedsNewFrame;
+      if (this->GPUFrame && this->GPUFrame->backend() == rhi->backend())
+      {
+        status = this->GPUFrame->copyToTexture(rhi, cb, target, batch);
+      }
+      else
+      {
+        batch->release();
+      }
+      switch (status)
       {
         case QVTKWebGPUSharedFrame::Status::Done:
           return true;
         case QVTKWebGPUSharedFrame::Status::NeedsNewFrame:
-          // Qt's device changed since the frame was shared, and this kind of
-          // memory cannot be handed to the new one; a new frame can.
+          // Qt's device changed since the frame was shared, and this memory
+          // cannot be handed to the new one; a new frame can.
           break;
         default:
           qWarning() << "QVTKWebGPUWidget: Qt cannot use the shared GPU memory; reading every "
@@ -244,8 +255,13 @@ struct QVTKWebGPUWidget::QVTKInternals
           break;
       }
       this->releaseGPUCopy();
-      this->FrameSize = QSize();
-      return false;
+      if (this->Image.isNull())
+      {
+        this->FrameSize = QSize();
+        return false;
+      }
+      // Show the copy of the frame read back when the previous QRhi went away.
+      batch = rhi->nextResourceUpdateBatch();
     }
     if (this->Image.isNull())
     {
@@ -270,6 +286,56 @@ struct QVTKWebGPUWidget::QVTKInternals
     batch->uploadTexture(target, flipped);
     cb->resourceUpdate(batch);
     return true;
+  }
+
+  // Read a frame that is in shared memory back into Image, through `texture`,
+  // Qt's texture of the frame's size on `rhi`, which is going away. The memory
+  // may not reach the next QRhi, which can then show this copy rather than
+  // nothing until the next render, which an application that disabled
+  // rendering on the interactor does not do on its own.
+  void readBackBeforeRelease(QRhi* rhi, QRhiTexture* texture)
+  {
+    if (!this->ZeroCopy || !this->hasFrame() || rhi == nullptr || texture == nullptr ||
+      texture->pixelSize() != this->FrameSize)
+    {
+      return;
+    }
+    QRhiCommandBuffer* cb = nullptr;
+    if (rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess)
+    {
+      return;
+    }
+    // The texture holds the frame unless the frame is newer than the last
+    // paint, or the texture newer than the frame.
+    bool inTexture = !this->FrameIsNew && !this->TextureIsNew;
+    if (!inTexture)
+    {
+      inTexture =
+        this->copyFrame(rhi, cb, texture, rhi->nextResourceUpdateBatch()) && this->ZeroCopy;
+    }
+    QRhiReadbackResult result;
+    if (inTexture)
+    {
+      QRhiResourceUpdateBatch* batch = rhi->nextResourceUpdateBatch();
+      batch->readBackTexture(QRhiReadbackDescription(texture), &result);
+      cb->resourceUpdate(batch);
+    }
+    rhi->endOffscreenFrame();
+    if (!inTexture || result.format != QRhiTexture::RGBA8 || result.pixelSize != this->FrameSize)
+    {
+      return;
+    }
+    // Rows are as the texture stores them: the bottom one first with OpenGL.
+    const int width = this->FrameSize.width();
+    const int height = this->FrameSize.height();
+    const std::size_t rowBytes = static_cast<std::size_t>(width) * 4;
+    const auto* data = reinterpret_cast<const uchar*>(result.data.constData());
+    this->Image = QImage(width, height, QImage::Format_RGBA8888);
+    for (int row = 0; row < height; ++row)
+    {
+      std::memcpy(this->Image.scanLine(row), data + row * rowBytes, rowBytes);
+    }
+    this->ImageBottomRowFirst = rhi->isYUpInFramebuffer();
   }
 };
 #else
@@ -664,7 +730,9 @@ void QVTKWebGPUWidget::releaseResources()
 {
   // Qt's QRhi is going away, for instance because the widget moves to another
   // top-level window. The frame stays, for the next QRhi when the memory
-  // allows it; until then, frames go through the CPU.
+  // allows it, with a copy on the CPU for when it does not; until the next
+  // QRhi, frames go through the CPU.
+  this->Internals->readBackBeforeRelease(this->Internals->Rhi, this->colorTexture());
   this->Internals->releaseQtResources();
   this->Internals->Rhi = nullptr;
   this->Internals->TryGPU = true;

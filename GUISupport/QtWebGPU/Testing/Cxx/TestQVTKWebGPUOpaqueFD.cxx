@@ -9,6 +9,7 @@
 #include "QVTKWebGPUVulkanAllocator.h"
 
 #include "vtkNew.h"
+#include "vtkObjectFactory.h"
 #include "vtkTesting.h"
 #include "vtkWebGPUConfiguration.h"
 #include "vtkWebGPURenderWindow.h"
@@ -56,6 +57,10 @@ bool CopyAndCheckHandOver(vtkWebGPUSharedTexture* shared, const char* what)
 
 int TestQVTKWebGPUOpaqueFD(int, char*[])
 {
+  // The test executable links both rendering backends; the renderer's camera and the other
+  // objects it creates through the object factory must be WebGPU ones, as QVTKWebGPUWidget makes
+  // them.
+  vtkObjectFactory::SetPreferences("RenderingBackend=WebGPU");
   vtkNew<vtkWebGPURenderWindow> renWin;
   renWin->SetSize(Width, Height);
   renWin->SetShowWindow(false);

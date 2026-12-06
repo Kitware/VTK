@@ -67,6 +67,10 @@ public:
   Status copyFromRenderWindow(
     QRhi* rhi, vtkWebGPURenderWindow* renderWindow, const QSize& size) override
   {
+    if (rhi->backend() != QRhi::D3D11)
+    {
+      return Status::Unsupported;
+    }
     const auto* handles = static_cast<const QRhiD3D11NativeHandles*>(rhi->nativeHandles());
     auto* device = handles != nullptr ? static_cast<ID3D11Device*>(handles->dev) : nullptr;
     if (device == nullptr || !vtkWebGPUSharedTexture::IsDXGISharedHandleSupported(renderWindow) ||
@@ -95,6 +99,11 @@ public:
   Status copyToTexture(
     QRhi* rhi, QRhiCommandBuffer* cb, QRhiTexture* target, QRhiResourceUpdateBatch* batch) override
   {
+    if (rhi->backend() != QRhi::D3D11)
+    {
+      batch->release();
+      return Status::NeedsNewFrame;
+    }
     const auto* handles = static_cast<const QRhiD3D11NativeHandles*>(rhi->nativeHandles());
     auto* device = handles != nullptr ? static_cast<ID3D11Device*>(handles->dev) : nullptr;
     auto* context =

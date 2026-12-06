@@ -36,14 +36,7 @@ public:
     {
       this->vkDestroyDevice(this->Device, nullptr);
     }
-    if (this->Instance != nullptr)
-    {
-      this->vkDestroyInstance(this->Instance, nullptr);
-    }
-    if (this->Library != nullptr)
-    {
-      ::dlclose(this->Library);
-    }
+    this->destroyInstance();
   }
 
   bool isReady() const { return this->Device != nullptr; }
@@ -224,6 +217,32 @@ private:
     {
       return true;
     }
+    if (!this->createInstanceOnce())
+    {
+      // Leave nothing half made for a later attempt.
+      this->destroyInstance();
+      return false;
+    }
+    return true;
+  }
+
+  void destroyInstance()
+  {
+    if (this->Instance != nullptr && this->vkDestroyInstance != nullptr)
+    {
+      this->vkDestroyInstance(this->Instance, nullptr);
+    }
+    this->Instance = nullptr;
+    this->vkDestroyInstance = nullptr;
+    if (this->Library != nullptr)
+    {
+      ::dlclose(this->Library);
+    }
+    this->Library = nullptr;
+  }
+
+  bool createInstanceOnce()
+  {
     this->Library = ::dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
     if (this->Library == nullptr)
     {
@@ -248,6 +267,7 @@ private:
       this->Instance = nullptr;
       return false;
     }
+    // Resolve vkDestroyInstance first, so that a failure below can destroy the instance.
     return this->getInstanceProc(this->vkDestroyInstance, "vkDestroyInstance") &&
       this->getInstanceProc(this->vkEnumeratePhysicalDevices, "vkEnumeratePhysicalDevices") &&
       this->getInstanceProc(

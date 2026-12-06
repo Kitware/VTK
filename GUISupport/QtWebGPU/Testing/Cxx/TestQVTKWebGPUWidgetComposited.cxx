@@ -637,6 +637,52 @@ int TestQVTKWebGPUWidgetComposited(int argc, char* argv[])
     {
       return EXIT_FAILURE;
     }
+
+    // Moved again with rendering disabled on the interactor, the widget
+    // cannot render a new image, yet keeps showing the last one, though the
+    // memory it shares with Qt may not reach the next window: with OpenGL, it
+    // is handed over with each new image only.
+    moved->interactor()->EnableRenderOff();
+    QWidget thirdWindow;
+    thirdWindow.resize(200, 150);
+    paints = moved->Paints;
+    moved->setParent(&thirdWindow);
+    moved->show();
+    thirdWindow.show();
+    if (!WaitForPaint(moved, paints, "Move with rendering disabled") ||
+      !CheckVTKColors(moved, Qt::blue, Qt::blue, "Second widget after a move, rendering disabled"))
+    {
+      return EXIT_FAILURE;
+    }
+
+    // Moved to a window that Qt draws with OpenGL, which is another graphics
+    // API than the default except on Linux, the image still shows.
+    QWidget fourthWindow;
+    fourthWindow.resize(200, 150);
+    moved->setApi(QRhiWidget::Api::OpenGL);
+    paints = moved->Paints;
+    moved->setParent(&fourthWindow);
+    moved->show();
+    fourthWindow.show();
+    if (!WaitForPaint(moved, paints, "Move to an OpenGL window") ||
+      !CheckVTKColors(moved, Qt::blue, Qt::blue, "Second widget in an OpenGL window"))
+    {
+      return EXIT_FAILURE;
+    }
+    moved->interactor()->EnableRenderOn();
+    renderer->SetBackground(1.0, 0.0, 0.0);
+    paints = moved->Paints;
+    moved->renderWindow()->Render();
+    if (!WaitForPaint(moved, paints, "Render() in an OpenGL window") ||
+      !CheckVTKColors(
+        moved, Qt::red, Qt::red, "Second widget in an OpenGL window after Render()") ||
+      !CheckZeroCopy(moved, "In an OpenGL window"))
+    {
+      return EXIT_FAILURE;
+    }
+    // The widget leaves fourthWindow before it goes away with it.
+    moved->setParent(nullptr);
+    delete moved;
   }
 
   return EXIT_SUCCESS;

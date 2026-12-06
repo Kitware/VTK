@@ -54,9 +54,10 @@ public:
   int backend() const override { return QRhi::Metal; }
 
   Status copyFromRenderWindow(
-    QRhi*, vtkWebGPURenderWindow* renderWindow, const QSize& size) override
+    QRhi* rhi, vtkWebGPURenderWindow* renderWindow, const QSize& size) override
   {
-    if (!vtkWebGPUSharedTexture::IsIOSurfaceSupported(renderWindow))
+    if (rhi->backend() != QRhi::Metal ||
+      !vtkWebGPUSharedTexture::IsIOSurfaceSupported(renderWindow))
     {
       return Status::Unsupported;
     }
@@ -81,6 +82,11 @@ public:
   Status copyToTexture(
     QRhi* rhi, QRhiCommandBuffer* cb, QRhiTexture* target, QRhiResourceUpdateBatch* batch) override
   {
+    if (rhi->backend() != QRhi::Metal)
+    {
+      batch->release();
+      return Status::NeedsNewFrame;
+    }
     if (!this->RhiTexture)
     {
       const auto* handles = static_cast<const QRhiMetalNativeHandles*>(rhi->nativeHandles());
