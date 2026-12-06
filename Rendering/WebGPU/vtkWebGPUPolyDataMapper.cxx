@@ -5045,9 +5045,9 @@ void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderMainEnd(
 
   vtkWebGPURenderPipelineCache::Substitute(fss, "//VTK::FragmentMain::End",
     R"(  let abufferCoord = vec2<u32>(vertex.position.xy);
-  let abufferWidth = u32(scene_transform.viewport.z);
+  let abufferWidth = atomicLoad(&abufferCounter[2]);
   let abufferPixel = abufferCoord.x + abufferCoord.y * abufferWidth;
-  if (abufferPixel < arrayLength(&abufferHeads)) {
+  if (abufferCoord.x < abufferWidth && abufferPixel < arrayLength(&abufferHeads)) {
     let abufferNode = atomicAdd(&abufferCounter[0], 1u);
     if (abufferNode == 0xFFFFFFFFu) {
       atomicOr(&abufferCounter[1], 2u);

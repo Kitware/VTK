@@ -13,8 +13,9 @@
  *   id channels are carried because a translucent fragment is recorded with
  *   color attachment writes disabled and never reaches the id attachment on its own;
  *   vtkHardwareSelector treats a zero composite id as "nothing was drawn here".
- * - FragmentCounter: two `atomic<u32>` values, handing out node indices and
- *   recording resolve/traversal truncation flags.
+ * - FragmentCounter: three `atomic<u32>` values, handing out node indices,
+ *   recording resolve/traversal truncation flags, and holding the width the
+ *   buffers were allocated for, which is the row stride of HeadPointers.
  *
  * A shader appends with `atomicAdd` on the counter then `atomicExchange` on the
  * head pointer, so a list is in reverse insertion order and must be sorted by

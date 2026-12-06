@@ -190,7 +190,7 @@ bool vtkWebGPUDeepFramebuffer::Resize(int width, int height)
   const std::string counterLabel =
     "DeepFramebuffer-FragmentCounter-" + this->GetObjectDescription();
   auto counter = vtkWebGPU::Buffer::Acquire(this->WGPUConfiguration->CreateBuffer(
-    2 * sizeof(std::uint32_t), storage | WGPUBufferUsage_CopySrc,
+    3 * sizeof(std::uint32_t), storage | WGPUBufferUsage_CopySrc,
     /*mappedAtCreation=*/false, counterLabel.c_str()));
 
   const bool allocated = CheckAllocation(this->WGPUConfiguration);
@@ -239,9 +239,10 @@ void vtkWebGPUDeepFramebuffer::Clear()
   this->WGPUConfiguration->WriteBuffer(this->HeadPointersBuffer, 0, emptyHeads.data(),
     emptyHeads.size() * sizeof(std::uint32_t), "DeepFramebuffer head pointers reset");
 
-  const std::uint32_t zero[2] = { 0, 0 };
+  // The shaders take the row stride of the head pointers from the third value.
+  const std::uint32_t counters[3] = { 0, 0, static_cast<std::uint32_t>(this->Width) };
   this->WGPUConfiguration->WriteBuffer(
-    this->FragmentCounterBuffer, 0, zero, sizeof(zero), "DeepFramebuffer counters reset");
+    this->FragmentCounterBuffer, 0, counters, sizeof(counters), "DeepFramebuffer counters reset");
   ++this->FrameNumber;
 }
 
