@@ -10,23 +10,40 @@
 #include "vtkWebGPURenderPipelineCache.h"
 #include "vtkWebGPURenderWindow.h"
 
-// IOSurfaces are imported through Dawn's shared texture memory, resolved from the loaded library.
-#if VTK_USE_DAWN_WEBGPU && defined(__APPLE__) && !defined(__EMSCRIPTEN__)
-#define VTK_WEBGPU_IMPORT_IOSURFACE 1
+// Memory is imported through Dawn's shared texture memory, resolved from the loaded library. Each
+// kind of memory works only where Dawn reports its feature, so none needs a platform check here.
+#if VTK_USE_DAWN_WEBGPU && !defined(__EMSCRIPTEN__)
+#define VTK_WEBGPU_SHARED_TEXTURE_MEMORY 1
 #include "Private/vtkWebGPUProcLoader.h"
 #include "vtkWebGPUProcTable.h"
 #else
-#define VTK_WEBGPU_IMPORT_IOSURFACE 0
+#define VTK_WEBGPU_SHARED_TEXTURE_MEMORY 0
+#endif
+
+#ifndef _WIN32
+#include <unistd.h> // for dup, close
 #endif
 
 #include <cstdint>
+#include <initializer_list>
 #include <string>
 
 VTK_ABI_NAMESPACE_BEGIN
 
 namespace
 {
-#if VTK_WEBGPU_IMPORT_IOSURFACE
+void CloseFD(int& fd)
+{
+#ifndef _WIN32
+  if (fd >= 0)
+  {
+    ::close(fd);
+  }
+#endif
+  fd = -1;
+}
+
+#if VTK_WEBGPU_SHARED_TEXTURE_MEMORY
 struct SharedTextureMemoryProcs
 {
   VTKWGPUProcDeviceImportSharedTextureMemory DeviceImportSharedTextureMemory = nullptr;
@@ -35,11 +52,12 @@ struct SharedTextureMemoryProcs
   VTKWGPUProcSharedTextureMemoryEndAccess EndAccess = nullptr;
   VTKWGPUProcSharedTextureMemoryEndAccessStateFreeMembers EndAccessStateFreeMembers = nullptr;
   VTKWGPUProcSharedTextureMemoryRelease Release = nullptr;
+  VTKWGPUProcSharedFenceExportInfo FenceExportInfo = nullptr;
 
   bool IsComplete() const
   {
     return this->DeviceImportSharedTextureMemory && this->CreateTexture && this->BeginAccess &&
-      this->EndAccess && this->EndAccessStateFreeMembers && this->Release;
+      this->EndAccess && this->EndAccessStateFreeMembers && this->Release && this->FenceExportInfo;
   }
 };
 
@@ -75,9 +93,34 @@ const SharedTextureMemoryProcs* GetSharedTextureMemoryProcs()
         "wgpuSharedTextureMemoryEndAccessStateFreeMembers");
     resolved.Release =
       ResolveProc<VTKWGPUProcSharedTextureMemoryRelease>("wgpuSharedTextureMemoryRelease");
+    resolved.FenceExportInfo =
+      ResolveProc<VTKWGPUProcSharedFenceExportInfo>("wgpuSharedFenceExportInfo");
     return resolved;
   }();
   return procs.IsComplete() ? &procs : nullptr;
+}
+
+// Whether the device of `renderWindow` can import with Dawn and has every feature in `features`.
+bool HasFeatures(
+  vtkWebGPURenderWindow* renderWindow, std::initializer_list<WGPUFeatureName> features)
+{
+  if (renderWindow == nullptr || GetSharedTextureMemoryProcs() == nullptr)
+  {
+    return false;
+  }
+  vtkWebGPUConfiguration* configuration = renderWindow->GetWGPUConfiguration();
+  if (configuration == nullptr)
+  {
+    return false;
+  }
+  for (WGPUFeatureName feature : features)
+  {
+    if (!configuration->HasFeature(feature))
+    {
+      return false;
+    }
+  }
+  return true;
 }
 
 // Encode a pass that sets the alpha of every pixel of `texture` to 1, keeping its color.
@@ -141,10 +184,19 @@ bool EncodeOpaqueAlpha(
 //------------------------------------------------------------------------------
 struct vtkWebGPUSharedTexture::vtkInternals
 {
+  enum class MemoryKind
+  {
+    None,
+    IOSurface,
+    DXGISharedHandle,
+    OpaqueFD
+  };
+
   vtkWeakPointer<vtkWebGPURenderWindow> RenderWindow;
   // The device the memory was imported on; it is useless on any other.
   WGPUDevice Device = nullptr;
-#if VTK_WEBGPU_IMPORT_IOSURFACE
+  MemoryKind Kind = MemoryKind::None;
+#if VTK_WEBGPU_SHARED_TEXTURE_MEMORY
   VTKWGPUSharedTextureMemory Memory = nullptr;
 #endif
   WGPUTexture Texture = nullptr;
@@ -152,6 +204,48 @@ struct vtkWebGPUSharedTexture::vtkInternals
   std::uint32_t Height = 0;
   // Whether the memory holds an image Dawn wrote, as reported by the last access.
   bool ContentsInitialized = false;
+  // For memory imported from a file descriptor: the semaphore the last copy signaled, not taken
+  // yet, and the layout Dawn handed the image over in.
+  int VkSemaphoreFD = -1;
+  int VkImageLayout = 0;
+
+#if VTK_WEBGPU_SHARED_TEXTURE_MEMORY
+  // Import the memory that `chain` describes on the device of `renderWindow`. Returns an error
+  // message, or nullptr on success.
+  const char* Import(vtkWebGPURenderWindow* renderWindow, WGPUChainedStruct* chain, MemoryKind kind)
+  {
+    const SharedTextureMemoryProcs* procs = GetSharedTextureMemoryProcs();
+    VTKWGPUSharedTextureMemoryDescriptor descriptor = {};
+    descriptor.nextInChain = chain;
+    descriptor.label = WGPUStringView{ "vtkWebGPUSharedTexture", WGPU_STRLEN };
+
+    WGPUDevice device = renderWindow->GetDevice();
+    this->Memory = procs->DeviceImportSharedTextureMemory(device, &descriptor);
+    if (this->Memory == nullptr)
+    {
+      return "Failed to import the memory.";
+    }
+    // The texture takes the memory's size, format and every usage it supports. When the import
+    // failed, Dawn returns an error object whose texture has no format.
+    this->Texture = procs->CreateTexture(this->Memory, nullptr);
+    if (this->Texture == nullptr)
+    {
+      return "Failed to create a texture from the imported memory.";
+    }
+    if (wgpuTextureGetFormat(this->Texture) != renderWindow->GetOffscreenColorTextureFormat())
+    {
+      return "The imported memory could not be used, or its pixel format does not match the "
+             "render window's color attachment.";
+    }
+    this->RenderWindow = renderWindow;
+    this->Device = device;
+    this->Kind = kind;
+    this->Width = wgpuTextureGetWidth(this->Texture);
+    this->Height = wgpuTextureGetHeight(this->Texture);
+    this->ContentsInitialized = false;
+    return nullptr;
+  }
+#endif
 };
 
 vtkStandardNewMacro(vtkWebGPUSharedTexture);
@@ -180,12 +274,18 @@ void vtkWebGPUSharedTexture::PrintSelf(ostream& os, vtkIndent indent)
 //------------------------------------------------------------------------------
 void vtkWebGPUSharedTexture::RequestFeatures(vtkWebGPUConfiguration* configuration)
 {
-#if VTK_WEBGPU_IMPORT_IOSURFACE
+#if VTK_WEBGPU_SHARED_TEXTURE_MEMORY
   if (configuration != nullptr)
   {
+    // The configuration only asks the adapter for the features it has, so each platform gets the
+    // ones of the memory it can import.
     configuration->RequestFeature(VTK_WGPUFeatureName_SharedTextureMemoryIOSurface);
     // Dawn hands out a shared event fence at the end of every access to an IOSurface.
     configuration->RequestFeature(VTK_WGPUFeatureName_SharedFenceMTLSharedEvent);
+    configuration->RequestFeature(VTK_WGPUFeatureName_SharedTextureMemoryDXGISharedHandle);
+    configuration->RequestFeature(VTK_WGPUFeatureName_SharedTextureMemoryOpaqueFD);
+    // Dawn hands out a semaphore at the end of every access to Vulkan memory.
+    configuration->RequestFeature(VTK_WGPUFeatureName_SharedFenceVkSemaphoreOpaqueFD);
   }
 #else
   (void)configuration;
@@ -195,15 +295,36 @@ void vtkWebGPUSharedTexture::RequestFeatures(vtkWebGPUConfiguration* configurati
 //------------------------------------------------------------------------------
 bool vtkWebGPUSharedTexture::IsIOSurfaceSupported(vtkWebGPURenderWindow* renderWindow)
 {
-#if VTK_WEBGPU_IMPORT_IOSURFACE
-  if (renderWindow == nullptr || GetSharedTextureMemoryProcs() == nullptr)
-  {
-    return false;
-  }
-  vtkWebGPUConfiguration* configuration = renderWindow->GetWGPUConfiguration();
-  return configuration != nullptr &&
-    configuration->HasFeature(VTK_WGPUFeatureName_SharedTextureMemoryIOSurface) &&
-    configuration->HasFeature(VTK_WGPUFeatureName_SharedFenceMTLSharedEvent);
+#if VTK_WEBGPU_SHARED_TEXTURE_MEMORY
+  return HasFeatures(renderWindow,
+    { VTK_WGPUFeatureName_SharedTextureMemoryIOSurface,
+      VTK_WGPUFeatureName_SharedFenceMTLSharedEvent });
+#else
+  (void)renderWindow;
+  return false;
+#endif
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUSharedTexture::IsDXGISharedHandleSupported(vtkWebGPURenderWindow* renderWindow)
+{
+#if VTK_WEBGPU_SHARED_TEXTURE_MEMORY
+  // Without the shared fence feature, Dawn ends each access without a fence, and the wait at the
+  // end of CopyFromRenderWindow() is what tells that the copy is done.
+  return HasFeatures(renderWindow, { VTK_WGPUFeatureName_SharedTextureMemoryDXGISharedHandle });
+#else
+  (void)renderWindow;
+  return false;
+#endif
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUSharedTexture::IsOpaqueFDSupported(vtkWebGPURenderWindow* renderWindow)
+{
+#if VTK_WEBGPU_SHARED_TEXTURE_MEMORY
+  return HasFeatures(renderWindow,
+    { VTK_WGPUFeatureName_SharedTextureMemoryOpaqueFD,
+      VTK_WGPUFeatureName_SharedFenceVkSemaphoreOpaqueFD });
 #else
   (void)renderWindow;
   return false;
@@ -214,55 +335,101 @@ bool vtkWebGPUSharedTexture::IsIOSurfaceSupported(vtkWebGPURenderWindow* renderW
 bool vtkWebGPUSharedTexture::ImportIOSurface(vtkWebGPURenderWindow* renderWindow, void* ioSurface)
 {
   this->ReleaseResources();
-#if VTK_WEBGPU_IMPORT_IOSURFACE
+#if VTK_WEBGPU_SHARED_TEXTURE_MEMORY
   if (ioSurface == nullptr || !vtkWebGPUSharedTexture::IsIOSurfaceSupported(renderWindow))
   {
     vtkErrorMacro(<< "Cannot import an IOSurface: the render window's device does not support it.");
     return false;
   }
-  const SharedTextureMemoryProcs* procs = GetSharedTextureMemoryProcs();
-  auto& internals = *this->Internals;
-
   VTKWGPUSharedTextureMemoryIOSurfaceDescriptor ioSurfaceDescriptor = {};
   ioSurfaceDescriptor.chain.sType = VTK_WGPUSType_SharedTextureMemoryIOSurfaceDescriptor;
   ioSurfaceDescriptor.ioSurface = ioSurface;
   ioSurfaceDescriptor.allowStorageBinding = false;
-  VTKWGPUSharedTextureMemoryDescriptor descriptor = {};
-  descriptor.nextInChain = &ioSurfaceDescriptor.chain;
-  descriptor.label = WGPUStringView{ "vtkWebGPUSharedTexture", WGPU_STRLEN };
-
-  WGPUDevice device = renderWindow->GetDevice();
-  internals.Memory = procs->DeviceImportSharedTextureMemory(device, &descriptor);
-  if (internals.Memory == nullptr)
+  if (const char* error = this->Internals->Import(
+        renderWindow, &ioSurfaceDescriptor.chain, vtkInternals::MemoryKind::IOSurface))
   {
-    vtkErrorMacro(<< "Failed to import the IOSurface.");
-    return false;
-  }
-  // The texture takes the memory's size, format and every usage it supports.
-  internals.Texture = procs->CreateTexture(internals.Memory, nullptr);
-  if (internals.Texture == nullptr)
-  {
-    vtkErrorMacro(<< "Failed to create a texture from the imported IOSurface.");
+    vtkErrorMacro(<< "IOSurface: " << error);
     this->ReleaseResources();
     return false;
   }
-  if (wgpuTextureGetFormat(internals.Texture) != renderWindow->GetOffscreenColorTextureFormat())
-  {
-    vtkErrorMacro(<< "The IOSurface's pixel format does not match the render window's color "
-                     "attachment.");
-    this->ReleaseResources();
-    return false;
-  }
-  internals.RenderWindow = renderWindow;
-  internals.Device = device;
-  internals.Width = wgpuTextureGetWidth(internals.Texture);
-  internals.Height = wgpuTextureGetHeight(internals.Texture);
-  internals.ContentsInitialized = false;
   return true;
 #else
   (void)renderWindow;
   (void)ioSurface;
-  vtkErrorMacro(<< "Importing an IOSurface needs VTK built with VTK_USE_DAWN_WEBGPU on macOS.");
+  vtkErrorMacro(<< "Importing an IOSurface needs VTK built with VTK_USE_DAWN_WEBGPU.");
+  return false;
+#endif
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUSharedTexture::ImportDXGISharedHandle(
+  vtkWebGPURenderWindow* renderWindow, void* handle)
+{
+  this->ReleaseResources();
+#if VTK_WEBGPU_SHARED_TEXTURE_MEMORY
+  if (handle == nullptr || !vtkWebGPUSharedTexture::IsDXGISharedHandleSupported(renderWindow))
+  {
+    vtkErrorMacro(
+      << "Cannot import a DXGI shared handle: the render window's device does not support it.");
+    return false;
+  }
+  VTKWGPUSharedTextureMemoryDXGISharedHandleDescriptor handleDescriptor = {};
+  handleDescriptor.chain.sType = VTK_WGPUSType_SharedTextureMemoryDXGISharedHandleDescriptor;
+  handleDescriptor.handle = handle;
+  handleDescriptor.useKeyedMutex = false;
+  if (const char* error = this->Internals->Import(
+        renderWindow, &handleDescriptor.chain, vtkInternals::MemoryKind::DXGISharedHandle))
+  {
+    vtkErrorMacro(<< "DXGI shared handle: " << error);
+    this->ReleaseResources();
+    return false;
+  }
+  return true;
+#else
+  (void)renderWindow;
+  (void)handle;
+  vtkErrorMacro(<< "Importing a DXGI shared handle needs VTK built with VTK_USE_DAWN_WEBGPU.");
+  return false;
+#endif
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUSharedTexture::ImportOpaqueFD(vtkWebGPURenderWindow* renderWindow,
+  const void* vkImageCreateInfo, int memoryFD, unsigned int memoryTypeIndex,
+  vtkTypeUInt64 allocationSize, bool dedicatedAllocation)
+{
+  this->ReleaseResources();
+#if VTK_WEBGPU_SHARED_TEXTURE_MEMORY
+  if (vkImageCreateInfo == nullptr || memoryFD < 0 ||
+    !vtkWebGPUSharedTexture::IsOpaqueFDSupported(renderWindow))
+  {
+    vtkErrorMacro(<< "Cannot import Vulkan memory: the render window's device does not support "
+                     "opaque file descriptors.");
+    return false;
+  }
+  VTKWGPUSharedTextureMemoryOpaqueFDDescriptor fdDescriptor = {};
+  fdDescriptor.chain.sType = VTK_WGPUSType_SharedTextureMemoryOpaqueFDDescriptor;
+  fdDescriptor.vkImageCreateInfo = vkImageCreateInfo;
+  fdDescriptor.memoryFD = memoryFD;
+  fdDescriptor.memoryTypeIndex = memoryTypeIndex;
+  fdDescriptor.allocationSize = allocationSize;
+  fdDescriptor.dedicatedAllocation = dedicatedAllocation;
+  if (const char* error = this->Internals->Import(
+        renderWindow, &fdDescriptor.chain, vtkInternals::MemoryKind::OpaqueFD))
+  {
+    vtkErrorMacro(<< "Vulkan memory: " << error);
+    this->ReleaseResources();
+    return false;
+  }
+  return true;
+#else
+  (void)renderWindow;
+  (void)vkImageCreateInfo;
+  (void)memoryFD;
+  (void)memoryTypeIndex;
+  (void)allocationSize;
+  (void)dedicatedAllocation;
+  vtkErrorMacro(<< "Importing Vulkan memory needs VTK built with VTK_USE_DAWN_WEBGPU.");
   return false;
 #endif
 }
@@ -270,7 +437,7 @@ bool vtkWebGPUSharedTexture::ImportIOSurface(vtkWebGPURenderWindow* renderWindow
 //------------------------------------------------------------------------------
 bool vtkWebGPUSharedTexture::CopyFromRenderWindow()
 {
-#if VTK_WEBGPU_IMPORT_IOSURFACE
+#if VTK_WEBGPU_SHARED_TEXTURE_MEMORY
   auto& internals = *this->Internals;
   vtkWebGPURenderWindow* renderWindow = internals.RenderWindow;
   if (renderWindow == nullptr || internals.Texture == nullptr ||
@@ -291,12 +458,28 @@ bool vtkWebGPUSharedTexture::CopyFromRenderWindow()
     return false;
   }
   const SharedTextureMemoryProcs* procs = GetSharedTextureMemoryProcs();
+  const bool vulkan = internals.Kind == vtkInternals::MemoryKind::OpaqueFD;
+  // A semaphore of the previous copy that nobody took is of no use any more.
+  CloseFD(internals.VkSemaphoreFD);
+  internals.VkImageLayout = 0;
 
   // The other API reads the memory only between calls of this method, after the wait below, so
   // there is no fence to wait for before writing.
   VTKWGPUSharedTextureMemoryBeginAccessDescriptor beginAccess = {};
   beginAccess.concurrentRead = false;
   beginAccess.initialized = internals.ContentsInitialized;
+  // Vulkan memory comes back from the other API in a layout Dawn is not told about. The copy
+  // overwrites the whole image, so its contents may be dropped: acquire it from an undefined
+  // layout.
+  VTKWGPUSharedTextureMemoryVkImageLayoutBeginState layoutBegin = {};
+  if (vulkan)
+  {
+    layoutBegin.chain.sType = VTK_WGPUSType_SharedTextureMemoryVkImageLayoutBeginState;
+    layoutBegin.oldLayout = 0; // VK_IMAGE_LAYOUT_UNDEFINED
+    layoutBegin.newLayout = 0;
+    beginAccess.nextInChain = &layoutBegin.chain;
+    beginAccess.initialized = false;
+  }
   if (procs->BeginAccess(internals.Memory, internals.Texture, &beginAccess) != WGPUStatus_Success)
   {
     vtkErrorMacro(<< "Failed to begin access to the shared memory.");
@@ -320,14 +503,45 @@ bool vtkWebGPUSharedTexture::CopyFromRenderWindow()
   wgpuCommandEncoderRelease(encoder);
 
   VTKWGPUSharedTextureMemoryEndAccessState endAccess = {};
+  VTKWGPUSharedTextureMemoryVkImageLayoutEndState layoutEnd = {};
+  if (vulkan)
+  {
+    layoutEnd.chain.sType = VTK_WGPUSType_SharedTextureMemoryVkImageLayoutEndState;
+    endAccess.nextInChain = &layoutEnd.chain;
+  }
   const bool ended =
     procs->EndAccess(internals.Memory, internals.Texture, &endAccess) == WGPUStatus_Success;
   internals.ContentsInitialized = ended && endAccess.initialized;
-  // The fences signal when the copy completes. Waiting for the queue below covers them.
+  // The fences signal when the copy completes, which the wait for the queue below covers. Vulkan
+  // memory changes hands with its semaphore, though: keep it for the other API.
+  bool handedOver = !vulkan;
+  if (ended && vulkan && endAccess.fenceCount == 1)
+  {
+    VTKWGPUSharedFenceVkSemaphoreOpaqueFDExportInfo fdInfo = {};
+    fdInfo.chain.sType = VTK_WGPUSType_SharedFenceVkSemaphoreOpaqueFDExportInfo;
+    fdInfo.handle = -1;
+    VTKWGPUSharedFenceExportInfo exportInfo = {};
+    exportInfo.nextInChain = &fdInfo.chain;
+    procs->FenceExportInfo(endAccess.fences[0], &exportInfo);
+#ifndef _WIN32
+    if (exportInfo.type == VTK_WGPUSharedFenceType_VkSemaphoreOpaqueFD && fdInfo.handle >= 0)
+    {
+      // The fence owns its file descriptor, and goes away with the end access state.
+      internals.VkSemaphoreFD = ::dup(fdInfo.handle);
+      internals.VkImageLayout = layoutEnd.newLayout;
+      handedOver = internals.VkSemaphoreFD >= 0;
+    }
+#endif
+  }
   procs->EndAccessStateFreeMembers(endAccess);
   if (!ended)
   {
     vtkErrorMacro(<< "Failed to end access to the shared memory.");
+    return false;
+  }
+  if (!handedOver)
+  {
+    vtkErrorMacro(<< "Dawn did not hand the Vulkan memory over with a semaphore.");
     return false;
   }
 
@@ -343,6 +557,20 @@ bool vtkWebGPUSharedTexture::CopyFromRenderWindow()
 }
 
 //------------------------------------------------------------------------------
+int vtkWebGPUSharedTexture::TakeVkSemaphoreFD()
+{
+  const int fd = this->Internals->VkSemaphoreFD;
+  this->Internals->VkSemaphoreFD = -1;
+  return fd;
+}
+
+//------------------------------------------------------------------------------
+int vtkWebGPUSharedTexture::GetVkImageLayout() const
+{
+  return this->Internals->VkImageLayout;
+}
+
+//------------------------------------------------------------------------------
 void vtkWebGPUSharedTexture::ReleaseResources()
 {
   auto& internals = *this->Internals;
@@ -351,7 +579,7 @@ void vtkWebGPUSharedTexture::ReleaseResources()
     wgpuTextureRelease(internals.Texture);
     internals.Texture = nullptr;
   }
-#if VTK_WEBGPU_IMPORT_IOSURFACE
+#if VTK_WEBGPU_SHARED_TEXTURE_MEMORY
   if (internals.Memory != nullptr)
   {
     if (const SharedTextureMemoryProcs* procs = GetSharedTextureMemoryProcs())
@@ -361,8 +589,11 @@ void vtkWebGPUSharedTexture::ReleaseResources()
     internals.Memory = nullptr;
   }
 #endif
+  CloseFD(internals.VkSemaphoreFD);
+  internals.VkImageLayout = 0;
   internals.RenderWindow = nullptr;
   internals.Device = nullptr;
+  internals.Kind = vtkInternals::MemoryKind::None;
   internals.Width = 0;
   internals.Height = 0;
   internals.ContentsInitialized = false;

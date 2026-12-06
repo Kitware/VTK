@@ -9,10 +9,18 @@
  * An application that composites with that API, such as a Qt widget drawn with QRhi, can then
  * show the image without reading it back to the CPU.
  *
- * Only macOS IOSurfaces are supported so far. Importing one needs Dawn's shared texture memory
- * extension, so it works only when VTK is built with `VTK_USE_DAWN_WEBGPU`, the loaded WebGPU
- * implementation is Dawn, and the device was created with the features that RequestFeatures()
- * asks for. IsIOSurfaceSupported() tells whether all of that holds.
+ * Three kinds of memory can be imported, each on the platform and Dawn backend that allocates it:
+ * a macOS IOSurface (Metal), a Windows NT handle to a DXGI shared texture (Direct3D 12 or 11),
+ * and Vulkan memory exported as an opaque file descriptor (Vulkan, on Linux). Importing needs
+ * Dawn's shared texture memory extension, so it works only when VTK is built with
+ * `VTK_USE_DAWN_WEBGPU`, the loaded WebGPU implementation is Dawn, and the device was created with
+ * the features that RequestFeatures() asks for. IsIOSurfaceSupported(),
+ * IsDXGISharedHandleSupported() and IsOpaqueFDSupported() tell whether all of that holds.
+ *
+ * CopyFromRenderWindow() waits until the GPU has finished each copy, so the other API may read the
+ * memory as soon as it returns. It must be done reading before the next copy starts. Vulkan memory
+ * also changes hands with a semaphore and an image layout, which the other API must wait on before
+ * its first read of each copy; see TakeVkSemaphoreFD().
  *
  * @code{.cpp}
  * vtkWebGPUSharedTexture::RequestFeatures(renderWindow->GetWGPUConfiguration());
@@ -68,6 +76,59 @@ public:
    * reporting an error, when the surface cannot be imported.
    */
   bool ImportIOSurface(vtkWebGPURenderWindow* renderWindow, void* ioSurface);
+
+  /**
+   * Whether a DXGI shared handle can be imported on the device of `renderWindow`, which must be
+   * initialized.
+   */
+  static bool IsDXGISharedHandleSupported(vtkWebGPURenderWindow* renderWindow);
+
+  /**
+   * Import `handle`, a Windows NT `HANDLE` to a shared Direct3D texture, on the device of
+   * `renderWindow`, replacing the memory imported before. The texture must be on the render
+   * window's adapter, use `DXGI_FORMAT_R8G8B8A8_UNORM`, have one mip level, and allow
+   * simultaneous access, as a Direct3D 11 texture created with `D3D11_RESOURCE_MISC_SHARED` and
+   * `D3D11_RESOURCE_MISC_SHARED_NTHANDLE` does; Opaque also needs `D3D11_BIND_RENDER_TARGET`. The
+   * caller keeps ownership of `handle`. Returns false, after reporting an error, when the texture
+   * cannot be imported.
+   */
+  bool ImportDXGISharedHandle(vtkWebGPURenderWindow* renderWindow, void* handle);
+
+  /**
+   * Whether Vulkan memory exported as an opaque file descriptor can be imported on the device of
+   * `renderWindow`, which must be initialized.
+   */
+  static bool IsOpaqueFDSupported(vtkWebGPURenderWindow* renderWindow);
+
+  /**
+   * Import Vulkan memory exported as an opaque file descriptor, `memoryFD`, on the device of
+   * `renderWindow`, replacing the memory imported before. The memory must have been allocated on
+   * the render window's physical device for an image described by `vkImageCreateInfo`, a
+   * `const VkImageCreateInfo*` with a `VkExternalMemoryImageCreateInfo` chained, of format
+   * `VK_FORMAT_R8G8B8A8_UNORM` and with `VK_IMAGE_USAGE_TRANSFER_DST_BIT`; Opaque also needs
+   * `VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT`. `memoryTypeIndex` and `allocationSize` are those of the
+   * allocation, and `dedicatedAllocation` tells whether it is dedicated to that image. The caller
+   * keeps ownership of `memoryFD`. Returns false, after reporting an error, when the memory cannot
+   * be imported.
+   */
+  bool ImportOpaqueFD(vtkWebGPURenderWindow* renderWindow, const void* vkImageCreateInfo,
+    int memoryFD, unsigned int memoryTypeIndex, vtkTypeUInt64 allocationSize,
+    bool dedicatedAllocation);
+
+  /**
+   * After a copy into memory imported with ImportOpaqueFD(), a file descriptor of the binary
+   * Vulkan semaphore that the copy signaled, which the caller now owns, or -1. Dawn hands the
+   * memory over with it in the layout GetVkImageLayout() returns, so the other API must wait on
+   * the semaphore with that layout before it reads the image of this copy, for instance with
+   * `glWaitSemaphoreEXT()`. A semaphore that is not taken is closed by the next copy.
+   */
+  int TakeVkSemaphoreFD();
+
+  /**
+   * The `VkImageLayout` in which Dawn handed memory imported with ImportOpaqueFD() over at the end
+   * of the last copy, or 0 (`VK_IMAGE_LAYOUT_UNDEFINED`).
+   */
+  int GetVkImageLayout() const;
 
   /**
    * Copy the last image the render window rendered into the shared memory, and wait until the
