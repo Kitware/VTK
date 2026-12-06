@@ -1,11 +1,20 @@
+# The compositing checks are split in groups that run as tests of their own, so that each stays
+# well within the time a test is given on a software implementation of the device.
+set(TestWebGPUImageResliceMapperCompositingPasses_ARGS --group passes)
+set(TestWebGPUImageResliceMapperCompositingLifetimes_ARGS --group lifetimes)
+
 # These exercise what only the WebGPU mapper offers, so there is one backend to ask for.
 vtk_add_test_cxx(vtkRenderingImageWebGPUCxxTests tests
   --vtk-factory-prefer RenderingBackend=WebGPU
   TestWebGPUImageResliceMapperAccuracy.cxx,NO_DATA,NO_VALID
   TestWebGPUImageResliceMapperCompositing.cxx,NO_DATA,NO_VALID
+  TestWebGPUImageResliceMapperCompositingPasses,TestWebGPUImageResliceMapperCompositing.cxx,NO_DATA,NO_VALID
+  TestWebGPUImageResliceMapperCompositingLifetimes,TestWebGPUImageResliceMapperCompositing.cxx,NO_DATA,NO_VALID
   TestWebGPUImageResliceMapperFallback.cxx,NO_DATA,NO_VALID
   TestWebGPUImageResliceMapperSelection.cxx,NO_DATA,NO_VALID
   TestWebGPUImageResliceMapperUpdates.cxx,NO_DATA,NO_VALID)
+# The groups share a source, which the test driver needs once.
+list(REMOVE_DUPLICATES tests)
 
 vtk_test_cxx_executable(vtkRenderingImageWebGPUCxxTests tests
   RENDERING_FACTORY
@@ -15,6 +24,8 @@ vtk_test_cxx_executable(vtkRenderingImageWebGPUCxxTests tests
 set_property(TEST
   VTK::RenderingImageWebGPUCxx-TestWebGPUImageResliceMapperAccuracy
   VTK::RenderingImageWebGPUCxx-TestWebGPUImageResliceMapperCompositing
+  VTK::RenderingImageWebGPUCxx-TestWebGPUImageResliceMapperCompositingPasses
+  VTK::RenderingImageWebGPUCxx-TestWebGPUImageResliceMapperCompositingLifetimes
   VTK::RenderingImageWebGPUCxx-TestWebGPUImageResliceMapperFallback
   VTK::RenderingImageWebGPUCxx-TestWebGPUImageResliceMapperSelection
   VTK::RenderingImageWebGPUCxx-TestWebGPUImageResliceMapperUpdates

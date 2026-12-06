@@ -40,6 +40,7 @@
 
 #include <cmath>
 #include <functional>
+#include <string>
 
 namespace
 {
@@ -1871,29 +1872,54 @@ bool TestBackgroundWithoutImage()
 }
 }
 
-int TestWebGPUImageResliceMapperCompositing(int, char*[])
+// The checks come in three groups, each run as a test of its own, so that a slow device stays
+// within the time a test is given and a failure says which group it is in. See CMakeLists.txt.
+int TestWebGPUImageResliceMapperCompositing(int argc, char* argv[])
 {
+  std::string group = "colors";
+  for (int i = 1; i + 1 < argc; ++i)
+  {
+    if (std::string(argv[i]) == "--group")
+    {
+      group = argv[i + 1];
+    }
+  }
+
   bool passed = true;
-  passed &= TestOpacityAndBacking();
-  passed &= TestBackground();
-  passed &= TestCheckerboard();
-  passed &= TestClippingPlane();
-  passed &= TestImageStack();
-  passed &= TestDeviceReplaced();
-  passed &= TestReplacedWithinFrame();
-  passed &= TestOcclusionCuller();
-  passed &= TestOcclusionCullerWithSharedSlice();
-  passed &= TestSharedSliceThroughRenderPass();
-  passed &= TestBackgroundPolygon();
-  passed &= TestForceTranslucent();
-  passed &= TestPropInTwoStacks();
-  passed &= TestRemovedAndDestroyed();
-  passed &= TestEmptyInput();
-  passed &= TestSharedMapper();
-  passed &= TestTransparentPixels();
-  passed &= TestFaintAlpha();
-  passed &= TestDescendingWindow();
-  passed &= TestCheckerboardBackground();
-  passed &= TestBackgroundWithoutImage();
+  if (group == "colors")
+  {
+    passed &= TestOpacityAndBacking();
+    passed &= TestBackground();
+    passed &= TestCheckerboard();
+    passed &= TestClippingPlane();
+    passed &= TestImageStack();
+    passed &= TestBackgroundPolygon();
+    passed &= TestForceTranslucent();
+    passed &= TestTransparentPixels();
+    passed &= TestFaintAlpha();
+    passed &= TestDescendingWindow();
+    passed &= TestCheckerboardBackground();
+    passed &= TestBackgroundWithoutImage();
+  }
+  else if (group == "passes")
+  {
+    passed &= TestOcclusionCuller();
+    passed &= TestOcclusionCullerWithSharedSlice();
+    passed &= TestSharedSliceThroughRenderPass();
+    passed &= TestPropInTwoStacks();
+  }
+  else if (group == "lifetimes")
+  {
+    passed &= TestDeviceReplaced();
+    passed &= TestReplacedWithinFrame();
+    passed &= TestRemovedAndDestroyed();
+    passed &= TestEmptyInput();
+    passed &= TestSharedMapper();
+  }
+  else
+  {
+    std::cout << "FAILED: there is no group of checks named " << group << "\n";
+    passed = false;
+  }
   return passed ? EXIT_SUCCESS : EXIT_FAILURE;
 }
