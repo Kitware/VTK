@@ -15,6 +15,7 @@
 #include "vtkRenderer.h"
 #include "vtkWebGPUImageResliceMapper.h"
 
+#include <cmath>
 #include <utility>
 #include <vector>
 
@@ -67,13 +68,32 @@ struct Case
   // 1: the planes at both ends are NaN, so the last sample is. 2: the plane in the middle is
   // NaN and the planes on either side of it differ, so a sample follows the NaN.
   int NanSlab = 0;
+  // The image has no direction matrix, so that a slice facing the camera is aligned with its
+  // axes, and vtkImageReslice takes the path it has for permutations of the axes.
+  bool AxisAligned = false;
+  // When above zero, the number of planes of the image along z.
+  int Depth = 0;
+  // A window and a level of their own, the level as an offset from the middle of the values.
+  bool SetWindow = false;
+  double Window = 0.0;
+  double LevelOffset = 0.0;
+  // For UseTable: the alpha of the table, and how it maps several components, or -1 for the
+  // default.
+  double TableAlpha = 1.0;
+  int TableVectorMode = -1;
 };
 
 bool RunCase(const Case& test)
 {
   const int planes[3] = { 12, 10, test.Planes };
-  auto image =
-    MakeImage(test.ScalarType, test.Components, test.Offset, test.Planes > 0 ? planes : nullptr);
+  const int deep[3] = { 40, 36, test.Depth };
+  auto image = MakeImage(test.ScalarType, test.Components, test.Offset,
+    test.Planes > 0 ? planes : (test.Depth > 0 ? deep : nullptr));
+  if (test.AxisAligned)
+  {
+    const double identity[9] = { 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0 };
+    image->SetDirectionMatrix(identity);
+  }
   const double amplitude = Amplitude(test.ScalarType);
   const double middle = Middle(test.ScalarType, test.Offset);
   int dimensions[3];
@@ -169,6 +189,11 @@ bool RunCase(const Case& test)
     property->SetColorWindow(1.0);
     property->SetColorLevel(test.Constant ? 65535.5 : 0.5);
   }
+  if (test.SetWindow)
+  {
+    property->SetColorWindow(test.Window);
+    property->SetColorLevel(middle + test.LevelOffset);
+  }
   if (test.EndpointTable)
   {
     vtkNew<vtkLookupTable> table;
@@ -202,6 +227,11 @@ bool RunCase(const Case& test)
     table->SetBelowRangeColor(1.0, 0.0, 1.0, 1.0);
     table->UseBelowRangeColorOn();
     table->SetNanColor(0.0, 1.0, 0.0, 1.0);
+    table->SetAlpha(test.TableAlpha);
+    if (test.TableVectorMode >= 0)
+    {
+      table->SetVectorMode(test.TableVectorMode);
+    }
     table->Build();
     property->SetLookupTable(table);
   }
@@ -281,8 +311,9 @@ bool RunCase(const Case& test)
   }
 
   Comparison comparison;
-  if (test.Interpolation == VTK_NEAREST_INTERPOLATION)
+  if (test.Interpolation == VTK_NEAREST_INTERPOLATION || (test.SetWindow && test.Window == 0.0))
   {
+    // A threshold jumps from one color to the other, as nearest neighbor interpolation does.
     comparison.AllowedOutliers = 0.005;
   }
   else if (test.UseTable || test.UseTransferFunction || test.SlabThickness > 0.0)
@@ -465,7 +496,59 @@ int TestWebGPUImageResliceMapperAccuracy(int, char*[])
     multi.ScalarType = VTK_UNSIGNED_SHORT;
     multi.Azimuth = 22.0;
     multi.Elevation = 31.0;
+    // The table maps the first component, the magnitude, or takes the components for colors.
+    for (const auto& vectorMode : { std::make_pair(vtkScalarsToColors::COMPONENT, "component"),
+           std::make_pair(vtkScalarsToColors::MAGNITUDE, "magnitude"),
+           std::make_pair(vtkScalarsToColors::RGBCOLORS, "colors") })
+    {
+      Case& mapped =
+        add(std::to_string(components) + " components, lookup table, " + vectorMode.second);
+      mapped.Components = components;
+      mapped.ScalarType = VTK_UNSIGNED_SHORT;
+      mapped.UseTable = true;
+      mapped.TableVectorMode = vectorMode.first;
+      mapped.Azimuth = -18.0;
+      mapped.Elevation = 26.0;
+      if (vectorMode.first == vtkScalarsToColors::MAGNITUDE)
+      {
+        // The window goes where the magnitudes are, about the middle times the square root of
+        // the number of components.
+        const double factor = std::sqrt(static_cast<double>(components));
+        mapped.SetWindow = true;
+        mapped.Window = 2.0 * Amplitude(VTK_UNSIGNED_SHORT) * factor;
+        mapped.LevelOffset = Middle(VTK_UNSIGNED_SHORT, mapped.Offset) * (factor - 1.0);
+      }
+    }
   }
+  Case& tableAlpha = add("lookup table with an alpha of 0.4");
+  tableAlpha.UseTable = true;
+  tableAlpha.TableAlpha = 0.4;
+  tableAlpha.Azimuth = 14.0;
+
+  // Slices aligned with the axes of the image, which vtkImageReslice computes on a path of its
+  // own, also when the camera is rolled so that the axes are swapped on the screen.
+  for (int interpolation :
+    { VTK_NEAREST_INTERPOLATION, VTK_LINEAR_INTERPOLATION, VTK_CUBIC_INTERPOLATION })
+  {
+    const std::string name = interpolation == VTK_NEAREST_INTERPOLATION
+      ? "nearest"
+      : (interpolation == VTK_LINEAR_INTERPOLATION ? "linear" : "cubic");
+    Case& aligned = add(name + ", aligned with the image");
+    aligned.Interpolation = interpolation;
+    aligned.AxisAligned = true;
+    Case& rolled = add(name + ", aligned with the image, axes swapped");
+    rolled.Interpolation = interpolation;
+    rolled.AxisAligned = true;
+    rolled.Roll = 90.0;
+  }
+  Case& single = add("image of a single plane");
+  single.Depth = 1;
+  // A window of zero is a threshold at the level.
+  Case& threshold = add("window of zero");
+  threshold.SetWindow = true;
+  threshold.Window = 0.0;
+  threshold.LevelOffset = 0.5;
+  threshold.Azimuth = 20.0;
 
   bool passed = true;
   for (const Case& test : cases)
