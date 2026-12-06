@@ -97,10 +97,13 @@ if (NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
     TestSlangShaderTools.cxx,NO_DATA,NO_VALID)
 endif ()
 
-# IOSurfaces are imported through a Dawn extension.
+# Shared memory is imported through a Dawn extension.
 if (APPLE AND VTK_USE_DAWN_WEBGPU)
   vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
     TestWebGPUSharedTextureIOSurface.cxx,NO_DATA,NO_VALID,NO_SERDES)
+elseif (WIN32 AND VTK_USE_DAWN_WEBGPU)
+  vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
+    TestWebGPUSharedTextureDXGI.cxx,NO_DATA,NO_VALID,NO_SERDES)
 endif ()
 
 vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
@@ -119,6 +122,11 @@ if (APPLE AND VTK_USE_DAWN_WEBGPU)
     PRIVATE
       "-framework CoreFoundation"
       "-framework IOSurface")
+elseif (WIN32 AND VTK_USE_DAWN_WEBGPU)
+  target_link_libraries(vtkRenderingWebGPUCxxTests
+    PRIVATE
+      d3d11
+      dxgi)
 endif ()
 
 set_property(TEST

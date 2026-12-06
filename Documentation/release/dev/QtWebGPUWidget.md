@@ -12,14 +12,23 @@ or `QMdiArea`, sibling widgets placed over it are drawn over it, and its events
 go through the regular `QWidget` event path. Since it no longer uses native
 window handles, the module no longer requires Qt 6 on X11.
 
-With Qt 6.7 or newer the widget is a `QRhiWidget`. On macOS, when Qt draws the
-window with Metal and VTK runs on Dawn (built with `VTK_USE_DAWN_WEBGPU`), each
-image is copied on the GPU into an IOSurface that Qt reads directly. Elsewhere
-the image is read back to the CPU and uploaded to Qt.
-`QVTKWebGPUWidget::isZeroCopy()` tells which path the last frame took. The
-module then links Qt's private Gui module for the QRhi API, whose compatibility
-Qt keeps within a minor release only. A window that also holds an OpenGL widget
-must use OpenGL for this widget too: `setApi(QRhiWidget::Api::OpenGL)`.
+With Qt 6.7 or newer the widget is a `QRhiWidget`, on every platform. When VTK
+runs on Dawn (built with `VTK_USE_DAWN_WEBGPU`), each image is copied on the GPU
+into memory that Qt reads directly, with the graphics API Qt uses by default on
+each platform:
+
+- Metal, on macOS: an IOSurface.
+- Direct3D 11, on Windows: a texture shared through an NT handle.
+- OpenGL, on Linux: memory that Vulkan, loaded at run time, allocates and that
+  OpenGL imports. This needs the `GL_EXT_memory_object_fd` and
+  `GL_EXT_semaphore_fd` OpenGL extensions, and Qt and Dawn on the same GPU.
+
+With any other graphics API, or when sharing is not possible, the image is read
+back to the CPU and uploaded to Qt. `QVTKWebGPUWidget::isZeroCopy()` tells which
+path the last frame took. The module links Qt's private Gui module for the QRhi
+API, whose compatibility Qt keeps within a minor release only. A window that
+also holds an OpenGL widget must use OpenGL for this widget too:
+`setApi(QRhiWidget::Api::OpenGL)`.
 
 With an older Qt, Qt 5 included, or with the new `VTK_QTWEBGPU_USE_QRHIWIDGET`
 option off, for instance because Qt's private Gui module is not installed, the
@@ -38,8 +47,11 @@ when it is a `QRhiWidget`, and `QVTKWebGPUWidgetBase` names it.
   `GetOffscreenColorAttachmentSize()` its size, which keeps the old size after
   a resize until the next render.
 - `vtkWebGPUSharedTexture` imports memory that another graphics API allocated,
-  so far a macOS IOSurface, and copies the render window's image into it on the
-  GPU. With `OpaqueOn()`, the copy sets every alpha to 1.
+  and copies the render window's image into it on the GPU: a macOS IOSurface
+  (`ImportIOSurface()`), a DXGI shared handle (`ImportDXGISharedHandle()`), or
+  Vulkan memory exported as a file descriptor (`ImportOpaqueFD()`), which comes
+  with a semaphore to wait on (`TakeVkSemaphoreFD()`). With `OpaqueOn()`, the
+  copy sets every alpha to 1.
 - `vtkWebGPURenderWindow::Frame()` now invokes `vtkCommand::WindowFrameEvent`,
   as `vtkGenericOpenGLRenderWindow` does. The widget takes each image on that
   event, so an image drawn with `SetRGBACharPixelData()` and `Frame()`, such as
