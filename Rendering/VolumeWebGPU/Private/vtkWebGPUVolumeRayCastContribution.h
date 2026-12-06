@@ -48,12 +48,29 @@ struct vtkWebGPUVolumeBrickSource
   virtual ~vtkWebGPUVolumeBrickSource() = default;
 
   /**
-   * Copy the brick at \a brick, with a one voxel apron from its neighbours, into \a voxels, which
-   * holds \a slotSize cubed values in the contribution's pool kind, x fastest. Voxels outside the
+   * Copy the brick at \a brick, with a one voxel apron from its neighbours, into \a voxels, as
+   * \a slotSize cubed values in the contribution's pool kind, x fastest. Voxels outside the
    * volume repeat the nearest one. Returns false when the brick is not available yet, leaving it
    * out of this frame.
+   *
+   * \a rowLength is how many voxels lie between the start of one row of the brick and the start
+   * of the next in \a voxels, and a slice is \a slotSize such rows. It is \a slotSize for a brick
+   * on its own, and more when bricks are laid side by side to be sent together.
    */
-  virtual bool FetchBrick(const int brick[3], int slotSize, void* voxels) = 0;
+  virtual bool FetchBrick(const int brick[3], int slotSize, void* voxels, int rowLength) = 0;
+
+  /**
+   * The slices \a first to \a first + \a count - 1 of the whole volume, as the contribution's
+   * pool kind stores voxels, x fastest and with no apron: what a volume that fits on the device
+   * as one texture is sent as. Returns where they are, which is \a voxels once they have been
+   * copied there, or the volume's own memory when that already holds them as they are wanted and
+   * nothing needs copying. Returns nullptr when the volume cannot be had whole.
+   */
+  virtual const void* FetchSlices(
+    int vtkNotUsed(first), int vtkNotUsed(count), void* vtkNotUsed(voxels))
+  {
+    return nullptr;
+  }
 
   /**
    * Fill \a voxels with one byte per voxel of the same brick, non zero where the voxel is not to
@@ -83,9 +100,12 @@ struct vtkWebGPUVolumeRayCastContribution
   /// Clipping planes of the mapper that owns this input, if any.
   vtkPlaneCollection* ClippingPlanes = nullptr;
 
-  /// Where the coordinator asks for voxels, and whether they come back as bytes or floats.
+  /// Where the coordinator asks for voxels, and whether they come back as bytes, sixteen bit
+  /// integers or floats.
   vtkWebGPUVolumeBrickSource* BrickSource = nullptr;
   bool BytePool = false;
+  /// Or as the two bytes of a sixteen bit integer.
+  bool ShortPool = false;
   /// How many channels of a pool slot one voxel takes. More than the components alone when a
   /// second axis array rides along with them.
   int PoolChannels = 1;
@@ -130,8 +150,13 @@ struct vtkWebGPUVolumeRayCastContribution
   /// pool's bricks, which are the coordinator's business and usually much larger.
   int CellSize = 8;
   int CellDimensions[3] = { 0, 0, 0 };
-  /// Two floats per cell: the largest opacity it maps to, and how much it varies.
-  const std::vector<float>* CellClassification = nullptr;
+  /// Least and greatest scalar of every cell, for each of the four components. A cell nobody
+  /// has read yet has its minimum above its maximum.
+  const std::vector<float>* CellMinimum = nullptr;
+  const std::vector<float>* CellMaximum = nullptr;
+  /// The extremes of each opacity function the cells are held against, one function after
+  /// another as vtkWebGPUVolumeOpacityExtremes lays them out.
+  const std::vector<float>* OpacityExtremes = nullptr;
 
   /// Whether colour and opacity come from a two dimensional transfer function, and whether its
   /// second axis is an array of its own rather than the gradient magnitude.
@@ -151,7 +176,7 @@ struct vtkWebGPUVolumeRayCastContribution
   /// When the voxels themselves last changed. Only this invalidates resident bricks: a new transfer
   /// function changes what the bricks mean, not what they hold.
   vtkMTimeType BrickTime = 0;
-  /// When cells were last classified on their own, as bricks of a streamed volume arrive.
+  /// When cells were last measured on their own, as bricks of a streamed volume arrive.
   vtkMTimeType CellsTime = 0;
   /// Read a brick at a time. A brick fetched from such a volume is also the first look at its
   /// cells, so the picture keeps changing for a frame after it arrives.

@@ -83,12 +83,21 @@ composites the result once.
 
 ## Bricks, and how a volume reaches the device
 
-No volume is bound as a texture of its own. Every volume is cut into bricks of
+A volume that is drawn alone and fits in `BrickPoolSizeMB` megabytes is kept
+whole: one texture, a texel to a voxel, bound where the pool of its kind would
+be. Nothing is copied into bricks on the way, most arrays are sent from where
+they lie, and a sample is one read with no page table to ask first. A volume
+that is streamed, that has voxels hidden, that is larger than the budget or
+than 2048 voxels along an axis, or that shares the pass with another volume is
+cut up as described below. Setting `VTK_WEBGPU_VOLUME_NO_WHOLE_TEXTURE` in the
+environment cuts every volume up.
+
+Any other volume is cut into bricks of
 `vtkWebGPUVolumeRayCastCoordinator::PoolBrickSize` voxels a side, the bricks that
 are resident live in one shared pool texture
 (`Private/vtkWebGPUVolumeBrickPool.h`), and a page table says which pool slot
-holds which brick. There are two pools, one for eight bit scalars and one for
-floats, so how many volumes a pass can hold is a question about the parameter
+holds which brick. There is one pool per way of storing scalars, eight bit and
+float among them, so how many volumes a pass can hold is a question about the parameter
 buffer rather than about texture bindings, and how much data they hold is a
 question about the pool budget rather than about any single texture.
 
@@ -99,6 +108,15 @@ the whole interpolation and a brick boundary reads exactly what a single large
 texture would have read. It is also what lets the pools be filtered in hardware
 rather than interpolated by hand - VTK asks its WebGPU device for
 Float32Filterable, so every format a pool uses can be sampled directly.
+
+A single component of sixteen bit integers, signed or not, is stored as its two
+bytes in a two channel eight bit pool. Each byte is filtered on its own and the
+shader puts the integer back together, which gives what filtering the integers
+would have given because the filter is a weighted sum. That halves what such a
+volume takes to upload and to keep against the float pool, without asking the
+device for a sixteen bit normalized format it may not have. Setting
+`VTK_WEBGPU_VOLUME_NO_SHORT_POOL` in the environment sends such volumes to the
+float pool instead, for a device that filters bytes too coarsely for this.
 
 The pool holds `BrickPoolSizeMB` megabytes at most, and grows only as far as the
 volumes in the scene actually need. When they need more than that, the bricks

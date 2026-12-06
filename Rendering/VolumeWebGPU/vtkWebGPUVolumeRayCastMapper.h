@@ -127,7 +127,10 @@ public:
   ///@{
   /**
    * Jump to the far side of a block whose contents the transfer functions map to an opacity no
-   * larger than EmptySpaceOpacityThreshold. Requires AdaptiveSampling. On by default.
+   * larger than EmptySpaceOpacityThreshold. Without AdaptiveSampling the samples stay evenly
+   * spaced and only blocks that map to no opacity at all are jumped, so the image is the one
+   * the sample distance gives. The maximum and minimum intensity blend modes use it to jump
+   * blocks that cannot change the projection. On by default.
    */
   vtkSetMacro(EmptySpaceSkipping, bool);
   vtkGetMacro(EmptySpaceSkipping, bool);

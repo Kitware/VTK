@@ -55,7 +55,11 @@ public:
     /// Two bytes per voxel: whether it is hidden, by a ghost, blanking or a binary mask, and its
     /// label for a volume drawn through a label map. Shares slot numbering with the scalar pool.
     Mask = 4,
-    Count = 5
+    /// Sixteen bit integers, one component, as the two bytes they are made of. Both filter like
+    /// any other bytes and the shader puts them back together, which is exact because filtering
+    /// is linear, and needs no format a device may not have.
+    Short = 5,
+    Count = 6
   };
 
   /// Identifies one brick of one volume for as long as the volume keeps offering itself.
@@ -96,8 +100,19 @@ public:
   /**
    * Fill a slot. \a voxels must hold GetSlotSize() cubed values, the brick and its apron in
    * x fastest order.
+   *
+   * With \a count above one, fill that many slots that follow one another along a row of the
+   * pool, in one write: \a voxels then holds their rows end to end, a row of the first slot, the
+   * same row of the second and so on. What a write costs is mostly not its size, and a volume
+   * arriving is thousands of bricks.
    */
-  void Upload(Kind kind, std::uint32_t slot, const void* voxels);
+  void Upload(Kind kind, std::uint32_t slot, const void* voxels, std::uint32_t count = 1);
+
+  /// How many slots, \a slot included, can be filled in one Upload starting there.
+  std::uint32_t SlotsLeftInRow(std::uint32_t slot) const
+  {
+    return this->SlotGrid[0] > 0 ? this->SlotGrid[0] - slot % this->SlotGrid[0] : 1;
+  }
 
   /// Give a slot back, for when the brick it was allocated for could not be fetched after all.
   void Release(const Key& key);
@@ -117,6 +132,15 @@ public:
 
   /// Views of the pool textures. A kind that no volume has used yet is a one voxel placeholder.
   WGPUTextureView GetView(Kind kind);
+
+  ///@{
+  /// What a voxel of \a kind is on the device, for a volume that is kept outside the pool.
+  static WGPUTextureFormat GetFormat(Kind kind);
+  static std::uint32_t GetBytesPerVoxel(Kind kind);
+  ///@}
+
+  /// The most voxels a texture may have along an axis, which every device allows.
+  static constexpr std::uint32_t MaximumTextureDimension = 2048;
 
   /// Whether \a kind has been asked for since the pool was configured.
   bool IsUsed(Kind kind) const { return this->Textures[static_cast<int>(kind)] != nullptr; }

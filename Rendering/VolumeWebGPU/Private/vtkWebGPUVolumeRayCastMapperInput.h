@@ -39,8 +39,9 @@ struct vtkWebGPUVolumeRayCastMapperInput : public vtkWebGPUVolumeBrickSource
   vtkVolumeProperty* Property = nullptr;
   vtkMatrix4x4* WorldMatrix = nullptr;
 
-  bool FetchBrick(const int brick[3], int slotSize, void* voxels) override;
+  bool FetchBrick(const int brick[3], int slotSize, void* voxels, int rowLength) override;
   bool FetchMask(const int brick[3], int slotSize, unsigned char* voxels) override;
+  const void* FetchSlices(int first, int count, void* voxels) override;
 
   /// Two bytes per voxel: the first non zero where the voxel is not to be drawn, the second
   /// its label. Empty when the volume has neither anything hidden nor a label map.
@@ -74,6 +75,10 @@ struct vtkWebGPUVolumeRayCastMapperInput : public vtkWebGPUVolumeBrickSource
 
   /// Whether the scalars go to the device as bytes rather than floats.
   bool BytePool = false;
+  /// Whether they go as the two bytes of a sixteen bit integer, and whether that integer is
+  /// signed, in which case it is stored offset so that it is not.
+  bool ShortPool = false;
+  bool SignedShortPool = false;
   int PoolChannels = 1;
 
   int Dimensions[3] = { 0, 0, 0 };
@@ -96,9 +101,6 @@ struct vtkWebGPUVolumeRayCastMapperInput : public vtkWebGPUVolumeBrickSource
   int CellSize = 0;
   std::vector<float> CellMinimum[4];
   std::vector<float> CellMaximum[4];
-  /// Two floats per cell: largest opacity the transfer functions map it to, and how much it
-  /// varies. Rebuilt whenever the transfer functions change.
-  std::vector<float> CellClassification;
 
   /// RGBA16Float texels ready to be dropped into a layer of the shared arrays, one set of
   /// tables per component laid out one after another.
@@ -111,6 +113,10 @@ struct vtkWebGPUVolumeRayCastMapperInput : public vtkWebGPUVolumeBrickSource
   /// Every component's opacity table again, unpacked, so cells can be classified without
   /// asking the transfer functions again.
   std::array<std::array<float, vtkWebGPUVolumeTransferFunctionSize>, 4> OpacityCurve = {};
+  /// The extremes of each opacity function the cells are held against, between any two of its
+  /// entries, one function after another as vtkWebGPUVolumeOpacityExtremes lays them out.
+  /// Independent components have a function each. Dependent ones share the first.
+  std::vector<float> OpacityExtremes;
   /// Which component that is: the one the intensity modes and the classification look at.
   int PrimaryComponent = 0;
 
@@ -120,7 +126,7 @@ struct vtkWebGPUVolumeRayCastMapperInput : public vtkWebGPUVolumeBrickSource
   vtkTimeStamp ContentTime;
   /// Bumped only when the voxels change, which is all that makes a resident brick stale.
   vtkTimeStamp BrickTime;
-  /// Bumped when cells are classified piecemeal, without the rest of the input changing.
+  /// Bumped when cells are measured piecemeal, without the rest of the input changing.
   vtkTimeStamp CellsTime;
 
   /// Read a brick at a time from Source, whose index space starts at WholeExtent. Data is then
@@ -131,9 +137,12 @@ struct vtkWebGPUVolumeRayCastMapperInput : public vtkWebGPUVolumeBrickSource
   int WholeExtent[6] = { 0, -1, 0, -1, 0, -1 };
   /// No range was published, so the transfer functions' own range stands in for the data's.
   bool RangeFromFunctions = false;
-  /// Cells measured as their bricks arrived, waiting to be classified.
+  /// Cells measured as their bricks arrived, which the coordinator has not been told of yet.
   std::vector<std::size_t> PendingCells;
-  bool FetchStreamedBrick(const int brick[3], int slotSize, void* voxels);
+  /// Turn the sixteen bit integers of a brick into what the pool stores: unsigned, low byte
+  /// first. Nothing to do for a brick of any other kind.
+  void FinishShortBrick(int slotSize, void* voxels, int rowLength) const;
+  bool FetchStreamedBrick(const int brick[3], int slotSize, void* voxels, int rowLength);
 
   /**
    * Read \a extent, in the source's own index space, from \a source through the pipeline. The

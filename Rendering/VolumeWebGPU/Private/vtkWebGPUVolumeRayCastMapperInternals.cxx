@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "Private/vtkWebGPUVolumeRayCastMapperInternals.h"
 
+#include "Private/vtkWebGPUVolumeOpacityExtremes.h"
+
 #include "Private/vtkWebGPUHelpersPrivate.h"
 #include "Private/vtkWebGPUVolumeRayCastCoordinatorInternals.h"
 
@@ -22,6 +24,7 @@
 #include "vtkMultiVolume.h"
 #include "vtkPiecewiseFunction.h"
 #include "vtkPointData.h"
+#include "vtkSMPTools.h"
 #include "vtkStreamingDemandDrivenPipeline.h"
 #include "vtkUnsignedCharArray.h"
 #include "vtkVolume.h"
@@ -31,6 +34,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 
@@ -38,8 +42,6 @@ VTK_ABI_NAMESPACE_BEGIN
 
 namespace
 {
-constexpr int TableSize = vtkWebGPUVolumeTransferFunctionSize;
-
 //------------------------------------------------------------------------------
 std::uint16_t PackHalf(float value)
 {
@@ -62,110 +64,94 @@ std::uint16_t PackHalf(float value)
 
 //------------------------------------------------------------------------------
 // Scalar extremes of every cell, including one voxel of overlap on the far side so the range also
-// covers what interpolation can produce inside the cell.
+// covers what interpolation can produce inside the cell, and with them the extremes of the whole
+// component, in \a range, which every voxel has been looked at for by then.
 template <typename T>
 void MeasureCells(const T* texels, int components, int component, const int dimensions[3],
   int cellSize, const int cellDimensions[3], std::vector<float>& minimum,
-  std::vector<float>& maximum)
+  std::vector<float>& maximum, double range[2])
 {
   const vtkIdType sliceStride = static_cast<vtkIdType>(dimensions[0]) * dimensions[1];
   const std::size_t count =
     static_cast<std::size_t>(cellDimensions[0]) * cellDimensions[1] * cellDimensions[2];
-  minimum.assign(count, std::numeric_limits<float>::max());
-  maximum.assign(count, std::numeric_limits<float>::lowest());
+  minimum.resize(count);
+  maximum.resize(count);
+  // What each layer of cells found, kept in the type of the data so that the range is exact.
+  std::vector<T> layerLow(cellDimensions[2], std::numeric_limits<T>::max());
+  std::vector<T> layerHigh(cellDimensions[2], std::numeric_limits<T>::lowest());
 
-  for (int bz = 0; bz < cellDimensions[2]; ++bz)
-  {
-    const int z0 = bz * cellSize;
-    const int z1 = std::min(z0 + cellSize, dimensions[2] - 1);
-    for (int by = 0; by < cellDimensions[1]; ++by)
+  // This is every voxel of the volume, each time it changes. A cell is a short run of each row
+  // it covers, too short to be compared many voxels at a time, so the rows a line of cells
+  // covers are first folded into one, at their full length, and that one is cut into cells.
+  vtkSMPTools::For(0, cellDimensions[2],
+    [&](vtkIdType begin, vtkIdType end)
     {
-      const int y0 = by * cellSize;
-      const int y1 = std::min(y0 + cellSize, dimensions[1] - 1);
-      for (int bx = 0; bx < cellDimensions[0]; ++bx)
+      const int width = dimensions[0];
+      std::vector<T> columnLow(width);
+      std::vector<T> columnHigh(width);
+      for (int bz = static_cast<int>(begin); bz < static_cast<int>(end); ++bz)
       {
-        const int x0 = bx * cellSize;
-        const int x1 = std::min(x0 + cellSize, dimensions[0] - 1);
-
-        float low = std::numeric_limits<float>::max();
-        float high = std::numeric_limits<float>::lowest();
-        for (int z = z0; z <= z1; ++z)
+        const int z0 = bz * cellSize;
+        const int z1 = std::min(z0 + cellSize, dimensions[2] - 1);
+        for (int by = 0; by < cellDimensions[1]; ++by)
         {
-          for (int y = y0; y <= y1; ++y)
+          const int y0 = by * cellSize;
+          const int y1 = std::min(y0 + cellSize, dimensions[1] - 1);
+          std::fill(columnLow.begin(), columnLow.end(), std::numeric_limits<T>::max());
+          std::fill(columnHigh.begin(), columnHigh.end(), std::numeric_limits<T>::lowest());
+          T* low = columnLow.data();
+          T* high = columnHigh.data();
+          for (int z = z0; z <= z1; ++z)
           {
-            const vtkIdType row = z * sliceStride + static_cast<vtkIdType>(y) * dimensions[0];
-            for (int x = x0; x <= x1; ++x)
+            for (int y = y0; y <= y1; ++y)
             {
-              const float value = static_cast<float>(texels[(row + x) * components + component]);
-              low = std::min(low, value);
-              high = std::max(high, value);
+              const vtkIdType row = z * sliceStride + static_cast<vtkIdType>(y) * dimensions[0];
+              const T* run = texels + row * components + component;
+              if (components == 1)
+              {
+                for (int x = 0; x < width; ++x)
+                {
+                  low[x] = std::min(low[x], run[x]);
+                  high[x] = std::max(high[x], run[x]);
+                }
+              }
+              else
+              {
+                for (int x = 0; x < width; ++x)
+                {
+                  low[x] = std::min(low[x], run[x * components]);
+                  high[x] = std::max(high[x], run[x * components]);
+                }
+              }
             }
           }
+
+          const std::size_t line = (static_cast<std::size_t>(bz) * cellDimensions[1] + by) *
+            static_cast<std::size_t>(cellDimensions[0]);
+          for (int bx = 0; bx < cellDimensions[0]; ++bx)
+          {
+            const int x0 = bx * cellSize;
+            const int x1 = std::min(x0 + cellSize, width - 1);
+            T cellLow = low[x0];
+            T cellHigh = high[x0];
+            for (int x = x0 + 1; x <= x1; ++x)
+            {
+              cellLow = std::min(cellLow, low[x]);
+              cellHigh = std::max(cellHigh, high[x]);
+            }
+            minimum[line + bx] = static_cast<float>(cellLow);
+            maximum[line + bx] = static_cast<float>(cellHigh);
+            layerLow[bz] = std::min(layerLow[bz], cellLow);
+            layerHigh[bz] = std::max(layerHigh[bz], cellHigh);
+          }
         }
-        const std::size_t index =
-          static_cast<std::size_t>(bz) * cellDimensions[1] * cellDimensions[0] +
-          static_cast<std::size_t>(by) * cellDimensions[0] + bx;
-        minimum[index] = low;
-        maximum[index] = high;
       }
-    }
-  }
+    });
+
+  range[0] = static_cast<double>(*std::min_element(layerLow.begin(), layerLow.end()));
+  range[1] = static_cast<double>(*std::max_element(layerHigh.begin(), layerHigh.end()));
 }
 
-//------------------------------------------------------------------------------
-// Extremes of the table between two entries in constant time, which turns block classification
-// from a per block scan into a lookup.
-class RangeTable
-{
-public:
-  explicit RangeTable(const std::array<float, TableSize>& values)
-  {
-    this->Levels = 1;
-    while ((1 << this->Levels) <= TableSize)
-    {
-      ++this->Levels;
-    }
-    this->Minimum.resize(this->Levels * TableSize);
-    this->Maximum.resize(this->Levels * TableSize);
-    for (int i = 0; i < TableSize; ++i)
-    {
-      this->Minimum[i] = values[i];
-      this->Maximum[i] = values[i];
-    }
-    for (int level = 1; level < this->Levels; ++level)
-    {
-      const int span = 1 << level;
-      const int half = span >> 1;
-      for (int i = 0; i + span <= TableSize; ++i)
-      {
-        this->Minimum[level * TableSize + i] = std::min(this->Minimum[(level - 1) * TableSize + i],
-          this->Minimum[(level - 1) * TableSize + i + half]);
-        this->Maximum[level * TableSize + i] = std::max(this->Maximum[(level - 1) * TableSize + i],
-          this->Maximum[(level - 1) * TableSize + i + half]);
-      }
-    }
-  }
-
-  void Query(int first, int last, float& low, float& high) const
-  {
-    first = std::clamp(first, 0, TableSize - 1);
-    last = std::clamp(last, first, TableSize - 1);
-    int level = 0;
-    while ((1 << (level + 1)) <= (last - first + 1))
-    {
-      ++level;
-    }
-    const int offset = level * TableSize;
-    const int second = last - (1 << level) + 1;
-    low = std::min(this->Minimum[offset + first], this->Minimum[offset + second]);
-    high = std::max(this->Maximum[offset + first], this->Maximum[offset + second]);
-  }
-
-private:
-  int Levels = 1;
-  std::vector<float> Minimum;
-  std::vector<float> Maximum;
-};
 } // anonymous namespace
 
 //------------------------------------------------------------------------------
@@ -532,14 +518,26 @@ void vtkWebGPUVolumeRayCastMapper::vtkInternals::UpdateVolumeData(Input& input, 
                                           << " components, only the first four are rendered.");
   }
 
-  // Eight bit data stays eight bit on the device and is scaled back up in the shader. Everything
-  // else becomes single precision float, which is exact for the types that fit.
+  // Eight bit data stays eight bit on the device and is scaled back up in the shader. Sixteen bit
+  // integers stay sixteen bit, below. Everything else becomes single precision float, which is
+  // exact for the types that fit.
   input.BytePool = scalars->GetDataType() == VTK_UNSIGNED_CHAR &&
     (input.YAxisScalars == nullptr || input.YAxisScalars->GetDataType() == VTK_UNSIGNED_CHAR);
   input.ValueScale = input.BytePool ? 255.0f : 1.0f;
   input.ValueBias = 0.0f;
   // A second axis array takes the channel a second component would have taken.
   input.PoolChannels = (input.NumberOfComponents > 1 || input.YAxisScalars != nullptr) ? 4 : 1;
+  // A single component of sixteen bit integers goes as its two bytes: half of what a float
+  // takes to send and to keep. The environment variable puts it back in the float pool, for a
+  // device whose filtering of bytes turns out too coarse to rebuild the integer from.
+  input.SignedShortPool = scalars->GetDataType() == VTK_SHORT;
+  input.ShortPool = input.PoolChannels == 1 &&
+    (input.SignedShortPool || scalars->GetDataType() == VTK_UNSIGNED_SHORT) &&
+    std::getenv("VTK_WEBGPU_VOLUME_NO_SHORT_POOL") == nullptr;
+  if (input.ShortPool && input.SignedShortPool)
+  {
+    input.ValueBias = -32768.0f;
+  }
   input.RangeFromFunctions = false;
   if (input.Streaming)
   {
@@ -559,17 +557,6 @@ void vtkWebGPUVolumeRayCastMapper::vtkInternals::UpdateVolumeData(Input& input, 
         << "Input " << input.Port << " is streamed and its source publishes no scalar range, so "
         << "the transfer functions are mapped over their own range. Publish "
         << "vtkDataObject::FIELD_RANGE() from the source to map them over the data's.");
-    }
-  }
-  else
-  {
-    for (int component = 0; component < 4; ++component)
-    {
-      scalars->GetRange(input.DataRange[component], std::min(component, available - 1));
-    }
-    if (input.YAxisScalars != nullptr)
-    {
-      input.YAxisScalars->GetRange(input.DataRange[1], 0);
     }
   }
 
@@ -605,15 +592,39 @@ void vtkWebGPUVolumeRayCastMapper::vtkInternals::UpdateVolumeData(Input& input, 
       const int read = std::min(component, available - 1);
       switch (scalars->GetDataType())
       {
-        vtkTemplateMacro(
-          MeasureCells(static_cast<const VTK_TT*>(source), available, read, dimensions, cellSize,
-            input.CellDimensions, input.CellMinimum[component], input.CellMaximum[component]));
+        vtkTemplateMacro(MeasureCells(static_cast<const VTK_TT*>(source), available, read,
+          dimensions, cellSize, input.CellDimensions, input.CellMinimum[component],
+          input.CellMaximum[component], input.DataRange[component]));
         default:
           vtkErrorWithObjectMacro(
             this->Self, << "Unsupported scalar type on input " << input.Port << ".");
           input.CellSize = 0;
           return;
       }
+    }
+
+    // Measuring the cells read every voxel, so the range of the data came with them and the
+    // array is not walked a second time to find it. A component that is not rendered has no
+    // cells; it has the range of the array's component of that number, or of its last one.
+    for (int component = 0; component < 4; ++component)
+    {
+      const int read = std::min(component, available - 1);
+      double* range = input.DataRange[component];
+      if (component >= input.NumberOfComponents && read < input.NumberOfComponents)
+      {
+        range[0] = input.DataRange[read][0];
+        range[1] = input.DataRange[read][1];
+      }
+      // Nothing compares in an array of nothing but NaN, which is left to the array to describe.
+      if (component >= input.NumberOfComponents ? read >= input.NumberOfComponents
+                                                : range[0] > range[1])
+      {
+        scalars->GetRange(range, read);
+      }
+    }
+    if (input.YAxisScalars != nullptr)
+    {
+      input.YAxisScalars->GetRange(input.DataRange[1], 0);
     }
 
     this->UpdateHiddenVoxels(input);
@@ -771,9 +782,11 @@ void vtkWebGPUVolumeRayCastMapper::vtkInternals::UpdateTransferFunctions(Input& 
     vtkPiecewiseFunction* gray =
       property->GetColorChannels(table) == 1 ? property->GetGrayTransferFunction(table) : nullptr;
     vtkPiecewiseFunction* scalarOpacity = property->GetScalarOpacity(table);
-    vtkPiecewiseFunction* gradientOpacity = property->GetDisableGradientOpacity(table) != 0
-      ? nullptr
-      : property->GetGradientOpacity(table);
+    // Asking for the function creates it, so only ask a property that has one.
+    vtkPiecewiseFunction* gradientOpacity =
+      property->HasGradientOpacity(table) && property->GetDisableGradientOpacity(table) == 0
+      ? property->GetGradientOpacity(table)
+      : nullptr;
 
     // Every table is indexed by where the sample sits in the data range, so that is what they are
     // tabulated over. SCALAR, the default, reads the function at the data value; NATIVE reads it at
@@ -940,13 +953,18 @@ void vtkWebGPUVolumeRayCastMapper::vtkInternals::UpdateTransferFunctions(Input& 
           envelope[x] = std::max(envelope[x], std::clamp(alpha, 0.0f, 1.0f));
         }
       }
-      // The envelope is measured on the function's own grid, so every entry of the table it
-      // stands in for has to be given the value nearest it rather than only every fourth one.
+      // The envelope is measured on the function's own grid, which is coarser than the table it
+      // stands in for and is filtered when it is read: a sample takes something of the two
+      // columns either side of it. An entry of the table is asked about samples up to an entry
+      // away, so it is given the most of every column those samples can reach.
       for (int i = 0; i < TableSize; ++i)
       {
-        const int x = std::clamp(
-          static_cast<int>(std::lround(i * (size - 1.0) / (TableSize - 1.0))), 0, size - 1);
-        input.OpacityCurve[component][i] = envelope[x];
+        const double low = (i - 0.5) / TableSize * size - 0.5;
+        const double high = (i + 1.5) / TableSize * size - 0.5;
+        const int first = std::clamp(static_cast<int>(std::floor(low)), 0, size - 1);
+        const int last = std::clamp(static_cast<int>(std::ceil(high)), first, size - 1);
+        input.OpacityCurve[component][i] =
+          *std::max_element(envelope.begin() + first, envelope.begin() + last + 1);
       }
     }
   }
@@ -954,8 +972,12 @@ void vtkWebGPUVolumeRayCastMapper::vtkInternals::UpdateTransferFunctions(Input& 
   // A label map names transfer functions per label, and a label naming none is drawn with the
   // volume's. One row per label, indexed by the label itself, so labels may be sparse.
   input.LabelTable.clear();
+  // The most any label makes of each scalar, which the cells have to be held against as well:
+  // a label can show what the volume's own function hides.
+  std::vector<float> labelEnvelope;
   if (input.MaximumLabel > 0)
   {
+    labelEnvelope.assign(static_cast<std::size_t>(TableSize), 0.0f);
     const int rows = input.MaximumLabel + 1;
     input.LabelTable.assign(static_cast<std::size_t>(TableSize) * rows * 4, 0);
     vtkColorTransferFunction* baseRgb =
@@ -998,107 +1020,37 @@ void vtkWebGPUVolumeRayCastMapper::vtkInternals::UpdateTransferFunctions(Input& 
         input.LabelTable[base + i * 4 + 1] = PackHalf(colors[i * 3 + 1]);
         input.LabelTable[base + i * 4 + 2] = PackHalf(colors[i * 3 + 2]);
         input.LabelTable[base + i * 4 + 3] = PackHalf(alphas[i]);
+        labelEnvelope[i] = std::max(labelEnvelope[i], std::clamp(alphas[i], 0.0f, 1.0f));
       }
     }
   }
 
   input.TransferFunctionTime = property->GetMTime();
-  input.CellClassification.clear();
-  input.ContentTime.Modified();
-}
 
-//------------------------------------------------------------------------------
-void vtkWebGPUVolumeRayCastMapper::vtkInternals::UpdateCellClassification(Input& input)
-{
-  if (input.CellMinimum[0].empty())
+  // What the cells are held against: every opacity function when the components are independent,
+  // and that of the last component alone when they describe one colour between them, since it is
+  // the one that carries the opacity and its table is laid over its own range.
+  const int functions = input.IndependentComponents ? input.NumberOfComponents : 1;
+  input.OpacityExtremes.resize(functions * vtkWebGPUVolumeOpacityExtremes::Size);
+  for (int function = 0; function < functions; ++function)
   {
-    return;
-  }
-  // Either every cell, when the transfer functions or the data changed, or only the cells of a
-  // streamed volume measured since the last frame.
-  const bool whole = input.CellClassification.empty();
-  if (!whole && input.PendingCells.empty())
-  {
-    return;
-  }
-
-  const std::size_t cells = input.CellMinimum[0].size();
-  std::vector<std::size_t> every;
-  if (whole)
-  {
-    input.CellClassification.assign(cells * 2, 0.0f);
-    every.resize(cells);
-    for (std::size_t cell = 0; cell < cells; ++cell)
+    const int component = input.IndependentComponents ? function : input.NumberOfComponents - 1;
+    std::array<float, TableSize> curve = input.OpacityCurve[component];
+    if (!labelEnvelope.empty())
     {
-      every[cell] = cell;
-    }
-  }
-  const std::vector<std::size_t>& chosen = whole ? every : input.PendingCells;
-  for (std::size_t cell : chosen)
-  {
-    input.CellClassification[cell * 2] = 0.0f;
-    input.CellClassification[cell * 2 + 1] = 0.0f;
-  }
-
-  // A cell is only empty when every component says so, and it is as detailed as the component
-  // that varies most across it, so each one is asked in turn and the answers are combined.
-  const int components = input.NumberOfComponents;
-  for (int component = 0; component < components; ++component)
-  {
-    // Dependent components describe one colour between them: the last carries the opacity, and
-    // it is looked up in the first set of tables.
-    const int measured = input.IndependentComponents ? component : components - 1;
-    const int table = input.IndependentComponents ? component : 0;
-    if (!input.IndependentComponents && component > 0)
-    {
-      break;
-    }
-
-    const RangeTable range(input.OpacityCurve[table]);
-    const double origin = input.ScalarRange[table][0];
-    const double scale = 1.0 / (input.ScalarRange[table][1] - origin);
-
-    for (std::size_t cell : chosen)
-    {
-      // Not read yet: it could hold anything, so it is treated as holding everything.
-      if (input.CellMinimum[measured][cell] > input.CellMaximum[measured][cell])
+      // The labels' functions are laid over the range of the first component. Held against any
+      // other, all that can be said is that no label makes more of a scalar than the most it
+      // makes of any.
+      const float most = *std::max_element(labelEnvelope.begin(), labelEnvelope.end());
+      for (int i = 0; i < TableSize; ++i)
       {
-        input.CellClassification[cell * 2] = 1.0f;
-        input.CellClassification[cell * 2 + 1] = 1.0f;
-        continue;
+        curve[i] = std::max(curve[i], component == 0 ? labelEnvelope[i] : most);
       }
-      const double low = std::clamp((input.CellMinimum[measured][cell] - origin) * scale, 0.0, 1.0);
-      const double high =
-        std::clamp((input.CellMaximum[measured][cell] - origin) * scale, 0.0, 1.0);
-
-      float opacityLow = 0.0f;
-      float opacityHigh = 0.0f;
-      range.Query(static_cast<int>(std::floor(low * (TableSize - 1))),
-        static_cast<int>(std::ceil(high * (TableSize - 1))), opacityLow, opacityHigh);
-
-      // How much the cell varies. Amplified so a cell only counts as featureless when it is
-      // almost flat, because coarse steps through a slowly changing region are what bands.
-      constexpr float sensitivity = 4.0f;
-      const float detail =
-        std::clamp(sensitivity * std::max(static_cast<float>(high - low), opacityHigh - opacityLow),
-          0.0f, 1.0f);
-
-      input.CellClassification[cell * 2] =
-        std::max(input.CellClassification[cell * 2], opacityHigh);
-      input.CellClassification[cell * 2 + 1] =
-        std::max(input.CellClassification[cell * 2 + 1], detail);
     }
+    vtkWebGPUVolumeOpacityExtremes::Build(
+      curve.data(), input.OpacityExtremes.data() + function * vtkWebGPUVolumeOpacityExtremes::Size);
   }
-
-  input.PendingCells.clear();
-  if (whole)
-  {
-    input.ContentTime.Modified();
-  }
-  else
-  {
-    input.CellsTime.Modified();
-  }
+  input.ContentTime.Modified();
 }
 
 //------------------------------------------------------------------------------
@@ -1120,7 +1072,12 @@ void vtkWebGPUVolumeRayCastMapper::vtkInternals::SyncDeviceResources(
       continue;
     }
     this->UpdateTransferFunctions(input);
-    this->UpdateCellClassification(input);
+    if (!input.PendingCells.empty())
+    {
+      // Bricks of a streamed volume were read since the last frame, and their cells with them.
+      input.PendingCells.clear();
+      input.CellsTime.Modified();
+    }
 
     vtkWebGPUVolumeRayCastContribution contribution;
     contribution.Mapper = this->Self;
@@ -1133,6 +1090,7 @@ void vtkWebGPUVolumeRayCastMapper::vtkInternals::SyncDeviceResources(
     contribution.ClippingPlanes = this->Self->GetClippingPlanes();
     contribution.BrickSource = &input;
     contribution.BytePool = input.BytePool;
+    contribution.ShortPool = input.ShortPool;
     contribution.PoolChannels = input.PoolChannels;
     contribution.CellData = input.CellData;
     contribution.HasMask = !input.Hidden.empty();
@@ -1153,7 +1111,9 @@ void vtkWebGPUVolumeRayCastMapper::vtkInternals::SyncDeviceResources(
     }
     contribution.CellSize = input.CellSize;
     std::copy_n(input.CellDimensions, 3, contribution.CellDimensions);
-    contribution.CellClassification = &input.CellClassification;
+    contribution.CellMinimum = input.CellMinimum;
+    contribution.CellMaximum = input.CellMaximum;
+    contribution.OpacityExtremes = &input.OpacityExtremes;
     contribution.Transfer2D = input.Transfer2D && !input.Transfer2DTable.empty();
     contribution.Transfer2DHasYAxisArray = input.YAxisScalars != nullptr;
     contribution.Transfer2DTable = &input.Transfer2DTable;

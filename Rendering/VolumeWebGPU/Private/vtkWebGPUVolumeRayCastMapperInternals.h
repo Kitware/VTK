@@ -114,7 +114,6 @@ private:
   void UpdateVolumeData(Input& input, int cellSize);
   void UpdateHiddenVoxels(Input& input);
   void UpdateTransferFunctions(Input& input);
-  void UpdateCellClassification(Input& input);
 
   vtkWebGPUVolumeRayCastMapper* Self = nullptr;
 

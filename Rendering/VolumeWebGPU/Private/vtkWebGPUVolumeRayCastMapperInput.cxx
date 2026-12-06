@@ -7,6 +7,7 @@
 #include "vtkAbstractMapper.h"
 #include "vtkAlgorithm.h"
 #include "vtkDataArray.h"
+#include "vtkEndian.h"
 #include "vtkImageData.h"
 #include "vtkInformation.h"
 #include "vtkInformationVector.h"
@@ -28,8 +29,8 @@ namespace
 // it a streamed brick was read as.
 template <typename T, typename D>
 void ExtractBrick(const T* source, int components, int channels, const int dimensions[3],
-  int brickSize, const int brick[3], int slotSize, D* destination, const int blockOrigin[3],
-  const int blockDimensions[3])
+  int brickSize, const int brick[3], int slotSize, D* destination, int rowLength,
+  const int blockOrigin[3], const int blockDimensions[3])
 {
   const auto pick = [](int value, int last) { return std::clamp(value, 0, last); };
   const int copied = std::min(components, channels);
@@ -41,10 +42,33 @@ void ExtractBrick(const T* source, int components, int channels, const int dimen
       const int sy = pick(brick[1] * brickSize + y - 1, dimensions[1] - 1) - blockOrigin[1];
       const vtkIdType row =
         (static_cast<vtkIdType>(sz) * blockDimensions[1] + sy) * blockDimensions[0];
-      D* out = destination + (static_cast<vtkIdType>(z) * slotSize + y) * slotSize * channels;
+      D* out = destination + (static_cast<vtkIdType>(z) * slotSize + y) * rowLength * channels;
+      // The columns that are not clamped to a face of the volume are a run of the source row.
+      // For a scalar volume that run is converted as one, many voxels at a time; only the
+      // clamped columns either side of it, and volumes with more to a voxel, go one by one.
+      const int firstColumn = brick[0] * brickSize - 1;
+      int runBegin = 0;
+      int runEnd = 0;
+      if (components == 1 && channels == 1)
+      {
+        runBegin = std::clamp(-firstColumn, 0, slotSize);
+        runEnd = std::clamp(dimensions[0] - firstColumn, runBegin, slotSize);
+        // Pointed at the first voxel that is there, rather than at where one before the volume
+        // would have been.
+        const T* run = source + row + (firstColumn + runBegin - blockOrigin[0]);
+        for (int x = runBegin; x < runEnd; ++x)
+        {
+          out[x] = static_cast<D>(run[x - runBegin]);
+        }
+      }
       for (int x = 0; x < slotSize; ++x)
       {
-        const int sx = pick(brick[0] * brickSize + x - 1, dimensions[0] - 1) - blockOrigin[0];
+        if (x == runBegin && runEnd > runBegin)
+        {
+          x = runEnd - 1;
+          continue;
+        }
+        const int sx = pick(firstColumn + x, dimensions[0] - 1) - blockOrigin[0];
         const vtkIdType tuple = (row + sx) * components;
         for (int c = 0; c < copied; ++c)
         {
@@ -60,6 +84,44 @@ void ExtractBrick(const T* source, int components, int channels, const int dimen
 }
 
 constexpr int WholeOrigin[3] = { 0, 0, 0 };
+
+//------------------------------------------------------------------------------
+// Copy \a count voxels as they lie in the volume, turned into what the pool stores and padded to
+// \a channels where the volume has fewer components.
+template <typename T, typename D>
+void ExtractVoxels(const T* source, int components, int channels, vtkIdType count, D* destination)
+{
+  if (components == 1 && channels == 1)
+  {
+    for (vtkIdType i = 0; i < count; ++i)
+    {
+      destination[i] = static_cast<D>(source[i]);
+    }
+    return;
+  }
+  const int copied = std::min(components, channels);
+  for (vtkIdType i = 0; i < count; ++i)
+  {
+    for (int c = 0; c < copied; ++c)
+    {
+      destination[i * channels + c] = static_cast<D>(source[i * components + c]);
+    }
+    for (int c = copied; c < channels; ++c)
+    {
+      destination[i * channels + c] = D(0);
+    }
+  }
+}
+
+// One component of \a count voxels, into every \a channels th value of \a destination.
+template <typename T, typename D>
+void ExtractChannel(const T* source, int components, int channels, vtkIdType count, D* destination)
+{
+  for (vtkIdType i = 0; i < count; ++i)
+  {
+    destination[i * channels] = static_cast<D>(source[i * components]);
+  }
+}
 
 //------------------------------------------------------------------------------
 // Scalar extremes of the cells that lie wholly inside the voxels [\a low, \a high], read from a
@@ -201,11 +263,154 @@ bool vtkWebGPUVolumeRayCastMapperInput::FetchMask(
 }
 
 //------------------------------------------------------------------------------
+void vtkWebGPUVolumeRayCastMapperInput::FinishShortBrick(
+  int slotSize, void* voxels, int rowLength) const
+{
+  if (!this->ShortPool)
+  {
+    return;
+  }
+#ifndef VTK_WORDS_BIGENDIAN
+  if (!this->SignedShortPool)
+  {
+    return;
+  }
+#endif
+  for (int row = 0; row < slotSize * slotSize; ++row)
+  {
+    unsigned short* out =
+      static_cast<unsigned short*>(voxels) + static_cast<std::size_t>(row) * rowLength;
+    if (this->SignedShortPool)
+    {
+      // Flipping the top bit adds 32768 to a signed value read as unsigned, so the order of the
+      // values is the order of what is stored, as a filter needs it to be.
+      for (int x = 0; x < slotSize; ++x)
+      {
+        out[x] ^= 0x8000u;
+      }
+    }
+#ifdef VTK_WORDS_BIGENDIAN
+    // The shader takes the first byte of a texel for the low one.
+    for (int x = 0; x < slotSize; ++x)
+    {
+      out[x] = static_cast<unsigned short>((out[x] << 8) | (out[x] >> 8));
+    }
+#endif
+  }
+}
+
+//------------------------------------------------------------------------------
+const void* vtkWebGPUVolumeRayCastMapperInput::FetchSlices(int first, int count, void* voxels)
+{
+  vtkDataArray* scalars = this->AOSScalars;
+  if (this->Streaming || scalars == nullptr || first < 0 || count <= 0 ||
+    first + count > this->Dimensions[2])
+  {
+    return nullptr;
+  }
+  const int components = scalars->GetNumberOfComponents();
+  const int channels = this->PoolChannels;
+  const vtkIdType slice = static_cast<vtkIdType>(this->Dimensions[0]) * this->Dimensions[1];
+  const vtkIdType total = slice * count;
+  const vtkIdType start = slice * first;
+  if (scalars->GetNumberOfTuples() < start + total)
+  {
+    return nullptr;
+  }
+  const int type = scalars->GetDataType();
+  const void* source =
+    scalars->GetVoidPointer(start * components); // NOLINT(bugprone-unsafe-functions)
+
+  // Most volumes are already what the device is to hold, and are sent from where they are.
+  bool asStored = components == channels && this->AOSYAxisScalars == nullptr;
+  if (this->BytePool)
+  {
+    asStored = asStored && type == VTK_UNSIGNED_CHAR;
+  }
+  else if (this->ShortPool)
+  {
+#ifdef VTK_WORDS_BIGENDIAN
+    asStored = false;
+#else
+    asStored = asStored && type == VTK_UNSIGNED_SHORT;
+#endif
+  }
+  else
+  {
+    asStored = asStored && type == VTK_FLOAT;
+  }
+  if (asStored)
+  {
+    return source;
+  }
+
+  switch (type)
+  {
+    vtkTemplateMacro(
+      if (this->BytePool) {
+        ExtractVoxels(static_cast<const VTK_TT*>(source), components, channels, total,
+          static_cast<unsigned char*>(voxels));
+      } else if (this->ShortPool) {
+        ExtractVoxels(static_cast<const VTK_TT*>(source), components, channels, total,
+          static_cast<unsigned short*>(voxels));
+      } else {
+        ExtractVoxels(static_cast<const VTK_TT*>(source), components, channels, total,
+          static_cast<float*>(voxels));
+      });
+    default:
+      return nullptr;
+  }
+  if (this->ShortPool)
+  {
+    // As FinishShortBrick does for a brick, over voxels that here have nothing between them.
+    auto* out = static_cast<unsigned short*>(voxels);
+    if (this->SignedShortPool)
+    {
+      for (vtkIdType i = 0; i < total; ++i)
+      {
+        out[i] ^= 0x8000u;
+      }
+    }
+#ifdef VTK_WORDS_BIGENDIAN
+    for (vtkIdType i = 0; i < total; ++i)
+    {
+      out[i] = static_cast<unsigned short>((out[i] << 8) | (out[i] >> 8));
+    }
+#endif
+  }
+
+  if (this->AOSYAxisScalars != nullptr && channels > 1)
+  {
+    const int yComponents = this->AOSYAxisScalars->GetNumberOfComponents();
+    if (this->AOSYAxisScalars->GetNumberOfTuples() < start + total)
+    {
+      return nullptr;
+    }
+    // NOLINTNEXTLINE(bugprone-unsafe-functions)
+    const void* yaxis = this->AOSYAxisScalars->GetVoidPointer(start * yComponents);
+    switch (this->AOSYAxisScalars->GetDataType())
+    {
+      vtkTemplateMacro(
+        if (this->BytePool) {
+          ExtractChannel(static_cast<const VTK_TT*>(yaxis), yComponents, channels, total,
+            static_cast<unsigned char*>(voxels) + 1);
+        } else {
+          ExtractChannel(static_cast<const VTK_TT*>(yaxis), yComponents, channels, total,
+            static_cast<float*>(voxels) + 1);
+        });
+      default:
+        return nullptr;
+    }
+  }
+  return voxels;
+}
+
+//------------------------------------------------------------------------------
 bool vtkWebGPUVolumeRayCastMapperInput::FetchStreamedBrick(
-  const int brick[3], int slotSize, void* voxels)
+  const int brick[3], int slotSize, void* voxels, int rowLength)
 {
   if (this->Source == nullptr || this->Mapper == nullptr || this->Scalars == nullptr ||
-    slotSize <= 2 || this->CellSize <= 0)
+    slotSize <= 2 || rowLength < slotSize || this->CellSize <= 0)
   {
     return false;
   }
@@ -255,15 +460,21 @@ bool vtkWebGPUVolumeRayCastMapperInput::FetchStreamedBrick(
     vtkTemplateMacro(
       if (this->BytePool) {
         ExtractBrick(static_cast<const VTK_TT*>(source), components, channels, this->Dimensions,
-          brickSize, brick, slotSize, static_cast<unsigned char*>(voxels), blockOrigin,
+          brickSize, brick, slotSize, static_cast<unsigned char*>(voxels), rowLength, blockOrigin,
+          blockDimensions);
+      } else if (this->ShortPool) {
+        ExtractBrick(static_cast<const VTK_TT*>(source), components, channels, this->Dimensions,
+          brickSize, brick, slotSize, static_cast<unsigned short*>(voxels), rowLength, blockOrigin,
           blockDimensions);
       } else {
         ExtractBrick(static_cast<const VTK_TT*>(source), components, channels, this->Dimensions,
-          brickSize, brick, slotSize, static_cast<float*>(voxels), blockOrigin, blockDimensions);
+          brickSize, brick, slotSize, static_cast<float*>(voxels), rowLength, blockOrigin,
+          blockDimensions);
       });
     default:
       return false;
   }
+  this->FinishShortBrick(slotSize, voxels, rowLength);
 
   // The brick is also the first look anyone has had at its cells.
   for (int component = 0; component < this->NumberOfComponents; ++component)
@@ -281,14 +492,15 @@ bool vtkWebGPUVolumeRayCastMapperInput::FetchStreamedBrick(
 }
 
 //------------------------------------------------------------------------------
-bool vtkWebGPUVolumeRayCastMapperInput::FetchBrick(const int brick[3], int slotSize, void* voxels)
+bool vtkWebGPUVolumeRayCastMapperInput::FetchBrick(
+  const int brick[3], int slotSize, void* voxels, int rowLength)
 {
   if (this->Streaming)
   {
-    return this->FetchStreamedBrick(brick, slotSize, voxels);
+    return this->FetchStreamedBrick(brick, slotSize, voxels, rowLength);
   }
   vtkDataArray* scalars = this->AOSScalars;
-  if (scalars == nullptr || slotSize <= 2)
+  if (scalars == nullptr || slotSize <= 2 || rowLength < slotSize)
   {
     return false;
   }
@@ -305,15 +517,21 @@ bool vtkWebGPUVolumeRayCastMapperInput::FetchBrick(const int brick[3], int slotS
     vtkTemplateMacro(
       if (this->BytePool) {
         ExtractBrick(static_cast<const VTK_TT*>(source), components, channels, this->Dimensions,
-          brickSize, brick, slotSize, static_cast<unsigned char*>(voxels), WholeOrigin,
+          brickSize, brick, slotSize, static_cast<unsigned char*>(voxels), rowLength, WholeOrigin,
+          this->Dimensions);
+      } else if (this->ShortPool) {
+        ExtractBrick(static_cast<const VTK_TT*>(source), components, channels, this->Dimensions,
+          brickSize, brick, slotSize, static_cast<unsigned short*>(voxels), rowLength, WholeOrigin,
           this->Dimensions);
       } else {
         ExtractBrick(static_cast<const VTK_TT*>(source), components, channels, this->Dimensions,
-          brickSize, brick, slotSize, static_cast<float*>(voxels), WholeOrigin, this->Dimensions);
+          brickSize, brick, slotSize, static_cast<float*>(voxels), rowLength, WholeOrigin,
+          this->Dimensions);
       });
     default:
       return false;
   }
+  this->FinishShortBrick(slotSize, voxels, rowLength);
 
   if (this->AOSYAxisScalars != nullptr && channels > 1)
   {
@@ -323,26 +541,32 @@ bool vtkWebGPUVolumeRayCastMapperInput::FetchBrick(const int brick[3], int slotS
     const int yComponents = this->AOSYAxisScalars->GetNumberOfComponents();
     switch (this->AOSYAxisScalars->GetDataType())
     {
-      vtkTemplateMacro(ExtractBrick(static_cast<const VTK_TT*>(yaxis), yComponents, 1,
-        this->Dimensions, brickSize, brick, slotSize, axis.data(), WholeOrigin, this->Dimensions));
+      vtkTemplateMacro(
+        ExtractBrick(static_cast<const VTK_TT*>(yaxis), yComponents, 1, this->Dimensions, brickSize,
+          brick, slotSize, axis.data(), slotSize, WholeOrigin, this->Dimensions));
       default:
         return false;
     }
-    const std::size_t count = axis.size();
-    if (this->BytePool)
+    // The axis was cut as a brick on its own; the voxels may be one of several side by side.
+    for (int row = 0; row < slotSize * slotSize; ++row)
     {
-      auto* out = static_cast<unsigned char*>(voxels);
-      for (std::size_t i = 0; i < count; ++i)
+      const float* in = axis.data() + static_cast<std::size_t>(row) * slotSize;
+      const std::size_t first = static_cast<std::size_t>(row) * rowLength * channels + 1;
+      if (this->BytePool)
       {
-        out[i * channels + 1] = static_cast<unsigned char>(axis[i]);
+        auto* out = static_cast<unsigned char*>(voxels) + first;
+        for (int x = 0; x < slotSize; ++x)
+        {
+          out[x * channels] = static_cast<unsigned char>(in[x]);
+        }
       }
-    }
-    else
-    {
-      auto* out = static_cast<float*>(voxels);
-      for (std::size_t i = 0; i < count; ++i)
+      else
       {
-        out[i * channels + 1] = axis[i];
+        auto* out = static_cast<float*>(voxels) + first;
+        for (int x = 0; x < slotSize; ++x)
+        {
+          out[x * channels] = in[x];
+        }
       }
     }
   }

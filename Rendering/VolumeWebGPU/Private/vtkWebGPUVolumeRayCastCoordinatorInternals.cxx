@@ -3,6 +3,7 @@
 #include "Private/vtkWebGPUVolumeRayCastCoordinatorInternals.h"
 
 #include "Private/vtkWebGPUHelpersPrivate.h"
+#include "Private/vtkWebGPUVolumeOpacityExtremes.h"
 
 #include "vtkWebGPUVolumeRayCastMapper.h"
 
@@ -26,11 +27,14 @@
 #include "vtkWebGPURenderer.h"
 #include "vtkWindow.h"
 
+#include "VolumeCellClassification.h"
 #include "VolumeRayCast.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
+#include <memory>
 
 VTK_ABI_NAMESPACE_BEGIN
 
@@ -197,7 +201,9 @@ struct VolumeParams
   float MaskBlendFactor;
   /// The prop this volume belongs to, as hardware selection numbers them.
   std::uint32_t PropId;
-  std::uint32_t Padding1[3];
+  /// Where the extremes of the cells start for the component the intensity modes read.
+  std::uint32_t RangeOffset;
+  std::uint32_t Padding1[2];
   float ClipPlanes[MaxClipPlanes][4];
 };
 static_assert(sizeof(VolumeParams) == 512, "VolumeParams must match the WGSL layout");
@@ -205,42 +211,77 @@ static_assert(sizeof(VolumeParams) == 512, "VolumeParams must match the WGSL lay
 // Must match Page in VolumeRayCast.wgsl.
 struct PageEntry
 {
+  /// Where the slot is in the pool's grid, ten bits an axis.
   std::uint32_t Slot;
   std::uint32_t Flags;
 };
 static_assert(sizeof(PageEntry) == 8, "PageEntry must match the WGSL layout");
 
 constexpr std::uint32_t PageResident = 1u;
+// The pool a volume's bricks go to, which is chosen by channels rather than components: a second
+// transfer function axis array rides in a channel of its own.
+vtkWebGPUVolumeBrickPool::Kind PoolKindOf(const vtkWebGPUVolumeRayCastContribution& contribution)
+{
+  using Kind = vtkWebGPUVolumeBrickPool::Kind;
+  if (contribution.PoolChannels > 1)
+  {
+    return contribution.BytePool ? Kind::ByteRGBA : Kind::FloatRGBA;
+  }
+  return contribution.BytePool ? Kind::Byte : contribution.ShortPool ? Kind::Short : Kind::Float;
+}
+
+// PipelineKey::PoolKind of a pass whose volumes are not all in one pool. Shared with
+// VolumeRayCast.wgsl.
+constexpr std::uint32_t PoolPerVolume = 4u;
+// The brick size of a volume that is kept whole: more voxels than a texture can have a side, so
+// that the volume is one brick, and a power of two so that the shader's arithmetic stays exact.
+constexpr int WholeBrickSize = 1 << 20;
+// How much of a volume kept whole goes to the device in one write.
+constexpr std::size_t WholeWriteBytes = std::size_t(64) << 20;
+// VolumeParams::RangeOffset of a volume whose cells nothing is known of.
+constexpr std::uint32_t NoRanges = 0xffffffffu;
 
 //------------------------------------------------------------------------------
-// Whether any acceleration cell overlapping a brick maps to something worth drawing. Cells are
-// finer than bricks, so a brick is only skipped when every cell in it is empty.
-bool CellsCarryAnything(const std::vector<float>& classification, const int cellGrid[3],
-  int cellSize, const int brick[3], int brickSize, float threshold)
+// Must match Volume in VolumeCellClassification.wgsl.
+struct ClassificationParams
 {
-  int low[3];
-  int high[3];
-  for (int axis = 0; axis < 3; ++axis)
+  std::uint32_t CellOffset;
+  std::uint32_t CellCount;
+  std::uint32_t RangeOffset;
+  std::uint32_t TableOffset;
+  std::uint32_t FunctionCount;
+  std::uint32_t Padding[3];
+  float RangeMinimum[4];
+  float RangeScale[4];
+};
+static_assert(
+  sizeof(ClassificationParams) == 64, "ClassificationParams must match the WGSL layout");
+
+//------------------------------------------------------------------------------
+// How many opacity functions the cells of a volume are held against, or none when the volume
+// did not come with what it takes to tell.
+int ClassificationFunctions(const vtkWebGPUVolumeRayCastContribution& contribution)
+{
+  const int* grid = contribution.CellDimensions;
+  const std::size_t cells = static_cast<std::size_t>(grid[0]) * grid[1] * grid[2];
+  const int functions = contribution.IndependentComponents ? contribution.NumberOfComponents : 1;
+  if (cells == 0 || contribution.CellMinimum == nullptr || contribution.CellMaximum == nullptr ||
+    contribution.OpacityExtremes == nullptr ||
+    contribution.OpacityExtremes->size() < functions * vtkWebGPUVolumeOpacityExtremes::Size)
   {
-    low[axis] = std::clamp(brick[axis] * brickSize / cellSize, 0, cellGrid[axis] - 1);
-    high[axis] =
-      std::clamp(((brick[axis] + 1) * brickSize) / cellSize, low[axis], cellGrid[axis] - 1);
+    return 0;
   }
-  for (int z = low[2]; z <= high[2]; ++z)
+  for (int function = 0; function < functions; ++function)
   {
-    for (int y = low[1]; y <= high[1]; ++y)
+    const int component =
+      contribution.IndependentComponents ? function : contribution.NumberOfComponents - 1;
+    if (contribution.CellMinimum[component].size() != cells ||
+      contribution.CellMaximum[component].size() != cells)
     {
-      for (int x = low[0]; x <= high[0]; ++x)
-      {
-        const std::size_t cell = (static_cast<std::size_t>(z) * cellGrid[1] + y) * cellGrid[0] + x;
-        if (2 * cell < classification.size() && classification[2 * cell] > threshold)
-        {
-          return true;
-        }
-      }
+      return 0;
     }
   }
-  return false;
+  return functions;
 }
 
 //------------------------------------------------------------------------------
@@ -366,8 +407,7 @@ void SetAppearance(const vtkWebGPUVolumeRayCastContribution& contribution, int p
 
   // The pool the bricks were uploaded to, which is chosen by channels rather than components:
   // a second transfer function axis array rides in a channel of its own.
-  params.PoolKind = static_cast<std::uint32_t>(
-    (contribution.BytePool ? 0 : 1) + (contribution.PoolChannels > 1 ? 2 : 0));
+  params.PoolKind = static_cast<std::uint32_t>(PoolKindOf(contribution));
   params.CellSize = static_cast<float>(std::max(contribution.CellSize, 1));
   params.OpacityUnitDistance =
     static_cast<float>(std::max(property->GetScalarOpacityUnitDistance(appearance - 1), 1.0e-6));
@@ -420,7 +460,12 @@ void SetAppearance(const vtkWebGPUVolumeRayCastContribution& contribution, int p
   bool anyGradientOpacity = false;
   for (int component = 0; component < appearance; ++component)
   {
-    anyGradientOpacity = anyGradientOpacity || property->GetDisableGradientOpacity(component) == 0;
+    // A property that was never given a gradient opacity function has none to apply, which is
+    // how vtkOpenGLGPUVolumeRayCastMapper reads it too. Taking the default one for a function
+    // would cost a gradient, six more samples, at every step.
+    anyGradientOpacity = anyGradientOpacity ||
+      (property->HasGradientOpacity(component) &&
+        property->GetDisableGradientOpacity(component) == 0);
   }
   if (anyGradientOpacity)
   {
@@ -793,6 +838,10 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::Forget(vtkWebGPUVolumeRayC
     {
       this->Pool.Forget(contribution.BrickSource);
       this->BrickContent.erase(contribution.BrickSource);
+      if (this->WholeOwner == contribution.BrickSource)
+      {
+        this->ReleaseWholeVolume();
+      }
     }
   }
   this->Contributions.erase(std::remove_if(this->Contributions.begin(), this->Contributions.end(),
@@ -864,9 +913,12 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::ReleaseDeviceResources()
   this->BrickContent.clear();
   this->PageOffsets.clear();
   this->CellOffsets.clear();
+  this->CellRangeOffsets.clear();
+  this->CellFunctions.clear();
   this->PageDimensions.clear();
   this->VolumeMatrices.clear();
   this->Pool.ReleaseGraphicsResources();
+  this->ReleaseWholeVolume();
   this->GlobalUniformBuffer = nullptr;
   this->VolumeParamsBuffer = nullptr;
   this->PageBuffer = nullptr;
@@ -874,6 +926,16 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::ReleaseDeviceResources()
   this->PageTable.clear();
   this->CellBuffer = nullptr;
   this->CellBufferElements = 0;
+  this->CellRangeBuffer = nullptr;
+  this->CellRangeElements = 0;
+  this->OpacityExtremesBuffer = nullptr;
+  this->OpacityExtremesElements = 0;
+  this->ClassificationParamsBuffer = nullptr;
+  this->ClassificationParamsElements = 0;
+  this->ClassificationPipeline = nullptr;
+  this->ClassificationBindGroup = nullptr;
+  this->BrickRanges.clear();
+  this->BrickOpacity.clear();
   this->ColorTransferFunctions = nullptr;
   this->ColorTransferFunctionsView = nullptr;
   this->OpacityTransferFunctions = nullptr;
@@ -892,6 +954,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::ReleaseDeviceResources()
   this->BindGroupLayout = nullptr;
   this->BindGroup = nullptr;
   this->Pipeline = nullptr;
+  this->Pipelines.clear();
   this->PipelineColorFormat = WGPUTextureFormat_Undefined;
   this->DeviceIdentity = nullptr;
 }
@@ -1131,49 +1194,369 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateCells(vtkWebGPURende
   }
   total = std::max<std::size_t>(total, 1);
 
-  // Nothing changed hands and nothing was reclassified, so the buffer still holds what it should.
-  bool stale = this->CellBuffer == nullptr || this->CellBufferElements != total ||
+  // The scalars give the cells their ranges and the transfer functions say what those map to.
+  // Only the first is a pass over the cells here, so the two are told apart.
+  bool rangesChanged = this->CellBuffer == nullptr || this->CellBufferElements != total ||
     this->CellLayers.size() != this->Contributions.size();
-  for (std::size_t index = 0; !stale && index < this->Contributions.size(); ++index)
+  bool functionsChanged = rangesChanged;
+  for (std::size_t index = 0; !rangesChanged && index < this->Contributions.size(); ++index)
   {
     const auto& contribution = this->Contributions[index];
-    const LayerState& layer = this->CellLayers[index];
-    stale = layer.Mapper != contribution.Mapper || layer.Port != contribution.Port ||
-      layer.ContentTime != std::max(contribution.ContentTime, contribution.CellsTime);
+    const CellLayerState& layer = this->CellLayers[index];
+    rangesChanged = layer.Mapper != contribution.Mapper || layer.Port != contribution.Port ||
+      layer.RangesTime != std::max(contribution.BrickTime, contribution.CellsTime);
+    functionsChanged = functionsChanged || layer.ContentTime != contribution.ContentTime;
   }
-  if (!stale)
+  functionsChanged = functionsChanged || rangesChanged;
+
+  this->BrickRanges.resize(this->Contributions.size());
+  this->BrickOpacity.resize(this->Contributions.size());
+  for (std::size_t index = 0; index < this->Contributions.size(); ++index)
   {
+    const std::array<int, 3>& grid = this->PageDimensions[index];
+    const std::size_t pages = static_cast<std::size_t>(grid[0]) * grid[1] * grid[2];
+    // The pool may have been told to cut its bricks differently since, which need not change how
+    // many of them there are.
+    const bool recut = this->BrickOpacity[index].size() != pages ||
+      this->BrickOpacitySize != this->LayoutBrickSize();
+    if (functionsChanged || recut)
+    {
+      this->UpdateBrickOpacity(index, rangesChanged || recut);
+    }
+  }
+  this->BrickOpacitySize = this->LayoutBrickSize();
+  if (!functionsChanged)
+  {
+    // Nothing changed hands and nothing was edited, so the buffer still holds what it should.
     return;
   }
 
-  std::vector<float> classification(total * 2, 0.0f);
-  // A single opaque, featureless entry keeps a pass with no cells from skipping everything.
-  classification[0] = 1.0f;
-  classification[1] = 1.0f;
+  this->ClassifyCells(window, rangesChanged);
 
   this->CellLayers.resize(this->Contributions.size());
   for (std::size_t index = 0; index < this->Contributions.size(); ++index)
   {
     const auto& contribution = this->Contributions[index];
-    if (contribution.CellClassification != nullptr && !contribution.CellClassification->empty())
-    {
-      std::copy(contribution.CellClassification->begin(), contribution.CellClassification->end(),
-        classification.begin() + 2 * this->CellOffsets[index]);
-    }
-    this->CellLayers[index] = { contribution.Mapper, contribution.Port,
-      std::max(contribution.ContentTime, contribution.CellsTime) };
+    this->CellLayers[index] = { contribution.Mapper, contribution.Port, contribution.ContentTime,
+      std::max(contribution.BrickTime, contribution.CellsTime) };
+  }
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateBrickOpacity(
+  std::size_t index, bool rangesChanged)
+{
+  const auto& contribution = this->Contributions[index];
+  const std::array<int, 3>& grid = this->PageDimensions[index];
+  const std::size_t pages = static_cast<std::size_t>(grid[0]) * grid[1] * grid[2];
+  std::vector<float>& ranges = this->BrickRanges[index];
+  std::vector<float>& opacity = this->BrickOpacity[index];
+
+  const int functions = this->CellFunctions[index];
+  if (functions == 0)
+  {
+    // Nothing is known of the volume, so none of it can be left out.
+    ranges.clear();
+    opacity.assign(pages, 1.0f);
+    return;
   }
 
+  const int* cellGrid = contribution.CellDimensions;
+  const int cellSize = contribution.CellSize;
+  const int brickSize = this->LayoutBrickSize();
+  if (rangesChanged || ranges.size() != pages * functions * 2)
+  {
+    // A brick holds whatever its cells do, including those its apron reaches into.
+    ranges.resize(pages * functions * 2);
+    for (int function = 0; function < functions; ++function)
+    {
+      const int component =
+        contribution.IndependentComponents ? function : contribution.NumberOfComponents - 1;
+      const float* minimum = contribution.CellMinimum[component].data();
+      const float* maximum = contribution.CellMaximum[component].data();
+      float* out = ranges.data() + static_cast<std::size_t>(function) * pages * 2;
+      for (int bz = 0; bz < grid[2]; ++bz)
+      {
+        const int z0 = std::clamp(bz * brickSize / cellSize, 0, cellGrid[2] - 1);
+        const int z1 = std::clamp((bz + 1) * brickSize / cellSize, z0, cellGrid[2] - 1);
+        for (int by = 0; by < grid[1]; ++by)
+        {
+          const int y0 = std::clamp(by * brickSize / cellSize, 0, cellGrid[1] - 1);
+          const int y1 = std::clamp((by + 1) * brickSize / cellSize, y0, cellGrid[1] - 1);
+          for (int bx = 0; bx < grid[0]; ++bx)
+          {
+            const int x0 = std::clamp(bx * brickSize / cellSize, 0, cellGrid[0] - 1);
+            const int x1 = std::clamp((bx + 1) * brickSize / cellSize, x0, cellGrid[0] - 1);
+            float low = std::numeric_limits<float>::max();
+            float high = std::numeric_limits<float>::lowest();
+            bool unread = false;
+            for (int z = z0; z <= z1; ++z)
+            {
+              for (int y = y0; y <= y1; ++y)
+              {
+                const std::size_t row =
+                  (static_cast<std::size_t>(z) * cellGrid[1] + y) * cellGrid[0];
+                for (int x = x0; x <= x1; ++x)
+                {
+                  unread = unread || minimum[row + x] > maximum[row + x];
+                  low = std::min(low, minimum[row + x]);
+                  high = std::max(high, maximum[row + x]);
+                }
+              }
+            }
+            // One unread cell could hold anything, and so then could the brick.
+            *out++ = unread ? std::numeric_limits<float>::max() : low;
+            *out++ = unread ? std::numeric_limits<float>::lowest() : high;
+          }
+        }
+      }
+    }
+  }
+
+  opacity.assign(pages, 0.0f);
+  for (int function = 0; function < functions; ++function)
+  {
+    const float* extremes = contribution.OpacityExtremes->data() +
+      static_cast<std::size_t>(function) * vtkWebGPUVolumeOpacityExtremes::Size;
+    // The range the function was tabulated over, which is that of the component it belongs to.
+    const int component =
+      contribution.IndependentComponents ? function : contribution.NumberOfComponents - 1;
+    const double origin = contribution.ScalarRange[component][0];
+    const double scale = 1.0 / (contribution.ScalarRange[component][1] - origin);
+    const float* range = ranges.data() + static_cast<std::size_t>(function) * pages * 2;
+    for (std::size_t page = 0; page < pages; ++page)
+    {
+      if (range[2 * page] > range[2 * page + 1])
+      {
+        opacity[page] = 1.0f;
+        continue;
+      }
+      // The entries the device filters a sample from, as VolumeCellClassification.wgsl finds
+      // them: the texels of the function sit half an entry in from where its range starts.
+      const double first =
+        std::max(std::clamp((range[2 * page] - origin) * scale, 0.0, 1.0) * TableSize - 0.5, 0.0);
+      const double last = std::max(
+        std::clamp((range[2 * page + 1] - origin) * scale, 0.0, 1.0) * TableSize - 0.5, 0.0);
+      float low = 0.0f;
+      float high = 0.0f;
+      vtkWebGPUVolumeOpacityExtremes::Query(extremes, static_cast<int>(std::floor(first)),
+        static_cast<int>(std::ceil(last)), low, high);
+      opacity[page] = std::max(opacity[page], high);
+    }
+  }
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::ClassifyCells(
+  vtkWebGPURenderWindow* window, bool rangesChanged)
+{
   auto configuration = window->GetWGPUConfiguration();
-  const std::size_t bytes = classification.size() * sizeof(float);
+  auto device = window->GetDevice();
+  bool rebind = this->ClassificationBindGroup == nullptr;
+
+  // One entry per volume saying where its cells, their ranges and its functions are.
+  std::vector<ClassificationParams> parameters(
+    std::max<std::size_t>(this->Contributions.size(), 1));
+  std::size_t total = 0;
+  std::size_t rangeCount = 0;
+  std::size_t tableCount = 0;
+  for (std::size_t index = 0; index < this->Contributions.size(); ++index)
+  {
+    const auto& contribution = this->Contributions[index];
+    const int* grid = contribution.CellDimensions;
+    const std::size_t cells = static_cast<std::size_t>(grid[0]) * grid[1] * grid[2];
+    total += cells;
+    const int functions = this->CellFunctions[index];
+    ClassificationParams& params = parameters[index];
+    params = {};
+    if (functions == 0)
+    {
+      // Left owning no cell, so that its cells read as holding everything.
+      continue;
+    }
+    params.CellOffset = this->CellOffsets[index];
+    params.CellCount = static_cast<std::uint32_t>(cells);
+    params.RangeOffset = this->CellRangeOffsets[index];
+    params.TableOffset = static_cast<std::uint32_t>(tableCount);
+    params.FunctionCount = static_cast<std::uint32_t>(functions);
+    for (int function = 0; function < functions; ++function)
+    {
+      const int component =
+        contribution.IndependentComponents ? function : contribution.NumberOfComponents - 1;
+      const double* range = contribution.ScalarRange[component];
+      params.RangeMinimum[function] = static_cast<float>(range[0]);
+      params.RangeScale[function] = static_cast<float>(1.0 / (range[1] - range[0]));
+    }
+    rangeCount += cells * functions;
+    tableCount += vtkWebGPUVolumeOpacityExtremes::Size / 2 * functions;
+  }
+  total = std::max<std::size_t>(total, 1);
+  // A binding cannot be left empty.
+  rangeCount = std::max<std::size_t>(rangeCount, 1);
+  tableCount = std::max<std::size_t>(tableCount, 1);
+
   if (this->CellBuffer == nullptr || this->CellBufferElements != total)
   {
     this->CellBuffer = vtkWebGPU::Buffer::Acquire(configuration->CreateBuffer(
-      bytes, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst, false, "VolumeCells"));
+      total * 2 * sizeof(float), WGPUBufferUsage_Storage, false, "VolumeCells"));
     this->CellBufferElements = total;
     this->BindGroup = nullptr;
+    rebind = true;
   }
-  configuration->WriteBuffer(this->CellBuffer, 0, classification.data(), bytes, "VolumeCells");
+
+  if (this->CellRangeBuffer == nullptr || this->CellRangeElements != rangeCount)
+  {
+    this->CellRangeBuffer =
+      vtkWebGPU::Buffer::Acquire(configuration->CreateBuffer(rangeCount * 2 * sizeof(float),
+        WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst, false, "VolumeCellRanges"));
+    this->CellRangeElements = rangeCount;
+    this->BindGroup = nullptr;
+    rangesChanged = true;
+    rebind = true;
+  }
+  if (rangesChanged)
+  {
+    // Unread unless a volume says otherwise.
+    std::vector<float> ranges(rangeCount * 2);
+    for (std::size_t i = 0; i < rangeCount; ++i)
+    {
+      ranges[2 * i] = std::numeric_limits<float>::max();
+      ranges[2 * i + 1] = std::numeric_limits<float>::lowest();
+    }
+    for (std::size_t index = 0; index < this->Contributions.size(); ++index)
+    {
+      const auto& contribution = this->Contributions[index];
+      const ClassificationParams& params = parameters[index];
+      for (std::uint32_t function = 0; function < params.FunctionCount; ++function)
+      {
+        const int component = contribution.IndependentComponents
+          ? static_cast<int>(function)
+          : contribution.NumberOfComponents - 1;
+        const float* minimum = contribution.CellMinimum[component].data();
+        const float* maximum = contribution.CellMaximum[component].data();
+        float* out = ranges.data() +
+          2 * (params.RangeOffset + static_cast<std::size_t>(function) * params.CellCount);
+        for (std::uint32_t cell = 0; cell < params.CellCount; ++cell)
+        {
+          out[2 * cell] = minimum[cell];
+          out[2 * cell + 1] = maximum[cell];
+        }
+      }
+    }
+    configuration->WriteBuffer(
+      this->CellRangeBuffer, 0, ranges.data(), ranges.size() * sizeof(float), "VolumeCellRanges");
+  }
+
+  if (this->OpacityExtremesBuffer == nullptr || this->OpacityExtremesElements != tableCount)
+  {
+    this->OpacityExtremesBuffer =
+      vtkWebGPU::Buffer::Acquire(configuration->CreateBuffer(tableCount * 2 * sizeof(float),
+        WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst, false, "VolumeOpacityExtremes"));
+    this->OpacityExtremesElements = tableCount;
+    rebind = true;
+  }
+  for (std::size_t index = 0; index < this->Contributions.size(); ++index)
+  {
+    const ClassificationParams& params = parameters[index];
+    if (params.FunctionCount > 0)
+    {
+      configuration->WriteBuffer(this->OpacityExtremesBuffer,
+        static_cast<std::uint64_t>(params.TableOffset) * 2 * sizeof(float),
+        this->Contributions[index].OpacityExtremes->data(),
+        params.FunctionCount * vtkWebGPUVolumeOpacityExtremes::Size * sizeof(float),
+        "VolumeOpacityExtremes");
+    }
+  }
+
+  if (this->ClassificationParamsBuffer == nullptr ||
+    this->ClassificationParamsElements != parameters.size())
+  {
+    this->ClassificationParamsBuffer = vtkWebGPU::Buffer::Acquire(
+      configuration->CreateBuffer(parameters.size() * sizeof(ClassificationParams),
+        WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst, false, "VolumeCellClassification"));
+    this->ClassificationParamsElements = parameters.size();
+    rebind = true;
+  }
+  configuration->WriteBuffer(this->ClassificationParamsBuffer, 0, parameters.data(),
+    parameters.size() * sizeof(ClassificationParams), "VolumeCellClassification");
+
+  if (this->ClassificationPipeline == nullptr)
+  {
+    const std::string source = reinterpret_cast<const char*>(VolumeCellClassification);
+    WGPUShaderSourceWGSL wgsl = WGPU_SHADER_SOURCE_WGSL_INIT;
+    wgsl.code = vtkWebGPUMakeStringView(source);
+    WGPUShaderModuleDescriptor moduleDescriptor = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
+    moduleDescriptor.label = WGPUStringView{ "VolumeCellClassification", WGPU_STRLEN };
+    moduleDescriptor.nextInChain = &wgsl.chain;
+    auto shaderModule =
+      vtkWebGPU::ShaderModule::Acquire(wgpuDeviceCreateShaderModule(device, &moduleDescriptor));
+
+    WGPUConstantEntry constants[2] = { WGPU_CONSTANT_ENTRY_INIT, WGPU_CONSTANT_ENTRY_INIT };
+    constants[0].key = WGPUStringView{ "TABLE_SIZE", WGPU_STRLEN };
+    constants[0].value = vtkWebGPUVolumeOpacityExtremes::TableSize;
+    constants[1].key = WGPUStringView{ "TABLE_LEVELS", WGPU_STRLEN };
+    constants[1].value = vtkWebGPUVolumeOpacityExtremes::Levels;
+
+    // The layout is the shader's own: nothing else binds these buffers this way.
+    WGPUComputePipelineDescriptor descriptor = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
+    descriptor.label = WGPUStringView{ "VolumeCellClassification", WGPU_STRLEN };
+    descriptor.compute.module = shaderModule;
+    descriptor.compute.entryPoint = WGPUStringView{ "classify", WGPU_STRLEN };
+    descriptor.compute.constantCount = 2;
+    descriptor.compute.constants = constants;
+    this->ClassificationPipeline =
+      vtkWebGPU::ComputePipeline::Acquire(wgpuDeviceCreateComputePipeline(device, &descriptor));
+    rebind = true;
+  }
+
+  if (rebind)
+  {
+    WGPUBindGroupEntry entries[4] = { WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT,
+      WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT };
+    entries[0].binding = 0;
+    entries[0].buffer = this->ClassificationParamsBuffer;
+    entries[0].size = this->ClassificationParamsElements * sizeof(ClassificationParams);
+    entries[1].binding = 1;
+    entries[1].buffer = this->CellRangeBuffer;
+    entries[1].size = this->CellRangeElements * 2 * sizeof(float);
+    entries[2].binding = 2;
+    entries[2].buffer = this->OpacityExtremesBuffer;
+    entries[2].size = this->OpacityExtremesElements * 2 * sizeof(float);
+    entries[3].binding = 3;
+    entries[3].buffer = this->CellBuffer;
+    entries[3].size = this->CellBufferElements * 2 * sizeof(float);
+
+    auto layout = vtkWebGPU::BindGroupLayout::Acquire(
+      wgpuComputePipelineGetBindGroupLayout(this->ClassificationPipeline, 0));
+    WGPUBindGroupDescriptor descriptor = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+    descriptor.label = WGPUStringView{ "VolumeCellClassification", WGPU_STRLEN };
+    descriptor.layout = layout;
+    descriptor.entryCount = 4;
+    descriptor.entries = entries;
+    this->ClassificationBindGroup =
+      vtkWebGPU::BindGroup::Acquire(wgpuDeviceCreateBindGroup(device, &descriptor));
+  }
+
+  // Sixty four cells to a group and, once a row of groups is full, as many rows as it takes.
+  constexpr std::uint32_t groupSize = 64;
+  constexpr std::uint32_t rowGroups = 65536 / groupSize;
+  const std::uint32_t groups = static_cast<std::uint32_t>((total + groupSize - 1) / groupSize);
+
+  // Recorded with the frame, ahead of the pass that reads the cells, so that the frame is still
+  // handed to the device as one piece.
+  WGPUCommandEncoder encoder = window->GetCommandEncoder();
+  if (encoder == nullptr)
+  {
+    vtkLogF(ERROR, "The cells of a volume cannot be classified outside of a frame.");
+    return;
+  }
+  auto pass =
+    vtkWebGPU::ComputePassEncoder::Acquire(wgpuCommandEncoderBeginComputePass(encoder, nullptr));
+  wgpuComputePassEncoderSetPipeline(pass, this->ClassificationPipeline);
+  wgpuComputePassEncoderSetBindGroup(pass, 0, this->ClassificationBindGroup, 0, nullptr);
+  wgpuComputePassEncoderDispatchWorkgroups(
+    pass, std::min(groups, rowGroups), (groups + rowGroups - 1) / rowGroups, 1);
+  wgpuComputePassEncoderEnd(pass);
 }
 
 //------------------------------------------------------------------------------
@@ -1181,6 +1564,11 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateResidency(
   vtkWebGPURenderWindow* window, vtkRenderer* renderer)
 {
   this->Complete = true;
+  if (this->WholeVolume)
+  {
+    this->UpdateWholeVolume(window);
+    return;
+  }
 
   std::size_t total = 0;
   for (const auto& grid : this->PageDimensions)
@@ -1206,6 +1594,15 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateResidency(
   }
 
   std::vector<PageEntry> table(total, PageEntry{ vtkWebGPUVolumeBrickPool::InvalidSlot, 0 });
+  // The shader is told where a slot is rather than which one it is, so that it does not divide
+  // by the pool's grid at every sample to find out. The pool is at most 2048 voxels a side and a
+  // slot at least six, so ten bits an axis are enough.
+  const std::uint32_t* slotGrid = this->Pool.GetSlotGrid();
+  const auto placeOf = [slotGrid](std::uint32_t slot)
+  {
+    return (slot % slotGrid[0]) | (((slot / slotGrid[0]) % slotGrid[1]) << 10) |
+      ((slot / (slotGrid[0] * slotGrid[1])) << 20);
+  };
 
   vtkCamera* camera = renderer->GetActiveCamera();
   double eye[3];
@@ -1229,8 +1626,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateResidency(
   {
     const auto& contribution = this->Contributions[index];
     const std::array<int, 3>& grid = this->PageDimensions[index];
-    const auto* classification = contribution.CellClassification;
-    const int* cellGrid = contribution.CellDimensions;
+    const std::vector<float>& carried = this->BrickOpacity[index];
     const double* matrix = this->VolumeMatrices[index].data();
     const int brickSize = this->Pool.GetBrickSize();
 
@@ -1264,9 +1660,8 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateResidency(
           // A brick the transfer functions map to nothing is never fetched, but only when the
           // pass may skip empty space: the intensity modes look at scalars, not at what the
           // transfer functions make of them.
-          if (this->SkipEmptyBricks && classification != nullptr &&
-            !CellsCarryAnything(*classification, cellGrid, contribution.CellSize, brick, brickSize,
-              this->EmptyThreshold))
+          if (this->SkipEmptyBricks && linear < carried.size() &&
+            carried[linear] <= this->EmptyThreshold)
           {
             continue;
           }
@@ -1316,108 +1711,326 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateResidency(
     const std::uint32_t slot = this->Pool.Lookup(key);
     if (slot != vtkWebGPUVolumeBrickPool::InvalidSlot)
     {
-      table[candidate.Page].Slot = slot;
+      table[candidate.Page].Slot = placeOf(slot);
       table[candidate.Page].Flags |= PageResident;
     }
   }
 
   const int slotSize = this->Pool.GetSlotSize();
   const std::size_t voxels = static_cast<std::size_t>(slotSize) * slotSize * slotSize;
-  std::vector<float> floatBrick;
-  std::vector<unsigned char> byteBrick;
-  std::vector<unsigned char> maskBrick;
   int allowance = this->Self->GetMaximumBricksPerFrame();
 
-  for (const Candidate& candidate : wanted)
+  // Every brick is given its slot before any is read, so that the ones which land side by side in
+  // the pool can be read side by side and sent in one write. A volume arriving is thousands of
+  // bricks, and a write costs more than the voxels in it.
+  struct Arrival
   {
-    if ((table[candidate.Page].Flags & PageResident) != 0u)
+    const Candidate* Wanted;
+    std::uint32_t Slot;
+  };
+  std::vector<Arrival> arrivals;
+  // Words, so that the voxels are aligned for whichever kind they turn out to be.
+  std::vector<std::uint32_t> run;
+  std::vector<unsigned char> maskBrick;
+  std::vector<char> fetched;
+  // A brick that could not be read hands its place in the frame to the next one wanted, so that
+  // one which never can be does not keep the rest from arriving.
+  std::size_t next = 0;
+  while (allowance > 0 && next < wanted.size())
+  {
+    arrivals.clear();
+    for (; next < wanted.size() && allowance > 0; ++next)
     {
-      continue;
-    }
-    if (allowance <= 0)
-    {
-      this->Complete = false;
-      continue;
-    }
-
-    auto& contribution = this->Contributions[candidate.Volume];
-    if (contribution.BrickSource == nullptr)
-    {
-      continue;
-    }
-    const vtkWebGPUVolumeBrickPool::Key key{ contribution.BrickSource,
-      candidate.Page - this->PageOffsets[candidate.Volume] };
-    const std::uint32_t slot = this->Pool.Allocate(key);
-    if (slot == vtkWebGPUVolumeBrickPool::InvalidSlot)
-    {
-      // The pool is full of bricks this frame is already drawing. What is left arrives next
-      // frame, once the ones behind the camera have aged out.
-      this->Complete = false;
-      continue;
-    }
-
-    const std::size_t channels = static_cast<std::size_t>(contribution.PoolChannels);
-    void* destination = nullptr;
-    if (contribution.BytePool)
-    {
-      byteBrick.resize(voxels * channels);
-      destination = byteBrick.data();
-    }
-    else
-    {
-      floatBrick.resize(voxels * channels);
-      destination = floatBrick.data();
-    }
-    if (!contribution.BrickSource->FetchBrick(candidate.Brick, slotSize, destination))
-    {
-      this->Pool.Release(key);
-      this->Complete = false;
-      continue;
-    }
-
-    const auto kind = static_cast<vtkWebGPUVolumeBrickPool::Kind>(
-      (contribution.BytePool ? 0 : 1) + (channels > 1 ? 2 : 0));
-    this->Pool.Upload(kind, slot, destination);
-
-    // What is hidden travels with the voxels, into the same slot of the mask pool.
-    if (contribution.HasMask)
-    {
-      // Two bytes a voxel: whether it is hidden, and what label it carries.
-      maskBrick.resize(voxels * 2);
-      if (contribution.BrickSource->FetchMask(candidate.Brick, slotSize, maskBrick.data()))
+      const Candidate& candidate = wanted[next];
+      if ((table[candidate.Page].Flags & PageResident) != 0u)
       {
-        this->Pool.Upload(vtkWebGPUVolumeBrickPool::Kind::Mask, slot, maskBrick.data());
+        continue;
       }
+
+      const auto& contribution = this->Contributions[candidate.Volume];
+      if (contribution.BrickSource == nullptr)
+      {
+        continue;
+      }
+      const vtkWebGPUVolumeBrickPool::Key key{ contribution.BrickSource,
+        candidate.Page - this->PageOffsets[candidate.Volume] };
+      const std::uint32_t slot = this->Pool.Allocate(key);
+      if (slot == vtkWebGPUVolumeBrickPool::InvalidSlot)
+      {
+        // The pool is full of bricks this frame is already drawing. What is left arrives next
+        // frame, once the ones behind the camera have aged out.
+        this->Complete = false;
+        continue;
+      }
+      arrivals.push_back({ &candidate, slot });
+      --allowance;
     }
-    table[candidate.Page].Slot = slot;
-    table[candidate.Page].Flags |= PageResident;
-    --allowance;
-    // Its cells were measured just now and are classified next frame, which changes the picture.
-    if (contribution.Streaming)
+    std::sort(arrivals.begin(), arrivals.end(),
+      [](const Arrival& a, const Arrival& b)
+      {
+        return a.Wanted->Volume != b.Wanted->Volume ? a.Wanted->Volume < b.Wanted->Volume
+                                                    : a.Slot < b.Slot;
+      });
+
+    for (std::size_t first = 0; first < arrivals.size();)
+    {
+      const std::size_t volume = arrivals[first].Wanted->Volume;
+      const std::uint32_t slot = arrivals[first].Slot;
+      auto& contribution = this->Contributions[volume];
+
+      // The bricks of this volume that follow one another along a row of the pool.
+      const std::size_t limit =
+        std::min<std::size_t>(this->Pool.SlotsLeftInRow(slot), arrivals.size() - first);
+      std::size_t count = 1;
+      while (count < limit && arrivals[first + count].Wanted->Volume == volume &&
+        arrivals[first + count].Slot == slot + count)
+      {
+        ++count;
+      }
+
+      const std::size_t channels = static_cast<std::size_t>(contribution.PoolChannels);
+      const std::size_t texel = channels *
+        (contribution.BytePool       ? 1u
+            : contribution.ShortPool ? 2u
+                                     : 4u);
+      run.resize((count * voxels * texel + 3) / 4);
+      auto* destination = reinterpret_cast<unsigned char*>(run.data());
+      // A row of the run is a row of each brick in turn.
+      const int rowLength = static_cast<int>(count) * slotSize;
+
+      fetched.assign(count, 0);
+      bool any = false;
+      for (std::size_t i = 0; i < count; ++i)
+      {
+        const Candidate& candidate = *arrivals[first + i].Wanted;
+        if (contribution.BrickSource->FetchBrick(
+              candidate.Brick, slotSize, destination + i * slotSize * texel, rowLength))
+        {
+          fetched[i] = 1;
+          any = true;
+        }
+        else
+        {
+          // Its slot is filled with whatever the run held there, which nothing is told to read.
+          this->Pool.Release(
+            { contribution.BrickSource, candidate.Page - this->PageOffsets[volume] });
+          this->Complete = false;
+          ++allowance;
+        }
+      }
+      if (any)
+      {
+        this->Pool.Upload(
+          PoolKindOf(contribution), slot, destination, static_cast<std::uint32_t>(count));
+      }
+
+      for (std::size_t i = 0; i < count; ++i)
+      {
+        if (!fetched[i])
+        {
+          continue;
+        }
+        const Candidate& candidate = *arrivals[first + i].Wanted;
+        const std::uint32_t place = arrivals[first + i].Slot;
+        // What is hidden travels with the voxels, into the same slot of the mask pool.
+        if (contribution.HasMask)
+        {
+          // Two bytes a voxel: whether it is hidden, and what label it carries.
+          maskBrick.resize(voxels * 2);
+          if (contribution.BrickSource->FetchMask(candidate.Brick, slotSize, maskBrick.data()))
+          {
+            this->Pool.Upload(vtkWebGPUVolumeBrickPool::Kind::Mask, place, maskBrick.data());
+          }
+        }
+        table[candidate.Page].Slot = placeOf(place);
+        table[candidate.Page].Flags |= PageResident;
+        // Its cells were measured just now and are classified next frame, which changes the
+        // picture.
+        if (contribution.Streaming)
+        {
+          this->Complete = false;
+        }
+      }
+      first += count;
+    }
+  }
+  // Whatever is still wanted when the frame has had its fill arrives in the ones that follow.
+  for (; next < wanted.size(); ++next)
+  {
+    if ((table[wanted[next].Page].Flags & PageResident) == 0u &&
+      this->Contributions[wanted[next].Volume].BrickSource != nullptr)
     {
       this->Complete = false;
     }
   }
 
+  this->WritePageTable(window, table.data(), table.size());
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::WritePageTable(
+  vtkWebGPURenderWindow* window, const void* table, std::size_t count)
+{
   auto configuration = window->GetWGPUConfiguration();
-  const std::size_t bytes = table.size() * sizeof(PageEntry);
-  if (this->PageBuffer == nullptr || this->PageBufferElements != table.size())
+  const std::size_t bytes = count * sizeof(PageEntry);
+  if (this->PageBuffer == nullptr || this->PageBufferElements != count)
   {
     this->PageBuffer = vtkWebGPU::Buffer::Acquire(configuration->CreateBuffer(
       bytes, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst, false, "VolumePages"));
-    this->PageBufferElements = table.size();
+    this->PageBufferElements = count;
     this->PageTable.clear();
     this->BindGroup = nullptr;
   }
   // The table is one entry per brick of every volume, which for a large volume is worth not
   // sending again when nothing moved.
-  if (this->PageTable.size() != bytes ||
-    std::memcmp(this->PageTable.data(), table.data(), bytes) != 0)
+  if (this->PageTable.size() != bytes || std::memcmp(this->PageTable.data(), table, bytes) != 0)
   {
-    this->PageTable.assign(reinterpret_cast<const unsigned char*>(table.data()),
-      reinterpret_cast<const unsigned char*>(table.data()) + bytes);
-    configuration->WriteBuffer(this->PageBuffer, 0, table.data(), bytes, "VolumePages");
+    const auto* first = static_cast<const unsigned char*>(table);
+    this->PageTable.assign(first, first + bytes);
+    configuration->WriteBuffer(this->PageBuffer, 0, table, bytes, "VolumePages");
   }
+}
+
+//------------------------------------------------------------------------------
+int vtkWebGPUVolumeRayCastCoordinator::vtkInternals::LayoutBrickSize() const
+{
+  return this->WholeVolume ? WholeBrickSize : this->Pool.GetBrickSize();
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUVolumeRayCastCoordinator::vtkInternals::WantsWholeVolume() const
+{
+  if (this->Contributions.size() != 1 || std::getenv("VTK_WEBGPU_VOLUME_NO_WHOLE_TEXTURE"))
+  {
+    return false;
+  }
+  const auto& contribution = this->Contributions.front();
+  // A streamed volume is not all there to send, and what is hidden of a masked one is kept by
+  // pool slot.
+  if (contribution.BrickSource == nullptr || contribution.Streaming || contribution.HasMask)
+  {
+    return false;
+  }
+  // Counted in sixty four bits: a volume that does not fit is the one whose size a narrower
+  // count would get wrong.
+  std::uint64_t bytes = vtkWebGPUVolumeBrickPool::GetBytesPerVoxel(PoolKindOf(contribution));
+  for (int axis = 0; axis < 3; ++axis)
+  {
+    const int size = contribution.Dimensions[axis];
+    if (size < 1 || size > static_cast<int>(vtkWebGPUVolumeBrickPool::MaximumTextureDimension))
+    {
+      return false;
+    }
+    bytes *= static_cast<std::uint64_t>(size);
+  }
+  // The budget that would have bounded its bricks bounds the volume too. One that does not fit
+  // is the pool's to page in.
+  return bytes <= static_cast<std::uint64_t>(this->Self->GetBrickPoolSizeMB()) << 20;
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::ReleaseWholeVolume()
+{
+  this->WholeTexture = nullptr;
+  this->WholeView = nullptr;
+  this->WholeOwner = nullptr;
+  this->WholeTime = 0;
+  this->WholeFilled = false;
+  this->BindGroup = nullptr;
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateWholeVolume(
+  vtkWebGPURenderWindow* window)
+{
+  const auto& contribution = this->Contributions.front();
+  const auto kind = PoolKindOf(contribution);
+  const int* dimensions = contribution.Dimensions;
+  auto configuration = window->GetWGPUConfiguration();
+
+  // The shader does not ask the table about a volume kept whole, but the binding has to hold
+  // something, and what it holds is true.
+  const PageEntry page{ 0, PageResident };
+  this->WritePageTable(window, &page, 1);
+
+  if (this->WholeTexture == nullptr || this->WholeOwner != contribution.BrickSource ||
+    this->WholeKind != kind || !std::equal(dimensions, dimensions + 3, this->WholeDimensions))
+  {
+    this->ReleaseWholeVolume();
+    WGPUTextureDescriptor descriptor = WGPU_TEXTURE_DESCRIPTOR_INIT;
+    descriptor.label = WGPUStringView{ "VolumeWhole", WGPU_STRLEN };
+    descriptor.dimension = WGPUTextureDimension_3D;
+    descriptor.size = { static_cast<std::uint32_t>(dimensions[0]),
+      static_cast<std::uint32_t>(dimensions[1]), static_cast<std::uint32_t>(dimensions[2]) };
+    descriptor.format = vtkWebGPUVolumeBrickPool::GetFormat(kind);
+    descriptor.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+    descriptor.mipLevelCount = 1;
+    descriptor.sampleCount = 1;
+    this->WholeTexture = vtkWebGPU::Texture::Acquire(configuration->CreateTexture(descriptor));
+
+    WGPUTextureViewDescriptor viewDescriptor = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
+    viewDescriptor.label = descriptor.label;
+    viewDescriptor.format = descriptor.format;
+    viewDescriptor.dimension = WGPUTextureViewDimension_3D;
+    viewDescriptor.baseMipLevel = 0;
+    viewDescriptor.mipLevelCount = 1;
+    viewDescriptor.baseArrayLayer = 0;
+    viewDescriptor.arrayLayerCount = 1;
+    this->WholeView = vtkWebGPU::TextureView::Acquire(
+      configuration->CreateView(this->WholeTexture, viewDescriptor));
+
+    this->WholeOwner = contribution.BrickSource;
+    this->WholeKind = kind;
+    std::copy_n(dimensions, 3, this->WholeDimensions);
+  }
+  if (this->WholeFilled && this->WholeTime == contribution.BrickTime)
+  {
+    return;
+  }
+
+  // A few slices at a time, so that what the device holds on the way is not a second volume.
+  const std::uint32_t bytesPerVoxel = vtkWebGPUVolumeBrickPool::GetBytesPerVoxel(kind);
+  const std::size_t sliceBytes =
+    static_cast<std::size_t>(dimensions[0]) * dimensions[1] * bytesPerVoxel;
+  const int slab = static_cast<int>(std::clamp<std::size_t>(
+    WholeWriteBytes / sliceBytes, 1, static_cast<std::size_t>(dimensions[2])));
+  // Words, so that the voxels are aligned whatever they are, and not cleared: a volume that is
+  // sent from where it lies never touches them.
+  const std::unique_ptr<std::uint32_t[]> scratch(new std::uint32_t[(slab * sliceBytes + 3) / 4]);
+
+  WGPUQueue queue = wgpuDeviceGetQueue(window->GetDevice());
+  bool filled = true;
+  for (int first = 0; first < dimensions[2] && filled; first += slab)
+  {
+    const int count = std::min(slab, dimensions[2] - first);
+    const void* voxels = contribution.BrickSource->FetchSlices(first, count, scratch.get());
+    if (voxels == nullptr)
+    {
+      filled = false;
+      break;
+    }
+    WGPUTexelCopyTextureInfo destination = {};
+    destination.texture = this->WholeTexture;
+    destination.mipLevel = 0;
+    destination.origin = { 0, 0, static_cast<std::uint32_t>(first) };
+    destination.aspect = WGPUTextureAspect_All;
+
+    WGPUTexelCopyBufferLayout layout = {};
+    layout.offset = 0;
+    layout.bytesPerRow = static_cast<std::uint32_t>(dimensions[0]) * bytesPerVoxel;
+    layout.rowsPerImage = static_cast<std::uint32_t>(dimensions[1]);
+
+    const WGPUExtent3D extent = { static_cast<std::uint32_t>(dimensions[0]),
+      static_cast<std::uint32_t>(dimensions[1]), static_cast<std::uint32_t>(count) };
+    wgpuQueueWriteTexture(queue, &destination, voxels, count * sliceBytes, &layout, &extent);
+  }
+  wgpuQueueRelease(queue);
+
+  this->WholeFilled = filled;
+  this->WholeTime = contribution.BrickTime;
+  // Voxels that could not be had are asked for again next frame, and nothing is drawn of a
+  // volume that is only partly there: UpdateBindGroup leaves the pass without its bindings.
+  this->Complete = filled;
 }
 
 //------------------------------------------------------------------------------
@@ -1481,11 +2094,14 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateTableLayout()
   // Every volume's pages and cells live in one table each, one volume after another.
   this->PageOffsets.assign(this->Contributions.size(), 0);
   this->CellOffsets.assign(this->Contributions.size(), 0);
+  this->CellRangeOffsets.assign(this->Contributions.size(), 0);
+  this->CellFunctions.assign(this->Contributions.size(), 0);
   this->PageDimensions.assign(this->Contributions.size(), { 0, 0, 0 });
   this->VolumeMatrices.assign(this->Contributions.size(), {});
-  const int brickSize = this->Pool.GetBrickSize();
+  const int brickSize = this->LayoutBrickSize();
   std::uint32_t pageCursor = 0;
   std::uint32_t cellCursor = 0;
+  std::uint32_t rangeCursor = 0;
   for (std::size_t index = 0; index < this->Contributions.size(); ++index)
   {
     const auto& contribution = this->Contributions[index];
@@ -1499,7 +2115,19 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateTableLayout()
 
     const int* cellGrid = contribution.CellDimensions;
     this->CellOffsets[index] = cellCursor;
-    cellCursor += static_cast<std::uint32_t>(cellGrid[0]) * cellGrid[1] * cellGrid[2];
+    const std::uint32_t cells = static_cast<std::uint32_t>(cellGrid[0]) * cellGrid[1] * cellGrid[2];
+    cellCursor += cells;
+    // A set of extremes for each opacity function the cells are held against.
+    this->CellFunctions[index] = ClassificationFunctions(contribution);
+    this->CellRangeOffsets[index] = rangeCursor;
+    rangeCursor += cells * this->CellFunctions[index];
+  }
+  // The extremes of the cells are one binding, and a device only takes one so large. Past that
+  // nothing is said of any cell, which draws the same picture without stepping over anything.
+  if (static_cast<std::uint64_t>(rangeCursor) * 2 * sizeof(float) > this->StorageBindingLimit)
+  {
+    std::fill(this->CellFunctions.begin(), this->CellFunctions.end(), 0);
+    std::fill(this->CellRangeOffsets.begin(), this->CellRangeOffsets.end(), 0);
   }
 }
 
@@ -1548,7 +2176,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateUniforms(
   std::memset(parameters.data(), 0, parameters.size() * sizeof(VolumeParams));
 
   this->UpdateTableLayout();
-  const int brickSize = this->Pool.GetBrickSize();
+  const int brickSize = this->LayoutBrickSize();
 
   bool interactive = false;
   double smallestStep = VTK_DOUBLE_MAX;
@@ -1590,6 +2218,22 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateUniforms(
     }
     params.PageOffset = this->PageOffsets[index];
     params.CellOffset = this->CellOffsets[index];
+    // Independent components have a set of extremes each. Dependent ones have those of the last
+    // alone, which is the one that carries the opacity.
+    params.RangeOffset = NoRanges;
+    if (this->CellFunctions[index] > 0)
+    {
+      const std::uint32_t cells = static_cast<std::uint32_t>(contribution.CellDimensions[0]) *
+        contribution.CellDimensions[1] * contribution.CellDimensions[2];
+      if (contribution.IndependentComponents)
+      {
+        params.RangeOffset = this->CellRangeOffsets[index] + cells * contribution.PrimaryComponent;
+      }
+      else if (contribution.PrimaryComponent == contribution.NumberOfComponents - 1)
+      {
+        params.RangeOffset = this->CellRangeOffsets[index];
+      }
+    }
     params.BrickSize = static_cast<float>(std::max(brickSize, 1));
 
     SetAppearance(contribution, primaryBlendMode, this->Self, params);
@@ -1686,14 +2330,30 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateUniforms(
   if (adaptiveSampling)
   {
     globals.Flags |= FlagAdaptive;
-    if (primary->GetEmptySpaceSkipping())
+  }
+  // What shows nothing can be stepped over at any sample distance. At one that was asked for,
+  // the samples that remain are the ones that would have been taken anyway, and only what shows
+  // nothing at all is left out, so that the picture is the one the distance was asked to give.
+  if (primaryBlendMode == vtkVolumeMapper::COMPOSITE_BLEND && primary->GetEmptySpaceSkipping())
+  {
+    globals.Flags |= FlagSkipEmpty;
+    if (!adaptiveSampling)
     {
-      globals.Flags |= FlagSkipEmpty;
+      globals.EmptyThreshold = 0.0f;
     }
   }
   // Bricks that the transfer functions map to nothing are only left out of the pool when the
   // march is allowed to step over them anyway.
   this->SkipEmptyBricks = (globals.Flags & FlagSkipEmpty) != 0u;
+  // The projections that keep the greatest or the least scalar of a ray have something of their
+  // own to step over: whatever cannot hold a scalar beyond the one the ray already has. That is a
+  // question about the scalars, so every brick is still wanted.
+  if ((primaryBlendMode == vtkVolumeMapper::MAXIMUM_INTENSITY_BLEND ||
+        primaryBlendMode == vtkVolumeMapper::MINIMUM_INTENSITY_BLEND) &&
+    primary->GetEmptySpaceSkipping())
+  {
+    globals.Flags |= FlagSkipEmpty;
+  }
   this->EmptyThreshold = globals.EmptyThreshold;
   if (this->RenderToImage && primary->GetClampDepthToBackface() != 0)
   {
@@ -1713,6 +2373,25 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateUniforms(
   }
 
   SetLights(renderer, this->Self, globals);
+
+  // The flags that follow the camera or the rest of the scene stay decisions the shader makes, so
+  // that moving into a volume or adding a surface does not compile another pipeline.
+  this->Specialization.VolumeCount = globals.NumberOfVolumes;
+  this->Specialization.BlendMode = globals.BlendMode;
+  this->Specialization.PassFeatures = globals.Flags | FlagFullScreen | FlagHasDepth;
+  this->Specialization.VolumeFeatures = 0;
+  this->Specialization.ComponentLimit = 1;
+  this->Specialization.WholeVolume = this->WholeVolume;
+  for (std::size_t index = 0; index < this->Contributions.size(); ++index)
+  {
+    this->Specialization.VolumeFeatures |= parameters[index].Flags;
+    this->Specialization.PoolKind =
+      (index == 0 || this->Specialization.PoolKind == parameters[index].PoolKind)
+      ? parameters[index].PoolKind
+      : PoolPerVolume;
+    this->Specialization.ComponentLimit =
+      std::max(this->Specialization.ComponentLimit, parameters[index].NumberOfComponents);
+  }
 
   if (this->GlobalUniformBuffer == nullptr)
   {
@@ -1742,7 +2421,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateBindGroup(vtkWebGPUR
 
   if (this->BindGroupLayout == nullptr)
   {
-    std::vector<WGPUBindGroupLayoutEntry> entries(16, WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT);
+    std::vector<WGPUBindGroupLayoutEntry> entries(18, WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT);
 
     entries[0].binding = 0;
     entries[0].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
@@ -1773,9 +2452,10 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateBindGroup(vtkWebGPUR
     entries[7].texture.sampleType = WGPUTextureSampleType_Depth;
     entries[7].texture.viewDimension = WGPUTextureViewDimension_2D;
 
-    // One pool per way of storing scalars: one and four channels, eight bit and float. The
+    // One pool per way of storing scalars: one and four channels, eight bit and float, and one
+    // channel of sixteen bit integers. The
     // number of volumes a pass can hold is therefore not a number of texture bindings.
-    for (int i : { 8, 9, 11, 12 })
+    for (int i : { 8, 9, 11, 12, 17 })
     {
       entries[i].binding = static_cast<std::uint32_t>(i);
       entries[i].visibility = WGPUShaderStage_Fragment;
@@ -1792,6 +2472,10 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateBindGroup(vtkWebGPUR
     entries[10].binding = 10;
     entries[10].visibility = WGPUShaderStage_Fragment;
     entries[10].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
+
+    entries[16].binding = 16;
+    entries[16].visibility = WGPUShaderStage_Fragment;
+    entries[16].buffer.type = WGPUBufferBindingType_ReadOnlyStorage;
 
     entries[14].binding = 14;
     entries[14].visibility = WGPUShaderStage_Fragment;
@@ -1811,14 +2495,22 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateBindGroup(vtkWebGPUR
       vtkWebGPU::BindGroupLayout::Acquire(wgpuDeviceCreateBindGroupLayout(device, &descriptor));
   }
 
-  if (!this->DepthAvailable || this->PageBuffer == nullptr || this->CellBuffer == nullptr)
+  if (!this->DepthAvailable || this->PageBuffer == nullptr || this->CellBuffer == nullptr ||
+    this->CellRangeBuffer == nullptr || (this->WholeVolume && !this->WholeFilled))
   {
     // A binding cannot be left empty, so there is nothing to draw into either.
     this->BindGroup = nullptr;
     return;
   }
 
-  std::vector<WGPUBindGroupEntry> entries(16, WGPU_BIND_GROUP_ENTRY_INIT);
+  std::vector<WGPUBindGroupEntry> entries(18, WGPU_BIND_GROUP_ENTRY_INIT);
+  // A volume kept whole is read through the binding its bricks would have been.
+  const auto poolView = [this](vtkWebGPUVolumeBrickPool::Kind kind) -> WGPUTextureView
+  {
+    return this->WholeVolume && this->WholeView != nullptr && this->WholeKind == kind
+      ? this->WholeView.Get()
+      : this->Pool.GetView(kind);
+  };
 
   entries[0].binding = 0;
   entries[0].buffer = this->GlobalUniformBuffer;
@@ -1846,20 +2538,26 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateBindGroup(vtkWebGPUR
   entries[7].textureView = this->OpaqueDepthView;
 
   entries[8].binding = 8;
-  entries[8].textureView = this->Pool.GetView(vtkWebGPUVolumeBrickPool::Kind::Byte);
+  entries[8].textureView = poolView(vtkWebGPUVolumeBrickPool::Kind::Byte);
   entries[9].binding = 9;
-  entries[9].textureView = this->Pool.GetView(vtkWebGPUVolumeBrickPool::Kind::Float);
+  entries[9].textureView = poolView(vtkWebGPUVolumeBrickPool::Kind::Float);
 
   entries[10].binding = 10;
   entries[10].buffer = this->CellBuffer;
   entries[10].size = this->CellBufferElements * 2 * sizeof(float);
 
+  entries[16].binding = 16;
+  entries[16].buffer = this->CellRangeBuffer;
+  entries[16].size = this->CellRangeElements * 2 * sizeof(float);
+
   entries[11].binding = 11;
-  entries[11].textureView = this->Pool.GetView(vtkWebGPUVolumeBrickPool::Kind::ByteRGBA);
+  entries[11].textureView = poolView(vtkWebGPUVolumeBrickPool::Kind::ByteRGBA);
   entries[12].binding = 12;
-  entries[12].textureView = this->Pool.GetView(vtkWebGPUVolumeBrickPool::Kind::FloatRGBA);
+  entries[12].textureView = poolView(vtkWebGPUVolumeBrickPool::Kind::FloatRGBA);
   entries[13].binding = 13;
   entries[13].textureView = this->Pool.GetView(vtkWebGPUVolumeBrickPool::Kind::Mask);
+  entries[17].binding = 17;
+  entries[17].textureView = poolView(vtkWebGPUVolumeBrickPool::Kind::Short);
 
   // A binding cannot be left empty, so a pass with no two dimensional function still binds the
   // one dimensional colours in its place; nothing reads them there.
@@ -1887,9 +2585,14 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::EnsurePipeline(vtkWebGPURe
   // The pass draws into the renderer's offscreen attachment, not into the surface; the two
   // formats differ and a pipeline built for the wrong one invalidates the command buffer.
   const WGPUTextureFormat colorFormat = window->GetOffscreenColorTextureFormat();
-  if (this->Pipeline != nullptr && this->PipelineColorFormat == colorFormat &&
-    this->PipelineRenderToImage == this->RenderToImage)
+  PipelineKey key = this->Specialization;
+  key.ColorFormat = colorFormat;
+  key.RenderToImage = this->RenderToImage;
+  this->PipelineColorFormat = colorFormat;
+  const auto found = this->Pipelines.find(key);
+  if (found != this->Pipelines.end())
   {
+    this->Pipeline = found->second;
     return;
   }
 
@@ -1897,7 +2600,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::EnsurePipeline(vtkWebGPURe
   // The second fragment output is the selection ids normally and the first hit depth when the
   // volume is being drawn into an image, so the shader is finished off here rather than branched
   // at runtime: the two write different types to the same location.
-  std::string source = VolumeRayCast;
+  std::string source = reinterpret_cast<const char*>(VolumeRayCast);
   const std::string secondDef = this->RenderToImage ? "  @location(1) first_hit_depth: vec4<f32>,"
                                                     : "  @location(1) ids: vec4<u32>,";
   const std::string secondWrite = this->RenderToImage
@@ -1948,6 +2651,21 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::EnsurePipeline(vtkWebGPURe
   fragment.targetCount = 2;
   fragment.targets = targets;
 
+  const auto constant = [](const char* name, std::uint32_t value)
+  {
+    WGPUConstantEntry entry = WGPU_CONSTANT_ENTRY_INIT;
+    entry.key = WGPUStringView{ name, WGPU_STRLEN };
+    entry.value = static_cast<double>(value);
+    return entry;
+  };
+  const std::array<WGPUConstantEntry, 7> constants = { constant("VOLUME_COUNT", key.VolumeCount),
+    constant("BLEND_MODE", key.BlendMode), constant("PASS_FEATURES", key.PassFeatures),
+    constant("VOLUME_FEATURES", key.VolumeFeatures),
+    constant("COMPONENT_LIMIT", key.ComponentLimit), constant("POOL_KIND", key.PoolKind),
+    constant("WHOLE_VOLUME", key.WholeVolume ? 1u : 0u) };
+  fragment.constantCount = constants.size();
+  fragment.constants = constants.data();
+
   WGPUPipelineLayoutDescriptor layoutDescriptor = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
   layoutDescriptor.label = WGPUStringView{ "VolumeRayCastPipelineLayout", WGPU_STRLEN };
   layoutDescriptor.bindGroupLayoutCount = 1;
@@ -1973,8 +2691,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::EnsurePipeline(vtkWebGPURe
 
   this->Pipeline =
     vtkWebGPU::RenderPipeline::Acquire(wgpuDeviceCreateRenderPipeline(device, &descriptor));
-  this->PipelineColorFormat = colorFormat;
-  this->PipelineRenderToImage = this->RenderToImage;
+  this->Pipelines[key] = this->Pipeline;
 }
 
 //------------------------------------------------------------------------------
@@ -2219,6 +2936,11 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::Render(
     this->ReleaseDeviceResources();
   }
   this->DeviceIdentity = device;
+  WGPULimits limits = WGPU_LIMITS_INIT;
+  if (wgpuDeviceGetLimits(device, &limits) == WGPUStatus_Success)
+  {
+    this->StorageBindingLimit = limits.maxStorageBufferBindingSize;
+  }
 
   this->EnsurePlaceholders(window);
   // The pool has to exist before the uniforms, which tell the shader its geometry, and the
@@ -2236,10 +2958,39 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::Render(
     }
     bricks += count;
     const std::uint32_t channels = static_cast<std::uint32_t>(contribution.PoolChannels);
-    bytesPerVoxel = std::max(bytesPerVoxel, channels * (contribution.BytePool ? 1u : 4u));
+    bytesPerVoxel = std::max(bytesPerVoxel,
+      channels *
+        (contribution.BytePool       ? 1u
+            : contribution.ShortPool ? 2u
+                                     : 4u));
   }
+  const bool whole = this->WantsWholeVolume();
+  if (whole != this->WholeVolume)
+  {
+    // Whichever way it was kept is not the way it is going to be read.
+    this->WholeVolume = whole;
+    this->ReleaseWholeVolume();
+    if (whole)
+    {
+      // Nothing is left for the pool to hold, and what it grew to is not kept beside the volume.
+      this->Pool.ReleaseGraphicsResources();
+      this->BrickContent.clear();
+    }
+    for (const auto& contribution : this->Contributions)
+    {
+      this->Pool.Forget(contribution.BrickSource);
+    }
+    this->BrickRanges.clear();
+    this->BrickOpacity.clear();
+  }
+  else if (!whole && this->WholeTexture != nullptr)
+  {
+    this->ReleaseWholeVolume();
+  }
+  // A volume kept whole asks nothing of the pool, which then stays as small as it can be.
   this->Pool.Configure(window, brickSize,
-    static_cast<std::size_t>(this->Self->GetBrickPoolSizeMB()) << 20, bricks, bytesPerVoxel);
+    static_cast<std::size_t>(this->Self->GetBrickPoolSizeMB()) << 20, whole ? 1 : bricks,
+    bytesPerVoxel);
   this->Pool.BeginFrame();
   this->UpdateTransferFunctions(window);
   this->UpdateDepthView(window);

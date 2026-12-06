@@ -4,6 +4,7 @@ set(classes
 
 set(private_headers
   "Private/vtkWebGPUVolumeBrickPool.h"
+  "Private/vtkWebGPUVolumeOpacityExtremes.h"
   "Private/vtkWebGPUVolumeRayCastContribution.h"
   "Private/vtkWebGPUVolumeRayCastCoordinatorInternals.h"
   "Private/vtkWebGPUVolumeRayCastMapperInput.h"
@@ -16,8 +17,11 @@ set(private_sources
   "Private/vtkWebGPUVolumeRayCastMapperInternals.cxx")
 
 set(shader_files
+  wgsl/VolumeCellClassification.wgsl
   wgsl/VolumeRayCast.wgsl)
 
+# The ray cast shader is longer than the string literal a compiler has to accept, so the shaders
+# are embedded as bytes with a terminator after them.
 set(sources)
 foreach (shader_file IN LISTS shader_files)
   vtk_encode_string(
@@ -25,7 +29,9 @@ foreach (shader_file IN LISTS shader_files)
     EXPORT_HEADER "vtkRenderingVolumeWebGPUModule.h"
     EXPORT_SYMBOL "VTKRENDERINGVOLUMEWEBGPU_NO_EXPORT"
     HEADER_OUTPUT header
-    SOURCE_OUTPUT source)
+    SOURCE_OUTPUT source
+    BINARY
+    NUL_TERMINATE)
   list(APPEND sources ${source})
   list(APPEND private_headers ${header})
 endforeach ()
