@@ -427,6 +427,9 @@ private:
    */
   static constexpr vtkTypeUInt32 NoPropId = 0xFFFFFFFFu;
   vtkTypeUInt32 CurrentPropId = NoPropId;
+  // Where GetCurrentPropId() last found the prop a vtkRenderPass named. A pass names the props in
+  // the order of the list, so the next one is usually there or one further.
+  mutable std::size_t LastNamedProp = 0;
 
   vtkWebGPURenderer(const vtkWebGPURenderer&) = delete;
   void operator=(const vtkWebGPURenderer&) = delete;

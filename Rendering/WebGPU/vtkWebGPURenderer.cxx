@@ -583,11 +583,20 @@ vtkTypeUInt32 vtkWebGPURenderer::GetCurrentPropId() const
   {
     return this->CurrentPropId;
   }
-  // A vtkRenderPass is going through the props, and has named the one it renders.
-  const auto found = std::find(this->PropArray.begin(), this->PropArray.end(), this->CurrentProp);
-  return found != this->PropArray.end()
-    ? static_cast<vtkTypeUInt32>(std::distance(this->PropArray.begin(), found))
-    : NoPropId;
+  // A vtkRenderPass is going through the props, and has named the one it renders. Passes go
+  // through them in order and a mapper asks several times per prop, so the search starts where
+  // the last one ended.
+  const std::size_t count = this->PropArray.size();
+  for (std::size_t n = 0; n < count; ++n)
+  {
+    const std::size_t i = (this->LastNamedProp + n) % count;
+    if (this->PropArray[i] == this->CurrentProp)
+    {
+      this->LastNamedProp = i;
+      return static_cast<vtkTypeUInt32>(i);
+    }
+  }
+  return NoPropId;
 }
 
 //------------------------------------------------------------------------------
