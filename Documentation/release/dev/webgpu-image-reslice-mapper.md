@@ -43,7 +43,10 @@ Voxels are read with `textureLoad` and interpolated in the shader, in 32 bit
 floating point. Integer images are stored in integer textures of the same
 width, so 8 and 16 bit values are exact, no optional WebGPU feature is needed,
 and a 16 bit volume takes two bytes per voxel on the device. Doubles and 64 bit
-integers are converted to 32 bit floats.
+integers are converted to 32 bit floats. The shader interpolates the values and
+maps them to colors in 32 bit floats too. Where those do not resolve the window
+in steps of the output, as with 32 bit integers beyond 2^24 or doubles far from
+zero under a narrow window, the mapper slices on the CPU.
 
 With `Streaming` on, the mapper asks the pipeline for the part of the image the
 slice needs, as the CPU mapper does, and uploads that part when the slice
@@ -102,6 +105,9 @@ the same result as `vtkImageResliceToColors`:
   straight segments in RGB;
 - the reslice filter is a subclass of `vtkImageResliceToColors`;
 - the image has more than four components;
+- 32 bit floats do not resolve the values within the window to a level of gray
+  or an entry of the table, which happens to 32 bit integers beyond 2^24 and to
+  doubles far from zero under a narrow window;
 - the slab takes more than 4096 samples;
 - the interpolator selects some of the components;
 - the `vtkImageResliceToColors` filter was given a transform, reslice axes

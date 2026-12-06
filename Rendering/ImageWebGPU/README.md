@@ -57,10 +57,19 @@ from the origin loses nothing that way.
 WebGPU has no filterable 16 bit normalized format in its core, and filtering 32
 bit floats is an optional feature. Reading texels and interpolating them in the
 shader needs neither, so integer images stay in integer textures of their own
-width: a 16 bit volume takes two bytes per voxel and keeps its exact values. It
-also gives the cubic kernel and the border handling of `vtkImageInterpolator`,
-which hardware filtering does not have, and weights with the full precision of
-a 32 bit float.
+width: a 16 bit volume takes two bytes per voxel and keeps its exact values in
+the texture. It also gives the cubic kernel and the border handling of
+`vtkImageInterpolator`, which hardware filtering does not have, and weights
+with the full precision of a 32 bit float.
+
+From the texture on, the shader works in 32 bit floats, where the CPU works in
+doubles. A float carries 24 bits, so it holds a value to one part in 2^24 of its
+magnitude. The colors come out within a step of those of the CPU, a step being a
+level of gray or an entry of the lookup table, as long as the largest magnitude
+among the values, the window and the level, counted in steps of the window,
+stays within 2^24. 16 bit values under a window one unit wide just fit. 32 bit
+integers beyond 2^24 and doubles far from zero under a narrow window do not, and
+go to the CPU. A window of zero is a threshold, whose step is one unit.
 
 ## Render bundles and passes
 
@@ -212,6 +221,8 @@ could not give the same result:
   grid that fits a texture. Other subclasses of `vtkScalarsToColors` always go
   to the CPU.
 - The image has more than four components, or exceeds `maxTextureDimension3D`.
+- 32 bit floats do not resolve the values within the window, as described under
+  "Why `textureLoad`".
 - The slab takes more than 4096 samples. Compositing fewer would shorten the
   slab.
 - The reslice filter was given a transform, reslice axes other than the

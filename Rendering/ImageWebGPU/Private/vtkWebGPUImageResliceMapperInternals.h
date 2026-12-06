@@ -279,6 +279,12 @@ private:
    */
   static std::uint32_t ChooseTableSize(
     vtkScalarsToColors* table, std::uint32_t maximumWidth, bool& interpolated, std::string& reason);
+  /**
+   * Whether the 32 bit floats of the shader give the colors of the CPU, within a step of the
+   * output, for these values under the window of \a property and its table.
+   */
+  static bool FloatsSuffice(vtkImageProperty* property, vtkScalarsToColors* table,
+    vtkDataArray* scalars, double scalarScale, std::uint32_t tableSize, bool interpolated);
 
   // What the hardware selector is told about a prop.
   struct SelectionIdentity

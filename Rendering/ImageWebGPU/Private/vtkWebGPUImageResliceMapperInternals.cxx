@@ -769,6 +769,8 @@ std::string vtkWebGPUImageResliceMapper::vtkInternals::GetFallbackReason(
 
   vtkImageProperty* property = prop->GetProperty();
   vtkScalarsToColors* table = property != nullptr ? property->GetLookupTable() : nullptr;
+  std::uint32_t tableSize = 1;
+  bool interpolated = false;
   if (table != nullptr)
   {
     if (table->GetIndexedLookup())
@@ -783,14 +785,76 @@ std::string vtkWebGPUImageResliceMapper::vtkInternals::GetFallbackReason(
       return "the lookup table uses a logarithmic scale";
     }
     std::string reason;
-    bool interpolated = false;
-    ChooseTableSize(table, limits.maxTextureDimension2D, interpolated, reason);
+    tableSize = ChooseTableSize(table, limits.maxTextureDimension2D, interpolated, reason);
     if (!reason.empty())
     {
       return reason;
     }
   }
+  if (!FloatsSuffice(property, table, scalars, reslice->GetScalarScale(), tableSize, interpolated))
+  {
+    return "the shader computes in 32 bit floats, which do not resolve values this large "
+           "within this window";
+  }
   return {};
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUImageResliceMapper::vtkInternals::FloatsSuffice(vtkImageProperty* property,
+  vtkScalarsToColors* table, vtkDataArray* scalars, double scalarScale, std::uint32_t tableSize,
+  bool interpolated)
+{
+  // The window, as the range FillUniforms() maps the values from, and the number of steps the
+  // output takes across it: levels of gray, entries of a table of bins, or for a table that is
+  // interpolated, levels of gray within each of its entries.
+  const int components = scalars->GetNumberOfComponents();
+  const double window = property != nullptr ? property->GetColorWindow() : 255.0;
+  const double level = property != nullptr ? property->GetColorLevel() : 127.5;
+  double range[2] = { level - 0.5 * window, level + 0.5 * window };
+  double steps = 255.0;
+  bool magnitude = false;
+  if (table != nullptr)
+  {
+    // A color transfer function keeps its range whatever it is given.
+    if (property->GetUseLookupTableScalarRange() ||
+      vtkColorTransferFunction::SafeDownCast(table) != nullptr)
+    {
+      std::copy_n(table->GetRange(), 2, range);
+    }
+    int vectorMode = components == 1 ? vtkScalarsToColors::COMPONENT : table->GetVectorMode();
+    if (components > 1 && vectorMode == vtkScalarsToColors::MAGNITUDE &&
+      table->GetVectorSize() == 1)
+    {
+      vectorMode = vtkScalarsToColors::COMPONENT;
+    }
+    if (vectorMode == vtkScalarsToColors::COMPONENT || vectorMode == vtkScalarsToColors::MAGNITUDE)
+    {
+      magnitude = vectorMode == vtkScalarsToColors::MAGNITUDE;
+      steps = interpolated ? 255.0 * std::max<std::uint32_t>(1, tableSize - 1) : tableSize;
+    }
+  }
+
+  // The largest magnitude the shader handles: that of the values, which the range of the
+  // scalars bounds, and that of the window. The range is cached by the array.
+  double largest = std::max(std::abs(range[0]), std::abs(range[1]));
+  for (int c = magnitude ? -1 : 0; c < (magnitude ? 0 : components); ++c)
+  {
+    double values[2];
+    scalars->GetFiniteRange(values, c);
+    if (values[0] <= values[1])
+    {
+      largest = std::max(
+        largest, std::max(std::abs(values[0]), std::abs(values[1])) * std::abs(scalarScale));
+    }
+  }
+
+  // A 32 bit float carries 24 bits, so it holds a magnitude to one part in 2^24. That keeps the
+  // colors within a step of what the CPU computes in doubles while the largest magnitude, in
+  // steps of the output, fits in those bits. It takes 16 bit values under a window one unit wide.
+  // A window of zero is a threshold, whose step is one unit of the values.
+  constexpr double FloatResolution = 16777216.0;
+  const double width = std::abs(range[1] - range[0]);
+  return width > 0.0 ? largest * steps <= FloatResolution * width : largest <= FloatResolution;
 }
 
 //------------------------------------------------------------------------------

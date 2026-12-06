@@ -410,6 +410,70 @@ int TestWebGPUImageResliceMapperFallback(int, char*[])
   window->Render();
   ok &= Expect(mapper->GetGPUResliceActive(), "a slab that fits slices on the GPU");
 
+  // The shader computes in 32 bit floats. Values that they do not resolve within the window go
+  // to the CPU: 32 bit integers beyond 2^24, and doubles far from zero, under a narrow window.
+  {
+    vtkNew<vtkImageData> integers;
+    integers->SetDimensions(16, 12, 8);
+    integers->AllocateScalars(VTK_INT, 1);
+    int* values = static_cast<int*>(integers->GetScalarPointer());
+    for (int i = 0; i < 16 * 12 * 8; ++i)
+    {
+      values[i] = (1 << 24) + i % 200;
+    }
+    mapper->SetInputData(integers);
+    slice->GetProperty()->SetColorWindow(4.0);
+    slice->GetProperty()->SetColorLevel((1 << 24) + 100.0);
+    window->Render();
+    ok &= Expect(!mapper->GetGPUResliceActive(),
+      "32 bit integers beyond 2^24 under a window of 4 slice on the CPU");
+    slice->GetProperty()->SetColorWindow(400.0);
+    window->Render();
+    ok &= Expect(
+      mapper->GetGPUResliceActive(), "the same integers under a window of 400 slice on the GPU");
+
+    vtkNew<vtkImageData> doubles;
+    doubles->SetDimensions(16, 12, 8);
+    doubles->AllocateScalars(VTK_DOUBLE, 1);
+    double* reals = static_cast<double*>(doubles->GetScalarPointer());
+    for (int i = 0; i < 16 * 12 * 8; ++i)
+    {
+      reals[i] = 1e9 + 0.01 * (i % 200);
+    }
+    mapper->SetInputData(doubles);
+    slice->GetProperty()->SetColorWindow(2.0);
+    slice->GetProperty()->SetColorLevel(1e9 + 1.0);
+    window->Render();
+    ok &= Expect(
+      !mapper->GetGPUResliceActive(), "doubles near 1e9 under a window of 2 slice on the CPU");
+
+    // 16 bit values under a window one unit wide are what 32 bit floats still resolve.
+    vtkNew<vtkImageData> wide;
+    wide->SetDimensions(16, 12, 8);
+    wide->AllocateScalars(VTK_UNSIGNED_SHORT, 1);
+    unsigned short* shorts = static_cast<unsigned short*>(wide->GetScalarPointer());
+    for (int i = 0; i < 16 * 12 * 8; ++i)
+    {
+      shorts[i] = (i % 2 == 0) ? 0 : 65535;
+    }
+    mapper->SetInputData(wide);
+    slice->GetProperty()->SetColorWindow(1.0);
+    slice->GetProperty()->SetColorLevel(65534.5);
+    window->Render();
+    ok &= Expect(
+      mapper->GetGPUResliceActive(), "16 bit values under a window of one unit slice on the GPU");
+    // A window of zero is a threshold.
+    slice->GetProperty()->SetColorWindow(0.0);
+    window->Render();
+    ok &= Expect(mapper->GetGPUResliceActive(), "a window of zero slices on the GPU");
+
+    mapper->SetInputData(image);
+    slice->GetProperty()->SetColorWindow(200.0);
+    slice->GetProperty()->SetColorLevel(100.0);
+    window->Render();
+    ok &= Expect(mapper->GetGPUResliceActive(), "the first image slices on the GPU again");
+  }
+
   // Props that share the mapper each take a path of their own. The reason for the CPU is given
   // once for a prop, when it changes, and not again in every frame because a prop on the GPU was
   // drawn in between.

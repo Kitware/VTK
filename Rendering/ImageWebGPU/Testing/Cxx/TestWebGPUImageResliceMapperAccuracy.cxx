@@ -362,6 +362,13 @@ int TestWebGPUImageResliceMapperAccuracy(int, char*[])
   integers.ScalarType = VTK_INT;
   integers.Offset = 100000.0;
   integers.Azimuth = 60.0;
+  // Beyond 2^24, where a 32 bit float holds every other integer, under a window still wide
+  // enough for that.
+  Case& largeIntegers = add("int, values beyond 2^24");
+  largeIntegers.ScalarType = VTK_INT;
+  largeIntegers.Offset = 16777216.0 + 2000.0;
+  largeIntegers.Azimuth = -40.0;
+  largeIntegers.Elevation = 15.0;
 
   // Colors.
   Case& table = add("lookup table");

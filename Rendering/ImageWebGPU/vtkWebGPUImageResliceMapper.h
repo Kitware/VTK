@@ -31,7 +31,11 @@
  * Voxels are read with `textureLoad` and interpolated in the shader in 32 bit
  * floating point.  Integer images are stored in integer textures of the same
  * width, so 8 and 16 bit values are exact and no optional device feature is
- * needed.  64 bit integers and doubles are converted to 32 bit floats.
+ * needed.  64 bit integers and doubles are converted to 32 bit floats.  The
+ * colors are computed in 32 bit floats as well.  When those cannot resolve the
+ * values within the window to a level of gray or an entry of the lookup table,
+ * as with 32 bit integers beyond 2^24 or doubles far from zero under a narrow
+ * window, the image is sliced on the CPU.
  *
  * The whole image is uploaded when it changes.  With Streaming on, the mapper
  * asks the pipeline for the part of the image the slice needs, as the
@@ -46,6 +50,7 @@
  *   selects some of the components.
  * - The image has more than four components, or one of its dimensions exceeds
  *   the `maxTextureDimension3D` limit of the device.
+ * - 32 bit floats do not resolve the values within the window.
  * - The lookup table uses a logarithmic scale or indexed lookup, or cannot be
  *   copied faithfully into a texture of the device.  A vtkLookupTable that
  *   fits can, and so can a vtkColorTransferFunction made of straight segments
