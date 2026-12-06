@@ -102,6 +102,29 @@ public:
 };
 vtkStandardNewMacro(UnnamedPropsPass);
 
+// A render pass that names a prop of the renderer around the pass it delegates to, and notes
+// which prop is named once that pass is done.
+class NamingPass : public vtkRenderPass
+{
+public:
+  static NamingPass* New();
+  vtkTypeMacro(NamingPass, vtkRenderPass);
+
+  void Render(const vtkRenderState* state) override
+  {
+    state->GetRenderer()->SetCurrentProp(this->Named);
+    this->Delegate->Render(state);
+    this->NumberOfRenderedProps = this->Delegate->GetNumberOfRenderedProps();
+    this->After = state->GetRenderer()->GetCurrentProp();
+    state->GetRenderer()->SetCurrentProp(nullptr);
+  }
+
+  vtkRenderPass* Delegate = nullptr;
+  vtkProp* Named = nullptr;
+  vtkProp* After = nullptr;
+};
+vtkStandardNewMacro(NamingPass);
+
 // One slice in a renderer, set up for the comparison.
 struct Scene
 {
@@ -1272,6 +1295,29 @@ bool TestSharedSliceThroughRenderPass()
   return passed;
 }
 
+// vtkDefaultPass names each prop it renders, and afterwards names again what was named before,
+// which a pass that delegates to it may need.
+bool TestDefaultPassRestoresCurrentProp()
+{
+  auto image = MakeImage(VTK_SHORT, 1, 1000.0);
+  Scene scene(image);
+  scene.Renderer->AddViewProp(scene.Slice);
+  scene.PlaceCamera();
+  vtkNew<vtkOpaquePass> opaque;
+  vtkNew<NamingPass> naming;
+  naming->Delegate = opaque;
+  naming->Named = scene.Slice;
+  vtkNew<vtkCameraPass> cameraPass;
+  cameraPass->SetDelegatePass(naming);
+  scene.Renderer->SetPass(cameraPass);
+  scene.Window->Render();
+  const bool restored = naming->After == scene.Slice;
+  std::cout << (restored ? "passed " : "FAILED ")
+            << "vtkDefaultPass names again the prop that was named before it\n";
+  scene.Renderer->SetPass(nullptr);
+  return restored && scene.SlicedOnGPU("prop named around vtkOpaquePass");
+}
+
 bool TestBackgroundPolygon()
 {
   auto image = MakeImage(VTK_SHORT, 1, 1000.0);
@@ -1971,6 +2017,7 @@ int TestWebGPUImageResliceMapperCompositing(int argc, char* argv[])
     passed &= TestOcclusionCullerWithSharedSlice();
     passed &= TestSharedSliceThroughRenderPass();
     passed &= TestPropInTwoStacks();
+    passed &= TestDefaultPassRestoresCurrentProp();
   }
   else if (group == "lifetimes")
   {

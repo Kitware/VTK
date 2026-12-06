@@ -877,7 +877,9 @@ public:
   /**
    * The prop of this renderer that is being asked to render, or nullptr.
    * A vtkRenderPass that goes through the props of the renderer sets it
-   * around each call it makes to one of them, as vtkDefaultPass does. A
+   * around each call it makes to one of them, as vtkDefaultPass does, and
+   * then sets back the prop that was set before, which a pass that delegates
+   * to it may have set. A
    * mapper whose prop is held by a vtkAssembly or a vtkImageStack can then
    * tell through which prop of the renderer it is reached. The prop is not
    * reference counted.

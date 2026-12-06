@@ -47,13 +47,15 @@ void vtkDefaultPass::RenderOpaqueGeometry(const vtkRenderState* s)
   assert("pre s_exits" && s != nullptr);
 
   int c = s->GetPropArrayCount();
+  // A pass that delegates to this one may have named a prop already.
+  vtkProp* previous = s->GetRenderer()->GetCurrentProp();
   int i = 0;
   while (i < c)
   {
     vtkProp* p = s->GetPropArray()[i];
     s->GetRenderer()->SetCurrentProp(p);
     int rendered = p->RenderOpaqueGeometry(s->GetRenderer());
-    s->GetRenderer()->SetCurrentProp(nullptr);
+    s->GetRenderer()->SetCurrentProp(previous);
     this->NumberOfRenderedProps += rendered;
     ++i;
   }
@@ -68,6 +70,8 @@ void vtkDefaultPass::RenderFilteredOpaqueGeometry(const vtkRenderState* s)
   assert("pre: s_exists" && s != nullptr);
 
   int c = s->GetPropArrayCount();
+  // A pass that delegates to this one may have named a prop already.
+  vtkProp* previous = s->GetRenderer()->GetCurrentProp();
   int i = 0;
   while (i < c)
   {
@@ -76,7 +80,7 @@ void vtkDefaultPass::RenderFilteredOpaqueGeometry(const vtkRenderState* s)
     {
       s->GetRenderer()->SetCurrentProp(p);
       int rendered = p->RenderFilteredOpaqueGeometry(s->GetRenderer(), s->GetRequiredKeys());
-      s->GetRenderer()->SetCurrentProp(nullptr);
+      s->GetRenderer()->SetCurrentProp(previous);
       this->NumberOfRenderedProps += rendered;
     }
     ++i;
@@ -92,13 +96,15 @@ void vtkDefaultPass::RenderTranslucentPolygonalGeometry(const vtkRenderState* s)
   assert("pre: s_exists" && s != nullptr);
 
   int c = s->GetPropArrayCount();
+  // A pass that delegates to this one may have named a prop already.
+  vtkProp* previous = s->GetRenderer()->GetCurrentProp();
   int i = 0;
   while (i < c)
   {
     vtkProp* p = s->GetPropArray()[i];
     s->GetRenderer()->SetCurrentProp(p);
     int rendered = p->RenderTranslucentPolygonalGeometry(s->GetRenderer());
-    s->GetRenderer()->SetCurrentProp(nullptr);
+    s->GetRenderer()->SetCurrentProp(previous);
     this->NumberOfRenderedProps += rendered;
     ++i;
   }
@@ -113,6 +119,8 @@ void vtkDefaultPass::RenderFilteredTranslucentPolygonalGeometry(const vtkRenderS
   assert("pre: s_exists" && s != nullptr);
 
   int c = s->GetPropArrayCount();
+  // A pass that delegates to this one may have named a prop already.
+  vtkProp* previous = s->GetRenderer()->GetCurrentProp();
   int i = 0;
   while (i < c)
   {
@@ -122,7 +130,7 @@ void vtkDefaultPass::RenderFilteredTranslucentPolygonalGeometry(const vtkRenderS
       s->GetRenderer()->SetCurrentProp(p);
       int rendered =
         p->RenderFilteredTranslucentPolygonalGeometry(s->GetRenderer(), s->GetRequiredKeys());
-      s->GetRenderer()->SetCurrentProp(nullptr);
+      s->GetRenderer()->SetCurrentProp(previous);
       this->NumberOfRenderedProps += rendered;
     }
     ++i;
@@ -138,13 +146,15 @@ void vtkDefaultPass::RenderVolumetricGeometry(const vtkRenderState* s)
   assert("pre: s_exists" && s != nullptr);
 
   int c = s->GetPropArrayCount();
+  // A pass that delegates to this one may have named a prop already.
+  vtkProp* previous = s->GetRenderer()->GetCurrentProp();
   int i = 0;
   while (i < c)
   {
     vtkProp* p = s->GetPropArray()[i];
     s->GetRenderer()->SetCurrentProp(p);
     int rendered = p->RenderVolumetricGeometry(s->GetRenderer());
-    s->GetRenderer()->SetCurrentProp(nullptr);
+    s->GetRenderer()->SetCurrentProp(previous);
     this->NumberOfRenderedProps += rendered;
     ++i;
   }
@@ -159,6 +169,8 @@ void vtkDefaultPass::RenderFilteredVolumetricGeometry(const vtkRenderState* s)
   assert("pre: s_exists" && s != nullptr);
 
   int c = s->GetPropArrayCount();
+  // A pass that delegates to this one may have named a prop already.
+  vtkProp* previous = s->GetRenderer()->GetCurrentProp();
   int i = 0;
   while (i < c)
   {
@@ -167,7 +179,7 @@ void vtkDefaultPass::RenderFilteredVolumetricGeometry(const vtkRenderState* s)
     {
       s->GetRenderer()->SetCurrentProp(p);
       int rendered = p->RenderFilteredVolumetricGeometry(s->GetRenderer(), s->GetRequiredKeys());
-      s->GetRenderer()->SetCurrentProp(nullptr);
+      s->GetRenderer()->SetCurrentProp(previous);
       this->NumberOfRenderedProps += rendered;
     }
     ++i;
@@ -183,13 +195,15 @@ void vtkDefaultPass::RenderOverlay(const vtkRenderState* s)
   assert("pre: s_exists" && s != nullptr);
 
   int c = s->GetPropArrayCount();
+  // A pass that delegates to this one may have named a prop already.
+  vtkProp* previous = s->GetRenderer()->GetCurrentProp();
   int i = 0;
   while (i < c)
   {
     vtkProp* p = s->GetPropArray()[i];
     s->GetRenderer()->SetCurrentProp(p);
     int rendered = p->RenderOverlay(s->GetRenderer());
-    s->GetRenderer()->SetCurrentProp(nullptr);
+    s->GetRenderer()->SetCurrentProp(previous);
     this->NumberOfRenderedProps += rendered;
     ++i;
   }
@@ -204,6 +218,8 @@ void vtkDefaultPass::RenderFilteredOverlay(const vtkRenderState* s)
   assert("pre: s_exists" && s != nullptr);
 
   int c = s->GetPropArrayCount();
+  // A pass that delegates to this one may have named a prop already.
+  vtkProp* previous = s->GetRenderer()->GetCurrentProp();
   int i = 0;
   while (i < c)
   {
@@ -212,7 +228,7 @@ void vtkDefaultPass::RenderFilteredOverlay(const vtkRenderState* s)
     {
       s->GetRenderer()->SetCurrentProp(p);
       int rendered = p->RenderFilteredOverlay(s->GetRenderer(), s->GetRequiredKeys());
-      s->GetRenderer()->SetCurrentProp(nullptr);
+      s->GetRenderer()->SetCurrentProp(previous);
       this->NumberOfRenderedProps += rendered;
     }
     ++i;
