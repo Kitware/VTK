@@ -5,6 +5,7 @@
 #include "BoundaryEdgesProject.h"
 #include "Private/vtkWebGPUBindGroupInternals.h"
 #include "Private/vtkWebGPUBindGroupLayoutInternals.h"
+#include "Private/vtkWebGPUEdgeFlags.h"
 #include "Private/vtkWebGPUPipelineLayoutInternals.h"
 #include "Private/vtkWebGPUShaderModuleInternals.h"
 #include "vtkActor.h"
@@ -54,16 +55,6 @@ struct EdgeHash
   }
 };
 
-vtkUnsignedCharArray* GetFlags(vtkPolyData* mesh)
-{
-  auto* flags = vtkUnsignedCharArray::SafeDownCast(
-    mesh->GetPointData()->GetAttribute(vtkDataSetAttributes::EDGEFLAG));
-  return flags && flags->GetNumberOfComponents() == 1 &&
-      flags->GetNumberOfTuples() >= mesh->GetNumberOfPoints()
-    ? flags
-    : nullptr;
-}
-
 vtkIdTypeArray* GetOriginalPoints(vtkPolyData* mesh, vtkUnsignedCharArray* flags)
 {
   const char* name = flags
@@ -74,16 +65,6 @@ vtkIdTypeArray* GetOriginalPoints(vtkPolyData* mesh, vtkUnsignedCharArray* flags
       ids->GetNumberOfTuples() >= mesh->GetNumberOfPoints()
     ? ids
     : nullptr;
-}
-
-vtkWebGPU::Buffer MakeBuffer(vtkWebGPUConfiguration* configuration, std::uint64_t size,
-  WGPUBufferUsage usage, const char* label)
-{
-  WGPUBufferDescriptor descriptor = WGPU_BUFFER_DESCRIPTOR_INIT;
-  descriptor.label = { label, WGPU_STRLEN };
-  descriptor.size = std::max<std::uint64_t>(size, 4);
-  descriptor.usage = usage;
-  return vtkWebGPU::Buffer::Acquire(configuration->CreateBuffer(descriptor));
 }
 }
 
@@ -100,7 +81,7 @@ bool vtkWebGPUBoundaryEdges::UpdateTopology(const std::vector<vtkPolyData*>& mes
   this->PointsTime = 0;
   for (auto* mesh : meshes)
   {
-    auto* flags = GetFlags(mesh);
+    auto* flags = vtkWebGPUGetEdgeFlags(mesh);
     auto* originalPoints = GetOriginalPoints(mesh, flags);
     // The resolved identity array captures changes to EDGEFLAG_ORIGINAL_POINT_IDS.
     // Do not watch all array information: GetRange() updates its cached range there.
@@ -131,7 +112,7 @@ bool vtkWebGPUBoundaryEdges::UpdateTopology(const std::vector<vtkPolyData*>& mes
   const bool needsBoundaries = std::any_of(meshes.begin(), meshes.end(),
     [](vtkPolyData* mesh)
     {
-      auto* flags = GetFlags(mesh);
+      auto* flags = vtkWebGPUGetEdgeFlags(mesh);
       return mesh->GetNumberOfPolys() > 0 && flags && flags->GetRange()[0] == 0;
     });
   if (!needsBoundaries)
@@ -156,7 +137,7 @@ bool vtkWebGPUBoundaryEdges::UpdateTopology(const std::vector<vtkPolyData*>& mes
       return true;
     }
     cellOwners.resize(cellOffset + numberOfCells, 0);
-    auto* flags = GetFlags(mesh);
+    auto* flags = vtkWebGPUGetEdgeFlags(mesh);
     auto* originals = GetOriginalPoints(mesh, flags);
     auto* polygons = mesh->GetPolys();
     if (polygons->GetNumberOfCells() == 0 || !flags || flags->GetRange()[0] > 0)
@@ -413,8 +394,8 @@ bool vtkWebGPUBoundaryEdges::Update(vtkRenderer* renderer, vtkActor* actor, WGPU
   }
   if (this->TopologyDirty || !this->TopologyBuffer)
   {
-    this->TopologyBuffer = MakeBuffer(configuration, topologyBytes,
-      WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst, "BoundaryTopology");
+    this->TopologyBuffer = vtkWebGPU::Buffer::Acquire(configuration->CreateBuffer(
+      topologyBytes, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst, false, "BoundaryTopology"));
     configuration->WriteBuffer(
       this->TopologyBuffer, 0, this->Topology.data(), topologyBytes, "BoundaryTopologyUpload");
     this->TopologyDirty = false;
@@ -487,15 +468,16 @@ bool vtkWebGPUBoundaryEdges::Update(vtkRenderer* renderer, vtkActor* actor, WGPU
   bool resourcesChanged = false;
   if (view.Generation != this->Generation || !view.Buffer || view.BufferBytes != viewBytes)
   {
-    view.Buffer = MakeBuffer(configuration, viewBytes, WGPUBufferUsage_Storage, "BoundaryEdgeView");
+    view.Buffer = vtkWebGPU::Buffer::Acquire(
+      configuration->CreateBuffer(viewBytes, WGPUBufferUsage_Storage, false, "BoundaryEdgeView"));
     view.Generation = this->Generation;
     view.BufferBytes = viewBytes;
     resourcesChanged = true;
   }
   if (!view.Uniforms)
   {
-    view.Uniforms = MakeBuffer(configuration, sizeof(parameters),
-      WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst, "BoundaryEdgeParameters");
+    view.Uniforms = vtkWebGPU::Buffer::Acquire(configuration->CreateBuffer(sizeof(parameters),
+      WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst, false, "BoundaryEdgeParameters"));
     resourcesChanged = true;
   }
   if (resourcesChanged || view.LastPositions != positions || !view.ComputeBindGroup)

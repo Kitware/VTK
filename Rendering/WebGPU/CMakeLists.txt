@@ -63,6 +63,7 @@ set(classes
 
 set(private_headers
   "Private/vtkWebGPUBoundaryEdges.h"
+  "Private/vtkWebGPUEdgeFlags.h"
   "Private/vtkWebGPUActorInternals.h"
   "Private/vtkWebGPUProcDispatch.h"
   "Private/vtkWebGPUBindGroupInternals.h"

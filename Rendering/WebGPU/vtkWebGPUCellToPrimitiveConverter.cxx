@@ -5,6 +5,7 @@
 
 #include "vtkWebGPUCellToPrimitiveConverter.h"
 #include "Private/vtkWebGPUComputeBufferInternals.h"
+#include "Private/vtkWebGPUEdgeFlags.h"
 #include "Private/vtkWebGPUHandle.h"
 #include "Private/vtkWebGPUHelpersPrivate.h"
 #include "VTKCellToGraphicsPrimitive.h"
@@ -32,18 +33,6 @@ namespace
 const std::array<std::string, vtkWebGPUCellToPrimitiveConverter::NUM_TOPOLOGY_SOURCE_TYPES>
   TopologyConversionShaderEntrypoints = { "poly_vertex_to_vertex", "poly_line_to_line",
     "cell_to_points", "polygon_to_triangle", "cell_to_points", "polygon_edges_to_lines" };
-
-// Edge flags mark the directed polygon edge starting at each point. Ignore invalid
-// attributes, as the OpenGL mapper does, and leave ordinary lines unaffected.
-vtkUnsignedCharArray* GetEdgeFlags(vtkPolyData* mesh)
-{
-  auto* flags = vtkUnsignedCharArray::SafeDownCast(
-    mesh->GetPointData()->GetAttribute(vtkDataSetAttributes::EDGEFLAG));
-  return flags && flags->GetNumberOfComponents() == 1 &&
-      flags->GetNumberOfTuples() >= mesh->GetNumberOfPoints()
-    ? flags
-    : nullptr;
-}
 
 vtkIdType CountVisibleEdges(vtkIdType size, const vtkIdType* points, vtkUnsignedCharArray* flags)
 {
@@ -481,7 +470,7 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchMeshesToPrimitiveComputePipeline
     cellArrayGroups[2].emplace_back(
       this->Internals->GetSurfaceCells(mesh, i, this->TopologyBuildTimestamp));
     numberOfPoints.emplace_back(mesh->GetNumberOfPoints());
-    edgeFlags.emplace_back(representation != VTK_POINTS ? ::GetEdgeFlags(mesh) : nullptr);
+    edgeFlags.emplace_back(representation != VTK_POINTS ? vtkWebGPUGetEdgeFlags(mesh) : nullptr);
     pointCoordinates.emplace_back(mesh->GetPoints() ? mesh->GetPoints()->GetData() : nullptr);
   }
   for (int i = 0; i < 3; ++i)
@@ -539,12 +528,12 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchMeshToPrimitiveComputePipeline(
     // mesh-local, so they index this mesh's point coordinates directly.
     vtkDataArray* pointCoordinates =
       (mesh && mesh->GetPoints()) ? mesh->GetPoints()->GetData() : nullptr;
-    buffersUpdated |=
-      this->DispatchCellArrayToPrimitiveComputePipelineWithEdgeFlags(wgpuConfiguration,
-        mesh ? this->Internals->GetSurfaceCells(mesh, 0, this->TopologyBuildTimestamp) : nullptr,
-        representation, VTK_POLYGON, cellIdOffset, vertexCounts[idx], connectivityBuffers[idx],
-        cellIdBuffers[idx], edgeArrayBuffers[idx], cellIdOffsetUniformBuffers[idx],
-        pointCoordinates, mesh && representation != VTK_POINTS ? ::GetEdgeFlags(mesh) : nullptr);
+    buffersUpdated |= this->DispatchCellArrayToPrimitiveComputePipelineWithEdgeFlags(
+      wgpuConfiguration,
+      mesh ? this->Internals->GetSurfaceCells(mesh, 0, this->TopologyBuildTimestamp) : nullptr,
+      representation, VTK_POLYGON, cellIdOffset, vertexCounts[idx], connectivityBuffers[idx],
+      cellIdBuffers[idx], edgeArrayBuffers[idx], cellIdOffsetUniformBuffers[idx], pointCoordinates,
+      mesh && representation != VTK_POINTS ? vtkWebGPUGetEdgeFlags(mesh) : nullptr);
   }
   return buffersUpdated;
 }
