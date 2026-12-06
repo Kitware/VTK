@@ -16,6 +16,7 @@
 #include "vtkWebGPUImageResliceMapper.h"
 
 #include <cmath>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -81,6 +82,8 @@ struct Case
   // default.
   double TableAlpha = 1.0;
   int TableVectorMode = -1;
+  // Which of the tests runs the case. See the end of the file.
+  std::string Group;
 };
 
 bool RunCase(const Case& test)
@@ -324,13 +327,26 @@ bool RunCase(const Case& test)
 }
 }
 
-int TestWebGPUImageResliceMapperAccuracy(int, char*[])
+// The cases come in two groups, each run as a test of its own, so that a slow device stays within
+// the time a test is given. See CMakeLists.txt.
+int TestWebGPUImageResliceMapperAccuracy(int argc, char* argv[])
 {
+  std::string group = "sampling";
+  for (int i = 1; i + 1 < argc; ++i)
+  {
+    if (std::string(argv[i]) == "--group")
+    {
+      group = argv[i + 1];
+    }
+  }
+
   std::vector<Case> cases;
-  const auto add = [&cases](const std::string& name) -> Case&
+  std::string adding = "sampling";
+  const auto add = [&cases, &adding](const std::string& name) -> Case&
   {
     cases.emplace_back();
     cases.back().Name = name;
+    cases.back().Group = adding;
     return cases.back();
   };
 
@@ -402,6 +418,7 @@ int TestWebGPUImageResliceMapperAccuracy(int, char*[])
   largeIntegers.Elevation = 15.0;
 
   // Colors.
+  adding = "colors";
   Case& table = add("lookup table");
   table.UseTable = true;
   table.Azimuth = 35.0;
@@ -527,6 +544,7 @@ int TestWebGPUImageResliceMapperAccuracy(int, char*[])
 
   // Slices aligned with the axes of the image, which vtkImageReslice computes on a path of its
   // own, also when the camera is rolled so that the axes are swapped on the screen.
+  adding = "sampling";
   for (int interpolation :
     { VTK_NEAREST_INTERPOLATION, VTK_LINEAR_INTERPOLATION, VTK_CUBIC_INTERPOLATION })
   {
@@ -551,9 +569,20 @@ int TestWebGPUImageResliceMapperAccuracy(int, char*[])
   threshold.Azimuth = 20.0;
 
   bool passed = true;
+  bool any = false;
   for (const Case& test : cases)
   {
+    if (test.Group != group)
+    {
+      continue;
+    }
+    any = true;
     passed &= RunCase(test);
+  }
+  if (!any)
+  {
+    std::cout << "FAILED: there is no group of cases named " << group << "\n";
+    passed = false;
   }
   return passed ? EXIT_SUCCESS : EXIT_FAILURE;
 }
