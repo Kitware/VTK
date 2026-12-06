@@ -4840,6 +4840,10 @@ void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderCoincidentOffset(
     depthBits = 16;
   }
 
+  // The slope comes from the rasterized depth, as OpenGL's polygon offset does, not from the
+  // depth the shader writes. Sphere impostors write a depth from sqrt(1 - d * d), which is NaN in
+  // the helper invocations just outside the disc; a derivative of that depth gives NaN to the live
+  // rim pixels of the same quad, and those pass the depth test.
   const std::string code = "  {\n"
                            "    let c_factor: f32 = " +
     factorExpr +
@@ -4847,7 +4851,7 @@ void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderCoincidentOffset(
     "    let c_offset: f32 = " +
     offsetExpr +
     ";\n"
-    "    let cscale: f32 = length(vec2<f32>(dpdx(output.frag_depth), dpdy(output.frag_depth)));\n"
+    "    let cscale: f32 = length(vec2<f32>(dpdx(vertex.position.z), dpdy(vertex.position.z)));\n"
     "    output.frag_depth = output.frag_depth + c_factor * cscale + c_offset * exp2(-" +
     std::to_string(depthBits) +
     ".0);\n"
