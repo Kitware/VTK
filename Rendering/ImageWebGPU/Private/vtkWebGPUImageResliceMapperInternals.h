@@ -263,6 +263,8 @@ private:
     WGPURenderPipeline EnsurePipeline(vtkWebGPURenderWindow* window, vtkWebGPURenderer* renderer,
       bool colorWrite, bool depthWrite, bool idsWrite);
     void ForgetPasses();
+    // Let go of the image texture, when no draw call uses it.
+    void ReleaseVolume();
     // Notice that the window has another command encoder, which it has once the commands of
     // the previous one are on their way to the device.
     void FollowCommandEncoder(vtkWebGPURenderWindow* window);

@@ -17,6 +17,7 @@
 #include "vtkImageSincInterpolator.h"
 #include "vtkImageSlice.h"
 #include "vtkImageStack.h"
+#include "vtkLogger.h"
 #include "vtkLookupTable.h"
 #include "vtkNew.h"
 #include "vtkObjectFactory.h"
@@ -25,7 +26,9 @@
 #include "vtkSmartPointer.h"
 #include "vtkUnsignedCharArray.h"
 #include "vtkWeakPointer.h"
+#include "vtkWebGPUConfiguration.h"
 #include "vtkWebGPUImageResliceMapper.h"
+#include "vtkWebGPURenderWindow.h"
 
 #include <algorithm>
 #include <cmath>
@@ -238,6 +241,27 @@ int TestWebGPUImageResliceMapperFallback(int, char*[])
   window->Render();
   ok &= Expect(mapper->GetGPUResliceActive(), "the default path slices on the GPU");
 
+  // The image texture goes when nothing draws it on the GPU any more, and comes back with the
+  // GPU path. vtkWebGPUConfiguration says in its log when it makes a texture.
+  int volumesMade = 0;
+  auto* wgpuWindow = vtkWebGPURenderWindow::SafeDownCast(window);
+  const bool countVolumes = vtkLogger::IsEnabled() && wgpuWindow != nullptr;
+  if (countVolumes)
+  {
+    wgpuWindow->GetWGPUConfiguration()->SetGPUMemoryLogVerbosity(vtkLogger::VERBOSITY_INFO);
+    vtkLogger::AddCallback(
+      "TestWebGPUImageResliceMapperFallback",
+      [](void* count, const vtkLogger::Message& message)
+      {
+        if (std::string(message.message).find("Create texture {label: \"ImageResliceVolume\"") !=
+          std::string::npos)
+        {
+          ++*static_cast<int*>(count);
+        }
+      },
+      &volumesMade, vtkLogger::VERBOSITY_INFO);
+  }
+
   mapper->UseGPUResliceOff();
   window->Render();
   ok &= Expect(!mapper->GetGPUResliceActive(), "UseGPUResliceOff() slices on the CPU");
@@ -245,6 +269,15 @@ int TestWebGPUImageResliceMapperFallback(int, char*[])
   mapper->UseGPUResliceOn();
   window->Render();
   ok &= Expect(mapper->GetGPUResliceActive(), "UseGPUResliceOn() goes back to the GPU");
+  window->Render();
+  if (countVolumes)
+  {
+    vtkLogger::RemoveCallback("TestWebGPUImageResliceMapperFallback");
+    wgpuWindow->GetWGPUConfiguration()->SetGPUMemoryLogVerbosity(vtkLogger::VERBOSITY_TRACE);
+    ok &= Expect(volumesMade == 1,
+      "the image is uploaded again once after the CPU path released it, not " +
+        std::to_string(volumesMade) + " times");
+  }
 
   // A kernel the shader does not have.
   vtkNew<vtkImageSincInterpolator> sinc;

@@ -94,7 +94,7 @@ the class behind `vtkImageResliceMapper::New()`:
 | `ImageSampleFactor`, `NumberOfThreads` | No effect. The image is always sampled once per screen pixel. | Nothing. |
 | `ResampleToScreenPixels`, `SeparateWindowLevelOperation` | No effect on the sampling: the image is always sampled once per screen pixel and colored after the interpolation. They keep the rest of what they decide in the CPU mapper. With a slice that faces the camera, `ResampleToScreenPixels` on and `SeparateWindowLevelOperation` off, the background is as transparent as the image and the checkerboard of the property is drawn. Otherwise the background is opaque and there is no checkerboard. Without a lookup table, `SeparateWindowLevelOperation` also turns a window below zero into a threshold. | Nothing. |
 | Pixel values | Computed in 32 bit instead of 64 bit floating point. | Compare with a tolerance. |
-| Device memory | The image is also held in a 3D texture. | Turn `Streaming` on for an image that does not fit. |
+| Device memory | The image is also held in a 3D texture, while a prop of the window draws it on the GPU. | Turn `Streaming` on for an image that does not fit. |
 
 The mapper also slices on the CPU in the cases where the shader could not give
 the same result as `vtkImageResliceToColors`:

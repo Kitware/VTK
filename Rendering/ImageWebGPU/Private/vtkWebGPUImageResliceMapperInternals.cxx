@@ -340,7 +340,29 @@ void vtkWebGPUImageResliceMapper::vtkInternals::ReleaseProp(
     {
       device.second.Tables.erase(prop);
     }
+    if (passes.empty())
+    {
+      // Nothing draws the image on the GPU in this window any more, as when UseGPUReslice was
+      // turned off. The texture can be the largest thing the device holds, so it does not wait
+      // for ReleaseGraphicsResources(). The image is uploaded again if a prop comes back.
+      device.second.ReleaseVolume();
+    }
   }
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUImageResliceMapper::vtkInternals::DeviceResources::ReleaseVolume()
+{
+  // Released, not destroyed: a draw call that a renderer encoded earlier in this frame may still
+  // name the texture. See UpdateVolumeTexture(). What the device refused is remembered.
+  this->VolumeView = nullptr;
+  this->VolumeTexture = nullptr;
+  this->Format = VolumeFormat();
+  std::fill_n(this->VolumeDimensions, 3, 0);
+  this->VolumeComponents = 0;
+  this->UploadedScalars = nullptr;
+  this->UploadTime = 0;
+  this->VolumeReadFor = 0;
 }
 
 //------------------------------------------------------------------------------

@@ -233,7 +233,10 @@ could not give the same result:
   since the texture then only holds the part of the image one slice needs.
 
 The choice is made per prop and per frame. `GetGPUResliceActive()` reports the
-path of the last call to `Render()`. A prop that goes to the CPU without having
+path of the last call to `Render()`. When the last prop that draws the image on
+the GPU in a window goes to the CPU, the 3D texture is released at once rather
+than with `ReleaseGraphicsResources()`, and the image is uploaded again if a
+prop comes back. A prop that goes to the CPU without having
 been asked to says why in a warning, once for each reason.
 
 ## Not done yet
