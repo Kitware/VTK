@@ -794,7 +794,6 @@ private:
   // invoke MapScalars().
   int LastScalarMode = -1;
   bool LastScalarVisibility = false;
-  vtkTypeUInt32 LastNumClipPlanes = 0;
   std::size_t PipelineGeneration = 0;
   using PipelineKeys = std::array<std::string, GFX_PIPELINE_NB_TYPES>;
   struct ActorState

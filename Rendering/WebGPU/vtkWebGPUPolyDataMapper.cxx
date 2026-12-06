@@ -845,13 +845,11 @@ void vtkWebGPUPolyDataMapper::SynchronizeActorPipelines(vtkRenderer* renderer, v
   auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(renderer->GetRenderWindow());
   auto* wgpuConfiguration = wgpuRenderWindow->GetWGPUConfiguration();
   auto* wgpuRenderer = vtkWebGPURenderer::SafeDownCast(renderer);
-  if (this->RebuildGraphicsPipelines ||
-    this->LastNumClipPlanes != this->ClippingPlanesData.PlaneCount)
+  if (this->RebuildGraphicsPipelines)
   {
     // Mesh layouts are shared by every actor using this mapper. When one of them
     // changes, every actor rebuilds its pipelines the next time it synchronizes.
     ++this->PipelineGeneration;
-    this->LastNumClipPlanes = this->ClippingPlanesData.PlaneCount;
   }
   // Both checks below compare these two with the values cached for the actor.
   const bool translucent = actor->HasTranslucentPolygonalGeometry();
@@ -2352,12 +2350,14 @@ void vtkWebGPUPolyDataMapper::UpdateClippingPlanesBuffer(
 {
   const auto planeCount =
     static_cast<vtkTypeUInt32>(std::min(this->GetNumberOfClippingPlanes(), 6));
-  if (this->ClippingPlanesData.PlaneCount != planeCount)
+  // The plane count is buffer data. Only the first plane added or the last one
+  // removed changes the mesh bind group layout of every actor using this mapper.
+  if ((this->ClippingPlanesData.PlaneCount == 0) != (planeCount == 0))
   {
-    this->ClippingPlanesData.PlaneCount = planeCount;
     this->RebuildGraphicsPipelines = true;
     this->CachedActorRendererProperties.clear();
   }
+  this->ClippingPlanesData.PlaneCount = planeCount;
   if (this->GetNumberOfClippingPlanes() == 0)
   {
     // Release any previously allocated buffer
@@ -5351,12 +5351,6 @@ bool vtkWebGPUPolyDataMapper::GetNeedToRebuildGraphicsPipelines(vtkActor* actor,
   {
     return true;
   }
-  // have the clipping planes changed?
-  if (this->LastNumClipPlanes != this->ClippingPlanesData.PlaneCount)
-  {
-    this->LastNumClipPlanes = this->ClippingPlanesData.PlaneCount;
-    return true;
-  }
   const auto key = std::make_pair(actor, renderer);
   auto it = this->CachedActorRendererProperties.find(key);
   if (it == this->CachedActorRendererProperties.end())
@@ -5470,7 +5464,6 @@ void vtkWebGPUPolyDataMapper::ReleaseGraphicsResources(vtkWindow* w)
   this->ReleaseTopologyBindGroupInfos();
   this->CellConverter->ReleaseGraphicsResources(w);
   this->RebuildGraphicsPipelines = true;
-  this->LastNumClipPlanes = VTK_TYPE_UINT32_MAX;
   for (auto& it : this->CachedActorRendererProperties)
   {
     if (auto* wgpuRenderer = vtkWebGPURenderer::SafeDownCast(it.first.second))
