@@ -3420,36 +3420,51 @@ bool vtkWebGPUPolyDataMapper::UpdateBoundaryEdges(vtkRenderer* renderer, vtkActo
     std::any_of(this->NotSetupComputeRenderBuffers.begin(),
       this->NotSetupComputeRenderBuffers.end(), usesPositions);
 
+  // Every change to the mesh or topology layout sets RebuildGraphicsPipelines
+  // before this point, so the counts carry over until the next rebuild. Drop
+  // them even without topology: the rebuild clears the flag before topology returns.
+  if (this->RebuildGraphicsPipelines)
+  {
+    this->BoundaryStorageBufferCountsValid = false;
+  }
   std::array<std::uint32_t, 2> storageBufferCounts{};
   if (this->BoundaryEdges->HasTopology())
   {
-    // ActorBlock is visible in both stages. The scene has lights and three
-    // deep-framebuffer buffers in the fragment stage; reserve its optional IBL
-    // buffer too, so shared renderers and later IBL changes cannot exceed limits.
-    storageBufferCounts = { 1, 6 };
-    const auto countStorageBuffers = [&storageBufferCounts](const auto& entries)
+    if (!this->BoundaryStorageBufferCountsValid)
     {
-      for (const auto& entry : entries)
+      // ActorBlock is visible in both stages. The scene has lights and three
+      // deep-framebuffer buffers in the fragment stage; reserve its optional IBL
+      // buffer too, so shared renderers and later IBL changes cannot exceed limits.
+      std::array<std::uint32_t, 2> counts = { 1, 6 };
+      const auto countStorageBuffers = [&counts](const auto& entries)
       {
-        if (entry.buffer.type == WGPUBufferBindingType_Storage ||
-          entry.buffer.type == WGPUBufferBindingType_ReadOnlyStorage)
+        for (const auto& entry : entries)
         {
-          storageBufferCounts[0] += (entry.visibility & WGPUShaderStage_Vertex) != 0 ? 1u : 0u;
-          storageBufferCounts[1] += (entry.visibility & WGPUShaderStage_Fragment) != 0 ? 1u : 0u;
+          if (entry.buffer.type == WGPUBufferBindingType_Storage ||
+            entry.buffer.type == WGPUBufferBindingType_ReadOnlyStorage)
+          {
+            counts[0] += (entry.visibility & WGPUShaderStage_Vertex) != 0 ? 1u : 0u;
+            counts[1] += (entry.visibility & WGPUShaderStage_Fragment) != 0 ? 1u : 0u;
+          }
         }
+      };
+      // Virtual layouts include subclass bindings (notably composite properties).
+      // Reserve the largest topology layout, including its optional edge array.
+      countStorageBuffers(this->GetMeshBindGroupLayoutEntries());
+      countStorageBuffers(this->GetTopologyBindGroupLayoutEntries(false, true));
+      if (this->HasBoundaryEdges())
+      {
+        // Keep the counts independent of the current path; they are added below.
+        counts[0] -= 1;
+        counts[1] -= 1;
       }
-    };
-    // Virtual layouts include subclass bindings (notably composite properties).
-    // Reserve the largest topology layout, including its optional edge array.
-    countStorageBuffers(this->GetMeshBindGroupLayoutEntries());
-    countStorageBuffers(this->GetTopologyBindGroupLayoutEntries(false, true));
-    if (!this->HasBoundaryEdges())
-    {
-      // Count the candidate boundary bindings even while a prior layout is in
-      // fallback, so an unchanged failure does not oscillate between paths.
-      storageBufferCounts[0] += 1;
-      storageBufferCounts[1] += 1;
+      this->BoundaryStorageBufferCounts = counts;
+      this->BoundaryStorageBufferCountsValid = true;
     }
+    // Count the candidate boundary bindings even while a prior layout is in
+    // fallback, so an unchanged failure does not oscillate between paths.
+    storageBufferCounts = { this->BoundaryStorageBufferCounts[0] + 1,
+      this->BoundaryStorageBufferCounts[1] + 1 };
   }
   const bool resourcesChanged = this->BoundaryEdges->Update(renderer, actor,
     this->PointBuffers[POINT_POSITIONS].Buffer, this->ClippingPlanesData.PlaneEquations,

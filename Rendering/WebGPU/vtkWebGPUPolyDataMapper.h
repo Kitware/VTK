@@ -232,6 +232,10 @@ protected:
   void ReplaceShaderBoundaryBindings(
     GraphicsPipelineType pipelineType, std::string& vss, std::string& fss);
   std::unique_ptr<vtkWebGPUBoundaryEdges> BoundaryEdges;
+  // Storage buffers per stage in the mesh and topology layouts, without the
+  // boundary bindings. Recounted when the graphics pipelines are rebuilt.
+  std::array<std::uint32_t, 2> BoundaryStorageBufferCounts{};
+  bool BoundaryStorageBufferCountsValid = false;
 
   /**
    * Allow subclasses to customize the entries in the bind group layout corresponding to
