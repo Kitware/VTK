@@ -171,7 +171,7 @@ bool vtkWebGPUBoundaryEdges::UpdateTopology(const std::vector<vtkPolyData*>& mes
       const auto cell = iterator->GetCurrentCellId();
       for (vtkIdType corner = 0; corner < count; ++corner)
       {
-        if (!flags || flags->GetValue(points[corner]) != 0)
+        if (flags->GetValue(points[corner]) != 0)
         {
           continue;
         }
@@ -210,7 +210,7 @@ bool vtkWebGPUBoundaryEdges::UpdateTopology(const std::vector<vtkPolyData*>& mes
       {
         const vtkIdType a = points[corner];
         const vtkIdType b = points[(corner + 1) % count];
-        if ((flags && flags->GetValue(a) == 0) || a == b)
+        if (flags->GetValue(a) == 0 || a == b)
         {
           continue;
         }
@@ -495,10 +495,8 @@ bool vtkWebGPUBoundaryEdges::Update(vtkRenderer* renderer, vtkActor* actor, WGPU
   if (property->GetRepresentation() != VTK_SURFACE || !property->GetEdgeVisibility() ||
     property->GetEdgeOpacity() == 0)
   {
-    this->ResourcesValid = true;
     return resourcesChanged;
   }
-  this->ResourcesValid = true;
   if (!positionsComputedOnGPU && view.ProjectedValid && view.LastPointsTime == this->PointsTime &&
     std::memcmp(&parameters, &view.LastParameters, sizeof(parameters)) == 0)
   {
