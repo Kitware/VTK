@@ -9,9 +9,11 @@
 // hidden, and not the one of a render for a selection. The image is opaque. The
 // widget survives a move to another top-level window.
 //
-// With `--opengl`, Qt draws the window with OpenGL, so the image goes through
-// the CPU; otherwise it is copied on the GPU wherever vtkWebGPUSharedTexture
-// supports the device.
+// With `--opengl`, Qt draws the window with OpenGL; otherwise with the
+// platform's default graphics API. The image is copied on the GPU with Metal
+// and Direct3D 11 whenever vtkWebGPUSharedTexture supports the device, and may
+// be with OpenGL on Linux, which also depends on the OpenGL driver; set the
+// environment variable VTK_QTWEBGPU_EXPECT_ZERO_COPY to require it there too.
 
 #include "QVTKWebGPUWidget.h"
 
@@ -66,6 +68,16 @@ public:
 
   int Paints = 0;
 
+  // The graphics API Qt draws the widget with.
+  QRhi::Implementation backend() const
+  {
+    return this->rhi() != nullptr ? this->rhi()->backend() : QRhi::Null;
+  }
+  const char* backendName() const
+  {
+    return this->rhi() != nullptr ? this->rhi()->backendName() : "nothing";
+  }
+
   QImage displayedImage() const
   {
     QRhi* rhi = this->rhi();
@@ -105,6 +117,43 @@ protected:
     this->QVTKWebGPUWidget::render(cb);
   }
 };
+
+// Whether the last image reached Qt the way the graphics API of `widget`, the
+// device and the platform allow: through a copy on the GPU where sharing memory
+// is supported, through the CPU otherwise.
+bool CheckZeroCopy(TestWidget* widget, const char* what)
+{
+  vtkWebGPURenderWindow* renWin = widget->renderWindow();
+  bool may = false;
+  bool must = false;
+  switch (widget->backend())
+  {
+#if defined(__APPLE__)
+    case QRhi::Metal:
+      may = must = vtkWebGPUSharedTexture::IsIOSurfaceSupported(renWin);
+      break;
+#elif defined(_WIN32)
+    case QRhi::D3D11:
+      may = must = vtkWebGPUSharedTexture::IsDXGISharedHandleSupported(renWin);
+      break;
+#elif defined(__linux__)
+    case QRhi::OpenGLES2:
+      may = vtkWebGPUSharedTexture::IsOpaqueFDSupported(renWin);
+      must = may && qEnvironmentVariableIsSet("VTK_QTWEBGPU_EXPECT_ZERO_COPY");
+      break;
+#endif
+    default:
+      break;
+  }
+  const bool zeroCopy = widget->isZeroCopy();
+  if ((zeroCopy && !may) || (!zeroCopy && must))
+  {
+    vtkLog(
+      ERROR, << what << ": the image was " << (zeroCopy ? "" : "not ") << "copied on the GPU.");
+    return false;
+  }
+  return true;
+}
 
 // Process events until Qt paints the widget again.
 bool WaitForPaint(TestWidget* widget, int paintsBefore, const char* what)
@@ -264,14 +313,12 @@ int TestQVTKWebGPUWidgetComposited(int argc, char* argv[])
   }
 
   // The image takes the path the device and Qt's graphics API allow.
-  const bool expectZeroCopy = !useOpenGL && vtkWebGPUSharedTexture::IsIOSurfaceSupported(renWin);
-  if (vtkWidget->isZeroCopy() != expectZeroCopy)
+  if (!CheckZeroCopy(vtkWidget, "First image"))
   {
-    vtkLog(ERROR, << "The image was " << (vtkWidget->isZeroCopy() ? "" : "not ")
-                  << "copied on the GPU.");
     return EXIT_FAILURE;
   }
-  vtkLog(INFO, << "Image copied " << (expectZeroCopy ? "on the GPU" : "through the CPU") << '.');
+  vtkLog(INFO, << "Qt draws with " << vtkWidget->backendName() << "; image copied "
+               << (vtkWidget->isZeroCopy() ? "on the GPU" : "through the CPU") << '.');
 
   // A render of the render window, not requested through Qt, makes Qt paint
   // the widget, which shows the new image.
@@ -325,10 +372,8 @@ int TestQVTKWebGPUWidgetComposited(int argc, char* argv[])
       vtkLog(ERROR, << "The enlarged capture is " << dimensions[0] << "x" << dimensions[1]);
       return EXIT_FAILURE;
     }
-    if (vtkWidget->isZeroCopy() != expectZeroCopy)
+    if (!CheckZeroCopy(vtkWidget, "During an enlarged capture"))
     {
-      vtkLog(ERROR, << "During an enlarged capture, the image was "
-                    << (vtkWidget->isZeroCopy() ? "" : "not ") << "copied on the GPU.");
       return EXIT_FAILURE;
     }
     paints = vtkWidget->Paints;
@@ -380,10 +425,8 @@ int TestQVTKWebGPUWidgetComposited(int argc, char* argv[])
   {
     return EXIT_FAILURE;
   }
-  if (vtkWidget->isZeroCopy() != expectZeroCopy)
+  if (!CheckZeroCopy(vtkWidget, "After Finalize()"))
   {
-    vtkLog(ERROR, << "After Finalize(), the image was " << (vtkWidget->isZeroCopy() ? "" : "not ")
-                  << "copied on the GPU.");
     return EXIT_FAILURE;
   }
 
@@ -553,10 +596,8 @@ int TestQVTKWebGPUWidgetComposited(int argc, char* argv[])
     {
       return EXIT_FAILURE;
     }
-    if (moved->isZeroCopy() != expectZeroCopy)
+    if (!CheckZeroCopy(moved, "After a move"))
     {
-      vtkLog(ERROR, << "After a move, the image was " << (moved->isZeroCopy() ? "" : "not ")
-                    << "copied on the GPU.");
       return EXIT_FAILURE;
     }
   }

@@ -71,8 +71,15 @@ if (VTK_QTWEBGPU_USE_QRHIWIDGET)
       "that reads every image back to the CPU.")
   endif ()
 
+  # Each image is shared with Qt's default graphics API on the GPU where the
+  # platform allows it; see QVTKWebGPUSharedFrame.
+  list(APPEND sources
+    QVTKWebGPUSharedFrame.cxx)
+  list(APPEND private_headers
+    QVTKWebGPUSharedFrame.h)
+  set(_vtk_qtwebgpu_share_with_opengl OFF)
   if (APPLE)
-    # Shares each image with Qt's Metal device through an IOSurface.
+    # Metal: an IOSurface.
     list(APPEND sources
       QVTKWebGPUMetalTexture.mm)
     list(APPEND private_headers
@@ -81,6 +88,17 @@ if (VTK_QTWEBGPU_USE_QRHIWIDGET)
       set_source_files_properties(QVTKWebGPUMetalTexture.mm
         PROPERTIES COMPILE_FLAGS "${VTK_REQUIRED_OBJCXX_FLAGS}")
     endif ()
+  elseif (WIN32)
+    # Direct3D 11: a texture shared through an NT handle.
+    list(APPEND sources
+      QVTKWebGPUSharedFrameD3D11.cxx)
+  elseif (UNIX AND NOT ANDROID AND NOT EMSCRIPTEN)
+    # OpenGL: memory that Vulkan, loaded at run time, allocates and exports.
+    list(APPEND sources
+      QVTKWebGPUSharedFrameOpenGL.cxx)
+    list(APPEND private_headers
+      QVTKWebGPUVulkan.h)
+    set(_vtk_qtwebgpu_share_with_opengl ON)
   endif ()
 endif ()
 
@@ -102,6 +120,9 @@ foreach(_qt_comp IN LISTS qt_components)
 endforeach()
 
 vtk_module_definitions(VTK::GUISupportQtWebGPU PRIVATE QT_NO_KEYWORDS)
+if (VTK_QTWEBGPU_USE_QRHIWIDGET AND _vtk_qtwebgpu_share_with_opengl)
+  vtk_module_definitions(VTK::GUISupportQtWebGPU PRIVATE VTK_QTWEBGPU_SHARE_WITH_OPENGL)
+endif ()
 vtk_module_link(VTK::GUISupportQtWebGPU PUBLIC ${qt_modules})
 if (VTK_QTWEBGPU_USE_QRHIWIDGET)
   vtk_module_link(VTK::GUISupportQtWebGPU PRIVATE "Qt${vtk_qt_major_version}::GuiPrivate")
@@ -111,6 +132,8 @@ if (VTK_QTWEBGPU_USE_QRHIWIDGET)
         "-framework CoreFoundation"
         "-framework IOSurface"
         "-framework Metal")
+  elseif (_vtk_qtwebgpu_share_with_opengl)
+    vtk_module_link(VTK::GUISupportQtWebGPU PRIVATE ${CMAKE_DL_LIBS})
   endif ()
 endif ()
 

@@ -10,10 +10,8 @@
 #ifdef VTK_QTWEBGPU_USE_QRHIWIDGET
 #include <QtDebug>
 #include <rhi/qrhi.h>
-#ifdef __APPLE__
-#include "QVTKWebGPUMetalTexture.h"
-#include <rhi/qrhi_platform.h>
-#endif
+
+#include "QVTKWebGPUSharedFrame.h"
 #else
 #include <QPaintEvent>
 #include <QPainter>
@@ -79,8 +77,9 @@ void EnsureWebGPUObjectFactoryPreference()
 // The widget keeps the last image the render window rendered, its frame, from
 // the end of that render until the next one. What Qt shows then depends neither
 // on the state of the render window at paint time, which a resize or Finalize()
-// changes, nor on renders that are not meant to be seen. The frame is in an
-// IOSurface that Qt reads on the GPU when possible, in a QImage otherwise.
+// changes, nor on renders that are not meant to be seen. The frame is in
+// memory shared with Qt's graphics device when possible (see
+// QVTKWebGPUSharedFrame), in a QImage otherwise.
 struct QVTKWebGPUWidget::QVTKInternals
 {
   // Qt's QRhi from initialize() to releaseResources(), the only time a frame
@@ -93,37 +92,34 @@ struct QVTKWebGPUWidget::QVTKInternals
   bool FrameIsNew = false;
   // The color texture was created in this paint and holds nothing yet.
   bool TextureIsNew = false;
-  // The frame is in the IOSurface rather than in Image.
+  // The frame is in GPUFrame rather than in Image.
   bool ZeroCopy = false;
   QImage Image;
   // Image has its bottom row first, as an OpenGL texture does, rather than its top row.
   bool ImageBottomRowFirst = false;
 
-#ifdef __APPLE__
-  // Off for good once the IOSurface cannot be set up, so that it is not retried every frame.
-  bool TryMetal = true;
-  QVTKWebGPUMetalTexture Metal;
-  // The IOSurface's texture on Qt's device.
-  std::unique_ptr<QRhiTexture> MetalRhiTexture;
-#endif
+  // Off, until Qt's QRhi changes, once sharing memory with Qt failed, so that
+  // it is not retried every frame.
+  bool TryGPU = true;
+  std::unique_ptr<QVTKWebGPUSharedFrame> GPUFrame;
 
   bool hasFrame() const { return !this->FrameSize.isEmpty(); }
 
-  // Release the textures that belong to Qt's QRhi. The frame stays.
+  // Release what belongs to Qt's QRhi, which is going away. The frame stays.
   void releaseQtResources()
   {
-#ifdef __APPLE__
-    this->MetalRhiTexture.reset();
-    this->Metal.releaseMetalTexture();
-#endif
+    if (this->GPUFrame)
+    {
+      this->GPUFrame->releaseQtResources(this->Rhi);
+    }
   }
 
   void releaseGPUCopy()
   {
-#ifdef __APPLE__
-    this->MetalRhiTexture.reset();
-    this->Metal.release();
-#endif
+    if (this->GPUFrame)
+    {
+      this->GPUFrame->release(this->Rhi);
+    }
     this->ZeroCopy = false;
   }
 
@@ -156,42 +152,40 @@ struct QVTKWebGPUWidget::QVTKInternals
     this->FrameIsNew = true;
   }
 
-  // Copy the image into the IOSurface. Returns false when that is not possible.
+  // Copy the image into memory shared with Qt. Returns false when that is not
+  // possible.
   bool copyOnGPU(QRhi* rhi, vtkWebGPURenderWindow* renderWindow, const QSize& size)
   {
-#ifdef __APPLE__
-    if (!this->TryMetal || rhi == nullptr || rhi->backend() != QRhi::Metal ||
-      !vtkWebGPUSharedTexture::IsIOSurfaceSupported(renderWindow))
+    if (!this->TryGPU || rhi == nullptr)
     {
       this->releaseGPUCopy();
       return false;
     }
-    bool copied = this->Metal.isCreated() && this->Metal.width() == size.width() &&
-      this->Metal.height() == size.height() && this->Metal.copyFromRenderWindow();
-    if (!copied)
+    if (!this->GPUFrame || this->GPUFrame->backend() != rhi->backend())
     {
-      // There is no IOSurface of that size yet, or the copy failed because the
-      // render window's device changed since the import, for instance because
-      // it was finalized and initialized again. Import a new one.
       this->releaseGPUCopy();
-      copied = this->Metal.create(renderWindow, size.width(), size.height()) &&
-        this->Metal.copyFromRenderWindow();
+      this->GPUFrame = QVTKWebGPUSharedFrame::create(rhi);
+      if (!this->GPUFrame)
+      {
+        // This platform shares nothing with Qt's graphics API.
+        return false;
+      }
     }
-    if (!copied)
+    switch (this->GPUFrame->copyFromRenderWindow(rhi, renderWindow, size))
     {
-      qWarning() << "QVTKWebGPUWidget: cannot share an IOSurface with Qt; reading every frame "
-                    "back to the CPU instead.";
-      this->TryMetal = false;
-      this->releaseGPUCopy();
-      return false;
+      case QVTKWebGPUSharedFrame::Status::Done:
+        return true;
+      case QVTKWebGPUSharedFrame::Status::Failed:
+        qWarning() << "QVTKWebGPUWidget: cannot share GPU memory with Qt; reading every frame "
+                      "back to the CPU instead.";
+        this->TryGPU = false;
+        break;
+      default:
+        // The render window's device or Qt's cannot share memory.
+        break;
     }
-    return true;
-#else
-    (void)rhi;
-    (void)renderWindow;
-    (void)size;
+    this->releaseGPUCopy();
     return false;
-#endif
   }
 
   // Read the image back into Image.
@@ -215,7 +209,10 @@ struct QVTKWebGPUWidget::QVTKInternals
     {
       uchar* line = this->Image.scanLine(this->ImageBottomRowFirst ? row : height - 1 - row);
       std::memcpy(line, pixels + row * rowBytes, rowBytes);
-      // The widget is opaque; see QVTKWebGPUMetalTexture::create().
+      // The widget is opaque, as QVTKOpenGLNativeWidget is, which sets the
+      // alpha of its framebuffer to 1. VTK leaves the alpha of the background
+      // at the renderers' background alpha, 0 by default, which would show in
+      // grabFramebuffer() and in a translucent window.
       for (std::size_t alpha = 3; alpha < rowBytes; alpha += 4)
       {
         line[alpha] = 255;
@@ -225,50 +222,40 @@ struct QVTKWebGPUWidget::QVTKInternals
     return true;
   }
 
-  // Copy the frame into `target`, which has the frame's size. Returns false
-  // when that is not possible.
-  bool copyFrame(QRhi* rhi, QRhiTexture* target, QRhiResourceUpdateBatch* batch)
+  // Copy the frame into `target`, which has the frame's size, with `batch` or on
+  // `cb`. Takes `batch`. Returns false when that is not possible.
+  bool copyFrame(
+    QRhi* rhi, QRhiCommandBuffer* cb, QRhiTexture* target, QRhiResourceUpdateBatch* batch)
   {
-#ifdef __APPLE__
     if (this->ZeroCopy)
     {
-      if (!this->MetalRhiTexture)
+      switch (this->GPUFrame->copyToTexture(rhi, cb, target, batch))
       {
-        const auto* handles = rhi->backend() == QRhi::Metal
-          ? static_cast<const QRhiMetalNativeHandles*>(rhi->nativeHandles())
-          : nullptr;
-        if (handles != nullptr && this->Metal.createMetalTexture(handles->dev))
-        {
-          this->MetalRhiTexture.reset(rhi->newTexture(
-            QRhiTexture::RGBA8, this->FrameSize, 1, QRhiTexture::UsedAsTransferSource));
-          if (!this->MetalRhiTexture->createFrom(
-                { static_cast<quint64>(reinterpret_cast<quintptr>(this->Metal.metalTexture())),
-                  0 }))
-          {
-            this->releaseQtResources();
-          }
-        }
-        if (!this->MetalRhiTexture)
-        {
-          qWarning() << "QVTKWebGPUWidget: Qt cannot use the IOSurface; reading every frame back "
-                        "to the CPU instead.";
-          this->TryMetal = false;
-          this->releaseGPUCopy();
-          this->FrameSize = QSize();
-          return false;
-        }
+        case QVTKWebGPUSharedFrame::Status::Done:
+          return true;
+        case QVTKWebGPUSharedFrame::Status::NeedsNewFrame:
+          // Qt's device changed since the frame was shared, and this kind of
+          // memory cannot be handed to the new one; a new frame can.
+          break;
+        default:
+          qWarning() << "QVTKWebGPUWidget: Qt cannot use the shared GPU memory; reading every "
+                        "frame back to the CPU instead.";
+          this->TryGPU = false;
+          break;
       }
-      batch->copyTexture(target, this->MetalRhiTexture.get());
-      return true;
+      this->releaseGPUCopy();
+      this->FrameSize = QSize();
+      return false;
     }
-#endif
     if (this->Image.isNull())
     {
+      batch->release();
       return false;
     }
     if (this->ImageBottomRowFirst == rhi->isYUpInFramebuffer())
     {
       batch->uploadTexture(target, this->Image);
+      cb->resourceUpdate(batch);
       return true;
     }
     // The frame was read back before the widget was first painted, or for
@@ -281,6 +268,7 @@ struct QVTKWebGPUWidget::QVTKInternals
         static_cast<std::size_t>(this->Image.bytesPerLine()));
     }
     batch->uploadTexture(target, flipped);
+    cb->resourceUpdate(batch);
     return true;
   }
 };
@@ -643,22 +631,20 @@ void QVTKWebGPUWidget::render(QRhiCommandBuffer* cb)
 
   QRhi* rhi = this->rhi();
   QRhiTexture* target = this->colorTexture();
-  QRhiResourceUpdateBatch* batch = rhi->nextResourceUpdateBatch();
   // Copy the frame when it or the texture is new, once the texture has taken
   // the frame's size.
   if ((internals.FrameIsNew || textureIsNew) && internals.hasFrame() && target != nullptr &&
     target->pixelSize() == internals.FrameSize)
   {
-    if (internals.copyFrame(rhi, target, batch))
+    if (internals.copyFrame(rhi, cb, target, rhi->nextResourceUpdateBatch()))
     {
       internals.FrameIsNew = false;
-      cb->resourceUpdate(batch);
       return;
     }
     if (!internals.hasFrame())
     {
-      // Qt could not take the frame from the IOSurface; render one that goes
-      // through the CPU.
+      // Qt could not take the frame from the shared memory; render a new one,
+      // which goes through the CPU if sharing failed.
       this->DoRenderInPaint = true;
       this->update();
     }
@@ -667,27 +653,21 @@ void QVTKWebGPUWidget::render(QRhiCommandBuffer* cb)
   if (textureIsNew)
   {
     // Clear a new texture rather than show whatever its memory held.
-    cb->beginPass(this->renderTarget(), Qt::black, { 1.0f, 0 }, batch);
+    cb->beginPass(this->renderTarget(), Qt::black, { 1.0f, 0 }, rhi->nextResourceUpdateBatch());
     cb->endPass();
   }
-  else
-  {
-    // Keep showing the previous image.
-    batch->release();
-  }
+  // Otherwise keep showing the previous image.
 }
 
 //------------------------------------------------------------------------------
 void QVTKWebGPUWidget::releaseResources()
 {
   // Qt's QRhi is going away, for instance because the widget moves to another
-  // top-level window. The frame stays, for the next QRhi; until then, frames
-  // go through the CPU.
+  // top-level window. The frame stays, for the next QRhi when the memory
+  // allows it; until then, frames go through the CPU.
   this->Internals->releaseQtResources();
   this->Internals->Rhi = nullptr;
-#ifdef __APPLE__
-  this->Internals->TryMetal = true;
-#endif
+  this->Internals->TryGPU = true;
 }
 #else
 //------------------------------------------------------------------------------

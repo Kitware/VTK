@@ -20,15 +20,18 @@
  * `VTK_QTWEBGPU_USE_QRHIWIDGET` in vtkGUISupportQtWebGPUConfigure.h records:
  *
  * - With Qt 6.7 or newer, by default, it is a QRhiWidget (QVTKWebGPUWidgetBase
- *   is QRhiWidget). On macOS, when Qt draws the window with Metal and VTK runs
- *   on Dawn (built with `VTK_USE_DAWN_WEBGPU`), the image is copied on the GPU
- *   into an IOSurface that Qt reads directly; see vtkWebGPUSharedTexture.
- *   Everywhere else, and whenever that is not possible, the image is read back
- *   to the CPU and uploaded to Qt. Like every QRhiWidget, it makes Qt draw its
- *   top-level window with one graphics API, by default Metal on macOS,
- *   Direct3D on Windows and OpenGL elsewhere. A window that also holds an
- *   OpenGL widget, such as QVTKOpenGLNativeWidget, must use OpenGL for this
- *   widget too: call `setApi(QRhiWidget::Api::OpenGL)`.
+ *   is QRhiWidget), on every platform. Like every QRhiWidget, it makes Qt draw
+ *   its top-level window with one graphics API, by default Metal on macOS,
+ *   Direct3D 11 on Windows and OpenGL elsewhere. When VTK runs on Dawn (built
+ *   with `VTK_USE_DAWN_WEBGPU`), the image is copied on the GPU into memory that
+ *   Qt reads directly, with each platform's default API: an IOSurface with
+ *   Metal, a shared Direct3D texture with Direct3D 11, and Vulkan memory
+ *   imported into OpenGL on Linux (which needs `GL_EXT_memory_object_fd` and
+ *   `GL_EXT_semaphore_fd`, and Qt and Dawn on the same GPU); see
+ *   vtkWebGPUSharedTexture. With any other API, and whenever that is not
+ *   possible, the image is read back to the CPU and uploaded to Qt. A window
+ *   that also holds an OpenGL widget, such as QVTKOpenGLNativeWidget, must use
+ *   OpenGL for this widget too: call `setApi(QRhiWidget::Api::OpenGL)`.
  * - With an older Qt, or when VTK is built with `VTK_QTWEBGPU_USE_QRHIWIDGET`
  *   off, it is a QWidget (QVTKWebGPUWidgetBase is QWidget) that reads every
  *   image back to the CPU and paints it.
