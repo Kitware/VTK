@@ -22,7 +22,7 @@
 #include <cstddef>     // for size_t
 #include <cstdint>     // for fixed width integer types
 #include <string>      // for string
-#include <type_traits> // for conditional, is_integral, is_signed
+#include <type_traits> // for conditional, is_integral, is_same, is_signed
 #include <vector>      // for vector
 
 extern "C"
@@ -116,6 +116,26 @@ bool IsTemplatedArray(vtkDataArray* array)
   const auto& typeInfo = typeid(*array);
   return std::any_of(TemplatedArrayTypes.begin(), TemplatedArrayTypes.end(),
     [&typeInfo](const ArrayTypeInfo& arrayType) { return arrayType.TypeInfo == typeInfo; });
+}
+
+/**
+ * Returns the superclass names that the vtkDataArray handler should report for `array`.
+ * The generated serializer of a concrete array class (e.g., vtkFloatArray, vtkUnsignedIntArray)
+ * reports vtkDataArray, and every class in between upto vtkObjectBase.
+ * Templated array classes do not get a generated serializer, so they report "vtkDataArray" here.
+ */
+nlohmann::json GetSuperClassNames(vtkDataArray* array)
+{
+  static_assert(std::is_same<vtkDataArray::Superclass, vtkAbstractArray>::value &&
+      std::is_same<vtkAbstractArray::Superclass, vtkObject>::value &&
+      std::is_same<vtkObject::Superclass, vtkObjectBase>::value,
+    "Update the superclass names reported for vtkDataArray.");
+  auto names = nlohmann::json::array({ "vtkObjectBase", "vtkObject", "vtkAbstractArray" });
+  if (IsTemplatedArray(array))
+  {
+    names.push_back("vtkDataArray");
+  }
+  return names;
 }
 
 typedef vtkTypeList::Create<
@@ -531,21 +551,9 @@ static nlohmann::json Serialize_vtkDataArray(vtkObjectBase* object, vtkSerialize
         if (da->GetMTime() <= stateMTime)
         {
           // The stored state also lists the superclasses that the concrete class's
-          // generated serializer appends after this returns. Keep only the ones reported
-          // below, or the state grows on every pass.
-          auto& superClasses = state["SuperClassNames"];
-          for (auto scIter = superClasses.begin(); scIter != superClasses.end(); ++scIter)
-          {
-            if (*scIter == "vtkAbstractArray")
-            {
-              superClasses.erase(scIter + 1, superClasses.end());
-              break;
-            }
-          }
-          if (IsTemplatedArray(da))
-          {
-            superClasses.push_back("vtkDataArray");
-          }
+          // generated serializer appends after this returns. Report the same names as a
+          // fresh serialization does, or the state grows on every pass.
+          state["SuperClassNames"] = GetSuperClassNames(da);
           return state;
         }
         vtkVLog(serializer->GetSerializerLogVerbosity(),
@@ -569,15 +577,7 @@ static nlohmann::json Serialize_vtkDataArray(vtkObjectBase* object, vtkSerialize
   {
     serializeWorker(da, state, serializer);
   }
-  auto& superClasses = state["SuperClassNames"];
-  superClasses.push_back("vtkAbstractArray");
-  // the generated serializer of a concrete array class reports vtkDataArray, and every class
-  // in between, as its superclass. A templated array class has no generated serializer, so
-  // report it here for those.
-  if (IsTemplatedArray(da))
-  {
-    superClasses.push_back("vtkDataArray");
-  }
+  state["SuperClassNames"] = GetSuperClassNames(da);
   return state;
 }
 
