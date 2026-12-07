@@ -46,6 +46,9 @@ public:
   // Select an already synchronized view when recording an actor's draw commands.
   // Returns false when the renderer and actor have none.
   bool SelectView(vtkRenderer* renderer, vtkActor* actor);
+  // Select any synchronized view, for bindings whose shaders do not read it.
+  // Returns false when there is none.
+  bool SelectAnyView();
   WGPUBuffer GetTopologyBuffer() const { return this->TopologyBuffer; }
   // Projected segments and screen tiles of the selected view, in one buffer.
   WGPUBuffer GetViewBuffer() const;

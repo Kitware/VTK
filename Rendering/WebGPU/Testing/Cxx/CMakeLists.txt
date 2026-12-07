@@ -18,6 +18,7 @@ vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   TestSurfaceBoundaryEdgesBindings,TestSurfaceBoundaryEdges.cxx,NO_DATA,NO_SERDES
   TestSurfaceBoundaryEdgesBindingRecovery,TestSurfaceBoundaryEdges.cxx,NO_DATA,NO_SERDES
   TestSurfaceBoundaryEdgesStrips,TestSurfaceBoundaryEdges.cxx,NO_DATA,NO_SERDES,NO_VALID
+  TestClippingPlanesUpdate.cxx,NO_DATA,NO_VALID
   TestComputeDoublePipelineRenderBuffer.cxx,NO_DATA
   TestDeepFramebufferCapacity.cxx,NO_DATA,NO_SERDES
   TestDeepFramebufferTraversalLimit.cxx,NO_DATA,NO_VALID
@@ -112,6 +113,7 @@ set_property(TEST
   VTK::RenderingWebGPUCxx-TestSurfaceBoundaryEdgesBindings
   VTK::RenderingWebGPUCxx-TestSurfaceBoundaryEdgesBindingRecovery
   VTK::RenderingWebGPUCxx-TestSurfaceBoundaryEdgesStrips
+  VTK::RenderingWebGPUCxx-TestClippingPlanesUpdate
   VTK::RenderingWebGPUCxx-TestDeepFramebufferImageBasedLighting
   VTK::RenderingWebGPUCxx-TestDeepFramebufferOpaqueOcclusion
   VTK::RenderingWebGPUCxx-TestEdgeFlagsTriangleStrips

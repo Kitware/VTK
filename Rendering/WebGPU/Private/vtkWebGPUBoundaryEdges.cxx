@@ -327,6 +327,20 @@ bool vtkWebGPUBoundaryEdges::SelectView(vtkRenderer* renderer, vtkActor* actor)
   return this->CurrentView != nullptr;
 }
 
+bool vtkWebGPUBoundaryEdges::SelectAnyView()
+{
+  this->CurrentView = nullptr;
+  for (auto& item : this->Views)
+  {
+    if (item.second.Buffer)
+    {
+      this->CurrentView = &item.second;
+      break;
+    }
+  }
+  return this->CurrentView != nullptr;
+}
+
 bool vtkWebGPUBoundaryEdges::Update(vtkRenderer* renderer, vtkActor* actor, WGPUBuffer positions,
   const float (*clippingPlanes)[4], std::uint32_t numberOfClippingPlanes,
   bool positionsComputedOnGPU, const std::array<std::uint32_t, 2>& storageBufferCounts)

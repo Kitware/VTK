@@ -36,6 +36,7 @@ TEST_DEPENDS
   VTK::FiltersGeneral
   VTK::FiltersGeometry
   VTK::FiltersSources
+  VTK::ImagingCore
   VTK::RenderingUI
   VTK::InteractionStyle
   VTK::InteractionWidgets

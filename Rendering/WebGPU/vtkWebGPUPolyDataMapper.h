@@ -229,6 +229,13 @@ protected:
   bool UpdateBoundaryEdges(vtkRenderer* renderer, vtkActor* actor);
   bool HasBoundaryEdges() const;
   WGPUBindGroup GetMeshAttributeBindGroup(vtkRenderer* renderer, vtkActor* actor);
+
+  /**
+   * Upload the clipping planes in the model coordinates of `actor`, computed in
+   * double precision. Returns true when the actor's bindings changed, so that
+   * recorded draw commands must be recorded again.
+   */
+  bool UpdateClippingPlanesBuffer(vtkWebGPUConfiguration* wgpuConfiguration, vtkActor* actor);
   void ReplaceShaderBoundaryBindings(
     GraphicsPipelineType pipelineType, std::string& vss, std::string& fss);
   std::unique_ptr<vtkWebGPUBoundaryEdges> BoundaryEdges;
@@ -535,12 +542,20 @@ the actor's display properties select it and it matches the required topology so
   };
   AttributeBuffer PointBuffers[POINT_NB_ATTRIBUTES];
   AttributeBuffer CellBuffers[CELL_NB_ATTRIBUTES];
-  struct
+  struct ClippingPlanesState
   {
-    vtkTypeFloat32 PlaneEquations[6][4];
+    vtkTypeFloat32 PlaneEquations[6][4]{};
     vtkTypeUInt32 PlaneCount = 0;
-  } ClippingPlanesData;
+  };
+  ///@{
+  /**
+   * Clipping planes of the actor synchronized last, in its model coordinates, and
+   * the buffer that holds them. Each actor owns its buffer; mesh bind groups bind
+   * `ClippingPlanesBuffer` when they are created.
+   */
+  ClippingPlanesState ClippingPlanesData;
   WGPUBuffer ClippingPlanesBuffer = nullptr;
+  ///@}
 
   ///@{ Timestamps help reuse previous resources as much as possible.
   vtkTimeStamp CellAttributesBuildTimestamp[CELL_NB_ATTRIBUTES];
@@ -761,11 +776,6 @@ private:
   void SetupGraphicsPipelines(const WGPUDevice& device, vtkRenderer* renderer, vtkActor* actor);
 
   /**
-   * Updates the clipping planes buffer with the current clipping planes data.
-   */
-  void UpdateClippingPlanesBuffer(vtkWebGPUConfiguration* wgpuConfiguration, vtkActor* actor);
-
-  /**
    * List of the RenderBuffers created by calls to AcquirePointAttributeComputeRenderBuffer(). This
    * list is used in the vtkWebGPURenderer where these render buffers are actually going to be set
    * up / created on the device.
@@ -829,6 +839,25 @@ private:
    */
   const std::string* GetActorPipelineKeys(
     vtkRenderer* renderer, vtkActor* actor, bool pointSelectionDepth = false) const;
+
+  // Actors sharing this mapper clip in their own model coordinates. Each one
+  // binds its own planes through its own mesh bind group.
+  struct ActorClippingPlanes
+  {
+    vtkWeakPointer<vtkActor> Actor;
+    ClippingPlanesState Data;
+    WGPUBuffer Buffer = nullptr;
+    WGPUBindGroup BindGroup = nullptr;
+    unsigned long DeleteObserver = 0;
+    bool Uploaded = false;
+  };
+  std::map<vtkActor*, ActorClippingPlanes> ClippingPlanesPerActor;
+  // Set when an actor in ClippingPlanesPerActor is destroyed, so that the next
+  // sync drops its entry without scanning the map on every sync.
+  bool ClippingActorDeleted = false;
+  void OnClippingActorDeleted() { this->ClippingActorDeleted = true; }
+  void ReleaseClippingPlanes(bool destroyBuffers = true);
+  void ReleaseClippingPlanesBindGroups();
 };
 #define vtkWebGPUPolyDataMapper_OVERRIDE_ATTRIBUTES                                                \
   vtkWebGPUPolyDataMapper::CreateOverrideAttributes()
