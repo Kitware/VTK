@@ -23,7 +23,7 @@
 #include "vtkRenderWindow.h"
 #include "vtkRenderWindowInteractor.h"
 #include "vtkRenderer.h"
-#include "vtkTesting.h"
+#include "vtkTestUtilities.h"
 #include "vtkVolume.h"
 #include "vtkVolumeProperty.h"
 #include "vtkWebGPUAMRMapper.h"
@@ -36,13 +36,10 @@
 //------------------------------------------------------------------------------
 int TestComputeHTG3DVolumeInterface(int argc, char* argv[])
 {
-  vtkNew<vtkTesting> testHelper;
-  testHelper->AddArguments(argc, argv);
-
-  std::string dataRoot = testHelper->GetDataRoot();
-  const std::string xmlPath = dataRoot + "/Data/HTG/shell_3d.htg";
+  char* fileName = vtkTestUtilities::ExpandDataFileName(argc, argv, "Data/HTG/shell_3d.htg");
   vtkNew<vtkXMLHyperTreeGridReader> xmlReader;
-  xmlReader->SetFileName(xmlPath.c_str());
+  xmlReader->SetFileName(fileName);
+  delete[] fileName;
   xmlReader->Update();
   vtkHyperTreeGrid* htg = vtkHyperTreeGrid::SafeDownCast(xmlReader->GetOutput());
   htg->GetCellData()->SetActiveScalars("scalar");

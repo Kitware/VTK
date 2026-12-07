@@ -20,7 +20,7 @@
 #include "vtkPiecewiseFunction.h"
 #include "vtkRegressionTestImage.h"
 #include "vtkRenderWindowInteractor.h"
-#include "vtkTesting.h"
+#include "vtkTestUtilities.h"
 #include "vtkVolume.h"
 #include "vtkVolumeProperty.h"
 #include "vtkWebGPUAMRMapper.h"
@@ -33,16 +33,20 @@
 //------------------------------------------------------------------------------
 int TestComputeAMR3DVolume(int argc, char* argv[])
 {
-  vtkNew<vtkTesting> testHelper;
-  testHelper->AddArguments(argc, argv);
-  std::string dataRoot = testHelper->GetDataRoot();
-
   vtkSmartPointer<vtkXMLUniformGridAMRReader> reader;
   vtkOverlappingAMR* amr = nullptr;
 
+  // Expand all dependent files too so that WASM sandbox receives them.
+  for (const char* block : { "Data/AMR/amr_rg/amr_rg_0.vtr", "Data/AMR/amr_rg/amr_rg_1.vtr",
+         "Data/AMR/amr_rg/amr_rg_2.vtr" })
+  {
+    delete[] vtkTestUtilities::ExpandDataFileName(argc, argv, block);
+  }
+  char* fileName = vtkTestUtilities::ExpandDataFileName(argc, argv, "Data/AMR/amr_rg.vth");
+
   reader = vtkSmartPointer<vtkXMLUniformGridAMRReader>::New();
-  const std::string dataPath = dataRoot + "/Data/AMR/amr_rg.vth";
-  reader->SetFileName(dataPath.c_str());
+  reader->SetFileName(fileName);
+  delete[] fileName;
   reader->Update();
   amr = vtkOverlappingAMR::SafeDownCast(reader->GetOutputDataObject(0));
 
