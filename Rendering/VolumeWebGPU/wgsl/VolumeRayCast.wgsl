@@ -237,12 +237,17 @@ override POOL_KIND: u32 = 4u;
 // would be. Such a volume is all there and is read where its voxels are, with no page to ask.
 override WHOLE_VOLUME: u32 = 0u;
 
+// The feature constants are tested first, on their own, so that a feature no volume uses makes
+// the test a constant false and the code it guards drops out of the pipeline. Masked together
+// with the runtime flags only, the test cannot be folded and the code is kept: a GPU driver
+// compiles it quickly, but a software adapter such as SwiftShader compiles all of it before it
+// draws, which can take longer than the drawing itself.
 fn passHas(feature: u32) -> bool {
-  return (globals.flags & PASS_FEATURES & feature) != 0u;
+  return (PASS_FEATURES & feature) != 0u && (globals.flags & PASS_FEATURES & feature) != 0u;
 }
 
 fn volumeHas(flags: u32, feature: u32) -> bool {
-  return (flags & VOLUME_FEATURES & feature) != 0u;
+  return (VOLUME_FEATURES & feature) != 0u && (flags & VOLUME_FEATURES & feature) != 0u;
 }
 
 fn componentCount(components: u32) -> u32 {
