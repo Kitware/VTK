@@ -124,6 +124,8 @@ void vtkRecoverGeometryWireframe::PrintSelf(ostream& os, vtkIndent indent)
 {
   this->Superclass::PrintSelf(os, indent);
   os << indent << "CellIdsAttribute: " << this->CellIdsAttribute << std::endl;
+  os << indent << "PreserveOriginalPointIds: " << (this->PreserveOriginalPointIds ? "on" : "off")
+     << std::endl;
 }
 
 //-----------------------------------------------------------------------------
@@ -294,6 +296,10 @@ int vtkRecoverGeometryWireframe::RequestData(vtkInformation* vtkNotUsed(request)
   vtkSMPTools::Transform(edgeflagsRange.cbegin(), edgeflagsRange.cend(), edgeflagsRange.begin(),
     [](unsigned char value) { return (value == NO_EDGE_FLAG) ? 1 : value; });
 
+  if (!this->PreserveOriginalPointIds)
+  {
+    return 1;
+  }
   // Preserve adjacency independently of the duplicated point indices. Coordinate
   // welding would incorrectly join unrelated, coincident surfaces.
   vtkNew<vtkIdTypeArray> originalPointIds;

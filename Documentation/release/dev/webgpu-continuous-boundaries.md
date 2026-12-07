@@ -21,10 +21,14 @@ storage buffers per stage that WebGPU guarantees. The binding check reserves roo
 for image-based lighting and for the largest topology layout. A layout change
 that fits the device can restore continuous coverage.
 
-`vtkRecoverGeometryWireframe` now preserves original point identity through
-`vtkDataSetAttributes::EDGEFLAG_ORIGINAL_POINT_IDS()` information on its edge-flag
-array. This lets the renderer recover adjacency after point duplication without
-joining coincident but unrelated surfaces.
+`vtkRecoverGeometryWireframe` and `vtkGeometryFilterDispatcher` have a new
+`PreserveOriginalPointIds` option, off by default. When on, the recovered
+wireframe keeps the original identity of the points it duplicates, in a point
+array named by `vtkDataSetAttributes::EDGEFLAG_ORIGINAL_POINT_IDS()` information
+on the edge-flag array. In `vtkGeometryFilterDispatcher` it covers the recovered
+wireframe of subdivided nonlinear cells. The renderer then recovers adjacency
+without joining coincident but unrelated surfaces. Without it, boundaries still
+render, but they can break where the filter duplicated points.
 
 Coverage remains inside the rasterized surface. Glyph instances continue to use
 their existing edge rendering path, and so do actors shaded with the Slang

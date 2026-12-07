@@ -115,6 +115,7 @@ vtkSmartPointer<vtkPolyData> MakeSurface(int resolution, bool curved)
   vtkNew<vtkRecoverGeometryWireframe> recover;
   recover->SetInputData(mesh);
   recover->SetCellIdsAttribute(owners->GetName());
+  recover->PreserveOriginalPointIdsOn();
   recover->Update();
   return recover->GetOutput();
 }
@@ -140,6 +141,7 @@ vtkSmartPointer<vtkPolyData> MakeQuadraticSurface()
   vtkNew<vtkRecoverGeometryWireframe> recover;
   recover->SetInputConnection(surface->GetOutputPort());
   recover->SetCellIdsAttribute("OriginalFaces");
+  recover->PreserveOriginalPointIdsOn();
   recover->Update();
   return recover->GetOutput();
 }

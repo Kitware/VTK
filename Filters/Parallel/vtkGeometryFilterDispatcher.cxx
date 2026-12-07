@@ -31,6 +31,7 @@
 #include "vtkInformation.h"
 #include "vtkInformationIntegerVectorKey.h"
 #include "vtkInformationKey.h"
+#include "vtkInformationStringKey.h"
 #include "vtkInformationVector.h"
 #include "vtkMath.h"
 #include "vtkMultiProcessController.h"
@@ -148,6 +149,39 @@ void CleanupTemporaryOriginalIds(vtkDataObject* object)
   }
 }
 
+//----------------------------------------------------------------------------
+/**
+ * Whether the edge flags of `dataSet` name a point identity array.
+ */
+bool HasPointIdentity(vtkDataSet* dataSet)
+{
+  auto* flags = dataSet->GetPointData()->GetAttribute(vtkDataSetAttributes::EDGEFLAG);
+  return flags && flags->GetInformation()->Has(vtkDataSetAttributes::EDGEFLAG_ORIGINAL_POINT_IDS());
+}
+
+/**
+ * Whether a dataset in `object`, or `object` itself, has edge flags that name a
+ * point identity array.
+ */
+bool HasPointIdentity(vtkDataObject* object)
+{
+  if (auto* dataTree = vtkDataObjectTree::SafeDownCast(object))
+  {
+    auto options = vtk::DataObjectTreeOptions::TraverseSubTree |
+      vtk::DataObjectTreeOptions::SkipEmptyNodes | vtk::DataObjectTreeOptions::VisitOnlyLeaves;
+    for (vtkDataObject* dataLeaf : vtk::Range(dataTree, options))
+    {
+      auto* leafDataSet = vtkDataSet::SafeDownCast(dataLeaf);
+      if (leafDataSet && ::HasPointIdentity(leafDataSet))
+      {
+        return true;
+      }
+    }
+    return false;
+  }
+  auto* dataSet = vtkDataSet::SafeDownCast(object);
+  return dataSet && ::HasPointIdentity(dataSet);
+}
 };
 
 namespace
@@ -443,6 +477,16 @@ void vtkGeometryFilterDispatcher::ExecuteBlock(vtkDataObject* input, vtkPolyData
 //----------------------------------------------------------------------------
 void vtkGeometryFilterDispatcher::UpdateCache(vtkDataObject* output)
 {
+  // The cache forwards input attributes onto the cached mesh, which replaces
+  // the edge flags and point identity of the recovered wireframe. Recompute.
+  // Recomputing communicates, so in parallel every rank must recompute.
+  const bool parallel = this->Controller && this->Controller->GetNumberOfProcesses() > 1;
+  if (this->PreserveOriginalPointIds && (parallel || ::HasPointIdentity(output)))
+  {
+    this->MeshCache->InvalidateCache();
+    ::CleanupTemporaryOriginalIds(output);
+    return;
+  }
   this->MeshCache->UpdateCache(output);
   ::CleanupTemporaryOriginalIds(output);
 }
@@ -1446,6 +1490,7 @@ void vtkGeometryFilterDispatcher::UnstructuredGridExecute(
       nextStageInput->ShallowCopy(output); // Yes output is correct.
       this->RecoverWireframeFilter->SetInputData(nextStageInput.Get());
       this->RecoverWireframeFilter->SetCellIdsAttribute(::ORIGINAL_FACE_IDS);
+      this->RecoverWireframeFilter->SetPreserveOriginalPointIds(this->PreserveOriginalPointIds);
       this->RecoverWireframeFilter->Update();
       this->RecoverWireframeFilter->SetInputData(nullptr);
 
@@ -1542,6 +1587,7 @@ void vtkGeometryFilterDispatcher::PolyDataExecute(
       // Now use vtkRecoverGeometryWireframe to create an edge flag attribute
       // that will cause the wireframe to be rendered correctly.
       this->RecoverWireframeFilter->SetInputData(triangleFilter->GetOutput());
+      this->RecoverWireframeFilter->SetPreserveOriginalPointIds(this->PreserveOriginalPointIds);
       this->RecoverWireframeFilter->Update();
       this->RecoverWireframeFilter->SetInputData(nullptr);
 
@@ -1687,6 +1733,8 @@ void vtkGeometryFilterDispatcher::PrintSelf(ostream& os, vtkIndent indent)
   os << indent << "Splitting: " << (this->Splitting ? "on" : "off") << endl;
   os << indent << "FeatureAngle: " << this->FeatureAngle << endl;
   os << indent << "Triangulate: " << (this->Triangulate ? "on" : "off") << endl;
+  os << indent << "PreserveOriginalPointIds: " << (this->PreserveOriginalPointIds ? "on" : "off")
+     << endl;
   os << indent << "NonlinearSubdivisionLevel: " << this->NonlinearSubdivisionLevel << endl;
   os << indent << "MatchBoundariesIgnoringCellOrder: " << this->MatchBoundariesIgnoringCellOrder
      << endl;

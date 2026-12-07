@@ -57,6 +57,15 @@ int TestRecoverGeometryWireframe(int argc, char* argv[])
   recover->SetInputData(dsSurface->GetOutput());
   recover->SetCellIdsAttribute("MyOriginalCellIds");
   recover->Update();
+  // Point identity is opt-in; by default the output gains no array.
+  if (recover->GetOutput()->GetPointData()->GetNumberOfArrays() !=
+    dsSurface->GetOutput()->GetPointData()->GetNumberOfArrays() + 1)
+  {
+    std::cerr << "Wireframe recovery added point arrays besides the edge flags.\n";
+    return EXIT_FAILURE;
+  }
+  recover->PreserveOriginalPointIdsOn();
+  recover->Update();
 
   vtkPolyData* output = recover->GetOutput();
   auto* edgeFlags = output->GetPointData()->GetAttribute(vtkDataSetAttributes::EDGEFLAG);

@@ -144,6 +144,21 @@ public:
 
   ///@{
   /**
+   * Whether the recovered wireframe of subdivided nonlinear cells keeps the
+   * original identity of the points it duplicates.
+   * See vtkRecoverGeometryWireframe::SetPreserveOriginalPointIds().
+   * When on, an output with such an identity, or any output when running on
+   * more than one process, is recomputed on every update instead of reusing
+   * the cached mesh.
+   * Default is off.
+   */
+  vtkSetMacro(PreserveOriginalPointIds, bool);
+  vtkGetMacro(PreserveOriginalPointIds, bool);
+  vtkBooleanMacro(PreserveOriginalPointIds, bool);
+  ///@}
+
+  ///@{
+  /**
    * Nonlinear faces are approximated with flat polygons.  This parameter
    * controls how many times to subdivide nonlinear surface cells.  Higher
    * subdivisions generate closer approximations but take more memory and
@@ -306,6 +321,7 @@ protected:
   bool Splitting = true;
   double FeatureAngle = 30.0;
   bool Triangulate = false;
+  bool PreserveOriginalPointIds = false;
   int NonlinearSubdivisionLevel = 1;
   int MatchBoundariesIgnoringCellOrder = 0;
 
