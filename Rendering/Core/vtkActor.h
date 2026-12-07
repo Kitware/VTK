@@ -92,18 +92,19 @@ public:
   /**
    * Set/Get the property object that controls this actors surface
    * properties.  This should be an instance of a vtkProperty object.  Every
-   * actor must have a property associated with it.  If one isn't specified,
-   * then one will be generated automatically. Multiple actors can share one
-   * property object.
+   * actor must have a property associated with it. The actor starts
+   * with a default vtkProperty. If the setter is given null,
+   * one will be generated automatically. Due to this, GetProperty() can
+   * never return nullptr. Multiple actors can share one property object.
    */
-  void SetProperty(vtkProperty* lut);
+  void SetProperty(vtkProperty* property);
   vtkProperty* GetProperty();
   ///@}
 
   /**
    * Create a new property suitable for use with this type of Actor.
-   * For example, a vtkMesaActor should create a vtkMesaProperty
-   * in this function.   The default is to just call vtkProperty::New.
+   * The default is to just call vtkProperty::New.
+   * The caller owns the returned reference.
    */
   virtual vtkProperty* MakeProperty();
 
@@ -114,7 +115,7 @@ public:
    * isn't specified, then the front face properties will be used.  Multiple
    * actors can share one property object.
    */
-  void SetBackfaceProperty(vtkProperty* lut);
+  void SetBackfaceProperty(vtkProperty* property);
   vtkGetObjectMacro(BackfaceProperty, vtkProperty);
   ///@}
 
