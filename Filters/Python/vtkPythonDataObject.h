@@ -20,37 +20,42 @@
  *         self.payload = None
  * @endcode
  *
- * Each virtual method below does vtkDataObject's part, then calls the Python
- * object's hook if its class defines one. The hooks have names of their own so
- * that a Python method never calls back into the C++ method that called it.
+ * Each virtual method below first calls the superclass implementation, then
+ * calls a hook method of the Python object if its class defines one. The hooks
+ * have their own names so that a Python method never calls back into the C++
+ * method that called it.
  *
- * - ShallowCopy(src) calls OnShallowCopy(src), DeepCopy(src) OnDeepCopy(src).
- *   Executives copy an output with NewInstance() and ShallowCopy(), so
- *   OnShallowCopy must bring the contents across.
- * - Initialize() calls OnInitialize(); executives initialize an output before
+ * - ShallowCopy(src) calls OnShallowCopy(src), and DeepCopy(src) calls
+ *   OnDeepCopy(src). Executives copy an output with NewInstance() and
+ *   ShallowCopy(), so OnShallowCopy must copy the contents.
+ * - Initialize() calls OnInitialize(). Executives initialize an output before
  *   every RequestData.
- * - GetActualMemorySize() adds OnGetActualMemorySize(), in kibibytes.
- * - PrintSelf(os, indent) writes the string OnPrintSelf(indent) returns.
+ * - GetActualMemorySize() adds the value returned by OnGetActualMemorySize(),
+ *   in kibibytes.
+ * - PrintSelf(os, indent) prints the string returned by OnPrintSelf(indent).
  * - NewInstance() calls the Python class with no arguments.
- * - vtkExternalDataObject's Describe(summary), ComputeRange(name, association,
- *   component), GetConvertedDataObjectType() and ConvertTo(output) call
- *   OnDescribe, OnComputeRange, OnGetConvertedDataObjectType and OnConvertTo.
+ * - The vtkExternalDataObject methods Describe(summary), ComputeRange(name,
+ *   association, component), GetConvertedDataObjectType() and ConvertTo(output)
+ *   call OnDescribe, OnComputeRange, OnGetConvertedDataObjectType and
+ *   OnConvertTo.
  *
- * GetClassName() is "vtkPythonDataObject" and GetDataObjectType() is
- * VTK_EXTERNAL_DATA_OBJECT for every Python class, and IsA() and SafeDownCast()
- * know only the C++ classes. The Python classes are data types of their own:
- * IsDataType(name), which executives check input and output types with, is
- * also true for the Python class and its Python bases, by name ("MyData",
- * unless a wrapped C++ class has that name) or by module and qualified name
- * ("mymodule.MyData"), and GetDataTypeName() gives the latter. A filter whose
- * output keeps its input's type then makes a new output when the input's
- * Python class changes. GetPythonClassName() gives the Python class's name,
- * which Print() and VTK's errors and warnings use.
+ * For every Python class, GetClassName() returns "vtkPythonDataObject" and
+ * GetDataObjectType() returns VTK_EXTERNAL_DATA_OBJECT, and IsA() and
+ * SafeDownCast() only know the C++ classes. Each Python class is still a data
+ * type of its own: IsDataType(name), which executives use to check input and
+ * output types, also returns true for the Python class and its Python bases,
+ * given either their name ("MyData", unless a wrapped C++ class has that name)
+ * or their module and qualified name ("mymodule.MyData"). GetDataTypeName()
+ * returns the latter. As a result, a filter whose output keeps the type of its
+ * input creates a new output when the Python class of the input changes.
+ * GetPythonClassName() returns the name of the Python class, which Print() and
+ * VTK's error and warning messages use.
  *
- * The C++ object holds no reference to its Python object: it finds it from its
- * own pointer. VTK's Python wrapper keeps a Python subclass's class and
- * attributes while the C++ object lives, so the contents travel with the object
- * through C++ code. A vtkPythonDataObject made in C++ behaves as a vtkDataObject.
+ * The C++ object holds no reference to its Python object; it finds the Python
+ * object from its own pointer. VTK's Python wrapper keeps the class and
+ * attributes of a Python subclass alive as long as the C++ object exists, so
+ * the contents travel with the object through C++ code. A vtkPythonDataObject
+ * created in C++ behaves as a vtkDataObject.
  *
  * @sa
  * vtkPythonAlgorithm
@@ -76,76 +81,85 @@ public:
   static vtkPythonDataObject* New();
 
   /**
-   * vtkDataObject's, the Python class's name, then what the Python object's
-   * OnPrintSelf(indent) returns.
+   * Prints in the following sequence: Superclass, Python class name, and
+   * the return value of the Python object's OnPrintSelf(indent).
    */
   void PrintSelf(ostream& os, vtkIndent indent) override;
 
   /**
-   * The name of this object's Python class: "vtkPythonDataObject" for one made
-   * in C++.
+   * Get the name of the Python class of this object. Returns
+   * "vtkPythonDataObject" for an object created in C++.
    */
   const char* GetPythonClassName();
 
   /**
-   * vtkObject's, with the Python class's name in place of the C++ class's:
-   * what Print() starts with and VTK's errors and warnings name it by.
+   * Returns the description from vtkObject, with the name of the Python class in
+   * place of the name of the C++ class. Print() starts with it, and VTK's error
+   * and warning messages use it to name the object.
    */
   std::string GetObjectDescription() const override;
 
   /**
-   * The Python class's module and qualified name ("mymodule.MyData"), or
-   * "vtkPythonDataObject" for an object made in C++.
+   * Returns the module and qualified name of the Python class (for example
+   * "mymodule.MyData"), or "vtkPythonDataObject" for an object created in C++.
    */
   const char* GetDataTypeName() override;
 
   /**
-   * IsA(name), or the name ("MyData") or module and qualified name
-   * ("mymodule.MyData") of the Python class or of one of its bases that derive
-   * from vtkPythonDataObject. A name that is also a wrapped C++ class's means
-   * that class only.
+   * Returns true if IsA(name) is true, or if `name` is the name (for example
+   * "MyData") or the module and qualified name (for example "mymodule.MyData")
+   * of the Python class or of one of its bases that derive from
+   * vtkPythonDataObject. A name that is also the name of a wrapped C++ class
+   * refers to that C++ class only.
    */
   bool IsDataType(const char* name) override;
 
   /**
-   * The Python object's OnDescribe(summary), true if it returns a true value.
+   * Calls the Python object's OnDescribe(summary). Returns true if it returns a
+   * true value, and false if it returns a false value or is not defined.
    */
   bool Describe(vtkDataObjectSummary* summary) override;
 
   /**
-   * The Python object's OnComputeRange(name, association, component), which
-   * returns (minimum, maximum) or None.
+   * Calls the Python object's OnComputeRange(name, association, component),
+   * which returns (minimum, maximum), or None when there is no range. Returns
+   * false if it returns None or is not defined.
    */
   bool ComputeRange(const char* name, int association, int component, double range[2]) override;
 
   /**
-   * The Python object's OnGetConvertedDataObjectType(), an int, or -1.
+   * Returns the integer returned by the Python object's
+   * OnGetConvertedDataObjectType(), or -1 if it is not defined.
    */
   int GetConvertedDataObjectType() override;
 
   /**
-   * The Python object's OnConvertTo(output), true if it returns a true value.
+   * Calls the Python object's OnConvertTo(output). Returns true if it returns a
+   * true value, and false if it returns a false value or is not defined.
    */
   bool ConvertTo(vtkDataObject* output) override;
 
   /**
-   * vtkDataObject's, then the Python object's OnInitialize().
+   * Calls the superclass implementation, then the Python object's
+   * OnInitialize().
    */
   void Initialize() override;
 
   /**
-   * vtkDataObject's, then the Python object's OnShallowCopy(src).
+   * Calls the superclass implementation, then the Python object's
+   * OnShallowCopy(src).
    */
   void ShallowCopy(vtkDataObject* src) override;
 
   /**
-   * vtkDataObject's, then the Python object's OnDeepCopy(src).
+   * Calls the superclass implementation, then the Python object's
+   * OnDeepCopy(src).
    */
   void DeepCopy(vtkDataObject* src) override;
 
   /**
-   * vtkDataObject's, plus the Python object's OnGetActualMemorySize(), in
-   * kibibytes.
+   * Returns the memory size computed by the superclass plus the value returned
+   * by the Python object's OnGetActualMemorySize(), in kibibytes.
    */
   unsigned long GetActualMemorySize() override;
 
@@ -162,11 +176,11 @@ protected:
   ~vtkPythonDataObject() override;
 
   /**
-   * A new object of this object's Python class, made by calling the class with
-   * no arguments. If there is none, a vtkPythonDataObject. If the call fails,
-   * an error is reported and the result is a vtkPythonDataObject too, as a
-   * failed run's output holds nothing: a filter that requires the Python class
-   * refuses it.
+   * Creates a new object of the Python class of this object by calling the class
+   * with no arguments. Returns a vtkPythonDataObject for an object created in
+   * C++. If the call fails, reports an error and also returns a
+   * vtkPythonDataObject, which a filter that requires the Python class then
+   * rejects.
    */
   vtkObjectBase* NewInstanceInternal() const override;
 
