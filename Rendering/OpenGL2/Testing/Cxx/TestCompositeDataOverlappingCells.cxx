@@ -17,7 +17,7 @@
 
 #include <vtkLogger.h>
 #include <vtkRegressionTestImage.h>
-#include <vtkTesting.h>
+#include <vtkTestUtilities.h>
 
 /**
  * The purpose of this test is to make sure that we always have the same image produced by the
@@ -28,14 +28,17 @@ int TestCompositeDataOverlappingCells(int argc, char* argv[])
 {
   vtkDebugWithObjectMacro(nullptr, "Load the multiblock.");
 
-  vtkNew<vtkTesting> testing;
-  testing->AddArguments(argc, argv);
-
-  std::string filename = testing->GetDataRoot();
-  filename += "/Data/overlap_faces.vtm";
+  // Expand all dependent files too so that WASM sandbox receives them.
+  for (const char* block : { "Data/overlap_faces/overlap_faces_0_0.vtp",
+         "Data/overlap_faces/overlap_faces_1_0.vtp", "Data/overlap_faces/overlap_faces_2_0.vtp" })
+  {
+    delete[] vtkTestUtilities::ExpandDataFileName(argc, argv, block);
+  }
+  char* fileName = vtkTestUtilities::ExpandDataFileName(argc, argv, "Data/overlap_faces.vtm");
 
   vtkNew<vtkXMLMultiBlockDataReader> reader;
-  reader->SetFileName(filename.c_str());
+  reader->SetFileName(fileName);
+  delete[] fileName;
   reader->Update();
 
   vtkDebugWithObjectMacro(nullptr, "Setup everything to be able to render with VTK this data");
