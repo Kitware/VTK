@@ -768,7 +768,6 @@ Rendering/OpenGL2/vtkIOSRenderWindow.h
 Rendering/OpenGL2/vtkOpenGLArrayTextureBufferAdapter.h
 Rendering/OpenGL2/vtkOpenGLArrayTextureBufferCache.h
 Rendering/OpenGL2/vtkOpenGLBatchedPolyDataMapper.h
-Rendering/OpenGL2/vtkOpenGLBillboardTextActor3D.h
 Rendering/OpenGL2/vtkOpenGLBufferObject.h
 Rendering/OpenGL2/vtkOpenGLCellToVTKCellMap.h
 Rendering/OpenGL2/vtkOpenGLCompositePolyDataMapperDelegator.h
@@ -872,12 +871,12 @@ Rendering/WebGPU/vtkWebGPUComputeRenderBuffer.h
 Rendering/WebGPU/vtkWebGPUComputeRenderTexture.h
 Rendering/WebGPU/vtkWebGPUComputeTexture.h
 Rendering/WebGPU/vtkWebGPUComputeTextureView.h
+Rendering/WebGPU/vtkWebGPUContextActor.h
+Rendering/WebGPU/vtkWebGPUContextDevice2D.h
 Rendering/WebGPU/vtkWebGPUDeepFramebuffer.h
 Rendering/WebGPU/vtkWebGPUHelpers.h
 Rendering/WebGPU/vtkWebGPUProcTable.h
 Rendering/WebGPU/vtkWebGPUUniforms.h
-Rendering/WebGPU/vtkWebGPUContextDevice2D.h
-Rendering/WebGPU/vtkWebGPUContextActor.h
 Rendering/WebXR/vtkWebXR.h
 Rendering/WebXR/vtkWebXRUtilities.h
 Views/Infovis/vtkApplyColors.h
