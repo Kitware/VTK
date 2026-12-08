@@ -18,13 +18,18 @@
 #include "vtkActor.h"
 #include "vtkCamera.h"
 #include "vtkCellArray.h"
+#include "vtkImageData.h"
 #include "vtkLogger.h"
 #include "vtkNew.h"
+#include "vtkPlaneSource.h"
+#include "vtkPointData.h"
 #include "vtkPoints.h"
 #include "vtkPolyData.h"
 #include "vtkPolyDataMapper.h"
 #include "vtkRenderWindow.h"
 #include "vtkRenderer.h"
+#include "vtkTexture.h"
+#include "vtkUnsignedCharArray.h"
 #include "vtkWebGPURenderer.h"
 
 namespace
@@ -50,6 +55,19 @@ vtkSmartPointer<vtkActor> CreateTriangle(
   actor->SetMapper(mapper);
 
   return actor;
+}
+
+//------------------------------------------------------------------------------
+vtkSmartPointer<vtkImageData> CreateImage(int size, unsigned char value)
+{
+  auto image = vtkSmartPointer<vtkImageData>::New();
+  image->SetDimensions(size, size, 1);
+  vtkNew<vtkUnsignedCharArray> colors;
+  colors->SetNumberOfComponents(3);
+  colors->SetNumberOfTuples(static_cast<vtkIdType>(size) * size);
+  colors->Fill(value);
+  image->GetPointData()->SetScalars(colors);
+  return image;
 }
 
 //------------------------------------------------------------------------------
@@ -193,6 +211,40 @@ int TestRenderBundleReuse(int, char*[])
     return EXIT_FAILURE;
   }
   if (!RenderAndCheck(renWin, webgpuRenderer, false, 1, "steady state after removing a prop"))
+  {
+    return EXIT_FAILURE;
+  }
+
+  // Replacing a texture's input rebuilds the actor's bind group, which the recorded bundle
+  // still references: the bundle must be re-recorded once, then reused.
+  auto firstImage = CreateImage(8, 0);
+  auto secondImage = CreateImage(16, 255);
+  vtkNew<vtkTexture> texture;
+  texture->SetInputData(firstImage);
+  vtkNew<vtkPlaneSource> plane;
+  plane->SetCenter(0, 0.25, -3);
+  vtkNew<vtkPolyDataMapper> planeMapper;
+  planeMapper->SetInputConnection(plane->GetOutputPort());
+  vtkNew<vtkActor> texturedPlane;
+  texturedPlane->SetMapper(planeMapper);
+  texturedPlane->SetTexture(texture);
+  renderer->AddActor(texturedPlane);
+  if (!RenderAndCheck(renWin, webgpuRenderer, true, 2, "adding a textured prop"))
+  {
+    return EXIT_FAILURE;
+  }
+  if (!RenderAndCheck(renWin, webgpuRenderer, false, 2, "steady state with a texture"))
+  {
+    return EXIT_FAILURE;
+  }
+  texture->SetInputData(secondImage);
+  if (!RenderAndCheck(
+        renWin, webgpuRenderer, true, 2, "replacing a texture input re-records the bundle"))
+  {
+    return EXIT_FAILURE;
+  }
+  if (!RenderAndCheck(
+        renWin, webgpuRenderer, false, 2, "steady state after replacing a texture input"))
   {
     return EXIT_FAILURE;
   }
