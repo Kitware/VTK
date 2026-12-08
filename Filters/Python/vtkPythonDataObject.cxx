@@ -12,6 +12,7 @@
 #include "vtkSmartPyObject.h"
 
 #include <sstream>
+#include <string>
 
 VTK_ABI_NAMESPACE_BEGIN
 vtkStandardNewMacro(vtkPythonDataObject);
@@ -46,6 +47,25 @@ private:
   PyObject* Value = nullptr;
   PyObject* Traceback = nullptr;
 };
+
+// The text of a Python str, or false if `obj` is null or not a str. PyUnicode_AsUTF8
+// is not in the limited API before Python 3.13, so the text is copied out of the
+// UTF-8 encoded bytes instead. Called with the GIL held.
+bool TextOf(PyObject* obj, std::string& text)
+{
+  if (!obj)
+  {
+    return false;
+  }
+  vtkSmartPyObject bytes(PyUnicode_AsUTF8String(obj));
+  const char* data = bytes ? PyBytes_AsString(bytes) : nullptr;
+  if (!data)
+  {
+    return false;
+  }
+  text = data;
+  return true;
+}
 
 // The Python object of `self` and the hook `name` of its class, or false if the
 // class defines none (a vtkPythonDataObject made in C++ defines none). Called
@@ -123,8 +143,8 @@ void vtkPythonDataObject::PrintSelf(ostream& os, vtkIndent indent)
   vtkSmartPyObject pyindent(PyUnicode_FromString(text.str().c_str()));
   vtkSmartPyObject args(PyTuple_Pack(1, pyindent.GetPointer()));
   vtkSmartPyObject result(PyObject_Call(method, args, nullptr));
-  const char* printed = result ? PyUnicode_AsUTF8(result) : nullptr;
-  if (printed)
+  std::string printed;
+  if (TextOf(result, printed))
   {
     os << printed;
   }
@@ -174,21 +194,19 @@ void vtkPythonDataObject::FindPythonClass()
     vtkSmartPyObject name(PyObject_GetAttrString(base, "__name__"));
     vtkSmartPyObject qualname(PyObject_GetAttrString(base, "__qualname__"));
     vtkSmartPyObject module(PyObject_GetAttrString(base, "__module__"));
-    const char* nameText = name ? PyUnicode_AsUTF8(name) : nullptr;
-    const char* qualnameText = qualname ? PyUnicode_AsUTF8(qualname) : nullptr;
-    const char* moduleText = module ? PyUnicode_AsUTF8(module) : nullptr;
-    if (!nameText || !qualnameText || !moduleText)
+    std::string nameText, qualnameText, moduleText;
+    if (!TextOf(name, nameText) || !TextOf(qualname, qualnameText) || !TextOf(module, moduleText))
     {
       continue;
     }
-    std::string typeName = std::string(moduleText) + "." + qualnameText;
+    std::string typeName = moduleText + "." + qualnameText;
     if (base == reinterpret_cast<PyObject*>(type))
     {
       this->PythonClassName = nameText;
       this->PythonTypeName = typeName;
     }
     // A name that is also a wrapped C++ class's means that class.
-    if (!vtkPythonUtil::FindClassTypeObject(nameText))
+    if (!vtkPythonUtil::FindClassTypeObject(nameText.c_str()))
     {
       this->PythonTypeNames.emplace_back(nameText);
     }
