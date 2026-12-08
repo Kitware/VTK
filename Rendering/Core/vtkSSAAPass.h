@@ -18,6 +18,9 @@
  * As the filter is separable, it first blurs the image horizontally and then
  * vertically. This reduces the number of texture samples taken.
  *
+ * The rendering backends provide the implementation through the object factory, so a subclass
+ * derives from the class of a backend, such as vtkOpenGLClearRGBPass or vtkWebGPUClearRGBPass.
+ *
  * @sa
  * vtkRenderPass
  */
@@ -41,9 +44,10 @@ public:
 
   /**
    * Perform rendering according to a render state \p s.
+   * The rendering backends implement it. This class renders nothing and warns once.
    * \pre s_exists: s!=0
    */
-  void Render(const vtkRenderState*) override { vtkErrorMacro("vtkSSAAPass::Render"); };
+  void Render(const vtkRenderState* s) override;
 
   /**
    * Release graphics resources and ask components to release their own
@@ -107,6 +111,9 @@ private:
 
   int ColorFormat = 0; // OpenGL framebuffer color texture format
   int DepthFormat = 0; // OpenGL framebuffer depth texture format
+
+  // VTK_DEPRECATED_IN_9_8_0 Remove with the warning in Render().
+  bool WarnedAboutMissingImplementation = false; // Warn once, not on every frame
 };
 
 VTK_ABI_NAMESPACE_END

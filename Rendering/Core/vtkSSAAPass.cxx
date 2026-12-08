@@ -32,6 +32,21 @@ void vtkSSAAPass::PrintSelf(ostream& os, vtkIndent indent)
 }
 
 //------------------------------------------------------------------------------
+void vtkSSAAPass::Render(const vtkRenderState*)
+{
+  // VTK_DEPRECATED_IN_9_8_0 Remove this warning and WarnedAboutMissingImplementation. It helps
+  // subclasses written for VTK 9.7 find the class of the backend to derive from.
+  if (!this->WarnedAboutMissingImplementation)
+  {
+    vtkWarningMacro(<< "Nothing is rendered: the rendering backends implement vtkSSAAPass. "
+                       "Create it with vtkSSAAPass::New(), and derive subclasses from the "
+                       "class of a backend, such as vtkOpenGLSSAAPass or "
+                       "vtkWebGPUSSAAPass.");
+    this->WarnedAboutMissingImplementation = true;
+  }
+}
+
+//------------------------------------------------------------------------------
 // Description:
 // Release graphics resources and ask components to release their own
 // resources.
