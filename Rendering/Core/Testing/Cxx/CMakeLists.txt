@@ -155,6 +155,7 @@ set(cxx_tests
   TestReadPixels.cxx,NO_DATA,NO_VALID
   TestRemoveActors.cxx,NO_DATA,NO_VALID
   TestRenderLinesAsTubes.cxx
+  TestRenderPassMissingBackend.cxx,NO_DATA,NO_VALID
   TestRenderPointsAsSpheres.cxx,NO_DATA
   TestRendererLayersClear.cxx,NO_DATA,NO_VALID
   TestResetCameraModelTransformMatrix.cxx,NO_DATA,NO_VALID
