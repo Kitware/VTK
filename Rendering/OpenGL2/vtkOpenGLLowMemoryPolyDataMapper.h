@@ -282,6 +282,23 @@ protected:
 
   /// @name Last render information used to check whether shader program needs an update.
   vtkNew<vtkInformation> LastRenderPassInfo;
+
+  /// @name Shader state for a set of render passes. It allows switching between render passes that
+  /// alter the shaders without rebuilding them each time
+  struct ShaderVariant
+  {
+    vtkNew<vtkInformation> RenderPasses;
+    vtkSmartPointer<vtkShaderProgram> ShaderProgram;
+    bool ShaderProgramBuilt = false;
+    vtkTimeStamp ShaderBuildTimeStamp;
+  };
+
+  /// @name Shader state for the other sets of render passes the mapper has been used with
+  std::vector<ShaderVariant> ShaderVariants;
+
+  /// @name Swap the active shader state for the one matching the given render passes
+  void SwitchShaderVariant(vtkInformation* info);
+
   int LastSelectionState = vtkHardwareSelector::MIN_KNOWN_PASS - 1;
   vtkTimeStamp RenderTimeStamp;
   vtkTimeStamp SelectionStateTimeStamp;

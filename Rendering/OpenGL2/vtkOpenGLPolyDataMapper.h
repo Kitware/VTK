@@ -10,9 +10,10 @@
 #ifndef vtkOpenGLPolyDataMapper_h
 #define vtkOpenGLPolyDataMapper_h
 
-#include "vtkInformation.h"  // for prim struct
-#include "vtkNew.h"          // For vtkNew
-#include "vtkOpenGLHelper.h" // used for ivars
+#include "vtkInformation.h"             // for prim struct
+#include "vtkNew.h"                     // For vtkNew
+#include "vtkOpenGLHelper.h"            // used for ivars
+#include "vtkOpenGLVertexArrayObject.h" // For vtkOpenGLVertexArrayObject
 #include "vtkPolyDataMapper.h"
 #include "vtkRenderingOpenGL2Module.h" // For export macro
 #include "vtkShader.h"                 // for methods
@@ -413,8 +414,37 @@ protected:
     // Note: Do not dereference the pointers held by this object. There is no
     // guarantee that they are still valid!
     vtkNew<vtkInformation> LastRenderPassInfo;
+
+    /**
+     * Shader state of a vtkOpenGLHelper for a given set of render passes.
+     * It allows switching between render passes that alter the shaders
+     * without rebuilding them each time.
+     */
+    struct shaderVariant
+    {
+      /**
+       * Swap the shader state with the one of the helper.
+       */
+      void Swap(vtkOpenGLHelper& cellBO);
+
+      vtkNew<vtkInformation> RenderPasses;
+      vtkShaderProgram* Program = nullptr;
+      vtkSmartPointer<vtkOpenGLVertexArrayObject> VAO =
+        vtkSmartPointer<vtkOpenGLVertexArrayObject>::New();
+      vtkTimeStamp ShaderSourceTime;
+      vtkTimeStamp AttributeUpdateTime;
+      unsigned int ShaderChangeValue = 0;
+    };
+
+    // Cache of shader variants for different sets of render passes
+    std::vector<shaderVariant> ShaderVariants;
   };
   std::map<const vtkOpenGLHelper*, primitiveInfo> PrimitiveInfo;
+
+  /**
+   * Swap the shader state held by cellBO for the one matching the render passes.
+   */
+  void SwitchShaderVariant(vtkOpenGLHelper& cellBO, vtkInformation* info);
 
   bool PointPicking;
   int LastSelectionState;

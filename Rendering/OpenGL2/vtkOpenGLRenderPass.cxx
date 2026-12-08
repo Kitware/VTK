@@ -109,4 +109,39 @@ void vtkOpenGLRenderPass::PostRenderProp(vtkProp* prop)
     }
   }
 }
+
+//------------------------------------------------------------------------------
+bool vtkOpenGLRenderPass::HaveSameRenderPasses(vtkInformation* info1, vtkInformation* info2)
+{
+  auto numberOfRenderPasses = [](vtkInformation* info)
+  { return info ? info->Length(vtkOpenGLRenderPass::RenderPasses()) : 0; };
+
+  const int numRenderPasses = numberOfRenderPasses(info1);
+  if (numRenderPasses != numberOfRenderPasses(info2))
+  {
+    return false;
+  }
+  for (int i = 0; i < numRenderPasses; ++i)
+  {
+    if (info1->Get(vtkOpenGLRenderPass::RenderPasses(), i) !=
+      info2->Get(vtkOpenGLRenderPass::RenderPasses(), i))
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
+//------------------------------------------------------------------------------
+void vtkOpenGLRenderPass::CopyRenderPasses(vtkInformation* source, vtkInformation* dest)
+{
+  if (source)
+  {
+    dest->CopyEntry(source, vtkOpenGLRenderPass::RenderPasses());
+  }
+  else
+  {
+    dest->Remove(vtkOpenGLRenderPass::RenderPasses());
+  }
+}
 VTK_ABI_NAMESPACE_END

@@ -291,9 +291,48 @@ void vtkOpenGLLowMemoryPolyDataMapper::ReleaseGraphicsResources(vtkWindow* windo
     this->InternalColorTexture->ReleaseGraphicsResources(window);
   }
   this->ReleaseResources(window);
+  this->ShaderVariants.clear();
   this->TimerQuery->ReleaseGraphicsResources();
   // Reset the render timestamp so that the next render will update the buffers.
   this->RenderTimeStamp = vtkTimeStamp();
+}
+
+//------------------------------------------------------------------------------
+void vtkOpenGLLowMemoryPolyDataMapper::SwitchShaderVariant(vtkInformation* info)
+{
+  if (vtkOpenGLRenderPass::HaveSameRenderPasses(info, this->LastRenderPassInfo))
+  {
+    return;
+  }
+
+  auto SwapShaderVariant = [&](ShaderVariant& variant)
+  {
+    std::swap(this->ShaderProgram, variant.ShaderProgram);
+    std::swap(this->ShaderProgramBuilt, variant.ShaderProgramBuilt);
+    std::swap(this->ShaderBuildTimeStamp, variant.ShaderBuildTimeStamp);
+    vtkOpenGLRenderPass::CopyRenderPasses(this->LastRenderPassInfo, variant.RenderPasses);
+    vtkOpenGLRenderPass::CopyRenderPasses(info, this->LastRenderPassInfo);
+  };
+
+  // Look for the shader state built for these render passes
+  for (auto& variant : this->ShaderVariants)
+  {
+    if (vtkOpenGLRenderPass::HaveSameRenderPasses(info, variant.RenderPasses))
+    {
+      SwapShaderVariant(variant);
+      return;
+    }
+  }
+
+  // Clear the existing shader variants if we have reached the maximum allowed
+  constexpr size_t maxVariants = 8;
+  if (this->ShaderVariants.size() >= maxVariants)
+  {
+    this->ShaderVariants.clear();
+  }
+
+  ShaderVariant& variant = this->ShaderVariants.emplace_back();
+  SwapShaderVariant(variant);
 }
 
 //------------------------------------------------------------------------------
@@ -498,6 +537,7 @@ void vtkOpenGLLowMemoryPolyDataMapper::RenderPieceStart(vtkRenderer* renderer, v
     this->UpdateMaximumPointCellIds(renderer, actor);
   }
   this->UpdatePBRStateCache(renderer, actor);
+  this->SwitchShaderVariant(actor->GetPropertyKeys());
   if (!this->IsShaderUpToDate(renderer, actor))
   {
     this->UpdateShaders(renderer, actor);

@@ -36,7 +36,7 @@ public:
     vtksysMD5_Initialize(this->md5);
     for (const auto& content : contents)
     {
-      if (content)
+      if (content && content[0] != '\0')
       {
         vtksysMD5_Append(this->md5, reinterpret_cast<const unsigned char*>(content),
           static_cast<int>(strlen(content)));

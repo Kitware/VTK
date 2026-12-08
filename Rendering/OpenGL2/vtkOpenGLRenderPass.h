@@ -20,6 +20,7 @@
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkAbstractMapper;
+class vtkInformation;
 class vtkInformationObjectBaseVectorKey;
 class vtkProp;
 class vtkShaderProgram;
@@ -64,6 +65,18 @@ public:
    * \ingroup InformationKeys
    */
   static vtkInformationObjectBaseVectorKey* RenderPasses();
+
+  /**
+   * Check if both information objects have the same render passes.
+   */
+  static bool HaveSameRenderPasses(vtkInformation* info1, vtkInformation* info2);
+
+  /**
+   * Copy the render passes from the source information object to the destination
+   * information object.
+   * If the source is nullptr, the render passes are removed from the destination.
+   */
+  static void CopyRenderPasses(vtkInformation* source, vtkInformation* dest);
 
   /**
    * Number of active draw buffers.
