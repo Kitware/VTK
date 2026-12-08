@@ -109,42 +109,20 @@ public:
 
   void RenderPiece(vtkRenderer* renderer, vtkActor* actor) override
   {
-    auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(renderer->GetRenderWindow());
-    auto* wgpuConfiguration = wgpuRenderWindow->GetWGPUConfiguration();
-
-    const std::string label = "InstanceProperties-" + this->CurrentInput->GetObjectDescription();
-    if (this->InstancePropertiesBuffer == nullptr)
-    {
-      this->InstancePropertiesBuffer = vtkWebGPU::Buffer::Acquire(wgpuConfiguration->CreateBuffer(
-        vtkWebGPUConfiguration::Align(sizeof(InstanceProperties), 16),
-        static_cast<WGPUBufferUsage>(WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst),
-        /*mappedAtCreation=*/false, label.c_str()));
-      // Rebuild pipeline and bindgroups when buffer is re-created.
-      this->RebuildGraphicsPipelines = true;
-    }
-
-    auto* wgpuRenderer = vtkWebGPURenderer::SafeDownCast(renderer);
-    switch (wgpuRenderer->GetRenderStage())
-    {
-      case vtkWebGPURenderer::RenderStageEnum::SyncDeviceResources:
-        this->UpdateInstanceAttributeBuffers(wgpuConfiguration);
-        // Invalidate the render bundle when glyph structures have been rebuilt.
-        // This is needed because the bundle encodes draw calls with instance counts
-        // that may have changed. Buffer size alignment can mask small changes in
-        // NumberOfGlyphPoints, so we use the build timestamp for a robust check.
-        if (this->GlyphStructuresBuildTime > this->LastBundleGlyphBuildTime)
-        {
-          wgpuRenderer->InvalidateBundle();
-          this->LastBundleGlyphBuildTime = this->GlyphStructuresBuildTime;
-        }
-        break;
-      default:
-        break;
-    }
     this->Superclass::RenderPiece(renderer, actor);
-    if (this->PickingAttributesModified)
+    auto* wgpuRenderer = vtkWebGPURenderer::SafeDownCast(renderer);
+    if (wgpuRenderer->GetRenderStage() == vtkWebGPURenderer::RenderStageEnum::SyncDeviceResources &&
+      this->GlyphStructuresBuildTime > this->LastBundleGlyphBuildTime)
     {
-      this->UpdateInstancePropertiesBuffer(wgpuConfiguration);
+      // Bundles record the instance count, which can change without resizing a buffer.
+      wgpuRenderer->InvalidateBundle();
+      this->LastBundleGlyphBuildTime = this->GlyphStructuresBuildTime;
+    }
+    if (this->PickingAttributesModified && this->InstancePropertiesBuffer)
+    {
+      auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(renderer->GetRenderWindow());
+      this->UpdateInstancePropertiesBuffer(wgpuRenderWindow->GetWGPUConfiguration());
+      this->PickingAttributesModified = false;
     }
   }
 
@@ -428,6 +406,22 @@ protected:
     auto entry = bindingInit.GetAsBinding();
     entries.emplace_back(entry);
     return entries;
+  }
+
+  void UpdateMeshGeometryBuffers(vtkWebGPUConfiguration* wgpuConfiguration) override
+  {
+    this->Superclass::UpdateMeshGeometryBuffers(wgpuConfiguration);
+    if (!this->InstancePropertiesBuffer)
+    {
+      const std::string label = "InstanceProperties-" + this->CurrentInput->GetObjectDescription();
+      this->InstancePropertiesBuffer = vtkWebGPU::Buffer::Acquire(wgpuConfiguration->CreateBuffer(
+        vtkWebGPUConfiguration::Align(sizeof(InstanceProperties), 16),
+        static_cast<WGPUBufferUsage>(WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst),
+        /*mappedAtCreation=*/false, label.c_str()));
+      this->RebuildGraphicsPipelines = true;
+      this->PickingAttributesModified = true;
+    }
+    this->UpdateInstanceAttributeBuffers(wgpuConfiguration);
   }
 
   void UpdateInstanceAttributeBuffers(vtkSmartPointer<vtkWebGPUConfiguration> wgpuConfiguration)

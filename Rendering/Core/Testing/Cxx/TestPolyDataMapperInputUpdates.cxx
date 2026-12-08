@@ -4,8 +4,11 @@
 #include "vtkActor.h"
 #include "vtkCamera.h"
 #include "vtkCullerCollection.h"
+#include "vtkGlyph3DMapper.h"
+#include "vtkMultiBlockDataSet.h"
 #include "vtkNew.h"
 #include "vtkPlaneSource.h"
+#include "vtkPoints.h"
 #include "vtkPolyData.h"
 #include "vtkPolyDataMapper.h"
 #include "vtkProperty.h"
@@ -96,5 +99,25 @@ int TestPolyDataMapperInputUpdates(int, char*[])
   ok &= CheckPlane(window, -1, "empty input");
   mapper->SetInputData(left);
   ok &= CheckPlane(window, Left, "restored input");
+
+  vtkNew<vtkPoints> points;
+  points->InsertNextPoint(0.0, 0.0, 0.0);
+  vtkNew<vtkPolyData> glyphInput;
+  glyphInput->SetPoints(points);
+  vtkNew<vtkMultiBlockDataSet> glyph;
+  glyph->SetBlock(0, MakePlane(0.5));
+  vtkNew<vtkMultiBlockDataSet> sources;
+  sources->SetBlock(0, glyph);
+  vtkNew<vtkGlyph3DMapper> glyphMapper;
+  glyphMapper->SetInputData(glyphInput);
+  glyphMapper->SetSourceTableTree(sources);
+  glyphMapper->UseSourceTableTreeOn();
+  actor->SetMapper(glyphMapper);
+  ok &= CheckPlane(window, Right, "composite glyph");
+  // Changing the scale also replaces the shallow-copied leaves of the composite source.
+  glyphMapper->SetScaleFactor(1.5);
+  ok &= CheckPlane(window, Right, "scaled composite glyph");
+  glyph->SetBlock(0, left);
+  ok &= CheckPlane(window, Left, "replaced glyph source mesh");
   return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }
