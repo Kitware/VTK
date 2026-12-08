@@ -21,7 +21,10 @@
 #include "vtkRenderWindow.h"
 #include "vtkRenderWindowInteractor.h"
 #include "vtkRenderer.h"
+
+#if VTK_MODULE_ENABLE_VTK_RenderingOpenGL2
 #include "vtkTextureObject.h"
+#endif
 
 #include "vtkRenderStepsPass.h"
 #include "vtkSSAAPass.h"
@@ -54,7 +57,9 @@ int TestSSAAPass(int argc, char* argv[])
   // to the basicPasses
   vtkNew<vtkSSAAPass> ssaa;
   ssaa->SetDelegatePass(basicPasses);
+#if VTK_MODULE_ENABLE_VTK_RenderingOpenGL2
   ssaa->SetColorFormat(vtkTextureObject::Float16);
+#endif
 
   // tell the renderer to use our render pass pipeline
   renderer->SetPass(ssaa);
