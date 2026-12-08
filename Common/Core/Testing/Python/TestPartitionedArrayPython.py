@@ -839,6 +839,54 @@ def test_per_block_results():
             assert_array_almost_equal(got, numpy.mean(block, axis=0))
 
 
+def test_per_block_results_with_tuples():
+    """Per-block results pair with the blocks of a partitioned array, even
+    when they are as long as its tuples: the means of 3-component tuples in
+    2 blocks hold 6 values, as many as 6 tuples. A per-block result goes
+    with the components of its block, also in a block with 3 tuples."""
+    from vtkmodules.util import functions
+    values = list(numpy.arange(18.0) ** 2)
+    for sizes in ((4, 2), (3, 2, 1), (6,)):
+        p = _split(values, sizes, 3)
+        blocks = [numpy.asarray(b) for b in p.arrays]
+        for axis in (None, 0):
+            means = functions.mean_per_block(p, axis=axis)
+            expected = [b - numpy.mean(b, axis=axis) for b in blocks]
+            for label, result in (("operator", p - means),
+                                  ("ufunc", numpy.subtract(p, means))):
+                check(isinstance(result, VTKPartitionedArray),
+                      f"{label} {sizes} axis={axis}: partitioned")
+                for got, block in zip(result.arrays, expected):
+                    assert_array_almost_equal(got, block)
+            for got, block in zip((means - p).arrays, expected):
+                assert_array_almost_equal(got, -block)
+        # A where= mask goes with the components too.
+        means = functions.mean_per_block(p, axis=0)
+        where = numpy.array([True, False, True])
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)  # where without out
+            result = numpy.subtract(p, means, where=where)
+        for got, block in zip(result.arrays, blocks):
+            assert_array_almost_equal(numpy.asarray(got)[:, where],
+                                      (block - numpy.mean(block, axis=0))[:, where])
+        # Results computed from per-block results are per-block results too.
+        means = functions.mean_per_block(p, axis=0)
+        twice = means * 2
+        for got, block in zip((p - twice / 2).arrays, blocks):
+            assert_array_almost_equal(got, block - numpy.mean(block, axis=0))
+        for got, block in zip((p - numpy.negative(-means)).arrays, blocks):
+            assert_array_almost_equal(got, block - numpy.mean(block, axis=0))
+        # An array that isn't partitioned goes to every block whole.
+        shifted = means - numpy.array([1.0, 2.0, 3.0])
+        for got, block in zip(shifted.arrays, blocks):
+            assert_array_almost_equal(got, numpy.mean(block, axis=0) - [1.0, 2.0, 3.0])
+    # A partitioned array split differently, with as many tuples, pairs by
+    # tuple.
+    a = _split(values, (4, 2), 3)
+    b = _split(values, (2, 4), 3)
+    assert_array_equal(numpy.asarray(a + b), 2 * numpy.reshape(values, (6, 3)))
+
+
 def test_operands_like_one_array():
     """Operands of every kind give what they give with one array."""
     # Blocks that are plain ndarrays, as where() makes: one value per tuple
@@ -965,6 +1013,7 @@ test_setitem_scalar_and_1d_blocks()
 test_operators_match_one_array()
 test_operators_with_none_array()
 test_per_block_results()
+test_per_block_results_with_tuples()
 test_operands_like_one_array()
 test_operators_keep_implicit_arrays()
 test_operands_like_one_array_more()

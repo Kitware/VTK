@@ -58,14 +58,55 @@ def _same_blocks(a, b):
             and [_block_len(x) for x in a.arrays] == [_block_len(x) for x in b.arrays])
 
 
+def _is_per_block(array):
+    """Whether array holds per-block results, as the *_per_block() functions
+    of vtkmodules.util.functions return them: a block holds values for its
+    whole block, such as the sums of its tuples, not values per tuple."""
+    return isinstance(array, VTKPartitionedArray) and array._per_block
+
+
+def _mark_per_block(array):
+    """Mark a partitioned array as holding per-block results. Returns it."""
+    if isinstance(array, VTKPartitionedArray):
+        array._per_block = True
+    return array
+
+
 def _per_block_results(a, b):
-    """Whether two partitioned arrays have as many blocks but not as many
-    tuples. Lining them up by tuple has no meaning then: they are per-block
-    results (a block of sum_per_block() holds the sums of one block, one of
-    count_per_block() its count), which pair block by block."""
-    return (len(a.arrays) == len(b.arrays)
-            and _builtin_sum(_block_len(x) for x in a.arrays)
-            != _builtin_sum(_block_len(x) for x in b.arrays))
+    """Whether two partitioned arrays pair block by block: one of them holds
+    per-block results (a block of sum_per_block() holds the sums of one
+    block, one of count_per_block() its count) and they have as many blocks.
+    Their lengths can't tell: the per-block means of 3-component tuples in 2
+    blocks are as long as 6 tuples."""
+    return ((_is_per_block(a) or _is_per_block(b))
+            and len(a.arrays) == len(b.arrays))
+
+
+def _with_ndim(block, ndim):
+    """A block given leading dimensions of size 1 up to ndim. Paired with
+    per-block results, a block's operator then broadcasts as numpy does: it
+    would pair a 1-D operand as long as its tuples with the tuples, so the
+    means of a 3-tuple block would go with its tuples, not its components."""
+    shape = _block_shape(block)
+    if len(shape) >= ndim:
+        return block
+    return numpy.asanyarray(block).reshape((1,) * (ndim - len(shape)) + shape)
+
+
+def _pair_per_block(blocks, op):
+    """op applied to the blocks of each block index, given as many
+    dimensions as numpy would give them; NoneArray where any is NoneArray."""
+    res = []
+    for group in zip(*blocks):
+        if _builtin_any(b is NoneArray for b in group):
+            res.append(NoneArray)
+            continue
+        ndim = _builtin_max(len(_block_shape(b)) for b in group)
+        group = [_with_ndim(b, ndim) for b in group]
+        group[0] = _with_mask_support(group[0], next(
+            (b for b in group[1:] if isinstance(b, numpy.ma.MaskedArray)), None))
+        res.append(op(*group))
+    return res
 
 
 def _as_operand(value):
@@ -147,28 +188,6 @@ def _operand_dtype(operand):
     return dtype if dtype is not None else numpy.asarray(operand).dtype
 
 
-# The numpy ufunc for each Python operator the partitioned array implements.
-_OPERATOR_UFUNCS = {
-    operator.add: numpy.add,
-    operator.sub: numpy.subtract,
-    operator.mul: numpy.multiply,
-    operator.truediv: numpy.true_divide,
-    operator.floordiv: numpy.floor_divide,
-    operator.mod: numpy.remainder,
-    operator.pow: numpy.power,
-    operator.lshift: numpy.left_shift,
-    operator.rshift: numpy.right_shift,
-    operator.and_: numpy.bitwise_and,
-    operator.xor: numpy.bitwise_xor,
-    operator.or_: numpy.bitwise_or,
-    operator.lt: numpy.less,
-    operator.le: numpy.less_equal,
-    operator.eq: numpy.equal,
-    operator.ne: numpy.not_equal,
-    operator.ge: numpy.greater_equal,
-    operator.gt: numpy.greater,
-}
-
 # Save builtins before they are shadowed by the override functions below.
 _builtin_min = min
 _builtin_max = max
@@ -197,6 +216,10 @@ class VTKPartitionedArray(object):
     # Class-level default so _set_dataset() can read the holder before
     # __init__ has assigned one.
     _dataset = None
+
+    # Whether this holds per-block results; the *_per_block() functions of
+    # vtkmodules.util.functions set it. See _per_block_results().
+    _per_block = False
 
     def __init__(self, arrays = None, dataset = None, name = None,
                  association = None):
@@ -608,8 +631,22 @@ class VTKPartitionedArray(object):
             return VTKPartitionedArray(
                 res, dataset=self.dataset, association=self.association)
 
-        if (isinstance(other, VTKPartitionedArray) and not _same_blocks(self, other)
-                and not _per_block_results(self, other)):
+        # Per-block results pair block by block, and any operand that isn't
+        # partitioned goes whole to every block of per-block results. The
+        # result holds per-block results if all the partitioned operands do,
+        # as the sums divided by the counts in mean_per_block().
+        if isinstance(other, VTKPartitionedArray) and _per_block_results(self, other):
+            res = finish(_pair_per_block(
+                (other.arrays, self._arrays) if reverse else (self._arrays, other.arrays), op))
+            return (_mark_per_block(res)
+                    if _is_per_block(self) and _is_per_block(other) else res)
+        if _is_per_block(self) and not isinstance(other, VTKPartitionedArray):
+            other = _as_operand(other)
+            others = [other] * len(self._arrays)
+            return _mark_per_block(finish(_pair_per_block(
+                (others, self._arrays) if reverse else (self._arrays, others), op)))
+
+        if isinstance(other, VTKPartitionedArray) and not _same_blocks(self, other):
             # Partitioned differently: line its tuples up with these blocks.
             other = numpy.asanyarray(other)
         if isinstance(other, VTKPartitionedArray):
@@ -723,8 +760,9 @@ class VTKPartitionedArray(object):
         partitioned."""
         res = [ufunc(a) if a is not NoneArray else NoneArray
                for a in self._arrays]
-        return VTKPartitionedArray(
+        result = VTKPartitionedArray(
             res, dataset=self.dataset, association=self.association)
+        return _mark_per_block(result) if _is_per_block(self) else result
 
     # Unary
     def __neg__(self):              return self._unop(numpy.negative)
@@ -751,8 +789,9 @@ class VTKPartitionedArray(object):
                     res.append(NoneArray)
                 else:
                     res.append(a.astype(dtype))
-        return VTKPartitionedArray(
+        result = VTKPartitionedArray(
             res, dataset = self.dataset, association = self.association)
+        return _mark_per_block(result) if _is_per_block(self) else result
 
     # ------------------------------------------------------------------
     # Properties
@@ -999,10 +1038,11 @@ class VTKPartitionedArray(object):
             shp = getattr(input_, "shape", None)
             return tuple(shp) if shp is not None else numpy.shape(input_)
 
-        # Per-block results pair block by block, with any other operand
-        # going whole to every block.
-        per_block = _builtin_any(isinstance(i, type(self)) and _per_block_results(self, i)
-                                 for i in inputs)
+        # Per-block results pair block by block, with any operand that isn't
+        # partitioned going whole to every block. The result holds per-block
+        # results if all the partitioned inputs do.
+        partitioned = [i for i in inputs if isinstance(i, type(self))]
+        per_block = _builtin_any(_per_block_results(self, i) for i in partitioned)
         result_shape = None
         if not per_block:
             result_shape = numpy.broadcast_shapes(*(whole_shape(i) for i in inputs))
@@ -1037,6 +1077,19 @@ class VTKPartitionedArray(object):
         where = kwargs.get('where', True)
         splitted_where = (None if numpy.isscalar(where)
                           else process_input(_as_operand(where)))
+
+        if per_block:
+            # A where= mask is paired like an input, as numpy broadcasts it.
+            def apply(*group):
+                if splitted_where is None:
+                    return ufunc(*group, **kwargs)
+                return ufunc(*group[:-1], **dict(kwargs, where=group[-1]))
+            blocks = splitted_inputs + ([] if splitted_where is None else [splitted_where])
+            result = self.__class__(_pair_per_block(blocks, apply),
+                                    dataset=self.dataset, association=self.association)
+            if _builtin_all(_is_per_block(i) for i in partitioned):
+                _mark_per_block(result)
+            return result
 
         results = []
         for i in range(num_chunks):
@@ -1764,8 +1817,9 @@ def copy(array, **kwargs):
                 res.append(numpy.copy(a, **kwargs))
             else:
                 res.append(NoneArray)
-        return VTKPartitionedArray(
+        result = VTKPartitionedArray(
             res, dataset=array.dataset, association=array.association)
+        return _mark_per_block(result) if _is_per_block(array) else result
     return numpy.copy(array, **kwargs)
 
 @_override_numpy(numpy.average)

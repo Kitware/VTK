@@ -21,7 +21,7 @@ import numpy
 from typing import Union
 
 from ..numpy_interface.utils import ArrayAssociation, NoneArray, reshape_append_ones
-from ..numpy_interface.vtk_partitioned_array import VTKPartitionedArray
+from ..numpy_interface.vtk_partitioned_array import VTKPartitionedArray, _mark_per_block
 
 from vtkmodules.util import numpy_support
 from vtkmodules.vtkCommonDataModel import vtkImageData
@@ -1085,6 +1085,8 @@ def make_cell_mask_from_NaNs(dataset, array):
 # ===========================================================================
 
 def _global_per_block(impl, array, axis=None, controller=None):
+    # The result is marked as per-block results, so that operators pair it
+    # with a partitioned array block by block, not tuple by tuple.
     if axis is not None and axis > 0:
         return impl.op()(array, axis=axis, controller=controller)
     try:
@@ -1133,7 +1135,7 @@ def _global_per_block(impl, array, axis=None, controller=None):
         id_count = _allreduce(controller, has_ids, 'sum')
 
         if numpy.all(id_count <= 1):
-            return VTKPartitionedArray(results, dataset=dataset)
+            return _mark_per_block(VTKPartitionedArray(results, dataset=dataset))
 
         reduce_ids = []
         for _id in range(len(id_count)):
@@ -1142,7 +1144,7 @@ def _global_per_block(impl, array, axis=None, controller=None):
 
         to_reduce = len(reduce_ids)
         if to_reduce == 0:
-            return VTKPartitionedArray(results, dataset=dataset)
+            return _mark_per_block(VTKPartitionedArray(results, dataset=dataset))
 
         lresults = numpy.empty(size * to_reduce)
         lresults.fill(impl.default())
@@ -1183,7 +1185,7 @@ def _global_per_block(impl, array, axis=None, controller=None):
                 else:
                     results[loc] = rresults[i * size:(i + 1) * size].reshape(max_dims)
 
-    return VTKPartitionedArray(results, dataset=dataset)
+    return _mark_per_block(VTKPartitionedArray(results, dataset=dataset))
 
 def sum_per_block(array, axis=None, controller=None):
     """Per-block sum with MPI support."""
