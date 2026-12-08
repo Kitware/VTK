@@ -114,6 +114,9 @@ public:
    * Append the input to the existing temporal file, if any.
    * Create a temporal file if it does not exist yet.
    *
+   * When this option is enabled, only the current time step is written,
+   * WriteAllTimeSteps is not considered.
+   *
    * Only supports vtkUnstructuredGrid, vtkPolyData and composites built from them.
    * Enabling this option will disable all UseExternal* options used.
    * Data cannot be appended on top of an existing file using UseExternal* options.
@@ -122,14 +125,14 @@ public:
    *
    * Default is false.
    */
-  vtkSetMacro(AppendTimeSteps, bool);
-  vtkGetMacro(AppendTimeSteps, bool);
-  vtkBooleanMacro(AppendTimeSteps, bool);
+  vtkSetMacro(AppendTimeStep, bool);
+  vtkGetMacro(AppendTimeStep, bool);
+  vtkBooleanMacro(AppendTimeStep, bool);
   ///@}
 
   ///@{
   /**
-   * Time value written when AppendTimeSteps is enabled.
+   * Time value written when AppendTimeStep is enabled.
    * Defaults to NaN, which uses the timestep index as a time value
    */
   vtkSetMacro(CurrentTimeValue, double);
@@ -525,7 +528,7 @@ private:
   bool UseExternalTimeSteps = false;
   bool UseExternalPartitions = false;
   bool UseExternalDistributed = false;
-  bool AppendTimeSteps = false;
+  bool AppendTimeStep = false;
   double CurrentTimeValue = std::nan("0");
   int ChunkSize = 25000;
   int CompressionLevel = 0;

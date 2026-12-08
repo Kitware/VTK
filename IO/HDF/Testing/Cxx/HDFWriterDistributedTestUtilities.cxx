@@ -61,7 +61,7 @@ bool WriteToFile(vtkHDFWriter* writer, vtkDataObjectAlgorithm* source, const Con
       vtksys::SystemTools::RemoveFile(filename);
     }
     controller->Barrier();
-    writer->SetAppendTimeSteps(true);
+    writer->SetAppendTimeStep(true);
     vtkSmartPointer<vtkAlgorithm> inputSource = writer->GetInputAlgorithm();
 
     // Loop on time steps, append them one by one
