@@ -35,6 +35,8 @@ class vtkWebGPUSSAAPass::vtkInternals
 public:
   int Width = 0;
   int Height = 0;
+  // Format of the color textures and of the color target of the pipelines.
+  WGPUTextureFormat ColorFormat = WGPUTextureFormat_Undefined;
 
   vtkWebGPU::TextureView FullColorTextureView;
   vtkWebGPU::TextureView FullIDTextureView;
@@ -201,6 +203,16 @@ void vtkWebGPUSSAAPass::Render(const vtkRenderState* s)
       vtkWebGPU::BindGroupLayout::Acquire(wgpuDeviceCreateBindGroupLayout(device, &bglDesc));
   }
 
+  // The color textures take the format of the renderer's color texture, so that colors above 1
+  // reach a tone mapping pass.
+  const WGPUTextureFormat colorFormat = ren->GetColorTextureFormat();
+  if (colorFormat != internals.ColorFormat)
+  {
+    internals.FullColorTextureView = vtkWebGPU::TextureView();
+    internals.Pipeline1 = vtkWebGPU::RenderPipeline();
+    internals.Pipeline2 = vtkWebGPU::RenderPipeline();
+    internals.ColorFormat = colorFormat;
+  }
   if (!internals.FullColorTextureView || size[0] != internals.Width || size[1] != internals.Height)
   {
     // Need to rebuild textures and views
@@ -212,7 +224,7 @@ void vtkWebGPUSSAAPass::Render(const vtkRenderState* s)
     textureDesc.dimension = WGPUTextureDimension::WGPUTextureDimension_2D;
     textureDesc.size.width = modifiedWidth;
     textureDesc.size.height = modifiedHeight;
-    textureDesc.format = rw->GetOffscreenColorTextureFormat();
+    textureDesc.format = colorFormat;
     textureDesc.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_RenderAttachment;
 
     internals.FullColorTexture =
@@ -250,7 +262,7 @@ void vtkWebGPUSSAAPass::Render(const vtkRenderState* s)
     textureDesc.size.width = width;
     textureDesc.size.height = modifiedHeight;
     textureViewDesc.aspect = WGPUTextureAspect_All;
-    textureDesc.format = rw->GetOffscreenColorTextureFormat();
+    textureDesc.format = colorFormat;
     internals.HalfColorTexture =
       vtkWebGPU::Texture::Acquire(wgpuConfiguration->CreateTexture(textureDesc));
     textureViewDesc.format = textureDesc.format;
@@ -297,7 +309,7 @@ void vtkWebGPUSSAAPass::Render(const vtkRenderState* s)
 
     std::vector<WGPUColorTargetState> targets{ WGPU_COLOR_TARGET_STATE_INIT,
       WGPU_COLOR_TARGET_STATE_INIT };
-    targets[0].format = rw->GetOffscreenColorTextureFormat();
+    targets[0].format = colorFormat;
     targets[1].format = rw->GetPreferredSelectorIdsTextureFormat();
     vtkWebGPU::ShaderModule module = vtkWebGPU::ShaderModule::Acquire(
       vtkWebGPUShaderModuleInternals::CreateFromWGSL(device, source));
@@ -390,7 +402,7 @@ void vtkWebGPUSSAAPass::Render(const vtkRenderState* s)
     // Second pass, rendering at original resolution
 
     vtkWebGPURenderPassDescriptorInternals renderPassDescriptor3(
-      { rw->GetOffscreenColorAttachmentView(), rw->GetHardwareSelectorAttachmentView() },
+      { ren->GetColorTextureView(), rw->GetHardwareSelectorAttachmentView() },
       rw->GetDepthStencilView(),
       /*clearColor=*/false, /*clearDepth=*/false, /*clearStencil=*/false);
     renderPassDescriptor3.label = WGPUStringView{ "vtkWebGPUSSAAPass::Render2", WGPU_STRLEN };
