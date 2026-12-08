@@ -162,6 +162,8 @@ int vtkRecoverGeometryWireframe::RequestData(vtkInformation* vtkNotUsed(request)
 
   // Deep copy the point information and be ready to add points.
   vtkNew<vtkPoints> points;
+  // Keep the input precision: the copy converts to the destination type.
+  points->SetDataType(input->GetPoints()->GetDataType());
   points->DeepCopy(input->GetPoints());
   output->SetPoints(points);
   vtkPointData* inputPD = input->GetPointData();

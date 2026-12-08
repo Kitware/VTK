@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include "vtkActor.h"
+#include "vtkCellArray.h"
 #include "vtkCellData.h"
 #include "vtkCompositeDataSet.h"
 #include "vtkCompositePolyDataMapper.h"
@@ -14,6 +15,7 @@
 #include "vtkOpenGLRenderer.h"
 #include "vtkPartitionedDataSet.h"
 #include "vtkPointData.h"
+#include "vtkPoints.h"
 #include "vtkPolyData.h"
 #include "vtkPolyDataMapper.h"
 #include "vtkProperty.h"
@@ -101,6 +103,42 @@ int TestRecoverGeometryWireframe(int argc, char* argv[])
       }
     }
   }
+
+  // Double-precision points keep their precision: float cannot tell these apart.
+  const double x = 33554432;
+  const double width = 1.5;
+  vtkNew<vtkPoints> farPoints;
+  farPoints->SetDataTypeToDouble();
+  farPoints->InsertNextPoint(x, 0, 0);
+  farPoints->InsertNextPoint(x + width, 0, 0);
+  farPoints->InsertNextPoint(x + width, 1, 0);
+  farPoints->InsertNextPoint(x, 1, 0);
+  vtkNew<vtkCellArray> farCells;
+  const vtkIdType first[3] = { 0, 1, 2 };
+  const vtkIdType second[3] = { 0, 2, 3 };
+  farCells->InsertNextCell(3, first);
+  farCells->InsertNextCell(3, second);
+  vtkNew<vtkIdTypeArray> farFaces;
+  farFaces->SetName("MyOriginalCellIds");
+  farFaces->InsertNextValue(0);
+  farFaces->InsertNextValue(0);
+  vtkNew<vtkPolyData> farQuad;
+  farQuad->SetPoints(farPoints);
+  farQuad->SetPolys(farCells);
+  farQuad->GetCellData()->AddArray(farFaces);
+  vtkNew<vtkRecoverGeometryWireframe> farRecover;
+  farRecover->SetInputData(farQuad);
+  farRecover->SetCellIdsAttribute("MyOriginalCellIds");
+  farRecover->Update();
+  double bounds[6];
+  farRecover->GetOutput()->GetBounds(bounds);
+  if (farRecover->GetOutput()->GetPoints()->GetDataType() != VTK_DOUBLE ||
+    bounds[1] - bounds[0] != width)
+  {
+    std::cerr << "Wireframe recovery lost point precision.\n";
+    return EXIT_FAILURE;
+  }
+
   vtkNew<vtkCompositePolyDataMapper> mapper;
   mapper->SetInputDataObject(output);
 
