@@ -146,6 +146,7 @@ public:
   void RemoveObservers(unsigned long event);
   void RemoveObservers(unsigned long event, vtkCommand* cmd);
   void RemoveAllObservers();
+  void PinLastObserver();
   vtkTypeBool InvokeEvent(unsigned long event, void* callData, vtkObject* self);
   vtkCommand* GetCommand(unsigned long tag);
   unsigned long GetTag(vtkCommand*);
@@ -179,6 +180,11 @@ public:
   // set, iterators are still valid so use `++it`. If set, iterators are invalid
   // so find a new one by `std::map::upper_bound`.
   std::vector<bool> ListModified;
+
+  // `CurrentKeys` is another stack with one entry for each level of
+  // `InvokeEvent` recursion. It holds the key of the observer that each level is
+  // calling, so that `PinLastObserver` can update it.
+  std::vector<vtkObserverKey> CurrentKeys;
 
   // This is to support the GrabFocus() methods found in vtkInteractorObserver.
   // If one of these commands can handle an event, then ***only*** that command
@@ -368,6 +374,41 @@ unsigned long vtkSubjectHelper::AddObserver(unsigned long event, vtkCommand* cmd
 }
 
 //------------------------------------------------------------------------------
+// After a removal, pin the observer that is now the last one.
+void vtkSubjectHelper::PinLastObserver()
+{
+  if (this->Observers.empty())
+  {
+    return;
+  }
+
+  auto back = this->Observers.end();
+  --back;
+  if (back->first.Priority.Generation == this->Generation + 1)
+  {
+    return;
+  }
+
+  const vtkObserverKey oldKey = back->first;
+  vtkObserverKey newKey = oldKey;
+  newKey.Priority.Generation = this->Generation + 1;
+  vtkObserver obs = std::move(back->second);
+  this->Observers.erase(back);
+  this->Observers.emplace_hint(this->Observers.end(), newKey, std::move(obs));
+  this->Priorities.insert_or_assign(newKey.Tag, newKey.Priority);
+
+  // An `InvokeEvent` that has already reached this observer must not find it
+  // again at its new key.
+  for (auto& key : this->CurrentKeys)
+  {
+    if (!(key < oldKey))
+    {
+      key = newKey;
+    }
+  }
+}
+
+//------------------------------------------------------------------------------
 void vtkSubjectHelper::RemoveObserver(unsigned long tag)
 {
   const auto it_p = this->Priorities.find(tag);
@@ -382,22 +423,7 @@ void vtkSubjectHelper::RemoveObserver(unsigned long tag)
     return;
 
   this->Observers.erase(it);
-
-  if (!this->Observers.empty())
-  {
-    auto back = this->Observers.end();
-    --back;
-    if (back->first.Priority.Generation != this->Generation + 1)
-    {
-      vtkObserverKey key = back->first;
-      key.Priority.Generation = this->Generation + 1;
-      vtkObserver obs = std::move(back->second);
-      this->Observers.erase(back);
-      this->Observers.emplace_hint(this->Observers.end(), key, std::move(obs));
-      this->Priorities.insert_or_assign(key.Tag, key.Priority);
-    }
-  }
-
+  this->PinLastObserver();
   this->ListModified.assign(this->ListModified.size(), true);
 }
 
@@ -423,21 +449,7 @@ void vtkSubjectHelper::RemoveObservers(unsigned long event)
 
   if (modified)
   {
-    if (!this->Observers.empty())
-    {
-      auto back = this->Observers.end();
-      --back;
-      if (back->first.Priority.Generation != this->Generation + 1)
-      {
-        vtkObserverKey key = back->first;
-        key.Priority.Generation = this->Generation + 1;
-        vtkObserver obs = std::move(back->second);
-        this->Observers.erase(back);
-        this->Observers.emplace_hint(this->Observers.end(), key, std::move(obs));
-        this->Priorities.insert_or_assign(key.Tag, key.Priority);
-      }
-    }
-
+    this->PinLastObserver();
     this->ListModified.assign(this->ListModified.size(), true);
   }
 }
@@ -464,21 +476,7 @@ void vtkSubjectHelper::RemoveObservers(unsigned long event, vtkCommand* cmd)
 
   if (modified)
   {
-    if (!this->Observers.empty())
-    {
-      auto back = this->Observers.end();
-      --back;
-      if (back->first.Priority.Generation != this->Generation + 1)
-      {
-        vtkObserverKey key = back->first;
-        key.Priority.Generation = this->Generation + 1;
-        vtkObserver obs = std::move(back->second);
-        this->Observers.erase(back);
-        this->Observers.emplace_hint(this->Observers.end(), key, std::move(obs));
-        this->Priorities.insert_or_assign(key.Tag, key.Priority);
-      }
-    }
-
+    this->PinLastObserver();
     this->ListModified.assign(this->ListModified.size(), true);
   }
 }
@@ -536,6 +534,8 @@ vtkTypeBool vtkSubjectHelper::InvokeEvent(unsigned long event, void* callData, v
   // to the depth of recursion. We always push upon entry to this method and
   // pop before returning.
   this->ListModified.push_back(false);
+  const std::size_t level = this->CurrentKeys.size();
+  this->CurrentKeys.emplace_back();
 
   // If an element with a tag greater than maxTag is found, that means it has
   // been added after InvokeEvent is called (as a side effect of calling an
@@ -565,13 +565,13 @@ vtkTypeBool vtkSubjectHelper::InvokeEvent(unsigned long event, void* callData, v
   for (auto it = this->Observers.begin(); it != this->Observers.end();)
   {
     auto& obs = it->second;
-    auto key = it->first; // Make a copy because it may be invalidated
 
     if (obs.Command->GetPassiveObserver()                          //
       && (obs.Event == event || obs.Event == vtkCommand::AnyEvent) //
-      && key.Tag < maxTag)
+      && it->first.Tag < maxTag)
     {
       vtkCommand* cmd = obs.Command;
+      this->CurrentKeys[level] = it->first; // Make a copy because it may be invalidated
       cmd->Register(cmd);
       cmd->Execute(self, event, callData);
       cmd->UnRegister();
@@ -580,7 +580,7 @@ vtkTypeBool vtkSubjectHelper::InvokeEvent(unsigned long event, void* callData, v
     {
       vtkGenericWarningMacro(
         << "Passive observer should not call AddObserver or RemoveObserver in callback.");
-      it = this->Observers.upper_bound(key);
+      it = this->Observers.upper_bound(this->CurrentKeys[level]);
       this->ListModified.back() = false;
     }
     else
@@ -596,15 +596,15 @@ vtkTypeBool vtkSubjectHelper::InvokeEvent(unsigned long event, void* callData, v
     for (auto it = this->Observers.begin(); it != this->Observers.end();)
     {
       auto& obs = it->second;
-      auto key = it->first; // Make a copy because it may be invalidated
 
       if (!obs.Command->GetPassiveObserver()                         //
         && (obs.Command == Focus1 || obs.Command == Focus2)          //
         && (obs.Event == event || obs.Event == vtkCommand::AnyEvent) //
-        && key.Tag < maxTag)
+        && it->first.Tag < maxTag)
       {
         focusHandled = true;
         vtkCommand* cmd = obs.Command;
+        this->CurrentKeys[level] = it->first; // Make a copy because it may be invalidated
         cmd->Register(cmd);
         cmd->SetAbortFlag(0);
         cmd->Execute(self, event, callData);
@@ -614,13 +614,14 @@ vtkTypeBool vtkSubjectHelper::InvokeEvent(unsigned long event, void* callData, v
         {
           cmd->UnRegister();
           this->ListModified.pop_back();
+          this->CurrentKeys.pop_back();
           return 1;
         }
         cmd->UnRegister();
       }
       if (this->ListModified.back())
       {
-        it = this->Observers.upper_bound(key);
+        it = this->Observers.upper_bound(this->CurrentKeys[level]);
         this->ListModified.back() = false;
       }
       else
@@ -637,13 +638,13 @@ vtkTypeBool vtkSubjectHelper::InvokeEvent(unsigned long event, void* callData, v
     for (auto it = this->Observers.begin(); it != this->Observers.end();)
     {
       auto& obs = it->second;
-      auto key = it->first; // Make a copy because it may be invalidated
 
       if (!obs.Command->GetPassiveObserver()                         //
         && (obs.Event == event || obs.Event == vtkCommand::AnyEvent) //
-        && key.Tag < maxTag)
+        && it->first.Tag < maxTag)
       {
         vtkCommand* cmd = obs.Command;
+        this->CurrentKeys[level] = it->first; // Make a copy because it may be invalidated
         cmd->Register(cmd);
         cmd->SetAbortFlag(0);
         cmd->Execute(self, event, callData);
@@ -653,13 +654,14 @@ vtkTypeBool vtkSubjectHelper::InvokeEvent(unsigned long event, void* callData, v
         {
           cmd->UnRegister();
           this->ListModified.pop_back();
+          this->CurrentKeys.pop_back();
           return 1;
         }
         cmd->UnRegister();
       }
       if (this->ListModified.back())
       {
-        it = this->Observers.upper_bound(key);
+        it = this->Observers.upper_bound(this->CurrentKeys[level]);
         this->ListModified.back() = false;
       }
       else
@@ -670,6 +672,7 @@ vtkTypeBool vtkSubjectHelper::InvokeEvent(unsigned long event, void* callData, v
   }
 
   this->ListModified.pop_back();
+  this->CurrentKeys.pop_back();
   return 0;
 }
 
