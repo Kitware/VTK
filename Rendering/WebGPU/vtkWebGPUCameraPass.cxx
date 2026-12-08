@@ -81,9 +81,9 @@ void vtkWebGPUCameraPass::Render(const vtkRenderState* s)
     ren->ResetCamera();
   }
   bool newRenderPassEncoder = false;
-  auto* wgpuRenderer = reinterpret_cast<vtkWebGPURenderer*>(ren);
+  bool previousUseBundles = ren->GetUseRenderBundles();
   // Before recording, the render passes only configure the renderer.
-  if (wgpuRenderer->GetRenderStage() == vtkWebGPURenderer::RenderStageEnum::RecordingCommands)
+  if (ren->GetRenderStage() == vtkWebGPURenderer::RenderStageEnum::RecordingCommands)
   {
     auto rpassEncoder = ren->GetRenderPassEncoder();
 
@@ -142,6 +142,7 @@ void vtkWebGPUCameraPass::Render(const vtkRenderState* s)
     wgpuRenderPassEncoderEnd(rpassEncoder);
     vtkWebGPU::ReleaseAndNull(rpassEncoder, wgpuRenderPassEncoderRelease);
     ren->SetRenderPassEncoder(nullptr);
+    ren->SetUseRenderBundles(previousUseBundles);
   }
 }
 VTK_ABI_NAMESPACE_END
