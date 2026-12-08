@@ -1,5 +1,7 @@
 """Tests for the Pythonic vtkMatrix3x3/vtkMatrix4x4 API."""
 
+import copy
+
 import numpy as np
 from numpy.testing import assert_array_equal, assert_array_almost_equal
 
@@ -412,5 +414,127 @@ class TestMatrix3x3(Testing.vtkTest):
         self.assertEqual(m[2, 2], 1.0)
 
 
+class TestMatrixNumpyOps(Testing.vtkTest):
+    """Operations that should behave like numpy, for both matrix sizes."""
+
+    MATRICES = (
+        (vtkMatrix3x3, [[2, 1, 0], [0, 3, 1], [1, 0, 4]]),
+        (vtkMatrix4x4, [[1, 0, 0, 1], [0, 2, 0, 2], [0, 0, 1, 3], [0, 0, 0, 1]]),
+    )
+
+    def test_matmul_vector(self):
+        for cls, data in self.MATRICES:
+            m, ref = cls(data), np.array(data, dtype=np.float64)
+            n = len(data)
+            v = list(range(1, n + 1))
+            for other in (v, tuple(v), np.array(v, dtype=np.float64)):
+                result = m @ other
+                self.assertIsInstance(result, np.ndarray)
+                assert_array_equal(result, ref @ np.array(v))
+                assert_array_equal(other @ m, np.array(v) @ ref)
+
+    def test_matmul_point(self):
+        m = vtkMatrix4x4(self.MATRICES[1][1])
+        assert_array_equal(m @ [1, 1, 1, 1], m.MultiplyPoint((1, 1, 1, 1)))
+
+    def test_matmul_ndarray(self):
+        for cls, data in self.MATRICES:
+            m, ref = cls(data), np.array(data, dtype=np.float64)
+            pts = np.arange(3.0 * len(data)).reshape(3, len(data))
+            # Points as rows, the numpy way.
+            assert_array_equal(pts @ m.T, pts @ ref.T)
+            assert_array_equal(m @ pts.T, ref @ pts.T)
+
+    def test_matmul_errors(self):
+        for cls, data in self.MATRICES:
+            m = cls(data)
+            with self.assertRaises(ValueError):
+                m @ [1, 2]
+            with self.assertRaises(TypeError):
+                m @ "abc"
+            with self.assertRaises(TypeError):
+                m @ None
+
+    def test_matmul_matrix_still_a_matrix(self):
+        for cls, data in self.MATRICES:
+            m = cls(data)
+            self.assertIsInstance(m @ m, cls)
+
+    def test_matmul_other_matrix_type(self):
+        with self.assertRaises(TypeError):
+            vtkMatrix3x3() @ vtkMatrix4x4()
+
+    def test_matmul_complex(self):
+        # numpy's type promotion, whatever holds the vector.
+        for cls, data in self.MATRICES:
+            m, ref = cls(data), np.array(data, dtype=np.float64)
+            v = [1j] + list(range(2, len(data) + 1))
+            for other in (v, tuple(v), np.array(v)):
+                assert_array_equal(m @ other, ref @ np.array(v))
+                assert_array_equal(other @ m, np.array(v) @ ref)
+
+    def test_matmul_masked(self):
+        # A masked array keeps its mask, as with numpy.
+        for cls, data in self.MATRICES:
+            m, n = cls(data), len(data)
+            other = np.ma.masked_array(np.eye(n), mask=np.zeros((n, n), dtype=bool))
+            other[0, 0] = np.ma.masked
+            for result in (m @ other, other @ m):
+                self.assertIsInstance(result, np.ma.MaskedArray)
+                self.assertTrue(result.mask.any())
+
+    def test_invert_singular(self):
+        for cls, n in ((vtkMatrix3x3, 3), (vtkMatrix4x4, 4)):
+            m = cls()
+            m[0] = m[1] = [1.0] * n
+            with self.assertRaises(np.linalg.LinAlgError):
+                ~m
+            with self.assertRaises(np.linalg.LinAlgError):
+                np.linalg.inv(np.asarray(m))
+
+    def test_invert_like_numpy(self):
+        for cls, data in self.MATRICES:
+            m = cls(data)
+            assert_array_almost_equal(np.asarray(~m), np.linalg.inv(np.array(data)))
+        # Two equal rows, whose determinant comes out tiny but not 0.
+        m = vtkMatrix3x3([[0.1, 0.2, 0.3], [0.1, 0.2, 0.3], [0.2, 0.1, 0.4]])
+        with self.assertRaises(np.linalg.LinAlgError):
+            ~m
+        # A tiny but well-conditioned matrix, whose determinant underflows.
+        m = vtkMatrix4x4(1e-120 * np.eye(4))
+        assert_array_almost_equal(np.asarray(~m) / 1e120, np.eye(4))
+
+    def test_transpose(self):
+        for cls, data in self.MATRICES:
+            m = cls(data)
+            t = m.T
+            self.assertIsInstance(t, cls)
+            assert_array_equal(np.asarray(t), np.array(data, dtype=np.float64).T)
+            # The original is unchanged.
+            assert_array_equal(np.asarray(m), np.array(data, dtype=np.float64))
+
+    def test_copy(self):
+        for cls, data in self.MATRICES:
+            m = cls(data)
+            for c in (copy.copy(m), copy.deepcopy(m)):
+                self.assertIsInstance(c, cls)
+                self.assertIsNot(c, m)
+                self.assertEqual(c, m)
+                c[0, 0] = 100.0
+                self.assertEqual(m[0, 0], data[0][0])
+
+    def test_copy_attributes(self):
+        m = vtkMatrix4x4(self.MATRICES[1][1])
+        m.tag = [1]
+        m.me = m
+        c = copy.copy(m)
+        self.assertIs(c.tag, m.tag)
+        d = copy.deepcopy(m)
+        self.assertEqual(d.tag, [1])
+        self.assertIsNot(d.tag, m.tag)
+        self.assertIs(d.me, d)
+
+
 if __name__ == "__main__":
-    Testing.main([(TestMatrix4x4, 'test'), (TestMatrix3x3, 'test')])
+    Testing.main([(TestMatrix4x4, 'test'), (TestMatrix3x3, 'test'),
+                  (TestMatrixNumpyOps, 'test')])
