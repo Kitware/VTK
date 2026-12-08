@@ -103,12 +103,9 @@ void vtkWebGPUSSAAPass::Render(const vtkRenderState* s)
     return;
   }
 
-  int width;
-  int height;
-  int size[2];
-  s->GetWindowSize(size);
-  width = size[0];
-  height = size[1];
+  int width, height, originX, originY;
+  ren->GetTiledSizeAndOrigin(&width, &height, &originX, &originY);
+  originY = rw->GetActualSize()[1] - originY - height;
 
   int modifiedWidth = width * sqrt(5.0);
   int modifiedHeight = height * sqrt(5.0);
@@ -124,7 +121,7 @@ void vtkWebGPUSSAAPass::Render(const vtkRenderState* s)
   auto wgpuConfiguration = rw->GetWGPUConfiguration();
 
   // Set up offset buffers
-  if (size[0] != internals.Width)
+  if (width != internals.Width)
   {
     if (!internals.Buffer1)
     {
@@ -137,7 +134,7 @@ void vtkWebGPUSSAAPass::Render(const vtkRenderState* s)
     offsets.heightOffset = 0;
     wgpuConfiguration->WriteBuffer(internals.Buffer1, 0, &offsets, sizeof(offsets), "SSAAOffsets");
   }
-  if (size[1] != internals.Height)
+  if (height != internals.Height)
   {
     if (!internals.Buffer2)
     {
@@ -213,11 +210,11 @@ void vtkWebGPUSSAAPass::Render(const vtkRenderState* s)
     internals.Pipeline2 = vtkWebGPU::RenderPipeline();
     internals.ColorFormat = colorFormat;
   }
-  if (!internals.FullColorTextureView || size[0] != internals.Width || size[1] != internals.Height)
+  if (!internals.FullColorTextureView || width != internals.Width || height != internals.Height)
   {
     // Need to rebuild textures and views
-    internals.Width = size[0];
-    internals.Height = size[1];
+    internals.Width = width;
+    internals.Height = height;
 
     // Set up upscaled textures and views
     WGPUTextureDescriptor textureDesc = WGPU_TEXTURE_DESCRIPTOR_INIT;
@@ -411,12 +408,10 @@ void vtkWebGPUSSAAPass::Render(const vtkRenderState* s)
     wgpuRenderPassEncoderSetPipeline(rpassEncoder, internals.Pipeline2);
     wgpuRenderPassEncoderSetBindGroup(rpassEncoder, 0, internals.BindGroup2, 0, nullptr);
 
-    int* origin = ren->GetOrigin();
-
-    wgpuRenderPassEncoderSetViewport(rpassEncoder, origin[0], origin[1], static_cast<float>(width),
+    wgpuRenderPassEncoderSetViewport(rpassEncoder, originX, originY, static_cast<float>(width),
       static_cast<float>(height), 0.0, 1.0);
-    wgpuRenderPassEncoderSetScissorRect(rpassEncoder, origin[0], origin[1],
-      static_cast<uint32_t>(width), static_cast<uint32_t>(height));
+    wgpuRenderPassEncoderSetScissorRect(
+      rpassEncoder, originX, originY, static_cast<uint32_t>(width), static_cast<uint32_t>(height));
 
     wgpuRenderPassEncoderDraw(rpassEncoder, 3, 1, 0, 0);
     wgpuRenderPassEncoderEnd(rpassEncoder);
