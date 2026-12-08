@@ -34,6 +34,7 @@
 #include "vtkRandomHyperTreeGridSource.h"
 #include "vtkRectilinearGrid.h"
 #include "vtkSphereSource.h"
+#include "vtkStreamingDemandDrivenPipeline.h"
 #include "vtkStructuredGrid.h"
 #include "vtkTable.h"
 #include "vtkTestUtilities.h"
@@ -45,6 +46,7 @@
 #include "vtkXMLPolyDataReader.h"
 #include "vtkXMLTableReader.h"
 #include "vtkXMLUnstructuredGridReader.h"
+#include "vtksys/SystemTools.hxx"
 
 #include <cstddef>
 #include <iostream>
@@ -926,6 +928,44 @@ bool TestTable(const std::string& tempDir, const std::string& dataRoot)
 }
 
 //----------------------------------------------------------------------------
+bool TestAppendTimeStep(const std::string& tempDir)
+{
+  const std::string filename = tempDir + "/HDFWriter_append.vtkhdf";
+
+  // Remove file if the test has been run before, to not interfere
+  vtksys::SystemTools::RemoveFile(filename);
+
+  vtkNew<vtkSphereSource> sphere;
+  sphere->Update();
+  vtkNew<vtkHDFWriter> writer;
+  writer->SetFileName(filename.c_str());
+  writer->SetInputDataObject(sphere->GetOutput());
+  writer->SetWriteAllTimeSteps(false);
+  writer->SetAppendTimeStep(true);
+  writer->Write(); // Default time value: 0.0
+  sphere->GetOutput()->GetInformation()->Set(vtkDataObject::DATA_TIME_STEP(), 2.0);
+  writer->Write(); // Data object time value: 2.0
+  sphere->GetOutput()->GetInformation()->Remove(vtkDataObject::DATA_TIME_STEP());
+  writer->Write(); // Default value: 2.0 + 1.0 = 3.0
+
+  vtkNew<vtkHDFReader> reader;
+  reader->SetFileName(filename.c_str());
+  reader->UpdateInformation();
+  vtkInformation* info = reader->GetOutputInformation(0);
+  auto* timeStepsKey = vtkStreamingDemandDrivenPipeline::TIME_STEPS();
+  bool res = reader->GetNumberOfSteps() == 3;
+  res &= info->Length(timeStepsKey) == 3;
+  res &= info->Get(timeStepsKey, 0) == 0.0;
+  res &= info->Get(timeStepsKey, 1) == 2.0;
+  res &= info->Get(timeStepsKey, 2) == 3.0;
+  if (!res)
+  {
+    std::cerr << "Wrong time values when appending time steps" << std::endl;
+  }
+  return res;
+}
+
+//----------------------------------------------------------------------------
 int TestHDFWriter(int argc, char* argv[])
 {
   // Get temporary testing directory
@@ -946,6 +986,7 @@ int TestHDFWriter(int argc, char* argv[])
 
   // Run tests
   bool testPasses = true;
+  testPasses &= TestAppendTimeStep(tempDir);
   testPasses &= TestEmptyPolyData(tempDir);
   testPasses &= TestSpherePolyData(tempDir);
   testPasses &= TestSimpleHTG(tempDir);
