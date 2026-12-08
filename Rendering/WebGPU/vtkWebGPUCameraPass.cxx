@@ -92,10 +92,16 @@ void vtkWebGPUCameraPass::Render(const vtkRenderState* s)
       newRenderPassEncoder = true;
       auto rw = vtkWebGPURenderWindow::SafeDownCast(ren->GetRenderWindow());
       ren->SetUseRenderBundles(false);
+      // The pipelines of the props target the color texture of the renderer, which is not the
+      // render window's when a tone mapping pass draws the frame.
       vtkWebGPURenderPassDescriptorInternals renderPassDescriptor(
-        { rw->GetOffscreenColorAttachmentView(), rw->GetHardwareSelectorAttachmentView() },
+        { ren->GetColorTextureView(), rw->GetHardwareSelectorAttachmentView() },
         rw->GetDepthStencilView(),
         /*clearColor=*/false, /*clearDepth=*/false, /*clearStencil=*/false);
+      if (ren->ShouldClearColorTexture())
+      {
+        renderPassDescriptor.ColorAttachments[0].loadOp = WGPULoadOp_Clear;
+      }
       renderPassDescriptor.label = WGPUStringView{ "vtkWebGPUCameraPass::Render", WGPU_STRLEN };
       rpassEncoder =
         rw->NewRenderPass(static_cast<WGPURenderPassDescriptor&>(renderPassDescriptor));
