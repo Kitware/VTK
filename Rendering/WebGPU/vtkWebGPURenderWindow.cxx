@@ -1586,33 +1586,38 @@ void vtkWebGPURenderWindow::Start()
 }
 
 //------------------------------------------------------------------------------
+void vtkWebGPURenderWindow::SubmitCommandEncoder()
+{
+  if (this->CommandEncoder == nullptr)
+  {
+    return;
+  }
+  WGPUCommandBufferDescriptor cmdBufDesc = WGPU_COMMAND_BUFFER_DESCRIPTOR_INIT;
+  // Keep the command buffer alive until it has been submitted.
+  vtkWebGPU::CommandBuffer wrapper =
+    vtkWebGPU::CommandBuffer::Acquire(wgpuCommandEncoderFinish(this->CommandEncoder, &cmdBufDesc));
+  WGPUCommandBuffer cmdBuffer = wrapper;
+  vtkWebGPU::ReleaseAndNull(this->CommandEncoder, wgpuCommandEncoderRelease);
+  this->FlushCommandBuffers(1, &cmdBuffer);
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPURenderWindow::CompleteEye()
+{
+  this->SubmitCommandEncoder();
+  this->PostRenderComputePipelines();
+  this->CreateCommandEncoder();
+  this->PostRasterizationRender();
+}
+
+//------------------------------------------------------------------------------
 void vtkWebGPURenderWindow::Frame()
 {
   vtkDebugMacro(<< __func__);
   vtkWebGPUCheckUnconfigured(this);
   this->Superclass::Frame();
 
-  WGPUCommandBufferDescriptor cmdBufDesc = WGPU_COMMAND_BUFFER_DESCRIPTOR_INIT;
-  // Flushing the commands for the props to be rendered
-  if (this->CommandEncoder != nullptr)
-  {
-    // Keep the C++ wrapper alive for the duration of the flush so the command buffer is not
-    // released before it is submitted.
-    vtkWebGPU::CommandBuffer cmdBufferWrapper = vtkWebGPU::CommandBuffer::Acquire(
-      wgpuCommandEncoderFinish(this->CommandEncoder, &cmdBufDesc));
-    WGPUCommandBuffer cmdBuffer = cmdBufferWrapper;
-
-    vtkWebGPU::ReleaseAndNull(this->CommandEncoder, wgpuCommandEncoderRelease);
-    this->FlushCommandBuffers(1, &cmdBuffer);
-  }
-
-  this->PostRenderComputePipelines();
-
-  // New command encoder for the post rasterization props and the FSQ pass. It is created up front
-  // so that post rasterization mappers can open a render pass on it, now that the attachments of
-  // the main pass have been flushed and are free to be sampled.
-  this->CreateCommandEncoder();
-  this->PostRasterizationRender();
+  this->CompleteEye();
 
   // The full-screen-quad pass copies the offscreen attachment to the surface. Without a surface
   // the attachment is already the final image, and GetPixelData() reads it from there.
@@ -1621,13 +1626,7 @@ void vtkWebGPURenderWindow::Frame()
     this->RenderOffscreenTexture();
   }
 
-  // Flushing the post rasterization and FSQ render passes
-  vtkWebGPU::CommandBuffer fsqCmdBufferWrapper =
-    vtkWebGPU::CommandBuffer::Acquire(wgpuCommandEncoderFinish(this->CommandEncoder, &cmdBufDesc));
-  WGPUCommandBuffer cmdBuffer = fsqCmdBufferWrapper;
-
-  vtkWebGPU::ReleaseAndNull(this->CommandEncoder, wgpuCommandEncoderRelease);
-  this->FlushCommandBuffers(1, &cmdBuffer);
+  this->SubmitCommandEncoder();
 
   if (this->Surface != nullptr)
   {
@@ -1652,6 +1651,7 @@ void vtkWebGPURenderWindow::Frame()
 
   // Geometry and resolve commands have been submitted. Read back only the small
   // diagnostics buffer, without waiting for it on the interactive render path.
+  // For two-eye stereo, these statistics describe only the right eye.
   for (auto renderer : vtk::Range(this->Renderers))
   {
     if (auto* webgpu = vtkWebGPURenderer::SafeDownCast(renderer); webgpu && webgpu->GetDraw())
@@ -1701,7 +1701,38 @@ void vtkWebGPURenderWindow::End()
 }
 
 //------------------------------------------------------------------------------
-void vtkWebGPURenderWindow::StereoMidpoint() {}
+void vtkWebGPURenderWindow::StereoMidpoint()
+{
+  if (this->StereoType == VTK_STEREO_CRYSTAL_EYES && !this->WarnedCrystalEyes)
+  {
+    vtkWarningMacro(
+      << "Quad-buffer stereo is not supported by the WebGPU backend; the right eye is shown.");
+    this->WarnedCrystalEyes = true;
+  }
+  const bool twoEyes = this->StereoType != VTK_STEREO_LEFT && this->StereoType != VTK_STEREO_RIGHT;
+  if (twoEyes)
+  {
+    this->CompleteEye();
+  }
+  for (auto renderer : vtk::Range(this->Renderers))
+  {
+    renderer->StereoMidpoint();
+  }
+  if (twoEyes)
+  {
+    // Submit the left eye's remaining commands before right-eye preparation can enqueue
+    // WriteBuffer updates to shared uniforms. Encoding commands does not order them ahead
+    // of queue writes; submission establishes that order without waiting for GPU completion.
+    this->SubmitCommandEncoder();
+    this->CreateCommandEncoder();
+  }
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPURenderWindow::StereoRenderComplete()
+{
+  // The inherited implementation composites on the CPU from pixels read back at the midpoint.
+}
 
 //------------------------------------------------------------------------------
 const char* vtkWebGPURenderWindow::GetRenderingBackend()

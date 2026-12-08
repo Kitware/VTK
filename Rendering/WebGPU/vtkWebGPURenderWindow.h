@@ -110,10 +110,11 @@ public:
   VTK_MAYSUSPEND bool RenderWithCheckedDeepFramebuffer(int maxFrames = 4);
 
   /**
-   * Intermediate method performs operations required between the rendering
-   * of the left and right eye.
+   * Complete and submit the left eye before preparing the right eye, and forward
+   * renderer midpoint callbacks. Single-eye types only forward the callbacks.
    */
   void StereoMidpoint() override;
+  void StereoRenderComplete() override;
   void Frame() override;
 
   const char* GetRenderingBackend() override;
@@ -406,6 +407,17 @@ protected:
    */
   virtual std::string MakeDefaultWindowNameWithBackend();
 
+  /**
+   * Finish and submit the current command encoder, if any.
+   */
+  void SubmitCommandEncoder();
+
+  /**
+   * Submit the eye's raster passes and run its post-render compute and post-raster props.
+   * Leaves a command encoder open.
+   */
+  void CompleteEye();
+
 private:
   // For accessing SubmitCommandBuffer to submit custom prop render work
   friend class vtkWebGPUComputeOcclusionCuller;
@@ -632,6 +644,7 @@ private:
   virtual void SyncWithHardware();
 
   bool RenderTexturesSetup = false;
+  bool WarnedCrystalEyes = false;
 
   WGPUSurface Surface = nullptr;
   WGPUTexture SurfaceTexture = nullptr;
