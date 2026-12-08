@@ -177,6 +177,7 @@ set(python_files
   vtkmodules/util/xarray_support.py
   vtkmodules/util/pickle_support.py
   vtkmodules/util/vtkAlgorithm.py
+  vtkmodules/util/vtkWebGPUVolumeMapper.py
   vtkmodules/util/vtkConstants.py
   vtkmodules/util/vtkImageExportToArray.py
   vtkmodules/util/vtkImageImportFromArray.py

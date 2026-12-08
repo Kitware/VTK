@@ -1,4 +1,5 @@
 set(classes
+  vtkWebGPUExternalVolumeMapper
   vtkWebGPUVolumeRayCastCoordinator
   vtkWebGPUVolumeRayCastMapper)
 
