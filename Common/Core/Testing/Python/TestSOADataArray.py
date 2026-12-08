@@ -199,8 +199,8 @@ def test_reallocation_warning():
     a = soa()
     check(not reallocation_warned(a, lambda: a.sum()),
           "warning when no view is held")
-    mask = numpy_to_vtk_soa([np.arange(4.0)]) > 1   # numpy's memory
-    check(not reallocation_warned(mask, lambda: np.asarray(mask)),
+    owned = numpy_to_vtk_soa([np.arange(4.0)])   # numpy's memory
+    check(not reallocation_warned(owned, lambda: np.asarray(owned)),
           "warning for a view of numpy's memory")
 
 
@@ -248,13 +248,8 @@ def test_components_follow_size():
 
 
 def test_refresh_keeps_dtype_and_warning():
-    """Following the number of tuples keeps the views' dtype and the
-    reallocation warning."""
-    mask = numpy_to_vtk_soa([np.arange(4.0)]) > 1
-    mask.SetNumberOfTuples(3)
-    check(mask.dtype == np.bool_, f"mask dtype after shrinking is {mask.dtype}")
-    check(np.array_equal(np.arange(3)[mask], [2]),
-          f"np.arange(3)[mask] after shrinking is {np.arange(3)[mask]}")
+    """Following the number of tuples keeps the reallocation warning, and
+    an array shrunk to no tuples keeps its dtype."""
     soa = vtkSOADataArrayTemplate['float64']()
     soa.ReserveTuples(10)
     soa.SetNumberOfTuples(3)
@@ -273,22 +268,6 @@ def test_refresh_keeps_dtype_and_warning():
     a = np.asarray(soa)
     check(a.shape == (0, 2) and a.dtype == np.float64,
           f"array shrunk to 0 tuples is {a.shape} {a.dtype}")
-
-
-def test_emptied_mask_keeps_dtype():
-    """A mask emptied and filled again is still a mask: it has no views
-    while it is empty to keep the dtype from."""
-    mask = numpy_to_vtk_soa([np.array([1.0, 2.0, 3.0])]) > 1.5
-    mask.SetNumberOfTuples(0)
-    check(mask.dtype == np.bool_ and np.asarray(mask).dtype == np.bool_,
-          f"empty mask dtype is {mask.dtype}, {np.asarray(mask).dtype}")
-    mask.SetNumberOfTuples(2)
-    mask.SetValue(0, 1)
-    mask.SetValue(1, 0)
-    check(np.asarray(mask).dtype == np.bool_,
-          f"refilled mask dtype is {np.asarray(mask).dtype}")
-    selected = np.array([10, 11])[np.asarray(mask)]
-    check(np.array_equal(selected, [10]), f"indexing with the refilled mask gives {selected}")
 
 
 def test_numpy_owned_memory_no_warning():
@@ -368,17 +347,17 @@ def test_comparison():
     mat = np.column_stack(comp_arrays)
 
     result = soa > 5.0
-    check(isinstance(result, VTKSOAArray), "comparison > scalar should return VTKSOAArray")
+    check(type(result) is np.ndarray, "comparison > scalar should return a numpy mask")
     check(result.dtype == np.bool_, f"comparison > dtype: expected bool_, got {result.dtype}")
     check(np.array_equal(np.array(result), mat > 5.0), "comparison > values mismatch")
 
     result = soa == 0.0
-    check(isinstance(result, VTKSOAArray), "comparison == scalar should return VTKSOAArray")
+    check(type(result) is np.ndarray, "comparison == scalar should return a numpy mask")
     check(result.dtype == np.bool_, f"comparison == dtype: expected bool_, got {result.dtype}")
     check(np.array_equal(np.array(result), mat == 0.0), "comparison == values mismatch")
 
     result = soa < 3.0
-    check(isinstance(result, VTKSOAArray), "comparison < scalar should return VTKSOAArray")
+    check(type(result) is np.ndarray, "comparison < scalar should return a numpy mask")
     check(np.array_equal(np.array(result), mat < 3.0), "comparison < values mismatch")
 
     result = soa >= 5.0
@@ -719,7 +698,6 @@ test_reallocation_warning()
 test_views_are_separate()
 test_empty_keeps_components()
 test_components_follow_size()
-test_emptied_mask_keeps_dtype()
 test_numpy_owned_memory_no_warning()
 test_refresh_keeps_dtype_and_warning()
 test_arithmetic_scalar()
@@ -824,19 +802,19 @@ def test_comparison_soa_soa():
 
     # Same data => all equal
     result = soa1 >= soa2
-    check(isinstance(result, VTKSOAArray), ">= should return VTKSOAArray")
+    check(type(result) is np.ndarray, ">= should return a numpy mask")
     check(result.dtype == np.bool_, f">= dtype: expected bool_, got {result.dtype}")
     expected = mat1 >= mat2
     check(np.array_equal(np.array(result), expected), ">= between SOA arrays mismatch")
     check(np.array(result).all(), ">= with equal arrays should be all True")
 
     result = soa1 <= soa2
-    check(isinstance(result, VTKSOAArray), "<= should return VTKSOAArray")
+    check(type(result) is np.ndarray, "<= should return a numpy mask")
     expected = mat1 <= mat2
     check(np.array_equal(np.array(result), expected), "<= between SOA arrays mismatch")
 
     result = soa1 == soa2
-    check(isinstance(result, VTKSOAArray), "== should return VTKSOAArray")
+    check(type(result) is np.ndarray, "== should return a numpy mask")
     expected = mat1 == mat2
     check(np.array_equal(np.array(result), expected), "== between SOA arrays mismatch")
 
@@ -844,17 +822,17 @@ def test_comparison_soa_soa():
     soa3 = soa1 + 1.0
     mat3 = mat1 + 1.0
     result = soa3 > soa1
-    check(isinstance(result, VTKSOAArray), "> should return VTKSOAArray")
+    check(type(result) is np.ndarray, "> should return a numpy mask")
     expected = mat3 > mat1
     check(np.array_equal(np.array(result), expected), "> between different SOA arrays mismatch")
 
     result = soa1 < soa3
-    check(isinstance(result, VTKSOAArray), "< should return VTKSOAArray")
+    check(type(result) is np.ndarray, "< should return a numpy mask")
     expected = mat1 < mat3
     check(np.array_equal(np.array(result), expected), "< between different SOA arrays mismatch")
 
     result = soa1 != soa3
-    check(isinstance(result, VTKSOAArray), "!= should return VTKSOAArray")
+    check(type(result) is np.ndarray, "!= should return a numpy mask")
     expected = mat1 != mat3
     check(np.array_equal(np.array(result), expected), "!= between different SOA arrays mismatch")
 
@@ -931,17 +909,13 @@ def test_vtk_backing():
     check(result.GetNumberOfComponents() == 3,
           "arithmetic result should have correct components")
 
-    # Comparison result should be VTKSOAArray (char SOA for bool)
+    # A comparison gives a numpy bool array (VTK has no bool array).
     result = soa > 5.0
-    check(isinstance(result, VTKSOAArray), "comparison result should be VTKSOAArray")
+    check(type(result) is np.ndarray, "comparison result should be a numpy mask")
     check(result.dtype == np.bool_, f"comparison dtype should be bool_, got {result.dtype}")
-    check(result.GetNumberOfTuples() == 5,
-          "comparison should have correct tuples")
-    check(result.GetNumberOfComponents() == 3,
-          "comparison should have correct components")
-    # Verify the bool components are correct
+    check(result.shape == (5, 3), f"comparison shape is {result.shape}")
     expected = np.column_stack(comp_arrays) > 5.0
-    check(np.array_equal(np.array(result), expected), "comparison with VTK backing values mismatch")
+    check(np.array_equal(result, expected), "comparison values mismatch")
 
     # Slice result should be VTKSOAArray
     sliced = soa[1:4]
@@ -950,7 +924,7 @@ def test_vtk_backing():
     # SOA-SOA comparison
     soa2, _ = make_soa(5, 3)
     result = soa >= soa2
-    check(isinstance(result, VTKSOAArray), "SOA-SOA comparison should be VTKSOAArray")
+    check(type(result) is np.ndarray, "SOA-SOA comparison should be a numpy mask")
     check(result.dtype == np.bool_, "SOA-SOA comparison dtype should be bool_")
 
 
@@ -1254,12 +1228,10 @@ def test_metadata_propagation():
     check(result.dataset is not None, "np.sin(arr) should have DataSet")
     check(result.association == vtkDataObject.POINT, "np.sin(arr) should have Association")
 
-    # Comparison: arr > 0
+    # Comparison: arr > 0 gives a numpy bool array (a mask).
     result = arr > 0
-    check(isinstance(result, VTKSOAArray),
-          f"arr>0 should be VTKSOAArray, got {type(result).__name__}")
-    check(result.dataset is not None, "arr>0 should have DataSet")
-    check(result.association == vtkDataObject.POINT, "arr>0 should have Association")
+    check(type(result) is np.ndarray and result.dtype == np.bool_,
+          f"arr>0 should be a numpy mask, got {type(result).__name__}")
 
     # Reductions should NOT have metadata
     result = arr.sum()
@@ -1296,8 +1268,8 @@ def test_isin():
 
     test_values = [0.0, 1.0, 5.0, 10.0]
     result = np.isin(soa, test_values)
-    check(isinstance(result, VTKSOAArray),
-          "np.isin should return VTKSOAArray")
+    check(type(result) is np.ndarray,
+          "np.isin should return a numpy mask")
     expected = np.isin(mat, test_values)
     check(np.array_equal(np.array(result), expected), "np.isin values mismatch")
 
@@ -1312,6 +1284,29 @@ def test_round_override():
           "np.round should return VTKSOAArray")
     expected = np.round(mat_frac, 2)
     check(np.allclose(np.array(result), expected), "np.round values mismatch")
+
+
+def test_copyto_and_ufunc_without_copies():
+    """np.copyto from one of the array's own components gives numpy's
+    result, and an elementwise ufunc doesn't materialize the array."""
+    import warnings
+    soa = vtkSOADataArrayTemplate['float64']()
+    soa.SetNumberOfComponents(2)
+    soa.SetNumberOfTuples(3)
+    for i, (x, y) in enumerate([(1, 4), (2, 5), (3, 6)]):
+        soa.SetTuple2(i, x, y)
+    np.copyto(soa, soa.components[0][::-1, None])
+    check(np.array_equal(np.asarray(soa), [[3, 3], [2, 2], [1, 1]]),
+          f"np.copyto from an aliased component gave {np.asarray(soa).tolist()}")
+
+    soa, comps = make_soa(4, 2)
+    ref = np.column_stack(comps)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = np.greater(soa, 0)
+    check(not any("not optimized" in str(w.message) for w in caught),
+          "np.greater on a 2-component array materialized it")
+    check(np.array_equal(np.asarray(result), ref > 0), "np.greater values mismatch")
 
 
 test_where_3arg()
@@ -1332,6 +1327,7 @@ test_sort()
 test_dot()
 test_ufunc_reduce()
 test_ufunc_accumulate()
+test_copyto_and_ufunc_without_copies()
 
 if errors:
     print(f"\n{errors} error(s) found.")

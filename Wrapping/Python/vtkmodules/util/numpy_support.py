@@ -96,6 +96,18 @@ def get_numpy_array_type(vtk_array_type):
     """Returns a numpy array typecode given a VTK array type."""
     return _vtk_np[vtk_array_type]
 
+def _bool_as_int8(array):
+    """A contiguous bool array as int8 values 0 and 1.
+
+    bool and int8 are binary compatible, so this is a view, not a copy,
+    unless the array holds bytes other than 0 and 1 for True (a bool array
+    made with numpy.frombuffer(), say), which are converted by value.
+    """
+    as_int8 = array.view(numpy.int8)
+    if numpy.any(as_int8 & ~1):
+        as_int8 = array.astype(numpy.int8)
+    return as_int8
+
 def create_vtk_array(vtk_arr_type):
     """Internal function used to create a VTK data array from another
     VTK array given the VTK array type.
@@ -123,13 +135,16 @@ def numpy_to_vtk(num_array, deep=0, array_type=None):
     Parameters:
 
     num_array
-      a 1D or 2D, real numpy array.
+      a 1D or 2D, real numpy array. A bool array becomes a signed char
+      array of 0 and 1, since VTK has no bool array.
 
     """
 
     z = numpy.asarray(num_array)
     if not z.flags.contiguous:
         z = numpy.ascontiguousarray(z)
+    if z.dtype == numpy.bool_ and array_type is None:
+        z = _bool_as_int8(z)
 
     shape = z.shape
     assert z.flags.contiguous, 'Only contiguous arrays are supported.'
@@ -223,7 +238,7 @@ def vtk_to_numpy(vtk_array):
             vtk_array.GetNumberOfComponents()
 
     # Get the data via the buffer interface
-    dtype = get_numpy_array_type(typ)
+    dtype = numpy.dtype(get_numpy_array_type(typ))
 
     # Implicit VTK arrays (vtkImplicitArray<BackendT>) compute values on
     # the fly and don't expose the C-level buffer protocol (tp_as_buffer).
@@ -233,6 +248,11 @@ def vtk_to_numpy(vtk_array):
     # handles both implicit and explicit arrays correctly.
     if hasattr(vtk_array, '__array__'):
         result = numpy.asarray(vtk_array)
+        # numpy reads the buffer before __array__, and the buffer of a
+        # vtkCharArray holds bytes ('S1'), so view it as the right dtype.
+        if (result.dtype != dtype
+                and result.dtype.itemsize == dtype.itemsize):
+            result = result.view(dtype)
         if shape[1] == 1:
             shape = (shape[0], )
         return result.reshape(shape)
@@ -295,8 +315,10 @@ def vtk_soa_to_numpy(vtk_array):
     # GetComponentBuffer returns a vtkAbstractBuffer which supports the Python
     # buffer protocol, so we can use numpy.asarray directly for zero-copy.
     # The buffers hold the array's capacity, which is larger than the number
-    # of tuples once the array has grown, so keep only the tuples.
-    return [numpy.asarray(vtk_array.GetComponentBuffer(c))[:n_tuples]
+    # of tuples once the array has grown, so keep only the tuples. They
+    # present char as bytes, so view them with the array's dtype.
+    dtype = numpy.dtype(get_numpy_array_type(vtk_array.GetDataType()))
+    return [numpy.asarray(vtk_array.GetComponentBuffer(c))[:n_tuples].view(dtype)
             for c in range(n_comps)]
 
 def numpy_to_vtk_soa(arrays, name=""):
@@ -304,7 +326,9 @@ def numpy_to_vtk_soa(arrays, name=""):
 
     Each element of *arrays* must be a contiguous 1-D numpy array of the same
     dtype and length.  The VTK array will share memory with the numpy arrays
-    (zero-copy), so the caller must keep the numpy arrays alive.
+    (zero-copy), so the caller must keep the numpy arrays alive.  Bool
+    arrays become a signed char array of 0 and 1, since VTK has no bool
+    array.
 
     Parameters
     ----------
@@ -334,6 +358,10 @@ def numpy_to_vtk_soa(arrays, name=""):
             raise ValueError(
                 f"All component arrays must have the same dtype; "
                 f"component 0 is {dtype}, component {i} is {a.dtype}")
+
+    if dtype == numpy.bool_:
+        arrays = [_bool_as_int8(numpy.ascontiguousarray(a)) for a in arrays]
+        dtype = numpy.dtype(numpy.int8)
 
     vtk_array = vtkSOADataArrayTemplate[dtype.type]()
     vtk_array.SetNumberOfComponents(len(arrays))

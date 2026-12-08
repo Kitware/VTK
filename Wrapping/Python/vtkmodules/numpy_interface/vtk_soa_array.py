@@ -23,6 +23,10 @@ _UNINITIALIZED = object()
 
 _SOA_OVERRIDE, _override_numpy_soa = make_override_registry()
 
+# numpy functions that change their first argument in place.
+_IN_PLACE = (numpy.place, numpy.put, numpy.putmask, numpy.put_along_axis,
+             numpy.fill_diagonal)
+
 def _to_ndarray(x):
     """Materialise a VTKSOAArray to ndarray via ``__array__()``.
 
@@ -143,9 +147,6 @@ class VTKSOAArray(VTKDataArrayMixin):
     # For each cached view, whether it is a view of VTK's memory, which VTK
     # frees when it reallocates, rather than of memory a numpy array owns.
     _views_of_vtk_memory = ()
-    # The dtype of the values when it isn't the storage's: bool for masks,
-    # stored as int8. Kept here as the views come and go.
-    _logical_dtype = None
     # Weak references to views dropped while they could still be in use.
     _retired_views = ()
     _numpy_references = None
@@ -262,8 +263,6 @@ class VTKSOAArray(VTKDataArrayMixin):
         owners = self._numpy_references or {}
         self._views_of_vtk_memory = [
             not numpy_owns(v, owners.get(c)) for c, v in enumerate(views)]
-        if self._logical_dtype is not None:
-            views = [v.view(self._logical_dtype) for v in views]
         self._components_cache = views
         self._setup_observer()
 
@@ -311,8 +310,6 @@ class VTKSOAArray(VTKDataArrayMixin):
         comps = self._component_arrays
         if comps is not None and len(comps) > 0:
             return comps[0].dtype
-        if self._logical_dtype is not None:
-            return self._logical_dtype
         # Empty array — derive dtype from VTK data type
         return numpy_support.get_numpy_array_type(self.GetDataType())
 
@@ -336,22 +333,16 @@ class VTKSOAArray(VTKDataArrayMixin):
     def _from_components(components, dtype=None):
         """Build a VTKSOAArray from a list of numpy arrays with VTK backing.
 
-        For bool components, the backing VTK array is
-        ``vtkSOADataArrayTemplate<char>`` (int8) since bool and char are
-        binary compatible (both 1 byte).
+        Bool components (a mask) give a numpy bool array instead: VTK has no
+        bool array, so masks are numpy arrays. The dtype is that of the
+        components; the ``dtype`` argument is ignored.
         """
+        if components and all(numpy.asarray(c).dtype == numpy.bool_ for c in components):
+            if len(components) == 1:
+                return numpy.asarray(components[0])
+            return numpy.column_stack(components)
         components = [numpy.ascontiguousarray(c) for c in components]
-        actual_dtype = dtype if dtype is not None else components[0].dtype
-
-        # For bool components, back with vtkSOADataArrayTemplate<char>
-        if actual_dtype == numpy.bool_:
-            vtk_components = [c.view(numpy.int8) for c in components]
-        else:
-            vtk_components = components
-
-        vtk_array = numpy_support.numpy_to_vtk_soa(vtk_components)
-        if actual_dtype == numpy.bool_:
-            vtk_array._logical_dtype = numpy.dtype(numpy.bool_)
+        vtk_array = numpy_support.numpy_to_vtk_soa(components)
         # Set components directly (bypass lazy init since we already have them)
         vtk_array._component_arrays = list(components)
         vtk_array._setup_observer()
@@ -413,18 +404,31 @@ class VTKSOAArray(VTKDataArrayMixin):
             a = inputs[0]
             if not isinstance(a, VTKSOAArray):
                 return NotImplemented
+            kw = {k: v for k, v in kwargs.items() if k != 'axis'}
+            if a._num_components == 1:
+                # One buffer: it is the array.
+                return ufunc.reduce(a._component_arrays[0], axis=axis, **kw)
+            if set(kw) - {'dtype'}:
+                # initial=, keepdims=, where= and out= apply to the whole array.
+                return ufunc.reduce(_to_ndarray(a), axis=axis, **kw)
             if axis == 0:
-                # Reduce each component independently
+                # Reduce each component independently, in the dtype numpy
+                # reduces in (numpy.add.reduce of int8 gives int64).
                 kw = {k: v for k, v in kwargs.items() if k != 'axis'}
                 return numpy.array(
-                    [ufunc.reduce(c, **kw) for c in a._component_arrays],
-                    dtype=a._dtype)
+                    [ufunc.reduce(c, **kw) for c in a._component_arrays])
             if axis == 1:
                 # Reduce across components for each tuple
                 kw = {k: v for k, v in kwargs.items() if k != 'axis'}
-                result = a._component_arrays[0].copy()
-                for c in a._component_arrays[1:]:
-                    ufunc(result, c, out=result, **kw)
+                if kw:
+                    return ufunc.reduce(_to_ndarray(a), axis=1, **kw)
+                comps = a._component_arrays
+                with numpy.errstate(all='ignore'):
+                    dtype = ufunc.reduce(
+                        numpy.ones((1, 2), dtype=comps[0].dtype), axis=1).dtype
+                result = comps[0].astype(dtype)
+                for c in comps[1:]:
+                    result = ufunc(result, c).astype(dtype, copy=False)
                 return result
             if axis is None:
                 # Reduce everything
@@ -449,11 +453,26 @@ class VTKSOAArray(VTKDataArrayMixin):
         if method != '__call__':
             return NotImplemented
 
+        # Working per component gives numpy's result only for elementwise
+        # ufuncs whose result has this array's shape, without arguments such
+        # as where= that would have to be split too.
+        # numpy.shape() of a VTK array would go through __array__() and copy
+        # it, so read the shape of anything that has one.
+        try:
+            result_shape = numpy.broadcast_shapes(
+                *(i.shape if hasattr(i, 'shape') else numpy.shape(i) for i in inputs))
+        except ValueError:
+            result_shape = None
+        if (ufunc.signature is not None or result_shape != self.shape
+                or set(kwargs) - {'dtype'}):
+            converted = [_soa_as_ndarray(inp) for inp in inputs]
+            return ufunc(*converted, **{k: _soa_as_ndarray(v) for k, v in kwargs.items()})
+
         # Resolve inputs to per-component lists
         comp_inputs = []  # list of lists, one inner list per component
         incompatible = False
         for inp in inputs:
-            pcomps = self._per_component(inp)
+            pcomps = self._per_component(inp, per_tuple=False)
             if pcomps is not None:
                 comp_inputs.append(pcomps)
             else:
@@ -470,12 +489,34 @@ class VTKSOAArray(VTKDataArrayMixin):
             args = [ci[c] for ci in comp_inputs]
             result_comps.append(ufunc(*args, **kwargs))
 
+        if ufunc.nout > 1:
+            # One SOA array per output (divmod gives a quotient and a
+            # remainder for each component).
+            return tuple(
+                self._copy_metadata_to(VTKSOAArray._from_components(list(out)))
+                for out in zip(*result_comps))
         return self._copy_metadata_to(VTKSOAArray._from_components(result_comps))
 
     # ---- array function dispatch --------------------------------------------
     def __array_function__(self, func, types, args, kwargs):
         if func in _SOA_OVERRIDE:
             return _SOA_OVERRIDE[func](*args, **kwargs)
+
+        if (func in _IN_PLACE and args and isinstance(args[0], VTKSOAArray)
+                and args[0]._component_arrays is not None):
+            # These change their first argument. Run them on a copy of the
+            # values and write it back to the components.
+            target = args[0]
+            values = numpy.array(target.__array__())
+            result = func(values, *(_soa_to_ndarray_arg(a) for a in args[1:]),
+                          **{k: _soa_to_ndarray_arg(v) for k, v in kwargs.items()})
+            comps = target._component_arrays
+            if values.ndim == 1:
+                comps[0][...] = values
+            else:
+                for c, comp in enumerate(comps):
+                    comp[...] = values[:, c]
+            return result
 
         # A single-component array is passed on without a copy, so only
         # the multi-component ones are worth a warning.
@@ -531,7 +572,11 @@ class VTKSOAArray(VTKDataArrayMixin):
                 return _to_ndarray(self)[index]
             return VTKSOAArray._from_components(sliced, dtype=self._dtype)
 
-        # Boolean indexing — per-component
+        # Boolean indexing — per-component. Masks that aren't numpy arrays
+        # (comparisons of structured axis arrays stay lazy) give their values.
+        if (not isinstance(index, numpy.ndarray) and hasattr(index, '__array__')
+                and getattr(index, 'dtype', None) == numpy.bool_):
+            index = numpy.asarray(index)
         if isinstance(index, numpy.ndarray) and index.dtype == numpy.bool_:
             if index.shape == (self.GetNumberOfTuples(),):
                 selected = [c[index] for c in comps]
@@ -571,6 +616,33 @@ class VTKSOAArray(VTKDataArrayMixin):
                 for c in range(nc):
                     comps[c][index] = val[..., c] if val.ndim > 1 else val
             return
+        # Masks and integer index arrays select tuples. Index arrays that
+        # aren't numpy arrays (VTK arrays, lazy masks) give their values.
+        if not isinstance(index, numpy.ndarray) and hasattr(index, '__array__'):
+            index = numpy.asarray(index)
+        if isinstance(index, numpy.ndarray) and (
+                (index.dtype == numpy.bool_ and index.shape == (nt,))
+                or (index.dtype.kind in 'iu' and index.ndim == 1)):
+            count = int(index.sum()) if index.dtype == numpy.bool_ else len(index)
+            # As in numpy, the value broadcasts against the selected tuples.
+            # Doing that first raises before anything is written.
+            val = numpy.broadcast_to(numpy.asarray(_soa_as_ndarray(value)),
+                                     (count,) if nc == 1 else (count, nc))
+            if nc == 1:
+                comps[0][index] = val
+            else:
+                for c in range(nc):
+                    comps[c][index] = val[:, c]
+            return
+        if (isinstance(index, numpy.ndarray) and index.dtype == numpy.bool_
+                and index.shape == (nt, nc)):
+            # A mask of elements: the values go to them in row-major order.
+            rows, cols = numpy.nonzero(index)
+            val = numpy.broadcast_to(numpy.asarray(_soa_as_ndarray(value)), rows.shape)
+            for c in range(nc):
+                selected = cols == c
+                comps[c][rows[selected]] = val[selected]
+            return
         raise IndexError(f"Unsupported index type for VTKSOAArray: {type(index)}")
 
     # ---- arithmetic operators -----------------------------------------------
@@ -588,8 +660,13 @@ class VTKSOAArray(VTKDataArrayMixin):
         return self._copy_metadata_to(
             VTKSOAArray._from_components([numpy.abs(c) for c in comps], dtype=self._dtype))
 
-    def _per_component(self, other):
-        """Decompose other into per-component operands, or return None."""
+    def _per_component(self, other, per_tuple=True):
+        """Decompose other into per-component operands, or return None.
+
+        With ``per_tuple``, as for the Python operators of VTK arrays, a 1-D
+        array with one value per tuple goes with the tuples. Without it, as
+        for numpy ufuncs, it broadcasts as in numpy: along the components.
+        """
         if numpy.isscalar(other) or (isinstance(other, numpy.ndarray) and other.ndim == 0):
             return [other] * self._num_components
         nt = self._num_tuples
@@ -600,9 +677,12 @@ class VTKSOAArray(VTKDataArrayMixin):
                 return ocomps
             return None
         if isinstance(other, numpy.ndarray):
-            if other.shape == (nt,):
+            if other.shape == (nt,) and (per_tuple or nc == 1):
                 return [other] * nc
-            if other.shape == (nt, 1):
+            if other.shape == (nc,) and nc > 1:
+                # One value per component.
+                return [other[i] for i in range(nc)]
+            if other.shape == (nt, 1) and (per_tuple or nc > 1):
                 flat = other.ravel()
                 return [flat] * nc
             if other.shape == (nt, nc):
@@ -646,11 +726,24 @@ class VTKSOAArray(VTKDataArrayMixin):
     def __mod__(self, other):       return self._binop(other, numpy.mod)
     def __rmod__(self, other):      return self._rbinop(other, numpy.mod)
 
+    # Bitwise (logical on bool values) and divmod, with the operands paired as
+    # in the other operators.
+    def __and__(self, other):       return self._binop(other, numpy.bitwise_and)
+    def __rand__(self, other):      return self._rbinop(other, numpy.bitwise_and)
+    def __or__(self, other):        return self._binop(other, numpy.bitwise_or)
+    def __ror__(self, other):       return self._rbinop(other, numpy.bitwise_or)
+    def __xor__(self, other):       return self._binop(other, numpy.bitwise_xor)
+    def __rxor__(self, other):      return self._rbinop(other, numpy.bitwise_xor)
+    def __divmod__(self, other):    return (self // other, self % other)
+    def __rdivmod__(self, other):   return (other // self, other % self)
+
     # comparison — per-component, returns VTKSOAArray with bool dtype
     def __lt__(self, other):  return self._binop(other, numpy.less)
     def __le__(self, other):  return self._binop(other, numpy.less_equal)
-    def __eq__(self, other):  return self._binop(other, numpy.equal)
-    def __ne__(self, other):  return self._binop(other, numpy.not_equal)
+    # An array is never None, so == and != with None give a bool
+    # rather than comparing element by element.
+    def __eq__(self, other):  return False if other is None else self._binop(other, numpy.equal)
+    def __ne__(self, other):  return True if other is None else self._binop(other, numpy.not_equal)
     def __ge__(self, other):  return self._binop(other, numpy.greater_equal)
     def __gt__(self, other):  return self._binop(other, numpy.greater)
 
@@ -717,46 +810,98 @@ class VTKSOAArray(VTKDataArrayMixin):
 
 
 # ---- SOA array function overrides -------------------------------------------
+_NOT_DONE = object()
+
+
+def _reduce_whole(a, func, axis, kwargs, allowed=('dtype',)):
+    """The reductions the per-component code can't do exactly, on the whole
+    array: an empty array, a single component (its buffer is the array),
+    and keyword arguments such as initial=, keepdims= and where=.
+    Returns _NOT_DONE for the others."""
+    if a._component_arrays is None or set(kwargs) - set(allowed):
+        return func(_to_ndarray(a), axis=axis, **kwargs)
+    if a._num_components == 1:
+        return func(a._component_arrays[0], axis=axis, **kwargs)
+    return _NOT_DONE
+
+
+@_override_numpy_soa(numpy.copyto)
+def _soa_copyto(dst, src, casting='same_kind', where=True):
+    """Copy into the components of an SOA array, rather than into the
+    temporary array the generic fallback would make."""
+    if not isinstance(dst, VTKSOAArray) or dst._component_arrays is None:
+        return numpy.copyto(_soa_as_ndarray(dst), _soa_as_ndarray(src),
+                            casting=casting, where=_soa_as_ndarray(where))
+    comps = dst._component_arrays
+    shape = dst.shape
+    src = numpy.broadcast_to(numpy.asarray(_soa_as_ndarray(src)), shape)
+    where = numpy.broadcast_to(numpy.asarray(_soa_as_ndarray(where)), shape)
+    # Writing one component must not change what goes into the next.
+    if any(numpy.may_share_memory(src, comp) for comp in comps):
+        src = src.copy()
+    if any(numpy.may_share_memory(where, comp) for comp in comps):
+        where = where.copy()
+    if len(comps) == 1 and len(shape) == 1:
+        numpy.copyto(comps[0], src, casting=casting, where=where)
+    else:
+        for c, comp in enumerate(comps):
+            numpy.copyto(comp, src[:, c], casting=casting, where=where[:, c])
+    return None
+
+
+def _across_components(a, func, op, **kwargs):
+    """func (numpy.sum or numpy.prod) over the components of each tuple,
+    with the result dtype numpy gives it (an integer count for bool)."""
+    comps = a._component_arrays
+    if kwargs:
+        return func(_to_ndarray(a), axis=1, **kwargs)
+    with numpy.errstate(all='ignore'):
+        dtype = func(numpy.ones((1, 2), dtype=comps[0].dtype), axis=1).dtype
+    result = comps[0].astype(dtype)
+    for c in comps[1:]:
+        result = op(result, c)
+    return result
+
+
 @_override_numpy_soa(numpy.sum)
 def _soa_sum(a, axis=None, **kwargs):
     if not isinstance(a, VTKSOAArray):
         return NotImplemented
-    if a._component_arrays is None:
-        return numpy.sum(_to_ndarray(a), axis=axis, **kwargs)
+    result = _reduce_whole(a, numpy.sum, axis, kwargs, ('dtype',))
+    if result is not _NOT_DONE:
+        return result
     if axis is None:
         return sum(numpy.sum(c, **kwargs) for c in a._component_arrays)
     if axis == 0:
-        return numpy.array([numpy.sum(c, **kwargs) for c in a._component_arrays], dtype=a.dtype)
+        return numpy.array([numpy.sum(c, **kwargs) for c in a._component_arrays])
     if axis == 1:
-        result = a._component_arrays[0].copy()
-        for c in a._component_arrays[1:]:
-            result = result + c
-        return result
+        return _across_components(a, numpy.sum, numpy.add, **kwargs)
     return numpy.sum(_to_ndarray(a), axis=axis, **kwargs)
 
 @_override_numpy_soa(numpy.mean)
 def _soa_mean(a, axis=None, **kwargs):
     if not isinstance(a, VTKSOAArray):
         return NotImplemented
-    if a._component_arrays is None:
-        return numpy.mean(_to_ndarray(a), axis=axis, **kwargs)
+    result = _reduce_whole(a, numpy.mean, axis, kwargs, ('dtype',))
+    if result is not _NOT_DONE:
+        return result
     if axis is None:
         return sum(numpy.sum(c, **kwargs) for c in a._component_arrays) / a.size
     if axis == 0:
-        return numpy.array([numpy.mean(c, **kwargs) for c in a._component_arrays], dtype=a.dtype)
+        return numpy.array([numpy.mean(c, **kwargs) for c in a._component_arrays])
     if axis == 1:
-        result = a._component_arrays[0].copy()
-        for c in a._component_arrays[1:]:
-            result = result + c
-        return result / a._num_components
+        if kwargs:
+            return numpy.mean(_to_ndarray(a), axis=1, **kwargs)
+        return _across_components(a, numpy.sum, numpy.add) / a._num_components
     return numpy.mean(_to_ndarray(a), axis=axis, **kwargs)
 
 @_override_numpy_soa(numpy.min)
 def _soa_min(a, axis=None, **kwargs):
     if not isinstance(a, VTKSOAArray):
         return NotImplemented
-    if a._component_arrays is None:
-        return numpy.min(_to_ndarray(a), axis=axis, **kwargs)
+    result = _reduce_whole(a, numpy.min, axis, kwargs, ('dtype',))
+    if result is not _NOT_DONE:
+        return result
     if axis is None:
         return min(numpy.min(c, **kwargs) for c in a._component_arrays)
     if axis == 0:
@@ -772,8 +917,9 @@ def _soa_min(a, axis=None, **kwargs):
 def _soa_max(a, axis=None, **kwargs):
     if not isinstance(a, VTKSOAArray):
         return NotImplemented
-    if a._component_arrays is None:
-        return numpy.max(_to_ndarray(a), axis=axis, **kwargs)
+    result = _reduce_whole(a, numpy.max, axis, kwargs, ('dtype',))
+    if result is not _NOT_DONE:
+        return result
     if axis is None:
         return max(numpy.max(c, **kwargs) for c in a._component_arrays)
     if axis == 0:
@@ -789,18 +935,16 @@ def _soa_max(a, axis=None, **kwargs):
 def _soa_std(a, axis=None, **kwargs):
     if not isinstance(a, VTKSOAArray):
         return NotImplemented
-    if a._component_arrays is None:
-        return numpy.std(_to_ndarray(a), axis=axis, **kwargs)
+    result = _reduce_whole(a, numpy.std, axis, kwargs, ('dtype', 'ddof'))
+    if result is not _NOT_DONE:
+        return result
     if axis == 0:
-        return numpy.array([numpy.std(c, **kwargs) for c in a._component_arrays], dtype=a.dtype)
+        return numpy.array([numpy.std(c, **kwargs) for c in a._component_arrays])
     if axis == 1:
         ddof = kwargs.get('ddof', 0)
         n = a._num_components
         # mean across components at each tuple
-        s = a._component_arrays[0].copy()
-        for c in a._component_arrays[1:]:
-            s = s + c
-        mean = s / n
+        mean = _across_components(a, numpy.sum, numpy.add) / n
         # variance across components at each tuple
         var = (a._component_arrays[0] - mean) ** 2
         for c in a._component_arrays[1:]:
@@ -818,17 +962,15 @@ def _soa_std(a, axis=None, **kwargs):
 def _soa_var(a, axis=None, **kwargs):
     if not isinstance(a, VTKSOAArray):
         return NotImplemented
-    if a._component_arrays is None:
-        return numpy.var(_to_ndarray(a), axis=axis, **kwargs)
+    result = _reduce_whole(a, numpy.var, axis, kwargs, ('dtype', 'ddof'))
+    if result is not _NOT_DONE:
+        return result
     if axis == 0:
-        return numpy.array([numpy.var(c, **kwargs) for c in a._component_arrays], dtype=a.dtype)
+        return numpy.array([numpy.var(c, **kwargs) for c in a._component_arrays])
     if axis == 1:
         ddof = kwargs.get('ddof', 0)
         n = a._num_components
-        s = a._component_arrays[0].copy()
-        for c in a._component_arrays[1:]:
-            s = s + c
-        mean = s / n
+        mean = _across_components(a, numpy.sum, numpy.add) / n
         var = (a._component_arrays[0] - mean) ** 2
         for c in a._component_arrays[1:]:
             var = var + (c - mean) ** 2
@@ -845,8 +987,9 @@ def _soa_var(a, axis=None, **kwargs):
 def _soa_any(a, axis=None, **kwargs):
     if not isinstance(a, VTKSOAArray):
         return NotImplemented
-    if a._component_arrays is None:
-        return numpy.any(_to_ndarray(a), axis=axis, **kwargs)
+    result = _reduce_whole(a, numpy.any, axis, kwargs, ('dtype',))
+    if result is not _NOT_DONE:
+        return result
     if axis is None:
         return any(numpy.any(c, **kwargs) for c in a._component_arrays)
     if axis == 0:
@@ -862,8 +1005,9 @@ def _soa_any(a, axis=None, **kwargs):
 def _soa_all(a, axis=None, **kwargs):
     if not isinstance(a, VTKSOAArray):
         return NotImplemented
-    if a._component_arrays is None:
-        return numpy.all(_to_ndarray(a), axis=axis, **kwargs)
+    result = _reduce_whole(a, numpy.all, axis, kwargs, ('dtype',))
+    if result is not _NOT_DONE:
+        return result
     if axis is None:
         return all(numpy.all(c, **kwargs) for c in a._component_arrays)
     if axis == 0:
@@ -879,20 +1023,18 @@ def _soa_all(a, axis=None, **kwargs):
 def _soa_prod(a, axis=None, **kwargs):
     if not isinstance(a, VTKSOAArray):
         return NotImplemented
-    if a._component_arrays is None:
-        return numpy.prod(_to_ndarray(a), axis=axis, **kwargs)
+    result = _reduce_whole(a, numpy.prod, axis, kwargs, ('dtype',))
+    if result is not _NOT_DONE:
+        return result
     if axis is None:
         result = numpy.prod(a._component_arrays[0], **kwargs)
         for c in a._component_arrays[1:]:
             result *= numpy.prod(c, **kwargs)
         return result
     if axis == 0:
-        return numpy.array([numpy.prod(c, **kwargs) for c in a._component_arrays], dtype=a.dtype)
+        return numpy.array([numpy.prod(c, **kwargs) for c in a._component_arrays])
     if axis == 1:
-        result = a._component_arrays[0].copy()
-        for c in a._component_arrays[1:]:
-            result = result * c
-        return result
+        return _across_components(a, numpy.prod, numpy.multiply, **kwargs)
     return numpy.prod(_to_ndarray(a), axis=axis, **kwargs)
 
 @_override_numpy_soa(numpy.argmin)
@@ -1043,6 +1185,9 @@ def _soa_where(condition, x=None, y=None):
             return val._component_arrays
         if numpy.isscalar(val) or (isinstance(val, numpy.ndarray) and val.ndim == 0):
             return [val] * nc
+        # A numpy array of the same shape, such as a mask from a comparison.
+        if isinstance(val, numpy.ndarray) and val.shape == ref.shape:
+            return [val] if nc == 1 and val.ndim == 1 else [val[:, c] for c in range(nc)]
         return None
     cond_c = _get_comps(cond)
     x_c = _get_comps(x)

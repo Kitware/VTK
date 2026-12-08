@@ -244,15 +244,24 @@ class VTKConstantArray(VTKDataArrayMixin):
                 new_inputs.append(inp)
 
         result = ufunc(*new_inputs, **kwargs)
+        if isinstance(result, tuple):
+            # Ufuncs with more than one output, such as divmod.
+            return tuple(self._finish_ufunc(r, inputs, only_scalars, first_const)
+                         for r in result)
+        return self._finish_ufunc(result, inputs, only_scalars, first_const)
 
+    def _finish_ufunc(self, result, inputs, only_scalars, first_const):
+        """Wrap one output of a ufunc computed on the stand-in inputs."""
         # All constant or scalar -> wrap as new constant array
         if (only_scalars and first_const is not None
                 and isinstance(result, numpy.ndarray)):
             try:
                 return first_const._new_like(result[0], result.dtype)
             except (KeyError, TypeError):
-                return numpy.full(
-                    first_const.shape, result[0], dtype=result.dtype)
+                # No constant array of this dtype (bool, for one): make it
+                # a full array.
+                return first_const._wrap_result(numpy.full(
+                    first_const.shape, result[0], dtype=result.dtype))
 
         # Mixed with real array -> wrap as VTKAOSArray. The constant stood
         # in as a one-element array, so the result has the other operands'
@@ -340,8 +349,10 @@ class VTKConstantArray(VTKDataArrayMixin):
     # comparison
     def __lt__(self, other):  return numpy.less(self, other)
     def __le__(self, other):  return numpy.less_equal(self, other)
-    def __eq__(self, other):  return numpy.equal(self, other)
-    def __ne__(self, other):  return numpy.not_equal(self, other)
+    # An array is never None, so == and != with None give a bool
+    # rather than comparing element by element.
+    def __eq__(self, other):  return False if other is None else numpy.equal(self, other)
+    def __ne__(self, other):  return True if other is None else numpy.not_equal(self, other)
     def __ge__(self, other):  return numpy.greater_equal(self, other)
     def __gt__(self, other):  return numpy.greater(self, other)
 

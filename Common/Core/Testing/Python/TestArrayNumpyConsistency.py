@@ -118,10 +118,9 @@ def test_structured_points():
         check(isinstance(np.sin(points), VTKStructuredPointArray),
               f"{name}: np.sin(p) should stay a structured point array")
         # Comparisons have no lazy form (there is no bool structured-point
-        # array) and VTK returns them as int8 arrays, so check values only.
-        less = outcome(lambda: points < 2)
-        check(not isinstance(less, type) and np.array_equal(less.astype(bool), ref < 2),
-              f"{name}: p < 2 gave {less}")
+        # array). They give numpy bool arrays.
+        compare(f"{name} p < 2", outcome(lambda: points < 2),
+                outcome(lambda: ref < 2))
 
 
 def test_constant_broadcast():

@@ -220,11 +220,24 @@ class VTKImplicitArray(VTKDataArrayMixin):
     def __mod__(self, other):       return self._binop(other, numpy.mod)
     def __rmod__(self, other):      return self._rbinop(other, numpy.mod)
 
+    # Bitwise (logical on masks) and divmod, with the operands paired as
+    # in the other operators.
+    def __and__(self, other):       return self._binop(other, numpy.bitwise_and)
+    def __rand__(self, other):      return self._rbinop(other, numpy.bitwise_and)
+    def __or__(self, other):        return self._binop(other, numpy.bitwise_or)
+    def __ror__(self, other):       return self._rbinop(other, numpy.bitwise_or)
+    def __xor__(self, other):       return self._binop(other, numpy.bitwise_xor)
+    def __rxor__(self, other):      return self._rbinop(other, numpy.bitwise_xor)
+    def __divmod__(self, other):    return (self // other, self % other)
+    def __rdivmod__(self, other):   return (other // self, other % self)
+
     # comparison
     def __lt__(self, other):  return self._binop(other, numpy.less)
     def __le__(self, other):  return self._binop(other, numpy.less_equal)
-    def __eq__(self, other):  return self._binop(other, numpy.equal)
-    def __ne__(self, other):  return self._binop(other, numpy.not_equal)
+    # An array is never None, so == and != with None give a bool
+    # rather than comparing element by element.
+    def __eq__(self, other):  return False if other is None else self._binop(other, numpy.equal)
+    def __ne__(self, other):  return True if other is None else self._binop(other, numpy.not_equal)
     def __ge__(self, other):  return self._binop(other, numpy.greater_equal)
     def __gt__(self, other):  return self._binop(other, numpy.greater)
 

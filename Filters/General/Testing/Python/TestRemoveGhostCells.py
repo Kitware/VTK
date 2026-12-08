@@ -40,9 +40,9 @@ addGlobalIds(ugdata)
 
 # confirm global ids are preserved for unstructured grid
 assert ugdata.IsA("vtkUnstructuredGrid")
-assert ugdata.GetCellData().GetGlobalIds() != None and ugdata.GetPointData().GetGlobalIds() != None
+assert ugdata.GetCellData().GetGlobalIds() is not None and ugdata.GetPointData().GetGlobalIds() is not None
 ugdata.RemoveGhostCells()
-assert ugdata.GetCellData().GetGlobalIds() != None and ugdata.GetPointData().GetGlobalIds() != None
+assert ugdata.GetCellData().GetGlobalIds() is not None and ugdata.GetPointData().GetGlobalIds() is not None
 
 # confirm global ids are preserved for poly data
 geom = vtkGeometryFilter()
@@ -54,6 +54,6 @@ addGlobalIds(pddata)
 
 # confirm global ids are preserved for unstructured grid
 assert pddata.IsA("vtkPolyData")
-assert pddata.GetCellData().GetGlobalIds() != None and pddata.GetPointData().GetGlobalIds() != None
+assert pddata.GetCellData().GetGlobalIds() is not None and pddata.GetPointData().GetGlobalIds() is not None
 pddata.RemoveGhostCells()
-assert pddata.GetCellData().GetGlobalIds() != None and pddata.GetPointData().GetGlobalIds() != None
+assert pddata.GetCellData().GetGlobalIds() is not None and pddata.GetPointData().GetGlobalIds() is not None

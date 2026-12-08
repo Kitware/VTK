@@ -107,10 +107,13 @@ class VTKAOSArray(VTKDataArrayMixin):
 
     Arithmetic
     ----------
-    Element-wise operations (``+``, ``-``, ``*``, ``/``, comparisons,
-    ufuncs) produce new VTK-backed AOS arrays with metadata (``dataset``,
-    ``association``) propagated.  Reductions (``sum``, ``mean``, etc.)
-    return plain scalars or numpy arrays.
+    Element-wise operations (``+``, ``-``, ``*``, ``/``, ufuncs) produce
+    new VTK-backed AOS arrays with metadata (``dataset``,
+    ``association``) propagated.  Comparisons produce masks: VTK has no
+    bool array, so they are numpy bool arrays, and ``a[a > 0]`` works as
+    in numpy.  Combine masks with ``&``, ``|``, ``^`` and ``~``.
+    Reductions (``sum``, ``mean``, etc.) return plain scalars or numpy
+    arrays.
 
     NumPy Integration
     -----------------
@@ -376,12 +379,27 @@ class VTKAOSArray(VTKDataArrayMixin):
     # comparison
     def __lt__(self, other):  return self._binop(other, numpy.less)
     def __le__(self, other):  return self._binop(other, numpy.less_equal)
-    def __eq__(self, other):  return self._binop(other, numpy.equal)
-    def __ne__(self, other):  return self._binop(other, numpy.not_equal)
+    # An array is never None, so == and != with None give a bool
+    # rather than comparing element by element.
+    def __eq__(self, other):  return False if other is None else self._binop(other, numpy.equal)
+    def __ne__(self, other):  return True if other is None else self._binop(other, numpy.not_equal)
     def __ge__(self, other):  return self._binop(other, numpy.greater_equal)
     def __gt__(self, other):  return self._binop(other, numpy.greater)
 
+    # bitwise (logical on masks) and divmod
+    def __and__(self, other):       return self._binop(other, numpy.bitwise_and)
+    def __rand__(self, other):      return self._rbinop(other, numpy.bitwise_and)
+    def __or__(self, other):        return self._binop(other, numpy.bitwise_or)
+    def __ror__(self, other):       return self._rbinop(other, numpy.bitwise_or)
+    def __xor__(self, other):       return self._binop(other, numpy.bitwise_xor)
+    def __rxor__(self, other):      return self._rbinop(other, numpy.bitwise_xor)
+    def __divmod__(self, other):    return self._binop(other, numpy.divmod)
+    def __rdivmod__(self, other):   return self._rbinop(other, numpy.divmod)
+
     # unary
+    def __invert__(self):
+        return self._wrap_result(numpy.invert(self.__array__()))
+
     def __neg__(self):
         return self._wrap_result(-self.__array__())
 
@@ -420,7 +438,7 @@ def _register_aos_overrides():
         vtkFloatArray, vtkDoubleArray,
         vtkIntArray, vtkUnsignedIntArray,
         vtkShortArray, vtkUnsignedShortArray,
-        vtkSignedCharArray, vtkUnsignedCharArray,
+        vtkCharArray, vtkSignedCharArray, vtkUnsignedCharArray,
         vtkLongArray, vtkUnsignedLongArray,
         vtkLongLongArray, vtkUnsignedLongLongArray,
         vtkIdTypeArray,
@@ -435,7 +453,7 @@ def _register_aos_overrides():
         vtkFloatArray, vtkDoubleArray,
         vtkIntArray, vtkUnsignedIntArray,
         vtkShortArray, vtkUnsignedShortArray,
-        vtkSignedCharArray, vtkUnsignedCharArray,
+        vtkCharArray, vtkSignedCharArray, vtkUnsignedCharArray,
         vtkLongArray, vtkUnsignedLongArray,
         vtkLongLongArray, vtkUnsignedLongLongArray,
         vtkIdTypeArray,

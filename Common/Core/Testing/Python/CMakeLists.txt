@@ -5,6 +5,7 @@ vtk_add_test_python(
   TestArrayArguments.py
   TestArrayScalarPromotion.py
   TestArrayNumpyConsistency.py
+  TestArrayMasks.py
   TestBufferChangedEvent.py
   TestArrays.py
   TestBuffer.py

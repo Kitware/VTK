@@ -597,12 +597,18 @@ class VTKPartitionedArray(object):
     def __rxor__(self, other):      return self._rbinop(other, operator.xor)
     def __or__(self, other):        return self._binop(other, operator.or_)
     def __ror__(self, other):       return self._rbinop(other, operator.or_)
+    # The quotient and the remainder, built with the operators so that the
+    # operands pair as in the other operators.
+    def __divmod__(self, other):    return (self // other, self % other)
+    def __rdivmod__(self, other):   return (other // self, other % self)
 
     # Comparison (forward only, matching metaclass)
     def __lt__(self, other):        return self._binop(other, operator.lt)
     def __le__(self, other):        return self._binop(other, operator.le)
-    def __eq__(self, other):        return self._binop(other, operator.eq)
-    def __ne__(self, other):        return self._binop(other, operator.ne)
+    # An array is never None, so == and != with None give a bool
+    # rather than comparing element by element.
+    def __eq__(self, other):  return False if other is None else self._binop(other, operator.eq)
+    def __ne__(self, other):  return True if other is None else self._binop(other, operator.ne)
     def __ge__(self, other):        return self._binop(other, operator.ge)
     def __gt__(self, other):        return self._binop(other, operator.gt)
 
@@ -617,6 +623,7 @@ class VTKPartitionedArray(object):
 
     # Unary
     def __neg__(self):              return self._unop(numpy.negative)
+    def __invert__(self):           return self._unop(numpy.invert)
     def __pos__(self):              return self._unop(numpy.positive)
     def __abs__(self):              return self._unop(numpy.absolute)
 
@@ -900,6 +907,13 @@ class VTKPartitionedArray(object):
             result = ufunc(arg0, *args, **kwargs)
             results.append(result)
 
+        if ufunc.nout > 1:
+            # One partitioned array per output, as numpy gives one array per
+            # output (divmod gives quotients and remainders).
+            return tuple(
+                self.__class__([NoneArray if r is NoneArray else r[k] for r in results],
+                               dataset=self.dataset, association=self.association)
+                for k in range(ufunc.nout))
         return self.__class__(results, dataset=self.dataset, association=self.association)
 
 
