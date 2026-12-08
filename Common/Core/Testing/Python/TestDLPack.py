@@ -21,6 +21,7 @@ from vtkmodules.vtkCommonCore import (
     vtkConstantArray,
     vtkDoubleArray,
     vtkFloatArray,
+    vtkIdTypeArray,
     vtkIntArray,
     vtkMemoryDescriptor,
     vtkSOADataArrayTemplate,
@@ -636,6 +637,24 @@ class TestDLPack(Testing.vtkTest):
             self.assertFalse(hasattr(array, "__dlpack_device__"))
         with self.assertRaisesRegex(AttributeError, "VTKConstantArray_float64 exposes no memory"):
             constant.__dlpack__
+
+    def testIdTypeArrayIsADLPackProducer(self):
+        """vtkIdTypeArray, which holds connectivity and offsets, exports as
+        the integer type it stores."""
+        ids = make_array([0, 1, 2, 5], cls=vtkIdTypeArray)
+        view = numpy.from_dlpack(ids)
+        self.assertEqual(view.dtype.kind, "i")
+        self.assertEqual(view.dtype.itemsize, ids.GetDataTypeSize())
+        self.assertTrue(numpy.shares_memory(view, numpy.asarray(ids)))
+        numpy.testing.assert_array_equal(view, [0, 1, 2, 5])
+        numpy.testing.assert_array_equal(numpy.from_dlpack(DLPackArray(ids)), [[0], [1], [2], [5]])
+
+    def testEmptyArrayHasNoDLPack(self):
+        """An array without values has no memory to export, and says so."""
+        empty = vtkFloatArray()
+        self.assertFalse(hasattr(empty, "__dlpack__"))
+        with self.assertRaisesRegex(AttributeError, "vtkFloatArray has no values"):
+            empty.__dlpack__
 
     def testArrayExportRefusesCopiesAndOtherDevices(self):
         array = make_array([1.0, 2.0])

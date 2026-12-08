@@ -120,6 +120,8 @@ from vtkmodules.vtkCommonCore import (
     VTK_CHAR,
     VTK_DOUBLE,
     VTK_FLOAT,
+    VTK_ID_TYPE,
+    VTK_ID_TYPE_IMPL,
     VTK_INT,
     VTK_LONG,
     VTK_LONG_LONG,
@@ -211,6 +213,8 @@ _VTK_TO_DLPACK = {
     VTK_UNSIGNED_LONG: (kDLUInt, _LONG_BITS),
     VTK_UNSIGNED_LONG_LONG: (kDLUInt, 64),
 }
+# vtkIdTypeArray reports VTK_ID_TYPE, not the integer type it stores.
+_VTK_TO_DLPACK[VTK_ID_TYPE] = _VTK_TO_DLPACK[VTK_ID_TYPE_IMPL]
 
 _DLPACK_TO_VTK = {
     (kDLFloat, 32): VTK_FLOAT,
@@ -498,10 +502,12 @@ def vtk_to_dlpack(array, device_id=None, versioned=False):
 
 
 def _class_name(array):
-    """The array's class name. Templated arrays report a mangled C++ name
-    (``14vtkAffineArrayIdE``), so they give their Python one instead."""
+    """The array's class name. Templated arrays report their C++ type name,
+    mangled with GCC and Clang (``14vtkAffineArrayIdE``) and spelled out with
+    MSVC (``class vtkAffineArray<double>``), so they give their Python one
+    instead."""
     name = array.GetClassName()
-    return type(array).__name__ if name[:1].isdigit() else name
+    return name if name.isidentifier() else type(array).__name__
 
 
 def _exportable(array):
@@ -521,6 +527,8 @@ def _exportable(array):
 
     descriptors = array.NewMemoryDescriptors()
     if descriptors is None or descriptors.GetNumberOfItems() == 0:
+        if array.GetNumberOfValues() == 0:
+            raise ValueError(f"{_class_name(array)} has no values, so no memory to describe.")
         raise ValueError(
             f"{_class_name(array)} exposes no memory to describe. Implicit and "
             f"computed arrays have none; use vtkArrayDispatch or a deep copy."
