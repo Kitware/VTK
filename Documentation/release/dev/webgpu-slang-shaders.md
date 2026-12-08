@@ -1,12 +1,90 @@
-# Slang shaders for WebGPU polydata
+# Customizable Slang shaders for WebGPU polydata
 
 `vtkWebGPUPolyDataMapper` can render with Slang shaders (both stages, for
 points, lines, and triangles, in
-`Rendering/WebGPU/slang/vtkPolyDataSurfaceSlang.slang`) compiled through
-`VTK::RenderingSlang`. By default they render exactly like the WGSL template.
-`vtkWebGPUShaderProperty` turns them on for one prop (`UseSlangOn`), for every
-prop (`SetGlobalUseSlang`, or the environment variable `VTK_WEBGPU_SLANG=1`),
-or by selecting Slang types that implement SlangKit interfaces
-(`SetSlangModule`, `LoadSlangModule`, `SetSlangSpecialization`). String shader
-replacements and shader code are not supported on WebGPU and warn; their typed
-equivalent is `IShaderHooks`. Actors with PBR interpolation keep their WGSL shaders.
+`Rendering/WebGPU/slang/vtkPolyDataSurfaceSlang.slang`). By default they
+render exactly like the WGSL template. Unlike the template, they can be
+customized at runtime through `vtkWebGPUShaderProperty` with Slang types that
+implement SlangKit interfaces. The types are type-checked by the Slang
+compiler, and can live in `.slang` files (`LoadSlangModule`) where
+Slang's language server gives completion and diagnostics. A module that fails
+to compile reports an error while the mapper renders the program's default
+types.
+
+- **Typed hooks** (`IShaderHooks`, module `slangkit_hooks`): one method per
+  insertion point, each a no-op unless overridden. They replace OpenGL's
+  string substitution: `Add*ShaderReplacement` and `Set*ShaderCode` are not
+  supported on WebGPU and warn.
+- **Higher-level interfaces** (module `slangkit_shading`, shared with
+  anari-webgpu): `IMaterial`, `ILightingModel`, `INormalModifier`,
+  `ISurfaceOutput` (discard, final color, depth) and `IVertexModifier`.
+
+Actors with PBR interpolation keep their WGSL shaders: the Slang programs do not
+implement physically based shading yet.
+
+```cpp
+prop->SetSlangModule(R"(
+  module my_hooks;
+  import slangkit_hooks;
+  public struct Stripes : IShaderHooks {
+    float3 tint;
+    public override void color(inout FragmentContext f) {
+      if (frac(f.positionVC.y * 4.f) > 0.5f)
+        f.diffuseColor = tint;
+    }
+  };)");
+prop->SetSlangSpecialization("IShaderHooks", "Stripes");
+prop->GetFragmentCustomUniforms()->SetUniform3f("hooks.tint", rgb);
+```
+
+Fields of the selected types are parameters, set as custom uniforms named by
+path (`hooks.tint`, `material.tint`, `vertex.amplitude`). Each field has one
+value for both stages, so a field set both as a fragment and as a vertex custom
+uniform takes the fragment value, with a warning. Texture fields are
+the textures of the same path set with
+`vtkWebGPUShaderProperty::SetSlangTexture` or on the actor's `vtkProperty`, as
+with OpenGL. A property texture named by such a path is bound to its field
+only: it is not the actor's color texture, and it can be 1D or 3D.
+
+## OpenGL tags and their typed counterparts
+
+| OpenGL tag | `IShaderHooks` method (context) | Higher-level interface |
+|---|---|---|
+| `CustomBegin`, `Normal`, `TCoord`, `Color` (VS) | `vertex()` (`VertexContext`: model-space position, normal, uv, color) | `IVertexModifier` |
+| `PositionVC`, `CustomEnd` (VS) | `position()` (clip-space position) | — |
+| `Clip` (FS) | `clip()`: false discards | `ISurfaceOutput::keep` |
+| `Color`, `TCoord`, `TMap` (FS) | `color()` (`FragmentContext`: ambient, diffuse, specular colors, opacity, uv) | `IMaterial` |
+| `Normal`, `Edges` (FS) | `normal()` (normal, after VTK's normal and tube edges) | `INormalModifier` |
+| `Light`, `PBR`, `DepthPeeling::PreColor` (FS) | `lit()` (the lit color, after surface edges) | `ILightingModel`, `ISurfaceOutput::finish` |
+| `Depth`, `Coincident`, `Picking`, `PrimID` (FS) | `output()` (color, depth, picking ids) | `ISurfaceOutput::depth` |
+| `CustomUniforms::Dec` | fields of the hook type | fields of the type |
+| `Camera::Dec`, `PositionVC::Dec` | context fields (`modelToClip`, `positionVC`, `fragCoord`) | `SurfaceSample::camera` |
+| `System`, `Output`, `UniformFlow`, `ValuePass`, GLES30 tags | — (not needed with Slang) | — |
+| Geometry and tessellation tags and code | — (WebGPU has no such stages) | — |
+
+## Tools
+
+- `vtkWebGPUActor::GetSlangParameterSchema()` returns the parameters of the
+  selected types as JSON: each field's type, shape, and `[Range]`/`[Label]`
+  attributes, and each texture and sampler. A UI can build its controls from
+  it once the actor has been rendered with Slang shading; the mapper fills it
+  in when it prepares the shaders, so it is empty before the first render.
+- With `SLANGKIT_DUMP_DIR` set, every Slang compile writes a reproducer
+  bundle (program, modules, defines, specializations, diagnostics, WGSL) to
+  a directory named after the pipeline. SlangKit's `skc --replay
+  <bundle> -m my_hooks.slang` recompiles it outside VTK with an edited
+  module. When a `tint` executable is available, `skc` also validates
+  the WGSL, which catches errors that Slang accepts, such as sampling a
+  texture in non-uniform control flow.
+- Compiled Slang shaders are cached in memory for the process. With
+  `VTK_SLANG_CACHE_DIR` set to a directory, they are also cached there on
+  disk, keyed on everything the compile depends on (program, modules,
+  defines, selected types) and the Slang version, so later runs skip
+  compiling the same shaders. Shader properties with search paths
+  (`AddSlangSearchPath`) are not cached, because the key cannot cover the
+  imported files. VTK reads the variable once per process.
+
+`vtkWebGPURenderPipelineCache::GetPipelineKey()`, `CreateRenderPipeline()` and
+`CreateRenderPipelineAsync()` take an optional layout key, for bind group
+entries that the shader sources do not determine, such as an actor's Slang
+parameters and textures.

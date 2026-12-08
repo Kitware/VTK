@@ -5,6 +5,7 @@
 #define vtkWebGPUActorInternals_h
 
 #include "Private/vtkWebGPUHandle.h"
+#include "Private/vtkWebGPUSlangParameterBlocks.h"
 #include "vtkActor.h"
 #include "vtkDataObject.h"
 #include "vtkMapper.h"
@@ -16,12 +17,15 @@
 #include "vtkSmartPointer.h"
 #include "vtkTransform.h"
 #include "vtkWebGPUPolyDataMapper.h"
+#include "vtkWebGPURenderTextureDeviceResource.h"
 #include "vtkWebGPUTexture.h"
 
 #include "vtk_wgpu.h"
 
 #include <array>   // for std::array
 #include <cstddef> // for offsetof
+#include <string>
+#include <vector>
 
 VTK_ABI_NAMESPACE_BEGIN
 
@@ -229,12 +233,32 @@ public:
   vtkWebGPU::BindGroup ActorBindGroup;
   vtkWebGPU::Buffer ActorBuffer;
 
+  vtkWebGPUSlangParameterBlocks Slang;
+
   vtkTypeUInt32 Id = 0;
 
   vtkSmartPointer<vtkWebGPUTexture> BoundActorTexture;
 
   /**
-   * The color texture of an actor: the actor's own texture, or else the only texture of a
+   * The textures of a property that color its actor. A texture named after a field of a Slang
+   * type ("material.ramp") is bound to that field instead, whatever its dimension. Such a name
+   * has a '.', which the name of a texture that OpenGL samples cannot have.
+   */
+  static std::vector<vtkTexture*> GetColorTextures(vtkProperty* property)
+  {
+    std::vector<vtkTexture*> textures;
+    for (const auto& item : property->GetAllTextures())
+    {
+      if (item.first.find('.') == std::string::npos)
+      {
+        textures.push_back(item.second);
+      }
+    }
+    return textures;
+  }
+
+  /**
+   * The color texture of an actor: the actor's own texture, or else the only color texture of a
    * non-PBR property. Unlike OpenGL, which blends every property texture, WebGPU renders at most
    * one.
    */
@@ -245,10 +269,10 @@ public:
       return vtkWebGPUTexture::SafeDownCast(actor->GetTexture());
     }
     auto* property = actor->GetProperty();
-    const auto& textures = property->GetAllTextures();
+    const auto textures = GetColorTextures(property);
     if (property->GetInterpolation() != VTK_PBR && textures.size() == 1)
     {
-      return vtkWebGPUTexture::SafeDownCast(textures.begin()->second);
+      return vtkWebGPUTexture::SafeDownCast(textures.front());
     }
     return nullptr;
   }

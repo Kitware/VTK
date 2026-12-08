@@ -4,6 +4,7 @@
 #include "Private/vtkWebGPUSlangInternals.h"
 #include "vtkObjectFactory.h"
 #include "vtkOverrideAttribute.h"
+#include "vtkTexture.h"
 #include "vtksys/FStream.hxx"
 
 #include <sstream>
@@ -103,6 +104,73 @@ void vtkWebGPUShaderProperty::SetGlobalUseSlang(bool use)
 bool vtkWebGPUShaderProperty::GetGlobalUseSlang()
 {
   return vtkWebGPUSlangInternals::GetGlobalRequest();
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUShaderProperty::SetSlangTexture(const char* name, vtkTexture* texture)
+{
+  if (!name)
+  {
+    return;
+  }
+  for (auto it = this->SlangTextures.begin(); it != this->SlangTextures.end(); ++it)
+  {
+    if (it->first == name)
+    {
+      if (!texture)
+      {
+        this->SlangTextures.erase(it);
+        this->Modified();
+      }
+      else if (it->second != texture)
+      {
+        it->second = texture;
+        this->Modified();
+      }
+      return;
+    }
+  }
+  if (texture)
+  {
+    this->SlangTextures.emplace_back(name, texture);
+    this->Modified();
+  }
+}
+
+//------------------------------------------------------------------------------
+vtkTexture* vtkWebGPUShaderProperty::GetSlangTexture(const char* name)
+{
+  for (const auto& texture : this->SlangTextures)
+  {
+    if (name && texture.first == name)
+    {
+      return texture.second;
+    }
+  }
+  return nullptr;
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUShaderProperty::RemoveAllSlangTextures()
+{
+  if (!this->SlangTextures.empty())
+  {
+    this->SlangTextures.clear();
+    this->Modified();
+  }
+}
+
+//------------------------------------------------------------------------------
+int vtkWebGPUShaderProperty::GetNumberOfSlangTextures()
+{
+  return static_cast<int>(this->SlangTextures.size());
+}
+
+//------------------------------------------------------------------------------
+const char* vtkWebGPUShaderProperty::GetNthSlangTextureName(int n)
+{
+  return n >= 0 && n < this->GetNumberOfSlangTextures() ? this->SlangTextures[n].first.c_str()
+                                                        : nullptr;
 }
 
 //------------------------------------------------------------------------------

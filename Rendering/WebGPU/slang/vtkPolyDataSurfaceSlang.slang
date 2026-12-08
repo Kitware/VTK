@@ -869,6 +869,9 @@ FragmentOutput fragmentMain(VertexOutput vertex, bool is_front_facing : SV_IsFro
     abufferHeads.GetDimensions(headCount, headStride);
     if (pixel < headCount) {
         uint node = abufferCounter[0].add(1u);
+        // vtkWebGPUDeepFramebuffer::FragmentPoolOverflow: the counter wrapped.
+        if (node == 0xFFFFFFFFu)
+            abufferCounter[1].or(2u);
         uint nodeCount, nodeStride;
         abufferNodes.GetDimensions(nodeCount, nodeStride);
         if (node < nodeCount) {

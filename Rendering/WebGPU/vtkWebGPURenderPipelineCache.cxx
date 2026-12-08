@@ -255,7 +255,7 @@ std::string vtkWebGPURenderPipelineCache::GetPipelineKey(
 
 //------------------------------------------------------------------------------
 std::string vtkWebGPURenderPipelineCache::GetPipelineKey(WGPURenderPipelineDescriptor* descriptor,
-  const char* vertexShaderSource, const char* fragmentShaderSource)
+  const char* vertexShaderSource, const char* fragmentShaderSource, const std::string& layoutKey)
 {
   if (descriptor == nullptr)
   {
@@ -293,6 +293,7 @@ std::string vtkWebGPURenderPipelineCache::GetPipelineKey(WGPURenderPipelineDescr
       vtkWebGPUStringViewToStdString(descriptor->fragment->entryPoint),
       stateStr,
       constantsStr,
+      layoutKey,
     },
     hash);
   return hash;
@@ -436,7 +437,7 @@ bool vtkWebGPURenderPipelineCache::PrepareShaderModules(WGPURenderPipelineDescri
 //------------------------------------------------------------------------------
 void vtkWebGPURenderPipelineCache::CreateRenderPipeline(WGPURenderPipelineDescriptor* descriptor,
   vtkWebGPURenderWindow* wgpuRenderWindow, const char* vertexShaderSource,
-  const char* fragmentShaderSource)
+  const char* fragmentShaderSource, const std::string& layoutKey)
 {
   if (!this->PrepareShaderModules(
         descriptor, wgpuRenderWindow, vertexShaderSource, fragmentShaderSource))
@@ -449,7 +450,7 @@ void vtkWebGPURenderPipelineCache::CreateRenderPipeline(WGPURenderPipelineDescri
   auto pipeline = vtkWebGPU::RenderPipeline::Acquire(
     wgpuDeviceCreateRenderPipeline(wgpuRenderWindow->GetDevice(), pipelineDescriptorVtk));
   const std::string pipelineHash =
-    this->GetPipelineKey(descriptor, vertexShaderSource, fragmentShaderSource);
+    this->GetPipelineKey(descriptor, vertexShaderSource, fragmentShaderSource, layoutKey);
   this->Internals->PipelineCache[pipelineHash] = pipeline;
   vtkDebugMacro(<< "Create pipeline " << pipeline.Get() << " for key=" << pipelineHash);
 }
@@ -457,7 +458,7 @@ void vtkWebGPURenderPipelineCache::CreateRenderPipeline(WGPURenderPipelineDescri
 //------------------------------------------------------------------------------
 void vtkWebGPURenderPipelineCache::CreateRenderPipelineAsync(
   WGPURenderPipelineDescriptor* descriptor, vtkWebGPURenderWindow* wgpuRenderWindow,
-  const char* vertexShaderSource, const char* fragmentShaderSource)
+  const char* vertexShaderSource, const char* fragmentShaderSource, const std::string& layoutKey)
 {
   if (!this->PrepareShaderModules(
         descriptor, wgpuRenderWindow, vertexShaderSource, fragmentShaderSource))
@@ -468,7 +469,8 @@ void vtkWebGPURenderPipelineCache::CreateRenderPipelineAsync(
     reinterpret_cast<vtkWebGPURenderPipelineDescriptorInternals*>(descriptor);
 
   auto pending = std::make_unique<vtkInternals::PendingPipeline>();
-  pending->Key = this->GetPipelineKey(descriptor, vertexShaderSource, fragmentShaderSource);
+  pending->Key =
+    this->GetPipelineKey(descriptor, vertexShaderSource, fragmentShaderSource, layoutKey);
   pending->Owner = this->Internals.get();
   auto* pendingRaw = pending.get();
   this->Internals->PendingPipelines.push_back(std::move(pending));

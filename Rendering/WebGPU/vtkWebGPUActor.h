@@ -10,6 +10,7 @@
 #include "vtkWrappingHints.h"         // For VTK_MARSHALAUTO
 
 #include <memory> // for unique_ptr
+#include <string> // for std::string
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkMatrix3x3;
@@ -55,6 +56,29 @@ public:
 
   void SetMapper(vtkMapper* mapper) override;
 
+  ///@{
+  /**
+   * The parameters of the Slang types selected on the actor's shader property: the
+   * name, type, and user attributes of each uniform field.
+   *
+   * The mapper fills these in when it prepares the actor's Slang shaders, so they are
+   * empty until the actor has been rendered with Slang shading, and they follow a change
+   * to the shader property only after the next render. A UI that builds its controls
+   * from them should render once first.
+   */
+  int GetNumberOfSlangParameters();
+  std::string GetSlangParameterName(int index);
+  std::string GetSlangParameterType(int index);
+  std::string GetSlangParameterAttributes(int index);
+  ///@}
+
+  /**
+   * The Slang parameters as JSON: each uniform field with its type, shape, and user
+   * attributes ([Range], [Label]), and each texture and sampler. Like the getters above,
+   * it is empty until the actor has been rendered with Slang shading.
+   */
+  std::string GetSlangParameterSchema();
+
 protected:
   vtkWebGPUActor();
   ~vtkWebGPUActor() override;
@@ -92,6 +116,10 @@ private:
 
   bool NeedToRecreateBindGroups();
   void CreateBindGroups(vtkWebGPUConfiguration* wgpuConfiguration);
+
+  void SlangParametersChanged(vtkRenderer* renderer, vtkWebGPUConfiguration* wgpuConfiguration);
+  bool UpdateSlangTextures(vtkRenderer* renderer);
+  void UploadSlangParameters(vtkWebGPUConfiguration* wgpuConfiguration);
 };
 
 #define vtkWebGPUActor_OVERRIDE_ATTRIBUTES vtkWebGPUActor::CreateOverrideAttributes()

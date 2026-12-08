@@ -6,6 +6,7 @@
 #include "vtkNew.h"
 #include "vtkObject.h"
 #include "vtkTimeStamp.h"
+#include "vtkUniforms.h"
 #include "vtkWebGPUShaderProperty.h"
 
 #include "vtkPolyDataSurfaceSlang.h"
@@ -35,6 +36,10 @@ vtkSlangShaderManager* GetManager()
   {
     vtkNew<vtkCallbackCommand> ignore;
     manager->AddObserver(vtkCommand::ErrorEvent, ignore);
+    if (const char* directory = std::getenv("VTK_SLANG_CACHE_DIR"))
+    {
+      manager->SetCacheDirectory(directory);
+    }
     return true;
   }();
   (void)quiet;
@@ -45,8 +50,9 @@ vtkSlangShaderManager* GetManager()
 bool Unsupported(
   const std::string& name, unsigned int group, unsigned int index, std::string& error)
 {
-  error = "Slang overrides with parameters are not supported; binding '" + name + "' (group " +
-    std::to_string(group) + ", binding " + std::to_string(index) + ") is not supported";
+  error = "Slang overrides may only have plain data, texture, and sampler parameters; binding '" +
+    name + "' (group " + std::to_string(group) + ", binding " + std::to_string(index) +
+    ") is not supported";
   return false;
 }
 
@@ -194,6 +200,12 @@ void vtkWebGPUSlangInternals::ReportIgnoredSpecializations(
 }
 
 //------------------------------------------------------------------------------
+const char* vtkWebGPUSlangInternals::GetSource()
+{
+  return vtkPolyDataSurfaceSlang;
+}
+
+//------------------------------------------------------------------------------
 const vtkWebGPUSlangInternals::Program& vtkWebGPUSlangInternals::GetSurfaceProgram()
 {
   static const Program program{ vtkPolyDataSurfaceSlang, { "vertexMain", "fragmentMain" } };
@@ -285,15 +297,31 @@ bool vtkWebGPUSlangInternals::CompileOnce(const Program& program, vtkShaderPrope
   const std::uint32_t first = program.FirstParameterBinding;
   Parameters plan = manager->GetLastPlan([group, first](const Binding& binding)
     { return binding.Group != group || binding.Index < first; });
-  if (!plan.Blocks.empty())
+  for (const auto& block : plan.Blocks)
   {
-    const auto& block = plan.Blocks.front();
-    return Unsupported(block.Name, block.Group, block.Index, error);
+    if (block.Group != group || (block.Index != ParameterBinding && block.Index != HookBinding))
+    {
+      return Unsupported(block.Name, block.Group, block.Index, error);
+    }
   }
-  if (!plan.Resources.empty())
+  for (const auto& resource : plan.Resources)
   {
-    const auto& resource = plan.Resources.front();
-    return Unsupported(resource.Name, resource.Group, resource.Index, error);
+    if (resource.Group != group || resource.Index < first)
+    {
+      return Unsupported(resource.Name, resource.Group, resource.Index, error);
+    }
+    if (IsSampler(resource) && resource.Texture < 0)
+    {
+      error = "Slang override sampler '" + resource.Field +
+        "' must be declared after the texture whose settings it uses";
+      return false;
+    }
+    if (!IsSampler(resource) && GetDimensions(resource) == 0)
+    {
+      error = "Slang override texture '" + resource.Field +
+        "' must be a Texture1D, Texture2D, or Texture3D";
+      return false;
+    }
   }
   if (!plan.Unsupported.empty())
   {
@@ -303,6 +331,99 @@ bool vtkWebGPUSlangInternals::CompileOnce(const Program& program, vtkShaderPrope
   parameters = std::move(plan);
   wgsl = std::move(compiled);
   return true;
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUSlangInternals::IsSampler(const Parameters::Resource& resource)
+{
+  return resource.Kind == vtkSlangShaderManager::Binding::Sampler;
+}
+
+//------------------------------------------------------------------------------
+int vtkWebGPUSlangInternals::GetDimensions(const Parameters::Resource& resource)
+{
+  using Binding = vtkSlangShaderManager::Binding;
+  switch (resource.ViewDimension)
+  {
+    case Binding::Dimension1D:
+      return 1;
+    case Binding::Dimension2D:
+      return 2;
+    case Binding::Dimension3D:
+      return 3;
+    default:
+      return 0;
+  }
+}
+
+//------------------------------------------------------------------------------
+std::vector<std::uint8_t> vtkWebGPUSlangInternals::Pack(const Parameters& parameters,
+  std::size_t block, vtkUniforms* fragment, vtkUniforms* vertex,
+  std::vector<std::string>* mismatched, std::vector<std::string>* duplicated)
+{
+  std::vector<std::uint8_t> data = vtkSlangShaderManager::BlockBytes(parameters, block);
+  auto isSet = [](vtkUniforms* uniforms, const char* name)
+  {
+    const int type = uniforms ? uniforms->GetUniformScalarType(name) : VTK_VOID;
+    return type == VTK_FLOAT || type == VTK_INT;
+  };
+  for (const auto& field : parameters.Blocks[block].Fields)
+  {
+    const char* name = field.Name.c_str();
+    const bool inFragment = isSet(fragment, name);
+    const bool inVertex = isSet(vertex, name);
+    if (!inFragment && !inVertex)
+    {
+      continue;
+    }
+    // A field has one value for both stages, so the fragment value wins.
+    vtkUniforms* uniforms = inFragment ? fragment : vertex;
+    if (inFragment && inVertex && duplicated)
+    {
+      duplicated->push_back(field.Name);
+    }
+    const int components = uniforms->GetUniformNumberOfComponents(name);
+    int rowsPerTuple = 1;
+    if (uniforms->GetUniformTupleType(name) == vtkUniforms::TupleTypeMatrix)
+    {
+      rowsPerTuple = components == 9 ? 3 : 4;
+    }
+    vtkSlangShaderManager::HostValue value;
+    value.ScalarType = uniforms->GetUniformScalarType(name);
+    value.Width = static_cast<unsigned int>(components / rowsPerTuple);
+    value.Runs = static_cast<unsigned int>(uniforms->GetUniformNumberOfTuples(name) * rowsPerTuple);
+    std::vector<float> floats;
+    std::vector<int> ints;
+    if (value.ScalarType == VTK_FLOAT)
+    {
+      uniforms->GetUniform(name, floats);
+      value.Values = floats.data();
+    }
+    else
+    {
+      uniforms->GetUniform(name, ints);
+      value.Values = ints.data();
+    }
+    if (vtkSlangShaderManager::Pack(parameters, block, field.Name, value, data) !=
+        vtkSlangShaderManager::Packed &&
+      mismatched)
+    {
+      mismatched->push_back(field.Name);
+    }
+  }
+  return data;
+}
+
+//------------------------------------------------------------------------------
+std::vector<std::string> vtkWebGPUSlangInternals::Unmatched(
+  const Parameters& parameters, vtkUniforms* uniforms)
+{
+  std::vector<std::string> names;
+  for (int i = 0; uniforms && i < uniforms->GetNumberOfUniforms(); ++i)
+  {
+    names.emplace_back(uniforms->GetNthUniformName(i));
+  }
+  return vtkSlangShaderManager::Unmatched(parameters, names);
 }
 
 VTK_ABI_NAMESPACE_END

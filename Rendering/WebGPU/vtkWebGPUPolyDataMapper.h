@@ -184,6 +184,8 @@ public:
     CellDataAttributes attribute, int bufferGroup, int bufferBinding, int uniformsGroup,
     int uniformsBinding);
 
+  static const char* GetSlangShaderSource();
+
 protected:
   vtkWebGPUPolyDataMapper();
   ~vtkWebGPUPolyDataMapper() override;

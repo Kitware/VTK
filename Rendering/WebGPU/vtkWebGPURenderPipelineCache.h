@@ -79,9 +79,13 @@ public:
    * @param descriptor The render pipeline descriptor to use.
    * @param vertexShaderSource The source code for the vertex shader.
    * @param fragmentShaderSource The source code for the fragment shader.
+   * @param layoutKey Describes the bind group layouts of `descriptor->layout` when the
+   * shader sources do not determine them, for example bindings that a prop adds at runtime.
+   * Pipelines that differ only in such bindings need distinct keys.
    */
   std::string GetPipelineKey(WGPURenderPipelineDescriptor* descriptor,
-    const char* vertexShaderSource, const char* fragmentShaderSource);
+    const char* vertexShaderSource, const char* fragmentShaderSource,
+    const std::string& layoutKey = std::string());
 
   /**
    * Create a render pipeline for the given combination of render pipeline descriptor and shader
@@ -100,10 +104,11 @@ public:
    * @param wgpuRenderWindow The WebGPU render window to use for creating the pipeline.
    * @param vertexShaderSource The source code for the vertex shader.
    * @param fragmentShaderSource The source code for the fragment shader.
+   * @param layoutKey The layout key passed to GetPipelineKey().
    */
   void CreateRenderPipeline(WGPURenderPipelineDescriptor* descriptor,
     vtkWebGPURenderWindow* wgpuRenderWindow, const char* vertexShaderSource,
-    const char* fragmentShaderSource);
+    const char* fragmentShaderSource, const std::string& layoutKey = std::string());
 
   /**
    * Start creating a render pipeline without waiting for it to be compiled.
@@ -117,10 +122,11 @@ public:
    * @param wgpuRenderWindow The WebGPU render window to use for creating the pipeline.
    * @param vertexShaderSource The source code for the vertex shader.
    * @param fragmentShaderSource The source code for the fragment shader.
+   * @param layoutKey The layout key passed to GetPipelineKey().
    */
   void CreateRenderPipelineAsync(WGPURenderPipelineDescriptor* descriptor,
     vtkWebGPURenderWindow* wgpuRenderWindow, const char* vertexShaderSource,
-    const char* fragmentShaderSource);
+    const char* fragmentShaderSource, const std::string& layoutKey = std::string());
 
   /**
    * Wait for every pipeline started by CreateRenderPipelineAsync() to finish compiling

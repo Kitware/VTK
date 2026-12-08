@@ -1,0 +1,77 @@
+// SPDX-FileCopyrightText: Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
+// SPDX-License-Identifier: BSD-3-Clause
+#ifndef vtkWebGPUSlangParameterBlocks_h
+#define vtkWebGPUSlangParameterBlocks_h
+
+#include "Private/vtkWebGPUHandle.h"
+#include "Private/vtkWebGPUSlangInternals.h"
+#include "vtkSmartPointer.h"
+#include "vtkTimeStamp.h"
+#include "vtkWebGPURenderTextureDeviceResource.h"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+VTK_ABI_NAMESPACE_BEGIN
+class vtkObject;
+class vtkProperty;
+class vtkRenderer;
+class vtkShaderProperty;
+class vtkWebGPUConfiguration;
+
+class VTKRENDERINGWEBGPU_NO_EXPORT vtkWebGPUSlangParameterBlocks
+{
+public:
+  using Parameters = vtkWebGPUSlangInternals::Parameters;
+
+  struct Texture
+  {
+    std::uint32_t Binding = 0;
+    bool Sampler = false;
+    vtkSmartPointer<vtkWebGPURenderTextureDeviceResource> DeviceResource;
+    // The device resource is modified when it replaces the GPU texture, view or sampler that a
+    // bind group holds, for example after its image is resized in place.
+    vtkMTimeType Loaded = 0;
+    bool operator==(const Texture& other) const
+    {
+      return this->Binding == other.Binding && this->Sampler == other.Sampler &&
+        this->DeviceResource == other.DeviceResource && this->Loaded == other.Loaded;
+    }
+  };
+
+  Parameters Plan;
+  std::vector<vtkWebGPU::Buffer> UniformBuffers;
+  vtkTimeStamp LastUploaded;
+  std::string UniformProblems;
+  std::vector<Texture> Textures;
+  std::string TextureProblems;
+  std::string ReportedTextureProblems;
+  vtkTimeStamp BindingsModified;
+  std::string LayoutSignature;
+
+  void Release();
+
+  // Without a reporter, the textures that cannot be bound are only recorded, for
+  // ReportTextureProblems to warn about once the plan they were checked against is final.
+  bool UpdateTextures(vtkRenderer* renderer, vtkShaderProperty* shaderProperty,
+    vtkProperty* property, vtkObject* reporter);
+
+  void ReportTextureProblems(vtkObject* reporter);
+
+  bool HasTexture(const Parameters::Resource& resource) const;
+
+  void CreateBuffers(vtkWebGPUConfiguration* configuration, const std::string& description);
+
+  void AppendLayoutEntries(
+    std::vector<WGPUBindGroupLayoutEntry>& entries, WGPUShaderStage visibility);
+
+  void AppendBindGroupEntries(std::vector<WGPUBindGroupEntry>& entries) const;
+
+  void Upload(
+    vtkWebGPUConfiguration* configuration, vtkShaderProperty* property, vtkObject* reporter);
+};
+
+VTK_ABI_NAMESPACE_END
+#endif
+// VTK-HeaderTest-Exclude: vtkWebGPUSlangParameterBlocks.h
