@@ -784,24 +784,16 @@ void vtkWebGPUPolyDataMapper::RenderPiece(vtkRenderer* renderer, vtkActor* actor
   {
     case vtkWebGPURenderer::RenderStageEnum::SyncDeviceResources:
     {
-      // Follow a new input (SetInputData): without a culler, nothing else calls
-      // ComputeBounds(), which refreshes CachedInput. A helper given its mesh directly
-      // (the glyph mapper's) has no input connection, and keeps it.
-      if (this->CachedInput != nullptr && this->GetNumberOfInputConnections(0) > 0 &&
-        this->GetInput() != this->CachedInput)
-      {
-        this->CachedInput = this->GetInput();
-      }
-      if (this->ShouldReleaseGraphicsResourcesOnSync())
-      {
-        // invalidate any existing pipeline/bindgroups because input mesh changed.
-        this->ReleaseGraphicsResources(wgpuRenderWindow);
-      }
       if (!this->EnsureInput())
       {
         this->ReleaseGraphicsResources(wgpuRenderWindow);
         return;
       }
+      if (this->ShouldReleaseGraphicsResourcesOnSync())
+      {
+        this->ReleaseGraphicsResources(wgpuRenderWindow);
+      }
+      this->LastInput = this->CurrentInput;
       this->DeducePointCellAttributeAvailability();
       if (!this->AllocateAttributeBuffers(wgpuConfiguration))
       {
@@ -1976,8 +1968,7 @@ void vtkWebGPUPolyDataMapper::ResetPointCellAttributeState()
 //------------------------------------------------------------------------------
 bool vtkWebGPUPolyDataMapper::ShouldReleaseGraphicsResourcesOnSync()
 {
-  return (this->CachedInput != nullptr) && (this->CurrentInput != nullptr) &&
-    (this->CurrentInput != this->CachedInput);
+  return this->MeshAttributeBindGroup && this->LastInput != this->CurrentInput;
 }
 
 //------------------------------------------------------------------------------
@@ -2315,20 +2306,20 @@ void vtkWebGPUPolyDataMapper::EndUpdateMeshGeometryBuffers()
 //------------------------------------------------------------------------------
 bool vtkWebGPUPolyDataMapper::EnsureInput()
 {
-  if (this->CachedInput == nullptr)
+  this->CurrentInput = this->CachedInput;
+  if (!this->CurrentInput)
   {
-    vtkDebugMacro(<< "No cached input.");
     this->InvokeEvent(vtkCommand::StartEvent, nullptr);
     if (!this->Static)
     {
-      this->GetInputAlgorithm()->Update();
+      int port = 0;
+      if (auto* producer = this->GetInputAlgorithm(0, 0, port))
+      {
+        producer->Update(port);
+      }
     }
-    this->CachedInput = this->CurrentInput = this->GetInput();
     this->InvokeEvent(vtkCommand::EndEvent, nullptr);
-  }
-  else
-  {
-    this->CurrentInput = this->CachedInput;
+    this->CurrentInput = this->GetInput();
   }
   return this->CurrentInput != nullptr && this->CurrentInput->GetNumberOfPoints() > 0;
 }
@@ -5352,19 +5343,14 @@ vtkWebGPUPolyDataMapper::AcquireCellAttributeComputeRenderBuffer(CellDataAttribu
 //------------------------------------------------------------------------------
 void vtkWebGPUPolyDataMapper::ComputeBounds()
 {
-  this->CachedInput = this->GetInput();
-  this->InvokeEvent(vtkCommand::StartEvent, nullptr);
-  if (!this->Static)
+  if (auto* input = this->GetInput())
   {
-    this->GetInputAlgorithm()->Update();
+    input->GetCellsBounds(this->Bounds);
   }
-  this->InvokeEvent(vtkCommand::EndEvent, nullptr);
-  if (!this->CachedInput)
+  else
   {
     vtkMath::UninitializeBounds(this->Bounds);
-    return;
   }
-  this->CachedInput->GetCellsBounds(this->Bounds);
 }
 
 VTK_ABI_NAMESPACE_END

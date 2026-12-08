@@ -542,10 +542,7 @@ the actor's display properties select it and it matches the required topology so
   // calls to get the input and allow for rendering of
   // other polydata when this mapper is run in batch mode
   vtkPolyData* CurrentInput = nullptr;
-  // vtkRenderer culls props to frustum. At that point, it requests
-  // mappers for bounds of the geometry. We cache the vtkAlgorithm output
-  // so that `UpdateMeshGeometryBuffers` can reuse it without climbing up
-  // vtkAlgorithm pipeline.
+  // Input supplied directly by a helper mapper, such as a glyph source mesh.
   vtkPolyData* CachedInput = nullptr;
   vtkSmartPointer<vtkWebGPUTexture> ColorTextureHostResource;
 
@@ -604,6 +601,8 @@ the actor's display properties select it and it matches the required topology so
   ///@}
 
 private:
+  vtkWeakPointer<vtkPolyData> LastInput;
+
   vtkWebGPUPolyDataMapper(const vtkWebGPUPolyDataMapper&) = delete;
   void operator=(const vtkWebGPUPolyDataMapper&) = delete;
   friend class vtkWebGPUComputeRenderBuffer;

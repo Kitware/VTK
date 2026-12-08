@@ -148,6 +148,7 @@ set(cxx_tests
   TestPointSelectionWithCellData.cxx,NO_VALID
   TestPolyDataMapper2D.cxx,NO_DATA
   TestPolyDataMapperClipPlanes.cxx,NO_DATA
+  TestPolyDataMapperInputUpdates.cxx,NO_DATA,NO_VALID
   TestPolyDataMapperNormals.cxx
   TestPolyDataMapperReplacedArrays.cxx,NO_DATA,NO_VALID
   TestPolygonSelection.cxx,NO_DATA
