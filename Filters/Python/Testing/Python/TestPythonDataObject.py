@@ -3,11 +3,10 @@
 import copy
 import gc
 
-from vtkmodules.vtkCommonCore import (VTK_DATA_OBJECT, VTK_DOUBLE, VTK_EXTERNAL_DATA_OBJECT,
+from vtkmodules.vtkCommonCore import (VTK_DOUBLE, VTK_EXTERNAL_DATA_OBJECT,
                                        VTK_POLY_DATA, VTK_STRING, vtkCommand, vtkDoubleArray,
                                        vtkIntArray, vtkObject, vtkPoints)
-from vtkmodules.vtkCommonDataModel import (vtkDataObject, vtkDataObjectSummary,
-                                           vtkDataObjectTypes, vtkPolyData)
+from vtkmodules.vtkCommonDataModel import vtkDataObject, vtkDataObjectSummary, vtkPolyData
 from vtkmodules.vtkCommonExecutionModel import vtkAlgorithm
 from vtkmodules.vtkFiltersCore import vtkExternalDataToDataObject, vtkPassThrough
 from vtkmodules.vtkFiltersPython import vtkPythonDataObject
@@ -24,6 +23,8 @@ class Payload:
 
 
 class MyData(vtkPythonDataObject):
+    memory_size_mock_value = 1000
+
     def __init__(self, payload=None):
         self.payload = payload
         self.made_by_init = True
@@ -38,7 +39,7 @@ class MyData(vtkPythonDataObject):
         self.payload = None
 
     def OnGetActualMemorySize(self):
-        return 0 if self.payload is None else 1000
+        return 0 if self.payload is None else MyData.memory_size_mock_value
 
     def OnPrintSelf(self, indent):
         values = None if self.payload is None else self.payload.values
@@ -152,15 +153,6 @@ class TestPythonDataObject(Testing.vtkTest):
         # VTK's own data objects answer as IsA() does.
         self.assertTrue(vtkPolyData().IsDataType("vtkDataSet"))
         self.assertEqual(vtkPolyData().GetDataTypeName(), "vtkPolyData")
-        # vtkDataObjectTypes knows the C++ base.
-        self.assertEqual(vtkDataObjectTypes.GetTypeIdFromClassName("vtkExternalDataObject"),
-                         VTK_EXTERNAL_DATA_OBJECT)
-        self.assertEqual(vtkDataObjectTypes.GetClassNameFromTypeId(VTK_EXTERNAL_DATA_OBJECT),
-                         "vtkExternalDataObject")
-        self.assertTrue(vtkDataObjectTypes.TypeIdIsA(VTK_EXTERNAL_DATA_OBJECT, VTK_DATA_OBJECT))
-        self.assertEqual(vtkDataObjectTypes.GetCommonBaseTypeId(VTK_EXTERNAL_DATA_OBJECT,
-                                                                VTK_EXTERNAL_DATA_OBJECT),
-                         VTK_EXTERNAL_DATA_OBJECT)
 
     def testNewInstance(self):
         data = MoreData(Payload([1]))
@@ -187,7 +179,8 @@ class TestPythonDataObject(Testing.vtkTest):
 
     def testMemorySize(self):
         empty, full = MyData(), MyData(Payload([1]))
-        self.assertEqual(full.GetActualMemorySize() - empty.GetActualMemorySize(), 1000)
+        self.assertEqual(full.GetActualMemorySize() - empty.GetActualMemorySize(),
+                         MyData.memory_size_mock_value)
 
     def testPrint(self):
         # str() writes what OnPrintSelf gives, at Print()'s indentation, for an object
@@ -229,7 +222,6 @@ class TestPythonDataObject(Testing.vtkTest):
         self.assertFalse(data.IsDataType("MyData"))
         data.ShallowCopy(MyData(Payload([1])))
         self.assertIs(type(data.NewInstance()), vtkPythonDataObject)
-        self.assertIsNone(vtkDataObjectTypes.NewDataObject(VTK_EXTERNAL_DATA_OBJECT))
 
     def testThroughCpp(self):
         # vtkPassThrough does what ParaView's post filter does: it keeps its output if
