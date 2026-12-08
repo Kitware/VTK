@@ -85,7 +85,7 @@ public:
 
   /**
    * Create placeholders for empty inputs to make sure all ranks have the same data type,
-   * and synchronize point/cell array names on all ranks.
+   * and synchronize point/cell/field array names on all ranks.
    * This is used to make sure that all ranks share the same structure before collective writes.
    * At least 1 rank should have a non null partition.
    */
@@ -95,6 +95,18 @@ public:
    * Add schemas for point/cell arrays found in any subfile during metafile assembly.
    */
   bool CollectSubfileAttributes(hid_t group, vtkDataObject* input);
+
+  /**
+   * Select the first non-null rank as the source of all field data for the current block
+   */
+  void InitializeFieldData(vtkDataObject* input);
+
+  /**
+   * Return a field array for the first selected rank that contains data, null array for the others.
+   * This is a simplification to make writing easier: in distributed, use the first non-null rank
+   * as the source of all field data for the current block.
+   */
+  vtkSmartPointer<vtkAbstractArray> SelectFieldArray(vtkAbstractArray* array);
 
   /**
    * Open subfile where data has already been written, and needs to be referenced by the main file
@@ -271,6 +283,17 @@ public:
   virtual ~Implementation();
 
 private:
+  /**
+   * Extend a field dataset collectively using its local tuple counts.
+   */
+  vtkHDF::ScopedH5DHandle AllocateFieldDataset(
+    hid_t group, const char* name, unsigned int partId, hsize_t localRows, hsize_t& rowOffset);
+
+  /**
+   * Write temporal offsets & sizes for field arrays
+   */
+  bool WriteSumFieldSteps(hid_t group, const char* name);
+
   using GeometryOffset = vtkHDFWriterImplementationData::GeometryOffset;
   using SubfilePartRange = vtkHDFWriterImplementationData::SubfilePartRange;
 
@@ -279,6 +302,7 @@ private:
   vtkHDFWriterImplementationData::Subfiles Subfiles;
   bool SubFilesReady = false;
   bool SubfilesAreTimeSteps = false;
+  int FirstNonNullRankForBlock = 0;
 
   /**
    * Return true if the current partition in the current rank is a placeholder used only for

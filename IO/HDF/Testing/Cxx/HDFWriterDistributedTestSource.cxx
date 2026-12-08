@@ -10,6 +10,7 @@
 #include "vtkDataSet.h"
 #include "vtkDataSetSurfaceFilter.h"
 #include "vtkDoubleArray.h"
+#include "vtkFieldData.h"
 #include "vtkInformation.h"
 #include "vtkInformationVector.h"
 #include "vtkLogger.h"
@@ -60,6 +61,15 @@ protected:
       cellValues->InsertNextValue(identity + 0.25 * cell);
     }
     grid->GetCellData()->AddArray(cellValues);
+
+    vtkNew<vtkDoubleArray> field;
+    field->SetName("FieldValues");
+    field->SetNumberOfComponents(2);
+    for (uint32_t tuple = 0; tuple <= step; ++tuple)
+    {
+      field->InsertNextTuple2(identity, 10.0 * step + tuple);
+    }
+    grid->GetFieldData()->AddArray(field);
   }
 
   vtkHDFConfigurationSource()
@@ -170,12 +180,19 @@ protected:
 
   vtkSmartPointer<vtkDataObjectTree> BuildComposite(uint32_t rank, uint32_t step)
   {
-    if (this->Config.Composite == CompositeType::Multiblock)
+    if (this->Config.Composite == CompositeType::Multiblock ||
+      this->Config.Composite == CompositeType::MultiBlockNullLeaf)
     {
       vtkNew<vtkMultiBlockDataSet> mb;
       mb->SetNumberOfBlocks(static_cast<unsigned int>(this->Config.Types.size()));
       for (unsigned int blockId = 0; blockId < mb->GetNumberOfBlocks(); blockId++)
       {
+        if (this->Config.Composite == CompositeType::MultiBlockNullLeaf &&
+          blockId % vtkMPIController::GetGlobalController()->GetNumberOfProcesses() != rank)
+        {
+          // Null leaf
+          continue;
+        }
         if (this->Config.Types[blockId] == DataType::UnstructuredGrid)
         {
           mb->SetBlock(blockId, this->BuildUGPart(rank, blockId, step));
@@ -226,7 +243,8 @@ protected:
     vtkInformation* info = outputVector->GetInformationObject(0);
 
     vtkSmartPointer<vtkDataObject> dataObject;
-    if (this->Config.Composite == CompositeType::Multiblock)
+    if (this->Config.Composite == CompositeType::Multiblock ||
+      this->Config.Composite == CompositeType::MultiBlockNullLeaf)
     {
       dataObject = vtkSmartPointer<vtkMultiBlockDataSet>::New();
     }

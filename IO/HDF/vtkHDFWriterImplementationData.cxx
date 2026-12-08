@@ -382,11 +382,12 @@ vtkSmartPointer<vtkDataObject> CreateEmptyPartition(
   {
     CopyAttributeSchema(pointSet->GetPointData(), localSchema->GetPointData());
     CopyAttributeSchema(pointSet->GetCellData(), localSchema->GetCellData());
+    CopyAttributeSchema(pointSet->GetFieldData(), localSchema->GetFieldData());
   }
   std::vector<vtkSmartPointer<vtkDataObject>> schemas;
   if (!controller->GetCommunicator()->AllGather(localSchema, schemas))
   {
-    vtkLog(ERROR, "Could not synchronize point/cell array names");
+    vtkLog(ERROR, "Could not synchronize point/cell/field array names");
     return nullptr;
   }
 
@@ -409,6 +410,12 @@ vtkSmartPointer<vtkDataObject> CreateEmptyPartition(
     emptyPoints->SetDataType(
       vtkPointSet::SafeDownCast(schemas[referenceRank])->GetPoints()->GetDataType());
     partition->SetPoints(emptyPoints);
+    // Null ranks need the representative's field schema for collective participation only.
+    CopyAttributeSchema(schemas[referenceRank]->GetFieldData(), partition->GetFieldData());
+    for (int index = 0; index < partition->GetFieldData()->GetNumberOfArrays(); ++index)
+    {
+      partition->GetFieldData()->GetAbstractArray(index)->SetNumberOfTuples(0);
+    }
   }
   vtkSmartPointer<vtkPointSet> normalized = partition;
   for (int association : { vtkDataObject::POINT, vtkDataObject::CELL })
@@ -483,6 +490,30 @@ vtkSmartPointer<vtkDataObject> CreateEmptyPartition(
     }
   }
   return normalized;
+}
+
+//------------------------------------------------------------------------------
+int GetFirstNonNullRank(vtkDataObject* input, vtkMultiProcessController* controller)
+{
+  bool nonNull = input != nullptr;
+  auto* partitions = vtkPartitionedDataSet::SafeDownCast(input);
+  if (partitions)
+  {
+    nonNull = false;
+    for (unsigned int part = 0; part < partitions->GetNumberOfPartitions(); ++part)
+    {
+      if (partitions->GetPartitionAsDataObject(part))
+      {
+        nonNull = true;
+        break;
+      }
+    }
+  }
+  const int candidate =
+    nonNull ? controller->GetLocalProcessId() : controller->GetNumberOfProcesses();
+  int rank = 0;
+  controller->AllReduce(&candidate, &rank, 1, vtkCommunicator::MIN_OP);
+  return rank;
 }
 
 //------------------------------------------------------------------------------
@@ -595,9 +626,172 @@ vtkHDF::ScopedH5THandle GetSubfileDataType(const Subfiles& subfiles, const std::
 }
 
 //------------------------------------------------------------------------------
+bool GetSubfileFieldArrayRange(const Subfiles& subfiles, const std::string& path, std::size_t file,
+  hsize_t step, FieldArrayRange& range)
+{
+  range = {};
+  range.File = file;
+  if (!vtkHDFUtilities::PathExists(subfiles[file].Handle, path))
+  {
+    return true;
+  }
+  const std::string name = path.substr(path.find_last_of('/') + 1);
+  const std::string basePath = PATH::GetBasePath(path);
+  const std::string sizesPath = basePath + "/" + std::string(PATH::STEPS) + "/" +
+    std::string(PATH::FIELD_DATA_SIZES) + "/" + name;
+  vtkHDF::ScopedH5DHandle source = H5Dopen(subfiles[file].Handle, path.c_str(), H5P_DEFAULT);
+  const auto dimensions = vtkHDFUtilities::GetDimensions(source);
+  if (dimensions.empty())
+  {
+    return false;
+  }
+  range.Tuples = dimensions[0];
+  range.Components = dimensions.size() > 1 ? dimensions[1] : 1;
+  if (vtkHDFUtilities::PathExists(subfiles[file].Handle, sizesPath))
+  {
+    const auto sizes = vtkHDFUtilities::GetDimensions(subfiles[file].Handle, sizesPath.c_str());
+    if (sizes.size() != 2 || sizes[1] != 2)
+    {
+      return false;
+    }
+    if (step >= sizes[0])
+    {
+      range.Tuples = 0;
+      range.Components = 0;
+      return true;
+    }
+    vtkIdType tuples = 0;
+    vtkIdType offset = 0;
+    if (!vtkHDFUtilities::ReadMetadataValue(subfiles[file].Handle, sizesPath, step, tuples, 1) ||
+      !vtkHDFUtilities::ReadMetadataValue(subfiles[file].Handle,
+        basePath + "/" + std::string(PATH::STEPS) + "/" + std::string(PATH::FIELD_DATA_OFFSETS) +
+          "/" + name,
+        step, offset))
+    {
+      return false;
+    }
+    range.Tuples = tuples;
+    range.Offset = offset;
+  }
+  else if (step > 0)
+  {
+    range.Tuples = 0;
+    range.Components = 0;
+  }
+  return true;
+}
+
+//------------------------------------------------------------------------------
+bool GetFieldArrayRange(
+  const Subfiles& subfiles, const std::string& path, hsize_t step, FieldArrayRange& range)
+{
+  range = {};
+  const std::string basePath = PATH::GetBasePath(path);
+  for (std::size_t file = 0; file < subfiles.size(); ++file)
+  {
+    if (!vtkHDFUtilities::PathExists(subfiles[file].Handle, basePath))
+    {
+      continue;
+    }
+    vtkHDF::ScopedH5GHandle leaf = H5Gopen(subfiles[file].Handle, basePath.c_str(), H5P_DEFAULT);
+    if (H5Aexists(leaf, "Type") <= 0)
+    {
+      continue;
+    }
+    SubfilePartRange parts;
+    if (GetSubfilePartRange(subfiles, basePath, file, step, parts) && parts.Count == 0)
+    {
+      continue;
+    }
+    // For a given step, return the first non-null subfile containing data
+    return GetSubfileFieldArrayRange(subfiles, path, file, step, range);
+  }
+  return true;
+}
+
+//------------------------------------------------------------------------------
+bool GetFieldDatasetSize(const Subfiles& subfiles, const std::string& path, hsize_t numberOfSteps,
+  bool subfilesAreTimeSteps, hsize_t& size)
+{
+  size = 0;
+  hsize_t steps = numberOfSteps;
+  if (subfilesAreTimeSteps)
+  {
+    steps = subfiles.size();
+  }
+  for (hsize_t step = 0; step < steps; ++step)
+  {
+    FieldArrayRange range;
+    bool rangeValid;
+    if (subfilesAreTimeSteps)
+    {
+      rangeValid = GetSubfileFieldArrayRange(subfiles, path, step, 0, range);
+    }
+    else
+    {
+      rangeValid = GetFieldArrayRange(subfiles, path, step, range);
+    }
+    if (!rangeValid)
+    {
+      return false;
+    }
+    size += range.Tuples;
+  }
+  return true;
+}
+
+//------------------------------------------------------------------------------
+static bool BuildFieldVirtualMappings(
+  const Subfiles& subfiles, const VirtualDataset& dataset, hsize_t numberOfSteps)
+{
+  hsize_t destinationOffset = 0;
+  hsize_t steps = numberOfSteps;
+  if (dataset.SubfilesAreTimeSteps)
+  {
+    steps = subfiles.size();
+  }
+  for (hsize_t step = 0; step < steps; ++step)
+  {
+    FieldArrayRange range;
+    bool rangeValid;
+    if (dataset.SubfilesAreTimeSteps)
+    {
+      rangeValid = GetSubfileFieldArrayRange(subfiles, dataset.Path, step, 0, range);
+    }
+    else
+    {
+      rangeValid = GetFieldArrayRange(subfiles, dataset.Path, step, range);
+    }
+    if (!rangeValid)
+    {
+      return false;
+    }
+    if (range.Tuples == 0)
+    {
+      continue;
+    }
+    std::vector<hsize_t> size{ range.Tuples };
+    if (dataset.Components > 1)
+    {
+      size.push_back(dataset.Components);
+    }
+    if (!AddVirtualMapping(subfiles, dataset, range.File, range.Offset, destinationOffset, size))
+    {
+      return false;
+    }
+    destinationOffset += range.Tuples;
+  }
+  return true;
+}
+
+//------------------------------------------------------------------------------
 bool BuildVirtualMappings(
   const Subfiles& subfiles, const VirtualDataset& dataset, hsize_t numberOfSteps)
 {
+  if (PATH::ContainsAny(dataset.Path, { PATH::FIELD_DATA }))
+  {
+    return BuildFieldVirtualMappings(subfiles, dataset, numberOfSteps);
+  }
   const std::string basePath =
     PATH::GetBasePath(dataset.Path.substr(0, dataset.Path.find_last_of('/')));
   // Keep track of offsets in the destination, and in each of the source datasets.

@@ -38,6 +38,8 @@ if (TARGET VTK::ParallelMPI)
     ${shared_test_sources}
   )
 
+  # Some configuration generator tests can take more time
+  set_tests_properties(VTK::IOHDFCxx-TestHDFWriterCompositeMixedConfigs PROPERTIES TIMEOUT 500)
   set_tests_properties(VTK::IOHDFCxx-MPI-TestHDFWriterCompositeMixedConfigs PROPERTIES TIMEOUT 500)
 endif()
 

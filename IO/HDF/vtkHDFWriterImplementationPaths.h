@@ -57,6 +57,7 @@ constexpr std::string_view FACE_CONNECTIVITY_OFFSETS = "FaceConnectivityOffsets"
 constexpr std::string_view FACE_OFFSETS_OFFSETS = "FaceOffsetsOffsets";
 constexpr std::string_view POLYHEDRON_TO_FACE_ID_OFFSETS = "PolyhedronToFaceIdOffsets";
 constexpr std::string_view FIELD_DATA_SIZES = "FieldDataSizes";
+constexpr std::string_view FIELD_DATA_OFFSETS = "FieldDataOffsets";
 constexpr std::string_view STEPS_PART_OFFSETS = "Steps/PartOffsets";
 constexpr std::string_view STEPS_NUMBER_OF_PARTS = "Steps/NumberOfParts";
 

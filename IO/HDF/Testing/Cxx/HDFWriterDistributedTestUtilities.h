@@ -45,6 +45,7 @@ enum class CompositeType
 {
   NoComposite,
   Multiblock,
+  MultiBlockNullLeaf,
   PDC,
 };
 enum ExternalType

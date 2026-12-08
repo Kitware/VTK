@@ -43,7 +43,7 @@ bool vtkHDFWriter::Implementation::CreateVirtualDataset(
 {
   if (group == this->StepsGroup)
   {
-    return this->WriteSumSteps(group, name);
+    return this->WriteSumSteps(group, name, numComp);
   }
 
   if (H5Lexists(group, name, H5P_DEFAULT))
@@ -76,9 +76,24 @@ bool vtkHDFWriter::Implementation::CreateVirtualDataset(
   const bool padEmptyPolyhedronParts = hasPolyhedra && ::IsPolyhedronCountOrOffset(name);
   const std::string fallbackPath =
     padEmptyPolyhedronParts ? groupPath + "/" + std::string(PATH::NUMBER_OF_CELLS) : "";
+  hsize_t numberOfSteps = 1;
+  if (this->Writer->IsTemporal && this->Writer->NbPieces != 1 && !this->GetSubfilesAreTimeSteps())
+  {
+    numberOfSteps = this->Writer->NumberOfTimeSteps;
+  }
   hsize_t totalSize = 0;
-  if (!DATA::GetSubFilesDatasetSize(
-        this->Subfiles, datasetPath, groupPath, totalSize, fallbackPath))
+  bool sizeValid;
+  if (PATH::ContainsAny(groupPath, { PATH::FIELD_DATA }))
+  {
+    sizeValid = DATA::GetFieldDatasetSize(
+      this->Subfiles, datasetPath, numberOfSteps, this->GetSubfilesAreTimeSteps(), totalSize);
+  }
+  else
+  {
+    sizeValid =
+      DATA::GetSubFilesDatasetSize(this->Subfiles, datasetPath, groupPath, totalSize, fallbackPath);
+  }
+  if (!sizeValid)
   {
     vtkDebugWithObjectMacro(
       this->Writer, << "Ignoring dataset " << datasetPath << " not present in every sub-file.");
@@ -124,11 +139,7 @@ bool vtkHDFWriter::Implementation::CreateVirtualDataset(
                       PATH::PRIMITIVE_TYPES.begin()->data(), H5P_DEFAULT) > 0;
 
   const DATA::VirtualDataset dataset{ datasetPath, destSpace, virtualSourceP, numComp, isAttribute,
-    padEmptyPolyhedronParts, isPolyData };
-  const hsize_t numberOfSteps =
-    this->Writer->IsTemporal && this->Writer->NbPieces != 1 && !this->GetSubfilesAreTimeSteps()
-    ? this->Writer->NumberOfTimeSteps
-    : 1;
+    padEmptyPolyhedronParts, isPolyData, this->GetSubfilesAreTimeSteps() };
   if (!DATA::BuildVirtualMappings(this->Subfiles, dataset, numberOfSteps))
   {
     return false;
@@ -139,8 +150,74 @@ bool vtkHDFWriter::Implementation::CreateVirtualDataset(
 }
 
 //------------------------------------------------------------------------------
+bool vtkHDFWriter::Implementation::WriteSumFieldSteps(hid_t group, const char* name)
+{
+  const std::string namePath(name);
+  const bool sizes = namePath.find(std::string(PATH::FIELD_DATA_SIZES) + "/") == 0;
+  const std::string path = PATH::GetBasePath(this->GetGroupName(group)) + "/FieldData/" +
+    namePath.substr(namePath.find('/') + 1);
+  hsize_t numberOfSteps = this->Writer->NumberOfTimeSteps;
+  if (this->SubfilesAreTimeSteps)
+  {
+    numberOfSteps = this->Subfiles.size();
+  }
+  std::vector<hsize_t> dimensions{ numberOfSteps };
+  std::vector<hsize_t> chunks{ SMALL_CHUNK };
+  if (sizes)
+  {
+    dimensions.push_back(2);
+    chunks.push_back(2);
+  }
+  auto initialDimensions = dimensions;
+  initialDimensions[0] = 0;
+  if (!this->InitDynamicDataset(group, name, H5T_STD_I64LE, initialDimensions, chunks))
+  {
+    return false;
+  }
+  auto dataset = this->OpenDataset(group, name);
+  if (dataset == H5I_INVALID_HID || H5Dset_extent(dataset, dimensions.data()) < 0)
+  {
+    return false;
+  }
+  vtkIdType offset = 0;
+  for (hsize_t step = 0; step < numberOfSteps; ++step)
+  {
+    DATA::FieldArrayRange range;
+    bool rangeValid;
+    if (this->SubfilesAreTimeSteps)
+    {
+      rangeValid = DATA::GetSubfileFieldArrayRange(this->Subfiles, path, step, 0, range);
+    }
+    else
+    {
+      rangeValid = DATA::GetFieldArrayRange(this->Subfiles, path, step, range);
+    }
+    if (!rangeValid)
+    {
+      return false;
+    }
+    std::vector<vtkIdType> values{ offset };
+    if (sizes)
+    {
+      values = { static_cast<vtkIdType>(range.Components), static_cast<vtkIdType>(range.Tuples) };
+    }
+    if (!this->WriteOneRowDataset(dataset, values, step, false, false))
+    {
+      return false;
+    }
+    offset += range.Tuples;
+  }
+  return true;
+}
+
+//------------------------------------------------------------------------------
 bool vtkHDFWriter::Implementation::WriteSumSteps(hid_t group, const char* name, int components)
 {
+  if (std::string(name).find(std::string(PATH::FIELD_DATA_SIZES) + "/") == 0 ||
+    std::string(name).find(std::string(PATH::FIELD_DATA_OFFSETS) + "/") == 0)
+  {
+    return this->WriteSumFieldSteps(group, name);
+  }
   vtkDebugWithObjectMacro(this->Writer,
     "Creating steps sum " << name << " in " << this->GetGroupName(group) << "with base "
                           << PATH::GetBasePath(this->GetGroupName(group)));
@@ -354,9 +431,11 @@ bool vtkHDFWriter::Implementation::AddStepsRow(hid_t group, unsigned int partId,
   // Collect values from all ranks, and add to the current value.
   std::vector<vtkIdType> globalValues(values);
   std::vector<vtkIdType> localValues(values);
-  if (this->IsMissingPartition(partId))
+  const bool nonOwningField = PATH::ContainsAny(name, { PATH::FIELD_DATA_SIZES }) &&
+    this->Writer->CurrentPiece != this->FirstNonNullRankForBlock;
+  if (this->IsMissingPartition(partId) || nonOwningField)
   {
-    // Placeholder partition does not contribute anything
+    // Only the representative contributes field components and tuples.
     std::fill(localValues.begin(), localValues.end(), 0);
   }
   this->Writer->Controller->AllReduce(localValues.data(), globalValues.data(),
@@ -568,6 +647,33 @@ void vtkHDFWriter::Implementation::CloseFile()
   this->StepsGroup = H5I_INVALID_HID;
   this->Root = H5I_INVALID_HID;
   this->File = H5I_INVALID_HID;
+}
+
+//------------------------------------------------------------------------------
+void vtkHDFWriter::Implementation::InitializeFieldData(vtkDataObject* input)
+{
+  this->FirstNonNullRankForBlock = 0;
+  if (this->GetUseDistributedWriting())
+  {
+    this->FirstNonNullRankForBlock =
+      DATA::GetFirstNonNullRank(input, this->Writer->GetController());
+  }
+}
+
+//------------------------------------------------------------------------------
+vtkSmartPointer<vtkAbstractArray> vtkHDFWriter::Implementation::SelectFieldArray(
+  vtkAbstractArray* array)
+{
+  if (!this->GetUseDistributedWriting() ||
+    this->Writer->GetController()->GetLocalProcessId() == this->FirstNonNullRankForBlock)
+  {
+    return array;
+  }
+  vtkSmartPointer<vtkAbstractArray> empty;
+  empty.TakeReference(array->NewInstance());
+  empty->SetName(array->GetName());
+  empty->SetNumberOfComponents(array->GetNumberOfComponents());
+  return empty;
 }
 
 //------------------------------------------------------------------------------
@@ -918,6 +1024,12 @@ vtkHDF::ScopedH5DHandle vtkHDFWriter::Implementation::CreateAndAllocateDataSet(h
   {
     return H5I_INVALID_HID;
   }
+  if (this->GetUseDistributedWriting() && !trim &&
+    PATH::ContainsAny(this->GetGroupName(group), { PATH::FIELD_DATA }) &&
+    !PATH::ContainsAny(this->GetGroupName(group), { PATH::STEPS }))
+  {
+    return this->AllocateFieldDataset(group, name, partId, dimensions[0], rowOffset);
+  }
   auto dataset =
     trim ? this->OpenDataset(group, name) : this->AllocateDataset(group, name, dimensions);
   if (dataset == H5I_INVALID_HID)
@@ -928,6 +1040,30 @@ vtkHDF::ScopedH5DHandle vtkHDFWriter::Implementation::CreateAndAllocateDataSet(h
     ? 0
     : this->GetDatasetWriteOffset(dataset, partId, dimensions[0], trim);
   if (rowOffset == H5S_UNLIMITED)
+  {
+    return H5I_INVALID_HID;
+  }
+  return dataset;
+}
+
+//------------------------------------------------------------------------------
+vtkHDF::ScopedH5DHandle vtkHDFWriter::Implementation::AllocateFieldDataset(
+  hid_t group, const char* name, unsigned int partId, hsize_t localRows, hsize_t& rowOffset)
+{
+  // All ranks extend the dataset by the selected owner's tuple count.
+  auto dataset = this->OpenDataset(group, name);
+  auto extent = vtkHDFUtilities::GetDimensions(dataset);
+  if (extent.empty())
+  {
+    return H5I_INVALID_HID;
+  }
+  const vtkIdType rowsToWrite = this->IsMissingPartition(partId) ? 0 : localRows;
+  auto* controller = this->Writer->GetController();
+  vtkIdType totalRows = 0;
+  controller->AllReduce(&rowsToWrite, &totalRows, 1, vtkCommunicator::SUM_OP);
+  rowOffset = extent[0];
+  extent[0] += totalRows;
+  if (H5Dset_extent(dataset, extent.data()) < 0)
   {
     return H5I_INVALID_HID;
   }
@@ -1045,6 +1181,12 @@ bool vtkHDFWriter::Implementation::AddOrCreateSingleRowDataset(hid_t group, unsi
   const std::string& name, const std::vector<vtkIdType>& values, bool offset, bool trim)
 {
   vtkDebugWithObjectMacro(this->Writer, "Preparing " << name << " for partition " << partId);
+  const std::string fieldSizesPrefix = std::string(PATH::FIELD_DATA_SIZES) + "/";
+  if (this->SubFilesReady && this->SubfilesAreTimeSteps &&
+    std::string(name).find(fieldSizesPrefix) == 0)
+  {
+    return this->WriteSumFieldSteps(group, name.c_str());
+  }
   if (this->GetUseDistributedWriting() && group == this->StepsGroup)
   {
     return this->AddStepsRow(group, partId, name.c_str(), values, offset, trim);
