@@ -36,7 +36,6 @@
 #include "vtkIOHDFModule.h" // For export macro
 #include "vtkWriter.h"
 
-#include <cmath>
 #include <map>
 #include <memory>
 
@@ -117,6 +116,10 @@ public:
    * When this option is enabled, only the current time step is written,
    * WriteAllTimeSteps is not considered.
    *
+   * The time value is read from the input's DATA_TIME_STEP information.
+   * If absent, it defaults to the previous time value plus one, or zero for the first step.
+   * Appended time values must be strictly increasing.
+   *
    * Only supports vtkUnstructuredGrid, vtkPolyData and composites built from them.
    * Enabling this option will disable all UseExternal* options used.
    * Data cannot be appended on top of an existing file using UseExternal* options.
@@ -128,15 +131,6 @@ public:
   vtkSetMacro(AppendTimeStep, bool);
   vtkGetMacro(AppendTimeStep, bool);
   vtkBooleanMacro(AppendTimeStep, bool);
-  ///@}
-
-  ///@{
-  /**
-   * Time value written when AppendTimeStep is enabled.
-   * Defaults to NaN, which uses the timestep index as a time value
-   */
-  vtkSetMacro(CurrentTimeValue, double);
-  vtkGetMacro(CurrentTimeValue, double);
   ///@}
 
   ///@{
@@ -529,7 +523,6 @@ private:
   bool UseExternalPartitions = false;
   bool UseExternalDistributed = false;
   bool AppendTimeStep = false;
-  double CurrentTimeValue = std::nan("0");
   int ChunkSize = 25000;
   int CompressionLevel = 0;
 
@@ -541,6 +534,8 @@ private:
     ExternalPartitions = 1 << 2,
     ExternalDistributed = 1 << 3
   };
+  double AppendTimeValue = 0.0;
+
   // Internal 'external' options
   vtkIdType ExternalFlags = 0;
 

@@ -393,7 +393,6 @@ void vtkHDFWriter::PrintSelf(ostream& os, vtkIndent indent)
   os << indent << "Overwrite: " << (this->Overwrite ? "yes" : "no") << "\n";
   os << indent << "WriteAllTimeSteps: " << (this->WriteAllTimeSteps ? "yes" : "no") << "\n";
   os << indent << "AppendTimeStep: " << (this->AppendTimeStep ? "yes" : "no") << "\n";
-  os << indent << "CurrentTimeValue: " << this->CurrentTimeValue << "\n";
   os << indent << "ChunkSize: " << this->ChunkSize << "\n";
   os << indent << "CompressionLevel: " << this->CompressionLevel << "\n";
 
@@ -407,12 +406,31 @@ void vtkHDFWriter::PrintSelf(ostream& os, vtkIndent indent)
 //------------------------------------------------------------------------------
 bool vtkHDFWriter::InitializeAppendTimeIndex()
 {
-  const int previousSteps = this->Impl->ReadNumberOfTimeSteps();
+  double previousTimeValue = 0.0;
+  const int previousSteps = this->Impl->ReadNumberOfTimeSteps(previousTimeValue);
   if (previousSteps < 0)
   {
     vtkErrorMacro("AppendTimeStep requires an existing temporal VTKHDF file");
     return false;
   }
+  vtkInformation* inputInfo = this->GetInput()->GetInformation();
+  if (inputInfo->Has(vtkDataObject::DATA_TIME_STEP()))
+  {
+    this->AppendTimeValue = inputInfo->Get(vtkDataObject::DATA_TIME_STEP());
+  }
+  else
+  {
+    this->AppendTimeValue = previousSteps > 0 ? previousTimeValue + 1.0 : 0.0;
+  }
+
+  if (previousSteps > 0 && this->AppendTimeValue <= previousTimeValue)
+  {
+    vtkErrorMacro("Appended time value ("
+      << this->AppendTimeValue << ") must be strictly greater than the previous time value ("
+      << previousTimeValue << ")");
+    return false;
+  }
+
   this->CurrentTimeIndex = previousSteps;
   this->NumberOfTimeSteps = previousSteps + 1;
   return true;
@@ -482,13 +500,10 @@ bool vtkHDFWriter::WriteDataAndReturn()
     // Retrieve existing temporal data from the file
     int exists = vtksys::SystemTools::FileExists(this->FileName) ? 1 : 0;
     this->Controller->Broadcast(&exists, 1, 0);
-    if (exists)
+    if ((exists && !this->Impl->OpenFile(this->FileName)) || !this->InitializeAppendTimeIndex())
     {
-      if (!this->Impl->OpenFile(this->FileName) || !this->InitializeAppendTimeIndex())
-      {
-        this->Impl->CloseFile();
-        return false;
-      }
+      this->Impl->CloseFile();
+      return false;
     }
   }
 
@@ -2744,10 +2759,8 @@ bool vtkHDFWriter::AppendTimeValues(hid_t group)
 
   if (this->AppendTimeStep)
   {
-    const double timeValue = std::isnan(this->CurrentTimeValue)
-      ? static_cast<double>(this->CurrentTimeIndex)
-      : this->CurrentTimeValue;
-    return this->Impl->AppendTimeValue(group, numberOfSteps, this->NumberOfTimeSteps, timeValue);
+    return this->Impl->AppendTimeValue(
+      group, numberOfSteps, this->NumberOfTimeSteps, this->AppendTimeValue);
   }
 
   return this->Impl->WriteTimeValues(group, this->timeSteps);

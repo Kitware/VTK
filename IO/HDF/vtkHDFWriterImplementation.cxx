@@ -1538,9 +1538,13 @@ bool vtkHDFWriter::Implementation::CreateArraysFromNonNullPart(hid_t group, vtkD
 }
 
 //------------------------------------------------------------------------------
-int vtkHDFWriter::Implementation::ReadNumberOfTimeSteps()
+int vtkHDFWriter::Implementation::ReadNumberOfTimeSteps(double& lastTimeValue)
 {
-  return DATA::ReadNumberOfTimeSteps(this->Root);
+  if (this->Root == H5I_INVALID_HID)
+  {
+    return 0;
+  }
+  return DATA::ReadNumberOfTimeSteps(this->Root, lastTimeValue);
 }
 
 //------------------------------------------------------------------------------
