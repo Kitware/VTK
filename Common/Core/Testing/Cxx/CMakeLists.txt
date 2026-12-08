@@ -154,6 +154,7 @@ vtk_add_test_cxx(vtkCommonCoreCxxTests tests
   TestObjectFactoryPreferencesFromCommandLine.cxx
   TestObservers.cxx
   TestObserversPerformance.cxx
+  TestObserversRemoval.cxx
   TestOStreamWrapper.cxx
   TestPrintArrayValues.cxx
   TestPrintfToStdFormatConversion.cxx
