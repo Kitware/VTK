@@ -13,6 +13,13 @@ and taken back -- without copying, on the host or on a GPU.
 Both directions are views. Nothing is copied, so both sides are looking at
 the same memory, and a write through one is visible through the other.
 
+A VTK array whose values are in one buffer (an AOS array, a single-component
+SOA array, a device array) also speaks DLPack itself, with the array's own
+shape, so the libraries take it directly:
+
+    gpu = cupy.from_dlpack(vtk_array)
+    tensor = torch.from_dlpack(vtk_array)
+
 Lifetime
 --------
 That only works if the memory outlives whoever is looking at it, which is
@@ -113,6 +120,8 @@ from vtkmodules.vtkCommonCore import (
     VTK_CHAR,
     VTK_DOUBLE,
     VTK_FLOAT,
+    VTK_ID_TYPE,
+    VTK_ID_TYPE_IMPL,
     VTK_INT,
     VTK_LONG,
     VTK_LONG_LONG,
@@ -204,6 +213,8 @@ _VTK_TO_DLPACK = {
     VTK_UNSIGNED_LONG: (kDLUInt, _LONG_BITS),
     VTK_UNSIGNED_LONG_LONG: (kDLUInt, 64),
 }
+# vtkIdTypeArray reports VTK_ID_TYPE, not the integer type it stores.
+_VTK_TO_DLPACK[VTK_ID_TYPE] = _VTK_TO_DLPACK[VTK_ID_TYPE_IMPL]
 
 _DLPACK_TO_VTK = {
     (kDLFloat, 32): VTK_FLOAT,
@@ -487,20 +498,39 @@ def vtk_to_dlpack(array, device_id=None, versioned=False):
     ValueError for an array with no accessible memory -- implicit and
     computed arrays have none to describe.
     """
-    global _next_key
+    return _vtk_to_dlpack(array, device_id, versioned, ndim=2)
 
+
+def _class_name(array):
+    """The array's class name. Templated arrays report their C++ type name,
+    mangled with GCC and Clang (``14vtkAffineArrayIdE``) and spelled out with
+    MSVC (``class vtkAffineArray<double>``), so they give their Python one
+    instead."""
+    name = array.GetClassName()
+    return name if name.isidentifier() else type(array).__name__
+
+
+def _exportable(array):
+    """The DLPack data type code and bits, the descriptors and the one
+    descriptor of *array*'s memory, and its memory space.
+
+    Raises TypeError for a data type with no DLPack equivalent, and
+    ValueError for an array that isn't one buffer in a known memory space.
+    """
     dl_type = _VTK_TO_DLPACK.get(array.GetDataType())
     if dl_type is None:
         raise TypeError(
-            f"{array.GetClassName()} has data type {array.GetDataTypeAsString()}, "
+            f"{_class_name(array)} has data type {array.GetDataTypeAsString()}, "
             f"which has no DLPack equivalent"
         )
     code, bits = dl_type
 
     descriptors = array.NewMemoryDescriptors()
     if descriptors is None or descriptors.GetNumberOfItems() == 0:
+        if array.GetNumberOfValues() == 0:
+            raise ValueError(f"{_class_name(array)} has no values, so no memory to describe.")
         raise ValueError(
-            f"{array.GetClassName()} exposes no memory to describe. Implicit and "
+            f"{_class_name(array)} exposes no memory to describe. Implicit and "
             f"computed arrays have none; use vtkArrayDispatch or a deep copy."
         )
     if descriptors.GetNumberOfItems() > 1:
@@ -512,18 +542,31 @@ def vtk_to_dlpack(array, device_id=None, versioned=False):
 
     descriptor = descriptors.GetItemAsObject(0)
     space = descriptor.GetMemorySpace() or "host"
-    device_type = _SPACE_TO_DEVICE.get(space)
-    if device_type is None:
+    if space not in _SPACE_TO_DEVICE:
         raise ValueError(f"unknown memory space {space!r}")
+    return code, bits, descriptors, descriptor, space
 
+
+def _vtk_to_dlpack(array, device_id, versioned, ndim):
+    """vtk_to_dlpack(), as a 1-D tensor with *ndim* 1 (for a single-component
+    array) or a 2-D one with *ndim* 2."""
+    global _next_key
+
+    code, bits, descriptors, descriptor, space = _exportable(array)
+    device_type = _SPACE_TO_DEVICE[space]
     if device_id is None:
         device_id = _device_id(descriptor, space)
 
     n_tuples = array.GetNumberOfTuples()
     n_components = array.GetNumberOfComponents()
 
-    shape = (ctypes.c_int64 * 2)(n_tuples, n_components)
-    strides = (ctypes.c_int64 * 2)(n_components, 1)  # in elements, not bytes
+    if ndim == 1 and n_components == 1:
+        shape = (ctypes.c_int64 * 1)(n_tuples)
+        strides = (ctypes.c_int64 * 1)(1)
+    else:
+        ndim = 2
+        shape = (ctypes.c_int64 * 2)(n_tuples, n_components)
+        strides = (ctypes.c_int64 * 2)(n_components, 1)  # in elements, not bytes
 
     if versioned:
         managed = _DLManagedTensorVersioned()
@@ -538,7 +581,7 @@ def vtk_to_dlpack(array, device_id=None, versioned=False):
 
     managed.dl_tensor.data = ctypes.c_void_p(descriptor.GetPointer())
     managed.dl_tensor.device = _DLDevice(device_type=device_type, device_id=device_id)
-    managed.dl_tensor.ndim = 2
+    managed.dl_tensor.ndim = ndim
     managed.dl_tensor.dtype = _DLDataType(code=code, bits=bits, lanes=1)
     managed.dl_tensor.shape = shape
     managed.dl_tensor.strides = strides
@@ -565,8 +608,9 @@ def vtk_to_dlpack(array, device_id=None, versioned=False):
 class DLPackArray:
     """Adapter exposing a vtkDataArray through the DLPack protocol.
 
-    Libraries call ``__dlpack__`` rather than taking a capsule directly, so
-    wrapping the array lets them consume it as they would any other array:
+    VTK arrays implement ``__dlpack__`` themselves, with their own shape.
+    This adapter exports the 2-D ``(tuples, components)`` tensor of
+    vtk_to_dlpack(), and takes a *device_id*:
 
         cupy.from_dlpack(DLPackArray(vtk_array))
         torch.from_dlpack(DLPackArray(vtk_array))

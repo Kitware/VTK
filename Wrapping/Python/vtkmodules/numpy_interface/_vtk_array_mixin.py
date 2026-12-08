@@ -149,6 +149,51 @@ class VTKDataArrayMixin:
     def T(self):
         return self.__array__().T
 
+    # ---- DLPack -------------------------------------------------------------
+    # An array that is one buffer of a DLPack data type (an AOS array, a
+    # single-component SOA array, a device array) speaks DLPack itself, so
+    # torch.from_dlpack(array) and numpy.from_dlpack(array) give a view
+    # without a copy, on the host or on a GPU. Other arrays (implicit ones,
+    # SOA arrays of several components) have no __dlpack__ at all, rather
+    # than one that raises: torch.asarray(), torch.as_tensor() and
+    # torch.tensor() call __dlpack__ whenever it exists, and use __array__
+    # only when it doesn't.
+    @property
+    def __dlpack__(self):
+        self._dlpack_check('__dlpack__')
+        return self._dlpack
+
+    @property
+    def __dlpack_device__(self):
+        self._dlpack_check('__dlpack_device__')
+        return self._dlpack_device
+
+    def _dlpack_check(self, attribute):
+        from ..util import dlpack_support
+        try:
+            dlpack_support._exportable(self)
+        except (TypeError, ValueError) as e:
+            raise AttributeError(
+                f"'{type(self).__name__}' object has no attribute '{attribute}': {e}"
+            ) from None
+
+    def _dlpack(self, *, stream=None, max_version=None, dl_device=None, copy=None):
+        """Export the array as a DLPack capsule, a view of its memory with
+        the array's shape. *stream* is ignored, see dlpack_support."""
+        from ..util import dlpack_support
+        if copy is True:
+            raise BufferError("a VTK array exports a view of its memory; it cannot copy")
+        if dl_device is not None and tuple(dl_device) != self._dlpack_device():
+            raise BufferError(
+                f"the array is on device {self._dlpack_device()}, not {tuple(dl_device)}")
+        versioned = max_version is not None and max_version[0] >= 1
+        return dlpack_support._vtk_to_dlpack(self, None, versioned, ndim=self.ndim)
+
+    def _dlpack_device(self):
+        """The DLPack device type and number of the array's memory."""
+        from ..util import dlpack_support
+        return dlpack_support.DLPackArray(self).__dlpack_device__()
+
     # ---- hash (needed since all mixins define __eq__) -----------------------
     __hash__ = None
 
