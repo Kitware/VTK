@@ -85,17 +85,25 @@ void vtkOpenGLFXAAFilter::Execute(vtkOpenGLRenderer* ren)
   assert(ren);
   this->Renderer = ren;
 
+#ifdef FXAA_BENCHMARK
   this->StartTimeQuery(this->PreparationTimer);
+#endif
   this->Prepare();
   this->LoadInput();
+#ifdef FXAA_BENCHMARK
   this->EndTimeQuery(this->PreparationTimer);
 
   this->StartTimeQuery(this->FXAATimer);
+#endif
   this->ApplyFilter();
+#ifdef FXAA_BENCHMARK
   this->EndTimeQuery(this->FXAATimer);
+#endif
 
   this->Finalize();
+#ifdef FXAA_BENCHMARK
   this->PrintBenchmark();
+#endif
 
   this->Renderer = nullptr;
 }
@@ -104,8 +112,14 @@ void vtkOpenGLFXAAFilter::Execute(vtkOpenGLRenderer* ren)
 void vtkOpenGLFXAAFilter::ReleaseGraphicsResources()
 {
   this->FreeGLObjects();
-  this->PreparationTimer->ReleaseGraphicsResources();
-  this->FXAATimer->ReleaseGraphicsResources();
+  if (this->PreparationTimer)
+  {
+    this->PreparationTimer->ReleaseGraphicsResources();
+  }
+  if (this->FXAATimer)
+  {
+    this->FXAATimer->ReleaseGraphicsResources();
+  }
   if (this->QHelper)
   {
     delete this->QHelper;
@@ -153,8 +167,13 @@ void vtkOpenGLFXAAFilter::SetDebugOptionValue(vtkFXAAOptions::DebugOption opt)
 vtkOpenGLFXAAFilter::vtkOpenGLFXAAFilter()
   : BlendState(false)
   , DepthTestState(false)
+#ifdef FXAA_BENCHMARK
   , PreparationTimer(new vtkOpenGLRenderTimer)
   , FXAATimer(new vtkOpenGLRenderTimer)
+#else
+  , PreparationTimer(nullptr)
+  , FXAATimer(nullptr)
+#endif
   , RelativeContrastThreshold(1.f / 8.f)
   , HardContrastThreshold(1.f / 16.f)
   , SubpixelBlendLimit(3.f / 4.f)
@@ -400,7 +419,7 @@ void vtkOpenGLFXAAFilter::StartTimeQuery(vtkOpenGLRenderTimer* timer)
 {
   // Since it may take a few frames for the results to become available,
   // check if we've started the timer already.
-  if (!timer->Started())
+  if (timer && !timer->Started())
   {
     timer->Start();
   }
@@ -411,7 +430,7 @@ void vtkOpenGLFXAAFilter::EndTimeQuery(vtkOpenGLRenderTimer* timer)
 {
   // Since it may take a few frames for the results to become available,
   // check if we've stopped the timer already.
-  if (!timer->Stopped())
+  if (timer && !timer->Stopped())
   {
     timer->Stop();
   }
@@ -420,7 +439,8 @@ void vtkOpenGLFXAAFilter::EndTimeQuery(vtkOpenGLRenderTimer* timer)
 //------------------------------------------------------------------------------
 void vtkOpenGLFXAAFilter::PrintBenchmark()
 {
-  if (this->PreparationTimer->Ready() && this->FXAATimer->Ready())
+  if (this->PreparationTimer && this->FXAATimer && this->PreparationTimer->Ready() &&
+    this->FXAATimer->Ready())
   {
 
 #ifdef FXAA_BENCHMARK
