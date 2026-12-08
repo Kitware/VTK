@@ -801,6 +801,11 @@ void vtkWebGPURenderer::DeviceRender()
     s.SetFrameBuffer(nullptr);
     this->Pass->Render(&s);
     this->RenderStage = RenderStageEnum::Finished;
+    // The passes drew the geometry into the color texture of the tone mapping pass.
+    if (this->ToneMappingPass)
+    {
+      this->ToneMappingPass->Resolve(this);
+    }
   }
   else
   {
@@ -844,10 +849,8 @@ void vtkWebGPURenderer::RecordRenderCommands()
     }
     renderPassDescriptor.label =
       WGPUStringView{ "vtkWebGPURenderer::RecordRenderCommands", WGPU_STRLEN };
-    if (this->ToneMappingPass && this->DrawBackgroundInClearPass)
+    if (this->ShouldClearColorTexture())
     {
-      // The color texture of the pass only holds this renderer's frame, unless an occlusion culler
-      // already drew part of the frame into it.
       renderPassDescriptor.ColorAttachments[0].loadOp = WGPULoadOp_Clear;
     }
     vtkWebGPU::ReleaseAndNull(this->WGPURenderEncoder, wgpuRenderPassEncoderRelease);
