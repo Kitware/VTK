@@ -37,4 +37,4 @@ given that this file already contains temporal metadata, and that the data type 
 Only UnstructuredGrid and PolyData and composite types are supported.
 `SetUseExternal*` options are not used
 
-Set `CurrentTimeValue` before each call to `Write()` to specify an explicit time value.
+Time value is guessed from the input's `DATA_TIME_STEP` if set, otherwise it uses an increasing value from the previous step.
