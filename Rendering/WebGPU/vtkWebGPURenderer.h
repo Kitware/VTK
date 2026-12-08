@@ -425,6 +425,24 @@ private:
   void PostRasterizationRender();
 
   /**
+   * Whether a renderer of the window is drawn after this one in a frame: on a higher layer, or
+   * later on the same layer.
+   */
+  bool IsFollowedByAnotherRenderer();
+
+  /**
+   * Flush the commands recorded so far and render this renderer's post rasterization props now,
+   * before the renderers drawn after it, rather than once every renderer has drawn.
+   */
+  void RenderPostRasterizationNow();
+
+  /**
+   * Whether RenderPostRasterizationNow() has dispatched the post render compute pipelines of this
+   * frame, so that the render window's call does not dispatch them again.
+   */
+  bool PostRenderComputePipelinesDispatched = false;
+
+  /**
    * Compute pipelines (post and pre render) that have been setup and that will be dispatched
    * by the renderer before the rendering passes
    */
