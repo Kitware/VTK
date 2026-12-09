@@ -170,11 +170,27 @@ enum TestObjectFactoryOverrideAttributeCase
   FromEnvironmentVariable
 };
 
+class ScopedFactoryRegistration
+{
+  vtkNew<vtkMockObjectFactory1> factory1;
+  vtkNew<vtkMockObjectFactory2> factory2;
+
+public:
+  ScopedFactoryRegistration()
+  {
+    vtkObjectFactory::RegisterFactory(factory1);
+    vtkObjectFactory::RegisterFactory(factory2);
+  }
+
+  ~ScopedFactoryRegistration() { vtkObjectFactory::UnRegisterAllFactories(); }
+};
+
 class ScopedTestCasePreferences
 {
   std::string PreviousPreferences;
   std::string PreviousEnvVarValue;
   int TestCase;
+  std::unique_ptr<ScopedFactoryRegistration> registration;
 
 public:
   explicit ScopedTestCasePreferences(const std::string& preferences, int testCase)
@@ -219,6 +235,10 @@ public:
         vtksys::SystemTools::PutEnv(envVar);
         break;
     }
+
+    // Delayed here as the environment preferences must be set before vtkObjecFactory
+    // initialization.
+    registration = std::make_unique<ScopedFactoryRegistration>();
   }
   ~ScopedTestCasePreferences()
   {
@@ -243,16 +263,13 @@ public:
 
 int TestObjectFactoryOverrideAttribute(int, char*[])
 {
-  vtkNew<vtkMockObjectFactory1> factory1;
-  vtkObjectFactory::RegisterFactory(factory1);
-  vtkNew<vtkMockObjectFactory2> factory2;
-  vtkObjectFactory::RegisterFactory(factory2);
   bool success = true;
   for (int i = TestObjectFactoryOverrideAttributeCase::Programatically;
        i <= TestObjectFactoryOverrideAttributeCase::FromEnvironmentVariable; ++i)
   {
     {
       vtkLogScopeF(INFO, "with no preferences set.");
+      ScopedFactoryRegistration registration;
       vtkNew<vtkMockOverridable> object;
       // Since factory1 was registered first, it takes precedence
       if (!object->IsA("vtkMockOverrideClass1"))
