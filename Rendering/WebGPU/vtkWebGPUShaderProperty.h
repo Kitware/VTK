@@ -34,6 +34,12 @@
  * | lit()      | after lighting and surface edges       | Light, PBR                         |
  * | output()   | last: color, depth, picking ids        | Depth, Coincident, Picking, PrimID |
  *
+ * The ids in the contexts are the ones the mapper's WGSL shaders use. With
+ * vtkWebGPUGlyph3DMapper, FragmentContext::cellId is the id the glyph is
+ * selected by (its input point, or its value in the selection id array), not
+ * a cell of the glyph's source. With the composite polydata mapper, cellId
+ * also counts the cells of the blocks drawn before it in the same batch.
+ *
  * \code{.cpp}
  * prop->SetSlangModule(R"(
  *   module my_hooks;

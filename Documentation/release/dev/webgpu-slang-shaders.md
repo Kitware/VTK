@@ -18,6 +18,12 @@ ignored, and a module that fails to compile reports an error while the mapper
 renders its program's default types. The point cloud program takes plain
 data parameters only, not textures.
 
+With `vtkWebGPUGlyph3DMapper`, `FragmentContext::cellId` is the id the glyph
+is selected by, not a cell of the glyph's source, as in the WGSL shaders.
+
+`vtkWebGPUComputePass::SetShaderSource()` now rebuilds the shader of a pass
+that has already run. Before, the pass kept the shader it first compiled.
+
 Unlike the WGSL template, the Slang shaders can be customized at runtime
 through `vtkWebGPUShaderProperty` with Slang types that implement SlangKit
 interfaces. The types are type-checked by the Slang compiler, and can live in
