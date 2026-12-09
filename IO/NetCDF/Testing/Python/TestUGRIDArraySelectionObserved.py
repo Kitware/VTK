@@ -31,6 +31,10 @@ class TestUGRIDArraySelectionObserved(Testing.vtkTest):
         before = reader.GetMTime()
         reader.SetCellArrayStatus("material", 0)
         self.assertGreater(reader.GetMTime(), before)
+        before = reader.GetMTime()
+        reader.SetCellArrayStatus("material", 0)
+        reader.SetPointArrayStatus("velocity", 1)
+        self.assertEqual(reader.GetMTime(), before, "the same status modified the reader")
 
     def testASelectionOutlivingItsReader(self):
         reader = vtkNetCDFUGRIDReader()
