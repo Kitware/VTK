@@ -126,6 +126,14 @@ using ArrayList = vtkTypeList::Unique<
   vtkTypeList::Create<vtkDoubleArray, vtkTypeInt32Array, vtkTypeInt64Array>>::Result;
 
 /**
+ * Returns the names of the topology epochs of the database of a region, in the order they are
+ * stored. A database with dynamic topology stores the mesh and the time steps of each epoch in
+ * its own change set, e.g. a group of the file. Returns an empty vector if the database has no
+ * dynamic topology.
+ */
+std::vector<std::string> GetTopologyEpochs(const Ioss::Region* region);
+
+/**
  * Reads time / timestep information from a region. Returns an empty vector if
  * no time information in available in the Ioss::Region.
  */

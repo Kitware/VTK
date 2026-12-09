@@ -61,6 +61,21 @@
 
 VTK_ABI_NAMESPACE_BEGIN
 
+// Lets the times of the databases, which are keyed by `DatabaseKey`, be broadcast.
+template <>
+struct Serialization<DatabaseKey>
+{
+  static void Save(vtkMultiProcessStream& stream, const DatabaseKey& key)
+  {
+    stream << key.Name << key.Epoch;
+  }
+
+  static void Load(vtkMultiProcessStream& stream, DatabaseKey& key)
+  {
+    stream >> key.Name >> key.Epoch;
+  }
+};
+
 std::vector<int> vtkIOSSReaderInternal::GetFileIds(
   const std::string& dbasename, int myrank, int numRanks) const
 {
@@ -346,8 +361,23 @@ bool vtkIOSSReaderInternal::UpdateTimeInformation(vtkIOSSReader* self)
       {
         // reading one of the processor files is sufficient to get time information.
         fileids.resize(1);
-        auto region = this->GetRegion(pair.first, fileids.front(), Ioss::QUERY_TIMESTEPS_ONLY);
-        dbase_times[pair.first] = vtkIOSSUtilities::GetTime(region);
+        auto region = this->GetRegion(
+          DatabaseKey{ pair.first, "" }, fileids.front(), Ioss::QUERY_TIMESTEPS_ONLY);
+        const auto epochs = vtkIOSSUtilities::GetTopologyEpochs(region);
+        if (epochs.empty())
+        {
+          dbase_times[DatabaseKey{ pair.first, "" }] = vtkIOSSUtilities::GetTime(region);
+        }
+        else
+        {
+          // each topology epoch has its own times.
+          for (const auto& epoch : epochs)
+          {
+            const DatabaseKey key{ pair.first, epoch };
+            auto epochRegion = this->GetRegion(key, fileids.front(), Ioss::QUERY_TIMESTEPS_ONLY);
+            dbase_times[key] = vtkIOSSUtilities::GetTime(epochRegion);
+          }
+        }
         this->ReleaseRegions();
       }
       catch (std::runtime_error& e)
@@ -381,6 +411,16 @@ bool vtkIOSSReaderInternal::UpdateTimeInformation(vtkIOSSReader* self)
     this->Format = static_cast<vtkIOSSUtilities::DatabaseFormatType>(iFormat);
   }
 
+  // Find the topology epochs of the databases, which are in the names of the times.
+  this->DatabaseEpochs.clear();
+  for (const auto& pair : this->DatabaseTimes)
+  {
+    if (!pair.first.Epoch.empty())
+    {
+      this->DatabaseEpochs[pair.first.Name].push_back(pair.first.Epoch);
+    }
+  }
+
   // Fillup TimestepValues for ease of use later.
   std::set<double> times_set;
   for (auto& pair : this->DatabaseTimes)
@@ -398,10 +438,10 @@ bool vtkIOSSReaderInternal::UpdateTimeInformation(vtkIOSSReader* self)
 bool vtkIOSSReaderInternal::NeedToUpdateEntityAndFieldSelections(
   vtkIOSSReader* self, const std::vector<DatabaseHandle>& dbaseHandles)
 {
-  std::set<std::string> databaseNames;
+  std::set<DatabaseKey> databaseKeys;
   for (const auto& handle : dbaseHandles)
   {
-    databaseNames.insert(handle.first);
+    databaseKeys.insert(handle.first);
   }
 
   auto controller = self->GetController();
@@ -418,13 +458,13 @@ bool vtkIOSSReaderInternal::NeedToUpdateEntityAndFieldSelections(
   // format should have been set (and synced) across all ranks by now.
   assert(this->Format != vtkIOSSUtilities::UNKNOWN);
 
-  for (const auto& databaseName : databaseNames)
+  for (const auto& databaseKey : databaseKeys)
   {
-    auto fileids = this->GetFileIds(databaseName, rank, numRanks);
+    auto fileids = this->GetFileIds(databaseKey.Name, rank, numRanks);
 
     for (const auto& fileid : fileids)
     {
-      if (auto region = this->GetRegion(databaseName, fileid))
+      if (auto region = this->GetRegion(databaseKey, fileid))
       {
         vtkIOSSUtilities::GetEntityAndFieldNames(region, region->get_node_blocks(),
           entity_names[vtkIOSSReader::NODEBLOCK], field_names[vtkIOSSReader::NODEBLOCK]);
@@ -501,6 +541,25 @@ bool vtkIOSSReaderInternal::NeedToUpdateEntityAndFieldSelections(
   return !subsetOrEqual;
 }
 
+std::vector<DatabaseKey> vtkIOSSReaderInternal::GetDatabaseKeys() const
+{
+  std::vector<DatabaseKey> keys;
+  for (const auto& pair : this->DatabaseNames)
+  {
+    const auto iter = this->DatabaseEpochs.find(pair.first);
+    if (iter == this->DatabaseEpochs.end())
+    {
+      keys.push_back({ pair.first, "" });
+      continue;
+    }
+    for (const auto& epoch : iter->second)
+    {
+      keys.push_back({ pair.first, epoch });
+    }
+  }
+  return keys;
+}
+
 bool vtkIOSSReaderInternal::UpdateEntityAndFieldSelections(vtkIOSSReader* self)
 {
   if (this->SelectionsMTime > this->DatabaseNamesMTime)
@@ -524,13 +583,15 @@ bool vtkIOSSReaderInternal::UpdateEntityAndFieldSelections(vtkIOSSReader* self)
   // format should have been set (and synced) across all ranks by now.
   assert(this->Format != vtkIOSSUtilities::UNKNOWN);
 
-  for (const auto& pair : this->DatabaseNames)
+  // The databases with dynamic topology have a different mesh in each epoch, so we need to know
+  // about the blocks of all epochs.
+  for (const auto& databaseKey : this->GetDatabaseKeys())
   {
     // We need to read all files to get entity_names and field_names with certainty, because
     // one file might have block_1 and another file might have block_1, block_2. We need to know
     // about all blocks in all files. If we read only the first file, we will not know about
     // block_2.
-    auto fileids = this->GetFileIds(pair.first, rank, numRanks);
+    auto fileids = this->GetFileIds(databaseKey.Name, rank, numRanks);
     if (fileids.empty())
     {
       continue;
@@ -550,7 +611,7 @@ bool vtkIOSSReaderInternal::UpdateEntityAndFieldSelections(vtkIOSSReader* self)
 
     for (const auto& fileid : fileids)
     {
-      if (auto region = this->GetRegion(pair.first, fileid))
+      if (auto region = this->GetRegion(databaseKey, fileid))
       {
         vtkIOSSUtilities::GetEntityAndFieldNames(region, region->get_node_blocks(),
           entity_names[vtkIOSSReader::NODEBLOCK], field_names[vtkIOSSReader::NODEBLOCK]);
@@ -781,6 +842,15 @@ bool vtkIOSSReaderInternal::UpdateAssembly(vtkIOSSReader* self, int* tag)
   }
   else
   {
+#ifdef SEACAS_HAVE_MPI_WITH_ALL_BACKENDS
+    // A single file is opened by all the ranks together. The region of a topology epoch is not
+    // kept, so the ranks that do not read the assembly have to open it too.
+    const auto handles = this->GetDatabaseHandles(0, numRanks, 0);
+    if (!handles.empty() && this->DatabaseNames.at(handles.front().first.Name).ProcessCount == 0)
+    {
+      this->GetRegion(handles.front());
+    }
+#endif
     vtkMultiProcessStream stream;
     controller->Broadcast(stream, 0);
 
@@ -900,10 +970,10 @@ bool vtkIOSSReaderInternal::ReadAssemblies(
 }
 
 Ioss::Region* vtkIOSSReaderInternal::GetRegion(
-  const std::string& dbasename, int fileid, Ioss::DatabaseUsage dbUsage)
+  const DatabaseKey& key, int fileid, Ioss::DatabaseUsage dbUsage)
 {
   assert(fileid >= 0);
-  auto iter = this->DatabaseNames.find(dbasename);
+  auto iter = this->DatabaseNames.find(key.Name);
   assert(iter != this->DatabaseNames.end());
 
   const bool has_multiple_files = (iter->second.ProcessCount > 0);
@@ -911,7 +981,7 @@ Ioss::Region* vtkIOSSReaderInternal::GetRegion(
 
   auto processor = has_multiple_files ? *std::next(iter->second.Ranks.begin(), fileid) : 0;
 
-  auto riter = this->RegionMap.find(std::make_pair(dbasename, processor));
+  auto riter = this->RegionMap.find(std::make_pair(key, processor));
   if (riter == this->RegionMap.end())
   {
     Ioss::PropertyManager properties;
@@ -962,7 +1032,7 @@ Ioss::Region* vtkIOSSReaderInternal::GetRegion(
     // Ioss::IOFactory::create.
     vtkIOSSUtilities::InitializeEnvironmentForIOSS();
     std::string dtype;
-    switch (vtkIOSSUtilities::DetectType(dbasename))
+    switch (vtkIOSSUtilities::DetectType(key.Name))
     {
       case vtkIOSSUtilities::DatabaseFormatType::CGNS:
         dtype = "cgns";
@@ -1020,11 +1090,17 @@ Ioss::Region* vtkIOSSReaderInternal::GetRegion(
     auto dbase = std::unique_ptr<Ioss::DatabaseIO>(Ioss::IOFactory::create(
       this->IOSSReader->DatabaseTypeOverride ? std::string(this->IOSSReader->DatabaseTypeOverride)
                                              : dtype,
-      dbasename, dbUsage, parallelUtilsComm, properties));
+      key.Name, dbUsage, parallelUtilsComm, properties));
     if (dbase == nullptr || !dbase->ok(/*write_message=*/true))
     {
       throw std::runtime_error(
-        "Failed to open database " + this->GetRawFileName(DatabaseHandle{ dbasename, fileid }));
+        "Failed to open database " + this->GetRawFileName(DatabaseHandle{ key, fileid }));
+    }
+    // Ioss opens the first topology epoch. The region reads the one that is open.
+    if (!key.Epoch.empty() && !dbase->open_internal_change_set(key.Epoch))
+    {
+      throw std::runtime_error("Failed to open the topology epoch of database " +
+        this->GetRawFileName(DatabaseHandle{ key, fileid }));
     }
     dbase->set_surface_split_type(Ioss::SPLIT_BY_ELEMENT_BLOCK);
 
@@ -1033,8 +1109,7 @@ Ioss::Region* vtkIOSSReaderInternal::GetRegion(
     // the ownership and calls delete on it when done.
     auto region = std::make_shared<Ioss::Region>(dbase.release());
 
-    riter =
-      this->RegionMap.insert(std::make_pair(std::make_pair(dbasename, processor), region)).first;
+    riter = this->RegionMap.insert(std::make_pair(std::make_pair(key, processor), region)).first;
 
     if (this->Format != vtkIOSSUtilities::DatabaseFormatType::UNKNOWN &&
       this->Format != vtkIOSSUtilities::GetFormat(region.get()))
@@ -1050,7 +1125,7 @@ Ioss::Region* vtkIOSSReaderInternal::GetRegion(
 std::vector<DatabaseHandle> vtkIOSSReaderInternal::GetDatabaseHandles(
   int piece, int npieces, int timestep) const
 {
-  std::string dbasename;
+  DatabaseKey dbkey;
   if (timestep >= 0 && timestep < static_cast<int>(this->TimestepValues.size()))
   {
     const double time = this->TimestepValues[timestep];
@@ -1067,16 +1142,16 @@ std::vector<DatabaseHandle> vtkIOSSReaderInternal::GetDatabaseHandles(
         // the one with a newer end timestep. this follows from the fact that
         // often a restart may be started after "rewinding" a bit to overcome
         // some bad timesteps.
-        if (dbasename.empty() || (*this->DatabaseTimes.at(dbasename).rbegin() < *vector.rbegin()))
+        if (dbkey.Name.empty() || (*this->DatabaseTimes.at(dbkey).rbegin() < *vector.rbegin()))
         {
-          dbasename = pair.first;
+          dbkey = pair.first;
         }
       }
     }
   }
   else if (timestep <= 0 && this->TimestepValues.empty())
   {
-    dbasename = this->DatabaseNames.begin()->first;
+    dbkey = DatabaseKey{ this->DatabaseNames.begin()->first, "" };
   }
   else
   {
@@ -1084,11 +1159,11 @@ std::vector<DatabaseHandle> vtkIOSSReaderInternal::GetDatabaseHandles(
     return std::vector<DatabaseHandle>();
   }
 
-  assert(!dbasename.empty());
-  const auto fileids = this->GetFileIds(dbasename, piece, npieces);
+  assert(!dbkey.Name.empty());
+  const auto fileids = this->GetFileIds(dbkey.Name, piece, npieces);
   std::vector<DatabaseHandle> handles(fileids.size());
   std::transform(fileids.begin(), fileids.end(), handles.begin(),
-    [&dbasename](int fileid) { return DatabaseHandle(dbasename, fileid); });
+    [&dbkey](int fileid) { return DatabaseHandle(dbkey, fileid); });
   return handles;
 }
 
@@ -1143,7 +1218,7 @@ bool vtkIOSSReaderInternal::GetEntityMesh(vtkUnstructuredGrid* entityGrid,
   const DatabaseHandle& handle)
 {
   const auto ioss_entity_type = vtkIOSSUtilities::GetIOSSEntityType(vtk_entity_type);
-  auto region = this->GetRegion(handle.first, handle.second);
+  auto region = this->GetRegion(handle);
   if (!region)
   {
     return false;
@@ -1228,7 +1303,7 @@ vtkSmartPointer<vtkDataSet> vtkIOSSReaderInternal::GetExodusEntityDataSet(
   const DatabaseHandle& handle, int timestep, vtkIOSSReader* self)
 {
   const auto ioss_entity_type = vtkIOSSUtilities::GetIOSSEntityType(vtk_entity_type);
-  auto region = this->GetRegion(handle.first, handle.second);
+  auto region = this->GetRegion(handle);
   if (!region)
   {
     return nullptr;
@@ -1380,7 +1455,7 @@ std::vector<vtkSmartPointer<vtkDataSet>> vtkIOSSReaderInternal::GetExodusDataSet
   const DatabaseHandle& handle, int timestep, vtkIOSSReader* self)
 {
   const auto ioss_entity_type = vtkIOSSUtilities::GetIOSSEntityType(vtk_entity_type);
-  auto region = this->GetRegion(handle.first, handle.second);
+  auto region = this->GetRegion(handle);
   if (!region)
   {
     return {};
@@ -1433,6 +1508,13 @@ std::vector<vtkSmartPointer<vtkDataSet>> vtkIOSSReaderInternal::GetExodusDataSet
       dataset->GetCellData(), dataset->GetNumberOfCells(), blockname, vtk_entity_type, handle);
   }
 
+  if (dataset->GetNumberOfCells() == 0)
+  {
+    // When IOSS decomposes a single file, a rank without cells had to read everything above with
+    // the others, but it has no partition to give.
+    return {};
+  }
+
   return { dataset.GetPointer() };
 }
 
@@ -1441,7 +1523,7 @@ std::vector<vtkSmartPointer<vtkDataSet>> vtkIOSSReaderInternal::GetCGNSDataSets(
   const DatabaseHandle& handle, int timestep, vtkIOSSReader* self)
 {
   const auto ioss_entity_type = vtkIOSSUtilities::GetIOSSEntityType(vtk_entity_type);
-  auto region = this->GetRegion(handle.first, handle.second);
+  auto region = this->GetRegion(handle);
   if (!region)
   {
     return {};
@@ -1597,7 +1679,9 @@ bool vtkIOSSReaderInternal::GetMesh(vtkUnstructuredGrid* dataset, const std::str
     return false;
   }
 
-  if (remove_unused_points)
+  // A rank has no cells of the block when IOSS decomposes a single file. There are no points to
+  // prune, but the rank still has to read the fields with the others, so it keeps the empty grid.
+  if (remove_unused_points && dataset->GetNumberOfCells() > 0)
   {
     // let's prune unused points.
     vtkNew<vtkRemoveUnusedPoints> pruner;
@@ -1831,16 +1915,23 @@ vtkIOSSReaderInternal::CombineTopologies(
     {
       // all blocks have same cell type.
       vtkNew<vtkCellArray> appendedCellArray;
-      auto& firstBlock = topologicalBlocks[0];
-      auto firstCellArray = firstBlock.second;
-      if (firstCellArray->IsStorageFixedSize64Bit())
+      // A block can be empty on a rank when IOSS decomposes a single file, and then it has no cell
+      // size. The cell size comes from a block with cells, if there is one.
+      auto nonEmptyBlock = std::find_if(topologicalBlocks.begin(), topologicalBlocks.end(),
+        [](const std::pair<int, vtkSmartPointer<vtkCellArray>>& block)
+        { return block.second->GetNumberOfCells() > 0; });
+      if (nonEmptyBlock != topologicalBlocks.end())
       {
-        appendedCellArray->UseFixedSize64BitStorage(firstCellArray->GetCellSize(0));
-      }
-      else
-      {
-        assert(firstCellArray->IsStorageFixedSize32Bit());
-        appendedCellArray->UseFixedSize32BitStorage(firstCellArray->GetCellSize(0));
+        auto firstCellArray = nonEmptyBlock->second;
+        if (firstCellArray->IsStorageFixedSize64Bit())
+        {
+          appendedCellArray->UseFixedSize64BitStorage(firstCellArray->GetCellSize(0));
+        }
+        else
+        {
+          assert(firstCellArray->IsStorageFixedSize32Bit());
+          appendedCellArray->UseFixedSize32BitStorage(firstCellArray->GetCellSize(0));
+        }
       }
       appendedCellArray->AllocateExact(numCells, connectivitySize);
       for (auto& block : topologicalBlocks)
@@ -1849,7 +1940,7 @@ vtkIOSSReaderInternal::CombineTopologies(
         appendedCellArray->Append(cellarray);
       }
       vtkNew<vtkConstantArray<unsigned char>> cellTypesArray;
-      cellTypesArray->ConstructBackend(static_cast<unsigned char>(firstBlock.first));
+      cellTypesArray->ConstructBackend(static_cast<unsigned char>(topologicalBlocks[0].first));
       cellTypesArray->SetNumberOfValues(numCells);
       return { cellTypesArray, appendedCellArray };
     }
@@ -2375,7 +2466,7 @@ bool vtkIOSSReaderInternal::GenerateFileId(vtkDataSetAttributes* cellData, vtkId
   // from index get original file rank number, if possible and use that.
   try
   {
-    const auto& dbaseInfo = this->DatabaseNames.at(handle.first);
+    const auto& dbaseInfo = this->DatabaseNames.at(handle.first.Name);
     if (dbaseInfo.ProcessCount != 0)
     {
       assert(fileId >= 0 && fileId < static_cast<decltype(fileId)>(dbaseInfo.Ranks.size()));

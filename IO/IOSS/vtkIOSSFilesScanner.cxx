@@ -94,13 +94,14 @@ std::set<std::string> vtkIOSSFilesScanner::GetRelatedFiles(
   }
 
   // Matches paths `{NAME}.e-s{RS}.{NUMRANKS}.{RANK}` or {NAME}.g-s{RS}.{NUMRANKS}.{RANK}`
-  // where `-s{RS}` and/or `.{NUMRANKS}.{RANK}` is optional.
+  // where `-s{RS}` and/or `.{NUMRANKS}.{RANK}` is optional. `-s{RS}` can also be `-{LETTER}`, which
+  // is how the files with dynamic topology are named when only a number of them is kept.
   vtksys::RegularExpression extensionRegexExodus(
-    R"(^(.*\.[eg][^-.]*)(-s.[0-9]+)?(\.[0-9]+(\.[0-9]+)?)?$)");
+    R"(^(.*\.[eg][^-.]*)(-s.[0-9]+|-[A-Z])?(\.[0-9]+(\.[0-9]+)?)?$)");
   vtksys::RegularExpression extensionRegexExodus2(
-    R"(^(.*\.exo[^-.]*)(-s.[0-9]+)?(\.[0-9]+(\.[0-9]+)?)?$)");
+    R"(^(.*\.exo[^-.]*)(-s.[0-9]+|-[A-Z])?(\.[0-9]+(\.[0-9]+)?)?$)");
   vtksys::RegularExpression extensionRegexCGNS(
-    R"(^(.*\.cgns[^-.]*)(-s.[0-9]+)?(\.[0-9]+(\.[0-9]+)?)?$)");
+    R"(^(.*\.cgns[^-.]*)(-s.[0-9]+|-[A-Z])?(\.[0-9]+(\.[0-9]+)?)?$)");
 
   // extract process count from the filename, if any, otherwise -1.
   auto getProcessCount = [](const std::string& fname)
@@ -295,6 +296,20 @@ bool vtkIOSSFilesScanner::DoTestFilePatternMatching()
         { "mysimoutput.e-s.000", "mysimoutput.e-s.001", "mysimoutput.e-s.002" },
         { "C:/Directory space/mysimoutput.e-s.000", "C:/Directory space/mysimoutput.e-s.001",
           "C:/Directory space/mysimoutput.e-s.002" }))
+  {
+    return false;
+  }
+
+  if (!verify({ "mysimoutput.g-s0002" },
+        { "mysimoutput.g", "mysimoutput.g-s0002", "mysimoutput.g-s0003", "mysimoutput.e" },
+        { "mysimoutput.g", "mysimoutput.g-s0002", "mysimoutput.g-s0003" }))
+  {
+    return false;
+  }
+
+  if (!verify({ "mysimoutput.g-C" },
+        { "mysimoutput.g-A", "mysimoutput.g-C", "mysimoutput.g-D", "other.g-A", "mysimoutput.e-A" },
+        { "mysimoutput.g-A", "mysimoutput.g-C", "mysimoutput.g-D" }))
   {
     return false;
   }
