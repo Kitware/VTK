@@ -411,9 +411,10 @@ int vtkWrapPython_WrapTemplatedClass(
       }
 
       fprintf(fp,
-        "  if (o && PyVTKTemplate_AddItem(temp, o) != 0)\n"
+        "  if (!o || PyVTKTemplate_AddItem(temp, o) != 0)\n"
         "  {\n"
-        "    Py_DECREF(o);\n"
+        "    Py_DECREF(temp);\n"
+        "    return nullptr;\n"
         "  }\n"
         "\n");
 
