@@ -97,6 +97,7 @@ vtkParticleTracerBase::vtkParticleTracerBase()
 
   this->ForceReinjectionEveryNSteps = 0;
   this->ReinjectionCounter = 0;
+  this->UniqueIdCounter = 0;
   this->AllFixedGeometry = 1;
   this->MeshOverTime = MeshOverTimeTypes::DIFFERENT;
   this->StaticSeeds = 0;
@@ -445,6 +446,7 @@ void vtkParticleTracerBase::AssignSeedsToProcessors(
     info.CachedDataSetId[1] = 0;
     info.InjectedPointId = i;
     info.InjectedStepId = this->ReinjectionCounter;
+    info.UniqueParticleId = this->UniqueIdCounter++;
 
     info.SourceID = sourceIds->GetValue(i);
     info.TimeStepAge = 0;
@@ -502,8 +504,7 @@ void vtkParticleTracerBase::AssignSeedsToProcessors(
 }
 
 //------------------------------------------------------------------------------
-bool vtkParticleTracerBase::SendReceiveParticles(
-  std::vector<vtkIdType>& newReceivedInjectedPointIds)
+bool vtkParticleTracerBase::SendReceiveParticles(std::vector<vtkIdType>& newReceivedParticleIds)
 {
   int numParticles = static_cast<int>(this->MPISendList.size());
 
@@ -519,7 +520,7 @@ bool vtkParticleTracerBase::SendReceiveParticles(
   for (int i = 0; i < numParticles; i++)
   {
     memcpy(&sendMessage[i * typeSize], &this->MPISendList[i], typeSize);
-    auto it = this->MPIRecvList.find(this->MPISendList[i].InjectedPointId);
+    auto it = this->MPIRecvList.find(this->MPISendList[i].UniqueParticleId);
     if (it != this->MPIRecvList.end())
     {
       this->MPIRecvList.erase(it);
@@ -578,16 +579,10 @@ bool vtkParticleTracerBase::SendReceiveParticles(
 
   // if any value in realOwningProcess array is not -1 then we know
   // that a particle was moved to another process and probably needs
-  // to be integrated further
-  bool particlesMoved = false; // assume no particles moved
-
-  for (int i = 0; i < numParticles; ++i)
-  {
-    if (realOwningProcess[i] != -1)
-    {
-      particlesMoved = true;
-    }
-  }
+  // to be integrated further. realOwningProcess holds the particles sent by all ranks and is the
+  // same on every rank, so every rank takes the same decision and calls the same collectives.
+  bool particlesMoved = std::any_of(realOwningProcess.begin(), realOwningProcess.end(),
+    [](vtkIdType owner) { return owner != -1; });
 
   // owningProcess is used to make sure that particles that are sent aren't added
   // on multiple processes
@@ -598,8 +593,8 @@ bool vtkParticleTracerBase::SendReceiveParticles(
     {
       ParticleInformation info;
       memcpy(&info, &recvMessage[i * typeSize], typeSize);
-      this->MPIRecvList.emplace(info.InjectedPointId, info);
-      newReceivedInjectedPointIds.push_back(info.InjectedPointId);
+      this->MPIRecvList[info.UniqueParticleId] = info;
+      newReceivedParticleIds.push_back(info.UniqueParticleId);
     }
   }
 
@@ -616,12 +611,12 @@ bool vtkParticleTracerBase::UpdateParticleListFromOtherProcesses()
     return false;
   }
 
-  std::vector<vtkIdType> newReceivedInjectedPointIds;
-  bool particlesMoved = this->SendReceiveParticles(newReceivedInjectedPointIds);
+  std::vector<vtkIdType> newReceivedParticleIds;
+  bool particlesMoved = this->SendReceiveParticles(newReceivedParticleIds);
 
-  for (vtkIdType injectedPointId : newReceivedInjectedPointIds)
+  for (vtkIdType particleId : newReceivedParticleIds)
   {
-    auto& info = this->MPIRecvList.at(injectedPointId);
+    auto& info = this->MPIRecvList.at(particleId);
     info.PointId = -1;
     info.CachedDataSetId[0] = info.CachedDataSetId[1] = -1;
     info.CachedCellId[0] = info.CachedCellId[1] = -1;
@@ -802,6 +797,7 @@ int vtkParticleTracerBase::Initialize(
   this->AddRestartSeeds(inputVector);
 
   this->ParticleHistories.clear();
+  this->UniqueIdCounter = 0;
 
   auto seedSources = this->GetSeedSources(inputVector[1]);
 
@@ -1362,7 +1358,7 @@ void vtkParticleTracerBase::SetParticle(vtkParticleTracerBaseNamespace::Particle
   this->ErrorCodeArray->SetValue(particleId, info.ErrorCode);
   this->ParticleSourceIds->SetValue(particleId, info.SourceID);
   this->ParticleAge->SetValue(particleId, info.age);
-  this->ParticleIds->SetValue(particleId, info.InjectedPointId);
+  this->ParticleIds->SetValue(particleId, info.UniqueParticleId);
   this->SetToExtraPointDataArrays(particleId, info);
 
   // Interpolate all existing point attributes

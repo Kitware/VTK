@@ -9,6 +9,7 @@ vtk_add_test_cxx(vtkFiltersFlowPathsCxxTests tests
   TestAMRInterpolatedVelocityField.cxx,NO_VALID
   TestParallelVectors.cxx
   TestParticleTracers.cxx,NO_VALID
+  TestParticleTracerReinjection.cxx,NO_DATA,NO_VALID,NO_OUTPUT
   TestLagrangianIntegrationModel.cxx,NO_VALID
   TestLagrangianParticle.cxx,NO_VALID
   TestLagrangianParticleTracker.cxx

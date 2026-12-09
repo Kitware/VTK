@@ -3,8 +3,10 @@
 #include "vtkParticlePathFilter.h"
 
 #include "vtkCellArray.h"
+#include "vtkIdList.h"
 #include "vtkInformation.h"
 #include "vtkInformationVector.h"
+#include "vtkIntArray.h"
 #include "vtkMultiProcessController.h"
 #include "vtkObjectFactory.h"
 #include "vtkPointData.h"
@@ -62,6 +64,7 @@ int vtkParticlePathFilter::Initialize(
   int retVal = this->Superclass::Initialize(request, inputVector, outputVector);
 
   this->Paths.clear();
+  this->UnusedIndices = {};
 
   this->Points = vtkSmartPointer<vtkPointSet>::New();
   vtkNew<vtkPoints> points;
@@ -83,17 +86,16 @@ int vtkParticlePathFilter::Execute(
   {
     int myRank = this->Controller ? this->Controller->GetLocalProcessId() : 0;
 
-    vtkIdType startId = this->Points->GetNumberOfPoints();
-    vtkIdType endId = startId;
+    vtkIdType endId = this->Points->GetNumberOfPoints();
 
-    // We map points using InjectedPointId
+    // We map points using UniqueParticleId
     vtkIdType nParticlesSentLocal = static_cast<vtkIdType>(this->MPIRecvList.size());
     std::vector<vtkIdType> particleRequests(nParticlesSentLocal);
     vtkIdType counter = 0;
     for (const auto& pair : this->MPIRecvList)
     {
       const auto& info = pair.second;
-      particleRequests[counter++] = info.InjectedPointId;
+      particleRequests[counter++] = info.UniqueParticleId;
     }
 
     std::vector<vtkIdType> allNumParticles(this->Controller->GetNumberOfProcesses());
@@ -140,8 +142,8 @@ int vtkParticlePathFilter::Execute(
         continue;
       }
 
-      vtkIdType injectedPointId = allParticleRequests[counter];
-      auto it = this->Paths.find(injectedPointId);
+      vtkIdType particleId = allParticleRequests[counter];
+      auto it = this->Paths.find(particleId);
       auto& sendList = sendLists[rank];
       if (it != this->Paths.end())
       {
@@ -181,9 +183,8 @@ int vtkParticlePathFilter::Execute(
       this->Controller->Send(ps, rank, TAG);
     }
 
-    // We send points to other processe and receive new ones. We could replace the data from the
-    // sent points by data from received points or / and current particles. We would need to keep
-    // track of available slots in a container and prioritize flushing it.
+    // We send points to other processes and receive new ones. The received points reuse the
+    // slots of the points we sent, in UnusedIndices, before going at the end of Points.
     for (rank = 0; rank < this->Controller->GetNumberOfProcesses(); ++rank)
     {
       // Receiving the polydata containing the paths we requested.
@@ -195,11 +196,15 @@ int vtkParticlePathFilter::Execute(
         continue;
       }
 
-      auto injectedPointIdArray =
-        vtkArrayDownCast<vtkIdTypeArray>(ps->GetPointData()->GetAbstractArray("InjectedPointId"));
+      auto particleIdArray =
+        vtkArrayDownCast<vtkIntArray>(ps->GetPointData()->GetAbstractArray("ParticleId"));
 
-      // We use injectedPointIdArray to map the received paths to the paths we hold locally.
-      for (vtkIdType pointId = 0; pointId < ps->GetNumberOfPoints(); ++pointId)
+      // We use particleIdArray to map the received paths to the paths we hold locally.
+      const vtkIdType recvNPoints = ps->GetNumberOfPoints();
+      vtkNew<vtkIdList> srcIds, dstIds;
+      srcIds->SetNumberOfIds(recvNPoints);
+      dstIds->SetNumberOfIds(recvNPoints);
+      for (vtkIdType pointId = 0; pointId < recvNPoints; ++pointId)
       {
         vtkIdType id = [this, &endId]
         {
@@ -211,23 +216,19 @@ int vtkParticlePathFilter::Execute(
           this->UnusedIndices.pop();
           return result;
         }();
-        vtkIdType injectedPointId = injectedPointIdArray->GetValue(pointId);
-        this->Paths[injectedPointId].push_back(id);
+        vtkIdType particleId = particleIdArray->GetValue(pointId);
+        this->Paths[particleId].push_back(id);
+        srcIds->SetId(pointId, pointId);
+        dstIds->SetId(pointId, id);
       }
 
-      vtkIdType recvNPoints = ps->GetNumberOfPoints();
-      if (!recvNPoints)
-      {
-        continue;
-      }
       if (!this->Points->GetPointData()->GetNumberOfTuples())
       {
         this->Points->GetPointData()->CopyAllocate(ps->GetPointData(), recvNPoints);
       }
-      this->Points->GetPointData()->CopyData(ps->GetPointData(), startId, recvNPoints, 0);
-      this->Points->GetPoints()->InsertPoints(startId, recvNPoints, 0, ps->GetPoints());
-
-      startId = this->Points->GetNumberOfPoints();
+      // Each point goes to the slot its path refers to.
+      this->Points->GetPointData()->CopyData(ps->GetPointData(), srcIds, dstIds);
+      this->Points->GetPoints()->InsertPoints(dstIds, srcIds, ps->GetPoints());
     }
   }
 
@@ -241,7 +242,7 @@ int vtkParticlePathFilter::Execute(
 
   for (auto& particle : this->ParticleHistories)
   {
-    this->Paths[particle.InjectedPointId].push_back(endId++);
+    this->Paths[particle.UniqueParticleId].push_back(endId++);
   }
 
   this->Points->GetPointData()->CopyData(this->OutputPointData, startId, n, 0);
