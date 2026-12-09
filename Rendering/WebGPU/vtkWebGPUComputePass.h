@@ -62,7 +62,8 @@ public:
 
   ///@{
   /**
-   * Set/get the WGSL source of the shader
+   * Set/get the WGSL source of the shader. A pass that has already run rebuilds its shader
+   * module and pipeline when the source changes.
    */
   vtkGetMacro(ShaderSource, std::string);
   void SetShaderSource(const std::string& source);

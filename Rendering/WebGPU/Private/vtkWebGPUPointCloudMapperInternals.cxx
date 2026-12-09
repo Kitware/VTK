@@ -402,6 +402,17 @@ void vtkWebGPUPointCloudMapperInternals::InitializePointRenderPass(vtkRenderer* 
   cameraVPBuffer->SetMode(vtkWebGPUComputeBuffer::BufferMode::UNIFORM_BUFFER);
 
   this->CameraVPBufferIndex = this->RenderPointsPass->AddBuffer(cameraVPBuffer);
+
+  // The WGSL shader reads the number of workgroups from its num_workgroups builtin. Slang has no
+  // such builtin for WGSL, so the Slang program reads the number from this buffer.
+  vtkNew<vtkWebGPUComputeBuffer> workgroupCountBuffer;
+  workgroupCountBuffer->SetGroup(0);
+  workgroupCountBuffer->SetBinding(5);
+  workgroupCountBuffer->SetByteSize(sizeof(std::uint32_t));
+  workgroupCountBuffer->SetLabel("Point cloud mapper - point render pass - workgroup count");
+  workgroupCountBuffer->SetDataType(vtkWebGPUComputeBuffer::BufferDataType::STD_VECTOR);
+  workgroupCountBuffer->SetMode(vtkWebGPUComputeBuffer::BufferMode::UNIFORM_BUFFER);
+  this->WorkgroupCountBufferIndex = this->RenderPointsPass->AddBuffer(workgroupCountBuffer);
   this->RenderPointsPass->SetLabel("Point cloud mapper - Render point pass pass");
 }
 
@@ -442,6 +453,8 @@ void vtkWebGPUPointCloudMapperInternals::UploadPointsToGPU()
   int groupsX =
     static_cast<int>(std::min(65535.0f, std::ceil(points->GetNumberOfPoints() / 256.0f)));
   this->RenderPointsPass->SetWorkgroups(groupsX, 1, 1);
+  this->RenderPointsPass->UpdateBufferData(this->WorkgroupCountBufferIndex,
+    std::vector<std::uint32_t>{ static_cast<std::uint32_t>(groupsX) });
   this->RenderPointsPass->ResizeBuffer(
     this->PointBufferIndex, points->GetNumberOfPoints() * sizeof(float) * 3);
   this->RenderPointsPass->UpdateBufferData(this->PointBufferIndex, floatPointsData);
@@ -542,6 +555,8 @@ void vtkWebGPUPointCloudMapperInternals::UpdateSlang(vtkActor* actor)
         plan = {};
       }
     }
+    // vtkWebGPUComputePass cannot remove a buffer, so the parameter buffers of an earlier Slang
+    // program stay on the pass. They are used again when a later program has the same blocks.
     for (const auto& block : plan.Blocks)
     {
       const vtkIdType size =
@@ -567,12 +582,7 @@ void vtkWebGPUPointCloudMapperInternals::UpdateSlang(vtkActor* actor)
     }
     this->SlangPlan = std::move(plan);
     this->SlangUniformsUploaded = 0;
-    if (source != this->RenderPointsPass->GetShaderSource())
-    {
-      this->RenderPointsPass->SetShaderSource(source);
-      this->RenderPointsPass->Internals->Initialized = false;
-      this->RenderPointsPass->Internals->BindGroupOrLayoutsInvalidated = true;
-    }
+    this->RenderPointsPass->SetShaderSource(source);
   }
   if (!this->SlangPlan.Blocks.empty())
   {

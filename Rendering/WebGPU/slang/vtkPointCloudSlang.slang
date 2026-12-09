@@ -19,6 +19,9 @@ typealias Default_IShaderHooks    = DefaultHooks;
 [vk::binding(2, 0)] StructuredBuffer<uint>           pointColorBuffer;
 [vk::binding(3, 0)] [format("rgba8")] WTexture2D<float4> currentFrameBuffer;
 [vk::binding(4, 0)] ConstantBuffer<float4x4>         mvpMatrix;
+// Slang has no num_workgroups builtin for WGSL. The mapper uploads the number of workgroups it
+// dispatches, which the WGSL shader reads from that builtin.
+[vk::binding(5, 0)] ConstantBuffer<uint>             workgroupCount;
 [vk::binding(16, 1)] ConstantBuffer<Shading<M, PhongLighting, N, O, V>> shading;
 [vk::binding(32, 1)] ConstantBuffer<HookBlock<H>>    hookBlock;
 
@@ -63,7 +66,9 @@ void pointCloudRenderEntryPoint(uint3 id : SV_DispatchThreadID)
     uint colorCount, colorStride;
     pointColorBuffer.GetDimensions(colorCount, colorStride);
 
-    uint stride = min(65535u, (pointCount / 3u + 255u) / 256u) * 256u;
+    // A dispatch has at most 65535 workgroups, so a thread also draws the points that are a
+    // multiple of the dispatch's width away from its own.
+    uint stride = max(workgroupCount, 1u) * uint(WorkgroupSize().x);
     for (uint pointIndex = id.x; pointIndex * 3u < pointCount; pointIndex += stride)
     {
         float4 color = float4(0.8f, 0.8f, 0.8f, 1.f);

@@ -179,6 +179,8 @@ private:
   int PointDepthBufferIndex = -1;
   // Index of the view-projection matrix buffer in the render point pass
   int CameraVPBufferIndex = -1;
+  // Index of the buffer that holds the number of workgroups of the render point pass
+  int WorkgroupCountBufferIndex = -1;
 
   std::map<std::uint32_t, int> SlangBufferIndices;
   vtkMTimeType LastShaderPropertyMTime = 0;
