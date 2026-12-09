@@ -1346,7 +1346,9 @@ void vtkOpenGLPolyDataMapper::ReplaceShaderLight(
     {
       if (t.second == "albedoTex")
       {
-        toString << "  diffuseColor *= texture(albedoTex, tcoordVCVSOutput).rgb;\n";
+        toString << "  vec4 sample = texture(albedoTex, tcoordVCVSOutput);\n";
+        toString << "  diffuseColor *= sample.rgb;\n";
+        toString << "  opacity *= sample.a;\n";
       }
     }
 
