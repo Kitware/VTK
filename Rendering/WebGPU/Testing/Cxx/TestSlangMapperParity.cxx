@@ -11,6 +11,7 @@
 #include "vtkCompositeDataDisplayAttributes.h"
 #include "vtkCompositePolyDataMapper.h"
 #include "vtkElevationFilter.h"
+#include "vtkFloatArray.h"
 #include "vtkGlyph3DMapper.h"
 #include "vtkImageData.h"
 #include "vtkImageMapper.h"
@@ -42,6 +43,7 @@
 #include "vtkTesting.h"
 #include "vtkTextProperty.h"
 #include "vtkTexture.h"
+#include "vtkTexturedActor2D.h"
 #include "vtkUnsignedCharArray.h"
 #include "vtkWebGPUComputePointCloudMapper.h"
 #include "vtkWebGPURenderWindow.h"
@@ -396,6 +398,57 @@ Scene Image2D(vtkRenderer* renderer)
   return { { actor }, { mapper, actor } };
 }
 
+// A texture of 32-bit floats cannot be filtered on every device. Where it cannot, it is an
+// unfilterable float texture, which the Slang program samples like the WGSL shader does.
+Scene FloatTexture2D(vtkRenderer* renderer)
+{
+  vtkNew<vtkImageData> image;
+  image->SetDimensions(8, 8, 1);
+  image->AllocateScalars(VTK_FLOAT, 4);
+  auto* pixels = static_cast<float*>(image->GetScalarPointer());
+  for (int j = 0; j < 8; ++j)
+  {
+    for (int i = 0; i < 8; ++i)
+    {
+      float* p = pixels + 4 * (j * 8 + i);
+      p[0] = i / 7.0f;
+      p[1] = j / 7.0f;
+      p[2] = ((i + j) % 2) ? 0.9f : 0.2f;
+      p[3] = 1.0f;
+    }
+  }
+  vtkNew<vtkTexture> texture;
+  texture->SetInputData(image);
+  texture->SetColorModeToDirectScalars();
+  texture->InterpolateOff();
+
+  vtkNew<vtkPoints> points;
+  points->InsertNextPoint(40, 40, 0);
+  points->InsertNextPoint(160, 40, 0);
+  points->InsertNextPoint(160, 160, 0);
+  points->InsertNextPoint(40, 160, 0);
+  vtkNew<vtkFloatArray> uvs;
+  uvs->SetNumberOfComponents(2);
+  uvs->InsertNextTuple2(0, 0);
+  uvs->InsertNextTuple2(1, 0);
+  uvs->InsertNextTuple2(1, 1);
+  uvs->InsertNextTuple2(0, 1);
+  vtkNew<vtkCellArray> cells;
+  const vtkIdType quad[4] = { 0, 1, 2, 3 };
+  cells->InsertNextCell(4, quad);
+  vtkNew<vtkPolyData> polyData;
+  polyData->SetPoints(points);
+  polyData->SetPolys(cells);
+  polyData->GetPointData()->SetTCoords(uvs);
+  vtkNew<vtkPolyDataMapper2D> mapper;
+  mapper->SetInputData(polyData);
+  vtkNew<vtkTexturedActor2D> actor;
+  actor->SetMapper(mapper);
+  actor->SetTexture(texture);
+  renderer->AddViewProp(actor);
+  return { { actor }, { mapper, actor, texture } };
+}
+
 Scene PointCloud(vtkRenderer* renderer)
 {
   vtkNew<vtkPointSource> points;
@@ -588,6 +641,7 @@ int TestSlangMapperParity(int, char*[])
     { "2D wide lines", [](vtkRenderer* r) { return Overlay(r, 1); }, false },
     { "2D points", [](vtkRenderer* r) { return Overlay(r, 2); }, false },
     { "image mapper", Image2D, false },
+    { "2D prop with a float texture", FloatTexture2D, false },
     { "point cloud", PointCloud, false },
   };
 

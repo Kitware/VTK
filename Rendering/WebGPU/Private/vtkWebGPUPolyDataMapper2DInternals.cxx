@@ -1252,8 +1252,12 @@ void vtkWebGPUPolyDataMapper2DInternals::UpdateBuffers(
     ? wgpuTextureCache->GetRenderTexture(this->ActorTextureUnit)
     : nullptr;
   const bool textured = renderTexture != nullptr;
-  this->SlangTextureSupported =
-    !textured || renderTexture->GetSampleType() == vtkWebGPUTextureDeviceResource::FLOAT;
+  // The Slang program declares the texture as Texture2D<float4>, which is the WGSL's
+  // texture_2d<f32>. Whether it can be filtered is up to the bind group layout and the sampler,
+  // which the texture's device resource makes for both shaders.
+  this->SlangTextureSupported = !textured ||
+    renderTexture->GetSampleType() == vtkWebGPUTextureDeviceResource::FLOAT ||
+    renderTexture->GetSampleType() == vtkWebGPUTextureDeviceResource::UNFILTERABLE_FLOAT;
   if (shaderMTime != this->LastShaderPropertyMTime || textured != this->SlangTextured)
   {
     this->LastShaderPropertyMTime = shaderMTime;
@@ -1431,7 +1435,7 @@ bool vtkWebGPUPolyDataMapper2DInternals::PrepareSlang(vtkActor2D* actor, vtkView
     if (enabled && !this->SlangTextureSupported)
     {
       enabled = false;
-      error = "the 2D Slang shader samples float textures only";
+      error = "the 2D Slang shader does not sample depth or integer textures";
     }
     if (!enabled)
     {
