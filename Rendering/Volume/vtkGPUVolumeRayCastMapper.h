@@ -48,8 +48,14 @@ public:
   vtkBooleanMacro(AutoAdjustSampleDistances, vtkTypeBool);
   ///@}
 
+  ///@{
+  /**
+   * Get/Set the list of port indices. This function is used only to aid
+   * in the (de)serialization of this mapper.
+   */
   std::vector<int> GetPorts() { return this->Ports; }
   void SetPorts(std::vector<int> ports) { this->Ports = ports; }
+  ///@}
 
   ///@{
   /**
@@ -80,7 +86,7 @@ public:
    * for ray-casting hence eliminating traversal on voxels that are
    * not going to participate in final rendering. UseDepthPass requires
    * reasonable contour values to be set which can be set by calling
-   * GetDepthPassContourValues() method and using vtkControurValues API.
+   * GetDepthPassContourValues() method and using vtkContourValues API.
    */
   vtkSetClampMacro(UseDepthPass, vtkTypeBool, 0, 1);
   vtkGetMacro(UseDepthPass, vtkTypeBool);
@@ -201,6 +207,19 @@ public:
     return 0;
   }
 
+  /**
+   * A canonical view is just a thumbnail like image of the volume. It is typically meant
+   * to be a smaller picture of the volume and is written into the passed in `image`.
+   * It is assumed that the desired dimensions of the thumbnail have been set on the `image`.
+   *
+   * @warning This API was brought in from the OpenGL1 backend in commit
+   * 8ea1565643 -
+   * https://gitlab.kitware.com/vtk/vtk/-/commit/8ea1565643abe793b44d265fbccb10df7a3ad22a, but
+   * nothing in the OpenGL2 mapper, or the webgpu mappers actually copies the pixels into the
+   * `CanonicalViewImageData`. As a result, this method does not do what it was meant to do. If you
+   * want to generate a thumbnail, you're encouraged to confiugre a vtkCamera, vtkRenderer,
+   * vtkRenderWindow to produce a thumbnail and run it through vtkWindowToImageFilter.
+   */
   void CreateCanonicalView(vtkRenderer* ren, vtkVolume* volume, vtkImageData* image, int blend_mode,
     double viewDirection[3], double viewUp[3]);
 
