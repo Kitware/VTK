@@ -35,9 +35,10 @@ dnf install -y --setopt=install_weak_deps=False \
 dnf install -y --setopt=install_weak_deps=False \
     ffmpeg-devel
 
-# Qt6 dependencies
+# Qt6 dependencies. Qt's private Gui module, which QVTKWebGPUWidget uses for
+# QRhiWidget, requires the xkbcommon development files.
 dnf install -y --setopt=install_weak_deps=False \
-    xcb-util-cursor
+    xcb-util-cursor libxkbcommon-devel
 
 # Mesa dependencies
 dnf install -y --setopt=install_weak_deps=False \

@@ -628,7 +628,7 @@
     extends:
         - .fedora44_x86_64
 
-    image: kitware/vtk:ci-fedora44-webgpu-20261022
+    image: kitware/vtk:ci-fedora44-webgpu-20261210
 
     variables:
         CMAKE_CONFIGURATION: fedora44_x86_64_webgpu
