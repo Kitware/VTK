@@ -573,6 +573,10 @@ PyObject* vtkPythonUtil::GetObjectFromPointer(vtkObjectBase* ptr)
     {
       const char* classname = ptr->GetClassName();
       vtkclass = vtkPythonUtil::FindNearestBaseClass(ptr);
+      if (!vtkclass)
+      {
+        return PyErr_Format(PyExc_TypeError, "no wrapped base class for %s", classname);
+      }
       vtkPythonClassMap::iterator i = vtkPythonMap->ClassMap->find(classname);
       if (i == vtkPythonMap->ClassMap->end())
       {
