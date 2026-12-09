@@ -1419,6 +1419,7 @@ void vtkParseProperties_Free(ClassProperties* properties)
   n = properties->NumberOfProperties;
   for (i = 0; i < n; i++)
   {
+    free(properties->Properties[i]->EnumConstantNames);
     free(properties->Properties[i]);
   }
 
