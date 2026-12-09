@@ -476,8 +476,9 @@ int VTK_PARSE_MAIN(int argc, char* argv[])
     {
       fprintf(fp,
         "  o = PyVTKNamespace_%s();\n"
-        "  if (o && PyDict_SetItemString(dict, \"%s\", o) != 0)\n"
+        "  if (o)\n"
         "  {\n"
+        "    PyDict_SetItemString(dict, \"%s\", o);\n"
         "    Py_DECREF(o);\n"
         "  }\n"
         "\n",
@@ -541,8 +542,9 @@ int VTK_PARSE_MAIN(int argc, char* argv[])
     }
 
     fprintf(fp,
-      "  if (o && PyDict_SetItemString(dict, \"%s\", o) != 0)\n"
+      "  if (o)\n"
       "  {\n"
+      "    PyDict_SetItemString(dict, \"%s\", o);\n",
       "    Py_DECREF(o);\n"
       "  }\n"
       "\n",

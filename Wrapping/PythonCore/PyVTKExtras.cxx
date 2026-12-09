@@ -160,8 +160,9 @@ void PyVTKAddFile_PyVTKExtras(PyObject* dict)
     // Third argument would be the module object, but all we have is
     // the module's dict, and it's safe to set it to nullptr.
     o = PyCFunction_NewEx(meth, nullptr, nullptr);
-    if (o && PyDict_SetItemString(dict, meth->ml_name, o) != 0)
+    if (o)
     {
+      PyDict_SetItemString(dict, meth->ml_name, o);
       Py_DECREF(o);
     }
   }
