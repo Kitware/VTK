@@ -24,10 +24,10 @@ Conduct outside these spaces may be considered when it has a direct and serious 
 We ask everyone in the community to:
 
 * Be respectful and considerate in speech and actions, and assume good faith in others.
-* Welcome newcomers and remember that people have a wide range of backgrounds and experience levels; a question that seems basic to you may be someone's first step into open source.
+* Welcome newcomers and remember that people have a wide range of backgrounds and experience levels — a question that seems basic to you may be someone's first step into open source.
 * Give and receive feedback on code and ideas constructively, focusing on the technical merits rather than the person.
 * Be patient and clear in communication, keeping in mind that many community members are not writing in their first language.
-* Respect differing viewpoints and accept that disagreement is normal; when consensus can't be reached, defer gracefully to the project's decision-making process.
+* Respect differing viewpoints and accept that disagreement is normal; when consensus cannot be reached, defer gracefully to the project's decision-making process.
 * Take responsibility for mistakes, apologize to those affected, and learn from the experience.
 
 ## 4. Unacceptable behavior
