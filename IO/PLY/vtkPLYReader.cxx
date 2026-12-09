@@ -535,6 +535,7 @@ int vtkPLYReader::RequestData(vtkInformation* vtkNotUsed(request),
           if (GetVTKType(property.external_type) != type || nameCollision)
           {
             canGroup = false;
+            break;
           }
         }
         if (canGroup)
