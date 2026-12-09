@@ -19,8 +19,10 @@
 #include "vtkIntArray.h"
 #include "vtkLineSource.h"
 #include "vtkLogger.h"
+#include "vtkLookupTable.h"
 #include "vtkMultiBlockDataSet.h"
 #include "vtkNew.h"
+#include "vtkObjectFactory.h"
 #include "vtkPlaneSource.h"
 #include "vtkPointData.h"
 #include "vtkPointSource.h"
@@ -39,6 +41,7 @@
 #include "vtkTestErrorObserver.h"
 #include "vtkTesting.h"
 #include "vtkTextProperty.h"
+#include "vtkTexture.h"
 #include "vtkUnsignedCharArray.h"
 #include "vtkWebGPUComputePointCloudMapper.h"
 #include "vtkWebGPURenderWindow.h"
@@ -75,6 +78,35 @@ public struct Broken : IShaderHooks {
   public override void color(inout FragmentContext f) { f.diffuseColor = undeclared; }
 };
 )";
+
+const char* RampHooks = R"(
+module mapper_parity_ramp;
+import slangkit_hooks;
+public struct Ramped : IShaderHooks {
+  Texture2D ramp;
+  SamplerState rampSampler;
+  public override void output(inout FragmentContext f) {
+    f.color.rgb = ramp.Sample(rampSampler, float2(0.5f, 0.5f)).rgb;
+  }
+};
+)";
+
+// Counts the arrays it maps to colors, which a mapper does when it uploads its geometry.
+class CountingLookupTable : public vtkLookupTable
+{
+public:
+  static CountingLookupTable* New();
+  vtkTypeMacro(CountingLookupTable, vtkLookupTable);
+  using vtkLookupTable::MapScalars;
+  vtkUnsignedCharArray* MapScalars(
+    vtkAbstractArray* scalars, int colorMode, int component, int outputFormat) override
+  {
+    ++this->Mapped;
+    return this->Superclass::MapScalars(scalars, colorMode, component, outputFormat);
+  }
+  int Mapped = 0;
+};
+vtkStandardNewMacro(CountingLookupTable);
 
 void Grab(vtkRenderWindow* renWin, vtkUnsignedCharArray* pixels)
 {
@@ -414,6 +446,114 @@ Scene PolyData(vtkRenderer* renderer)
   renderer->AddActor(actor);
   return { { actor }, { mapper, actor } };
 }
+
+// A new specialization or Slang texture needs new pipelines and bind groups. The blocks of a
+// composite mapper keep the geometry they uploaded: their scalars are not mapped again.
+bool CompositeKeepsItsGeometry()
+{
+  vtkNew<vtkRenderWindow> renWin;
+  renWin->SetMultiSamples(0);
+  renWin->SetSize(Size, Size);
+  renWin->SetShowWindow(false);
+  renWin->SetUseOffScreenBuffers(true);
+  vtkNew<vtkRenderer> renderer;
+  renderer->SetBackground(0.1, 0.1, 0.15);
+  renWin->AddRenderer(renderer);
+  const Scene scene = Composite(renderer, true);
+  renderer->ResetCamera();
+  auto* actor = vtkActor::SafeDownCast(scene.Props[0]);
+  auto* mapper = vtkCompositePolyDataMapper::SafeDownCast(actor->GetMapper());
+  vtkNew<CountingLookupTable> lut;
+  mapper->SetLookupTable(lut);
+  vtkNew<vtkTest::ErrorObserver> observer;
+  for (const auto& object : scene.Observed)
+  {
+    object->AddObserver(vtkCommand::ErrorEvent, observer);
+    object->AddObserver(vtkCommand::WarningEvent, observer);
+  }
+  auto* property = vtkWebGPUShaderProperty::SafeDownCast(actor->GetShaderProperty());
+  property->UseSlangOn();
+
+  auto solid = [](unsigned char r, unsigned char g, unsigned char b)
+  {
+    auto image = vtkSmartPointer<vtkImageData>::New();
+    image->SetDimensions(2, 2, 1);
+    image->AllocateScalars(VTK_UNSIGNED_CHAR, 4);
+    auto* pixels = static_cast<unsigned char*>(image->GetScalarPointer());
+    for (int i = 0; i < 4; ++i)
+    {
+      pixels[4 * i] = r;
+      pixels[4 * i + 1] = g;
+      pixels[4 * i + 2] = b;
+      pixels[4 * i + 3] = 255;
+    }
+    return image;
+  };
+  // The fraction of the window that is mostly one channel.
+  auto channel = [](vtkUnsignedCharArray* pixels, int c)
+  {
+    const int comps = pixels->GetNumberOfComponents();
+    vtkIdType count = 0;
+    for (vtkIdType i = 0; i < pixels->GetNumberOfTuples(); ++i)
+    {
+      const int v = pixels->GetValue(i * comps + c);
+      count += (v > 200 && pixels->GetValue(i * comps + (c + 1) % 3) < 40 &&
+                 pixels->GetValue(i * comps + (c + 2) % 3) < 40)
+        ? 1
+        : 0;
+    }
+    return static_cast<double>(count) / static_cast<double>(pixels->GetNumberOfTuples());
+  };
+
+  bool ok = true;
+  auto check = [&](bool passed, const std::string& what)
+  {
+    std::cout << (passed ? "PASS " : "FAIL ") << "composite blocks: " << what << "\n";
+    ok = ok && passed;
+  };
+  vtkNew<vtkUnsignedCharArray> first, again, inverted, red, blue, rescaled;
+  ::Grab(renWin, first);
+  const int uploaded = lut->Mapped;
+  check(uploaded > 0, "the first render maps the scalars of the blocks");
+  ::Grab(renWin, again);
+  check(lut->Mapped == uploaded, "an unchanged frame maps nothing");
+
+  property->SetSlangModule(InvertHooks);
+  property->SetSlangSpecialization("IShaderHooks", "InvertOutput");
+  ::Grab(renWin, inverted);
+  check(::DifferingFraction(first, inverted, 20) >= 0.005 && lut->Mapped == uploaded,
+    "a specialization changes the image and maps " + std::to_string(lut->Mapped - uploaded) +
+      " arrays again");
+
+  vtkNew<vtkTexture> texture;
+  const auto image = solid(255, 0, 0);
+  texture->SetInputData(image);
+  property->SetSlangModule(RampHooks);
+  property->SetSlangSpecialization("IShaderHooks", "Ramped");
+  property->SetSlangTexture("hooks.ramp", texture);
+  ::Grab(renWin, red);
+  check(channel(red, 0) >= 0.1 && lut->Mapped == uploaded,
+    "a Slang texture colors " + std::to_string(static_cast<int>(100 * channel(red, 0))) +
+      "% red and maps " + std::to_string(lut->Mapped - uploaded) + " arrays again");
+
+  texture->SetInputData(solid(0, 0, 255));
+  ::Grab(renWin, blue);
+  check(channel(blue, 2) >= 0.1 && channel(blue, 0) == 0.0 && lut->Mapped == uploaded,
+    "new texels color " + std::to_string(static_cast<int>(100 * channel(blue, 2))) +
+      "% blue and map " + std::to_string(lut->Mapped - uploaded) + " arrays again");
+
+  mapper->SetScalarRange(0, 2);
+  ::Grab(renWin, rescaled);
+  check(lut->Mapped > uploaded, "a new scalar range maps the scalars again");
+
+  if (observer->GetError() || observer->GetWarning())
+  {
+    std::cout << "FAIL composite blocks: " << observer->GetErrorMessage()
+              << observer->GetWarningMessage() << "\n";
+    ok = false;
+  }
+  return ok;
+}
 }
 
 int TestSlangMapperParity(int, char*[])
@@ -565,6 +705,13 @@ int TestSlangMapperParity(int, char*[])
     }
     ok = ok && fellBack;
     failures += ok ? 0 : 1;
+  }
+  const std::size_t mark = output->GetOutput().size();
+  failures += ::CompositeKeepsItsGeometry() ? 0 : 1;
+  if (output->GetOutput().size() != mark)
+  {
+    std::cout << "FAIL composite blocks: " << output->GetOutput().substr(mark) << "\n";
+    ++failures;
   }
   return failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

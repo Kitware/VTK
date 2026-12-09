@@ -172,8 +172,7 @@ void vtkWebGPUBatchedPolyDataMapper::RenderPiece(vtkRenderer* renderer, vtkActor
         });
       if (this->GetMTime() > this->ResourcesSyncTimeStamp || pointDataChanged ||
         this->SyncedForPointSelection != this->SelectingPoints ||
-        this->SyncedForTranslucentGeometry != translucent ||
-        vtkWebGPUPolyDataMapper::GetShaderStateMTime(actor) > this->ResourcesSyncTimeStamp)
+        this->SyncedForTranslucentGeometry != translucent)
       {
         vtkLogScopeF(TRACE, "SyncDeviceResources");
         // See the override methods - UpdateMeshGeometryBuffers and UpdateMeshTopologyBuffers
