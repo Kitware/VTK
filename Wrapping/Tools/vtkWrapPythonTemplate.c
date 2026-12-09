@@ -388,6 +388,10 @@ int vtkWrapPython_WrapTemplatedClass(
       "\n"
       "  PyObject *temp = PyVTKTemplate_New(\"%sPython.%s\",\n"
       "                                     Py%s_Doc);\n"
+      "  if (!temp)\n"
+      "  {\n"
+      "    return nullptr;\n"
+      "  }\n"
       "\n",
       data->Name, modulename, data->Name, data->Name);
 

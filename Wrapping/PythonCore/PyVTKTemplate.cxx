@@ -838,7 +838,5 @@ int PyVTKTemplate_AddItem(PyObject* self, PyObject* val)
   // get the name, but strip the namespace
   const char* name = vtkPythonUtil::StripModuleFromType((PyTypeObject*)val);
   PyObject* dict = PyModule_GetDict(self);
-  PyDict_SetItemString(dict, name, val);
-
-  return 0;
+  return PyDict_SetItemString(dict, name, val);
 }
