@@ -763,6 +763,216 @@ def test_implicit_blocks_stay_implicit():
         VTKConstantArray.__array__ = original
     check(calls[0] == 0, f"implicit block computed {calls[0]} time(s)")
 
+
+def _split(values, sizes, ncomps):
+    """A partitioned array of the tuples in *values*, *sizes* tuples per block."""
+    blocks, start = [], 0
+    for size in sizes:
+        blocks.append(make_aos_array(values[start * ncomps:(start + size) * ncomps], ncomps))
+        start += size
+    return VTKPartitionedArray(blocks)
+
+
+def test_operators_match_one_array():
+    """Operators give what they give on one VTK array with all the tuples,
+    however the tuples are split into blocks."""
+    import operator
+    ops = (operator.add, operator.sub, operator.mul, operator.truediv,
+           operator.lt, operator.eq)
+    for ncomps in (1, 3):
+        values = [float(i) - 4.0 for i in range(5 * ncomps)]
+        whole = make_aos_array(values, ncomps)
+        operands = [2.0, numpy.arange(5.0) + 1, list(numpy.arange(5.0) + 1),
+                    numpy.arange(5.0 * ncomps).reshape(numpy.asarray(whole).shape) + 1]
+        if ncomps == 3:
+            # One value per component, and an array as long as a block.
+            operands += [numpy.array([1.0, 2.0, 3.0]), numpy.array([[1.0, 2.0, 3.0]])]
+        for sizes in ((3, 2), (2, 3), (1, 1, 3)):
+            p = _split(values, sizes, ncomps)
+            for op in ops:
+                for other in operands:
+                    for label, got, expected in (
+                            ("forward", lambda: op(p, other), lambda: op(whole, other)),
+                            ("reflected", lambda: op(other, p), lambda: op(other, whole))):
+                        try:
+                            ref = numpy.asarray(expected())
+                        except (ValueError, TypeError):
+                            continue  # numpy can't do it on one array either
+                        try:
+                            res = numpy.asarray(got())
+                        except Exception as e:
+                            check(False, f"{op.__name__} {label} {sizes} {ncomps} comps "
+                                         f"with {type(other).__name__} "
+                                         f"{numpy.shape(other)}: {type(e).__name__}: {e}")
+                            continue
+                        check(res.shape == ref.shape and numpy.array_equal(res, ref),
+                              f"{op.__name__} {label} {sizes} {ncomps} comps with "
+                              f"{type(other).__name__} {numpy.shape(other)}")
+
+
+def test_operators_with_none_array():
+    """A full-length array lines up with the blocks that hold data."""
+    p = VTKPartitionedArray([make_aos_array(BLOCK0), NoneArray, make_aos_array(BLOCK1)])
+    other = numpy.arange(5.0)
+    result = p + other
+    check(result.arrays[1] is NoneArray, "operator with NoneArray block: stays NoneArray")
+    assert_array_equal(numpy.asarray(result), FLAT + other)
+    assert_array_equal(numpy.asarray(other + p), FLAT + other)
+
+
+def test_per_block_results():
+    """Per-block results hold one value or one row per block, not tuples, so
+    they pair block by block: mean_per_block() divides the sums of a block
+    by its count."""
+    from vtkmodules.util import functions
+    p = VTKPartitionedArray([make_aos_array(list(range(9)), 3),
+                             make_aos_array(list(range(6)), 3)])
+    blocks = [numpy.arange(9.0).reshape(3, 3), numpy.arange(6.0).reshape(2, 3)]
+    for axis in (None, 0):
+        means = functions.mean_per_block(p, axis=axis)
+        for got, block in zip(means.arrays, blocks):
+            assert_array_almost_equal(got, numpy.mean(block, axis=axis))
+    sums = functions.sum_per_block(p, axis=0)
+    counts = functions.count_per_block(p, axis=0)
+    for result in (sums / counts, numpy.divide(sums, counts)):
+        for got, block in zip(result.arrays, blocks):
+            assert_array_almost_equal(got, numpy.mean(block, axis=0))
+
+
+def test_per_block_results_with_tuples():
+    """Per-block results pair with the blocks of a partitioned array, even
+    when they are as long as its tuples: the means of 3-component tuples in
+    2 blocks hold 6 values, as many as 6 tuples. A per-block result goes
+    with the components of its block, also in a block with 3 tuples."""
+    from vtkmodules.util import functions
+    values = list(numpy.arange(18.0) ** 2)
+    for sizes in ((4, 2), (3, 2, 1), (6,)):
+        p = _split(values, sizes, 3)
+        blocks = [numpy.asarray(b) for b in p.arrays]
+        for axis in (None, 0):
+            means = functions.mean_per_block(p, axis=axis)
+            expected = [b - numpy.mean(b, axis=axis) for b in blocks]
+            for label, result in (("operator", p - means),
+                                  ("ufunc", numpy.subtract(p, means))):
+                check(isinstance(result, VTKPartitionedArray),
+                      f"{label} {sizes} axis={axis}: partitioned")
+                for got, block in zip(result.arrays, expected):
+                    assert_array_almost_equal(got, block)
+            for got, block in zip((means - p).arrays, expected):
+                assert_array_almost_equal(got, -block)
+        # A where= mask goes with the components too.
+        means = functions.mean_per_block(p, axis=0)
+        where = numpy.array([True, False, True])
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)  # where without out
+            result = numpy.subtract(p, means, where=where)
+        for got, block in zip(result.arrays, blocks):
+            assert_array_almost_equal(numpy.asarray(got)[:, where],
+                                      (block - numpy.mean(block, axis=0))[:, where])
+        # Results computed from per-block results are per-block results too.
+        means = functions.mean_per_block(p, axis=0)
+        twice = means * 2
+        for got, block in zip((p - twice / 2).arrays, blocks):
+            assert_array_almost_equal(got, block - numpy.mean(block, axis=0))
+        for got, block in zip((p - numpy.negative(-means)).arrays, blocks):
+            assert_array_almost_equal(got, block - numpy.mean(block, axis=0))
+        # An array that isn't partitioned goes to every block whole.
+        shifted = means - numpy.array([1.0, 2.0, 3.0])
+        for got, block in zip(shifted.arrays, blocks):
+            assert_array_almost_equal(got, numpy.mean(block, axis=0) - [1.0, 2.0, 3.0])
+    # A partitioned array split differently, with as many tuples, pairs by
+    # tuple.
+    a = _split(values, (4, 2), 3)
+    b = _split(values, (2, 4), 3)
+    assert_array_equal(numpy.asarray(a + b), 2 * numpy.reshape(values, (6, 3)))
+
+
+def test_operands_like_one_array():
+    """Operands of every kind give what they give with one array."""
+    # Blocks that are plain ndarrays, as where() makes: one value per tuple
+    # goes with each row of a 2-D operand.
+    p = VTKPartitionedArray([numpy.array([1, 2])])
+    x = numpy.array([[10, 20], [30, 40]])
+    assert_array_equal(numpy.asarray(p + x), [[11, 21], [32, 42]])
+    # A masked operand keeps its mask.
+    m = numpy.ma.array([10, 20], mask=[True, False])
+    result = (p + m).arrays[0]
+    check(numpy.ma.getmaskarray(result).tolist() == [True, False], "operator keeps the mask")
+    result = numpy.add(VTKPartitionedArray([numpy.array([1.0, 2.0]), numpy.array([3.0])]),
+                       numpy.ma.array([1.0, 2.0, 3.0], mask=[True, False, False]))
+    check(numpy.ma.getmaskarray(result.arrays[0]).tolist() == [True, False],
+          "ufunc keeps the mask")
+    # The result's shape doesn't depend on the blocks, and invalid operands
+    # raise as with one array.
+    whole = make_aos_array([1.0, 2.0, 3.0, 4.0])
+    split = _split([1.0, 2.0, 3.0, 4.0], (2, 2), 1)
+    column = numpy.array([[10.0], [20.0]])
+    for label, got, expected in (("operator", lambda: split + column, lambda: whole + column),
+                                 ("ufunc", lambda: numpy.add(split, column),
+                                  lambda: numpy.add(numpy.asarray(whole), column))):
+        res, ref = numpy.asarray(got()), numpy.asarray(expected())
+        check(res.shape == ref.shape and numpy.array_equal(res, ref),
+              f"{label} with a column: {res.shape}, expected {ref.shape}")
+        for bad in (lambda: split + numpy.array([10.0, 20.0]),
+                    lambda: numpy.add(split, numpy.array([10.0, 20.0]))):
+            try:
+                bad()
+            except ValueError:
+                pass
+            else:
+                check(False, f"{label}: an operand that doesn't broadcast was accepted")
+
+
+def test_operands_like_one_array_more():
+    """Generalized ufuncs, masks on either side, operands partitioned
+    differently, sequences and where=."""
+    from vtkmodules.util.numpy_support import numpy_to_vtk
+    p = VTKPartitionedArray([numpy.array([[1, 2], [3, 4]]), numpy.array([[5, 6], [7, 8]])])
+    m = numpy.array([[1, 0, 1], [0, 1, 1]])
+    assert_array_equal(numpy.asarray(numpy.matmul(p, m)), numpy.matmul(numpy.asarray(p), m))
+    # A masked block, and masked operands with ndarray and VTK blocks.
+    masked = VTKPartitionedArray([numpy.ma.array([1, 2], mask=[True, False])])
+    result = (masked + numpy.array([[10, 20], [30, 40]])).arrays[0]
+    check(numpy.ma.getmaskarray(result).tolist() == [[True, True], [False, False]],
+          "masked block keeps its mask")
+    q = VTKPartitionedArray([numpy.array([1, 2]), numpy.array([3, 4])])
+    result = q + numpy.ma.array([[10], [20]], mask=[[True], [False]])
+    check(numpy.ma.getmaskarray(result)[0].all() and not numpy.ma.getmaskarray(result)[1].any(),
+          "masked column operand keeps its mask")
+    v = VTKPartitionedArray([numpy_to_vtk(numpy.array([1, 2])), numpy_to_vtk(numpy.array([3, 4]))])
+    result = v + numpy.ma.array([10, 20, 30, 40], mask=[True, False, True, False])
+    check([numpy.ma.getmaskarray(b).tolist() for b in result.arrays] == [[True, False], [True, False]],
+          "masked operand with VTK blocks keeps its mask")
+    # Partitioned differently: paired by tuple, not by block.
+    a = VTKPartitionedArray([numpy.array([1]), numpy.array([2, 3])])
+    b = VTKPartitionedArray([numpy.array([10, 20]), numpy.array([30])])
+    assert_array_equal(numpy.asarray(a + b), [11, 22, 33])
+    assert_array_equal(numpy.asarray(numpy.add(a, b)), [11, 22, 33])
+    # A range, and a where= mask with one entry per tuple.
+    assert_array_equal(numpy.asarray(q + range(4)), [1, 3, 5, 7])
+    assert_array_equal(numpy.asarray(numpy.add(q, 1, where=numpy.ones(4, bool))), [2, 3, 4, 5])
+
+
+def test_operators_keep_implicit_arrays():
+    """An implicit operand isn't expanded when one block holds all the tuples."""
+    from vtkmodules.vtkCommonCore import vtkConstantArray
+    from vtkmodules.numpy_interface.vtk_constant_array import VTKConstantArray
+    calls = [0]
+    original = VTKConstantArray.__array__
+
+    def counting(self, *args, **kwargs):
+        calls[0] += 1
+        return original(self, *args, **kwargs)
+
+    VTKConstantArray.__array__ = counting
+    try:
+        c = vtkConstantArray['float64']((8, 1), 3)
+        result = (VTKPartitionedArray([c]) + c).arrays[0]
+    finally:
+        VTKConstantArray.__array__ = original
+    check(isinstance(result, VTKConstantArray), f"constant + constant is {type(result).__name__}")
+    check(calls[0] == 0, f"constant operand computed {calls[0]} time(s)")
+
 test_to_numpy()
 test_unary_operators()
 test_unary_operators_with_none_array()
@@ -800,6 +1010,13 @@ test_failed_assignment_restores_soa_block()
 test_assign_partitioned_masked_value()
 test_size_of_python_scalar_blocks()
 test_setitem_scalar_and_1d_blocks()
+test_operators_match_one_array()
+test_operators_with_none_array()
+test_per_block_results()
+test_per_block_results_with_tuples()
+test_operands_like_one_array()
+test_operators_keep_implicit_arrays()
+test_operands_like_one_array_more()
 
 if errors:
     print(f"\n{errors} error(s) found!")
