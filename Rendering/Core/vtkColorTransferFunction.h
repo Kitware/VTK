@@ -31,6 +31,8 @@
 #include "vtkScalarsToColors.h"
 #include "vtkWrappingHints.h" // For VTK_MARSHALMANUAL
 
+#include <vector> // For SetNodeValues and GetNodeValues
+
 VTK_ABI_NAMESPACE_BEGIN
 class vtkColorTransferFunctionInternals;
 class vtkDoubleArray;
@@ -336,6 +338,30 @@ public:
   vtkSetMacro(AllowDuplicateScalars, vtkTypeBool);
   vtkGetMacro(AllowDuplicateScalars, vtkTypeBool);
   vtkBooleanMacro(AllowDuplicateScalars, vtkTypeBool);
+  ///@}
+
+  ///@{
+  /**
+   * Get/Set all the nodes as a flat interleaved array, six values per node in
+   * the order of GetNodeValue():
+   * x0, r0, g0, b0, midpoint0, sharpness0, x1, r1, g1, b1, midpoint1, sharpness1, ...
+   *
+   * SetNodeValues() replaces every node. The length of \p values must be a
+   * multiple of 6, and each midpoint and sharpness must be in [0, 1];
+   * otherwise it reports an error and leaves the nodes unchanged. When
+   * AllowDuplicateScalars is off, the last of the nodes at the same x is
+   * kept, as a sequence of AddRGBPoint() calls would. Setting the nodes the
+   * function already has does not modify it.
+   *
+   * Unlike GetDataPointer(), these include each node's midpoint and
+   * sharpness, so the nodes they read can be set on another function.
+   *
+   * Declared after AllowDuplicateScalars so that deserialization, which
+   * applies properties in declaration order, sets the duplicate policy
+   * before the nodes.
+   */
+  void SetNodeValues(const std::vector<double>& values);
+  std::vector<double> GetNodeValues() const;
   ///@}
 
   /**

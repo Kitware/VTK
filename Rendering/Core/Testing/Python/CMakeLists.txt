@@ -7,6 +7,7 @@ vtk_add_test_python(
   PolyDataMapperAllWireframe.py
   ScalarBar.py
   TestCameraInterpolator.py
+  TestColorTransferFunctionNodeValues.py,NO_VALID
   TestMapperLUT.py,NO_VALID
   TestOnePoint.py
   TestParallelCoordinates.py
