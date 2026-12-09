@@ -1706,8 +1706,11 @@ bool FixedOrderGaussPoints(
 
     // The tetrahedron's and pyramid's "G" bases are modal rather than nodal:
     // built from Jacobi polynomials, their functions do not reach 1 anywhere in
-    // the cell, so there are no points to report. This mirrors the 18-node
-    // quadratic pyramid handled by FixedOrderLagrangePoints().
+    // the cell, so there are no points to report. Unlike the hexahedron's, the
+    // pyramid's points must not be derived from its "C" order-2 table: the
+    // 18-node pyramid's nodes (the corners, the edges' middles, the base's
+    // centre and the triangular faces' centroids) are not Gauss points, and the
+    // pyramid's "G" basis of order 2 is a different one, of 14 functions.
     case vtkDGCell::Shape::Tetrahedron:
     case vtkDGCell::Shape::Pyramid:
     default:
