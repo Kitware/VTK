@@ -545,10 +545,12 @@ int VTK_PARSE_MAIN(int argc, char* argv[])
       "  if (o)\n"
       "  {\n"
       "    PyDict_SetItemString(dict, \"%s\", o);\n",
-      "    Py_DECREF(o);\n"
-      "  }\n"
-      "\n",
       data->Name);
+    if (data->Template)
+    {
+      fprintf(fp, "    Py_DECREF(o);\n");
+    }
+    fprintf(fp, "  }\n\n");
   }
 
   /* add any enum types defined in the file */
