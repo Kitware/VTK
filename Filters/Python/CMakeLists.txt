@@ -1,5 +1,6 @@
 set(classes
-  vtkPythonAlgorithm)
+  vtkPythonAlgorithm
+  vtkPythonDataObject)
 
 vtk_module_add_module(VTK::FiltersPython
   CLASSES ${classes})

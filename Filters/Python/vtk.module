@@ -7,15 +7,17 @@ CONDITION
 GROUPS
   StandAlone
 DESCRIPTION
-  Provide a python base class for writing VTK algorithms in python.
+  Provide python base classes for writing VTK algorithms and data objects in python.
 SPDX_LICENSE_IDENTIFIER
   BSD-3-Clause
 SPDX_COPYRIGHT_TEXT
   Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
 DEPENDS
+  VTK::CommonDataModel
   VTK::CommonExecutionModel
 PRIVATE_DEPENDS
   VTK::CommonCore
   VTK::WrappingPythonCore
 TEST_DEPENDS
+  VTK::FiltersCore
   VTK::TestingCore
