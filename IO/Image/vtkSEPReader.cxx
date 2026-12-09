@@ -96,7 +96,7 @@ std::ostream& operator<<(std::ostream& os, details::EndiannessType& type)
   return os;
 }
 
-vtkStandardNewMacro(vtkSEPReader);
+vtkObjectFactoryNewMacro(vtkSEPReader);
 
 //----------------------------------------------------------------------------
 vtkSEPReader::vtkSEPReader()
