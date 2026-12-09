@@ -17,6 +17,7 @@
 #include "vtksys/SystemTools.hxx"
 
 #include <array>
+#include <functional>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -206,7 +207,7 @@ int vtkIFCReader::RequestData(
     };
     IfcGeom::entity_filter entity_filter;
     entity_filter.entity_names = entities;
-    filter_funcs.emplace_back(boost::ref(entity_filter));
+    filter_funcs.emplace_back(std::ref(entity_filter));
     // vtkLog(INFO, "Construct IfcGeom::Iterator ...");
     IfcGeom::Iterator iterator(
       ifcopenshell::geometry::kernels::construct(&file, "opencascade", settings), settings, &file,
