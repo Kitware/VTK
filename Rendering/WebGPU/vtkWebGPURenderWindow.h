@@ -714,6 +714,7 @@ private:
     int WrittenMode = -1;
     int WrittenMask[2] = { -1, -1 };
     float WrittenSaturation = -1.0f;
+    bool FailureReported = false;
   };
   vtkWGPUStereoCompositor StereoCompositing;
   bool EyeCompleted = false;

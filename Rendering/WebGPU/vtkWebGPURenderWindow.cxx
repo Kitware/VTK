@@ -1748,8 +1748,12 @@ bool vtkWebGPURenderWindow::EnsureStereoResources()
   }
   auto failed = [&]()
   {
-    vtkErrorMacro(<< "Failed to create stereo compositing resources; the right "
-                     "eye is shown.");
+    if (!this->StereoCompositing.FailureReported)
+    {
+      this->StereoCompositing.FailureReported = true;
+      vtkErrorMacro(<< "Failed to create stereo compositing resources; the right "
+                       "eye is shown. Retrying on subsequent frames.");
+    }
     this->ReleaseStereoResources();
     return false;
   };
@@ -1841,6 +1845,7 @@ bool vtkWebGPURenderWindow::EnsureStereoResources()
     return failed();
   }
   this->StereoCompositing.WrittenMode = -1;
+  this->StereoCompositing.FailureReported = false;
   return true;
 }
 
