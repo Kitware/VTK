@@ -478,24 +478,27 @@ VertexOutput vertexMain(uint vertex_id : SV_VertexID, uint instance_id : SV_Inst
     float2 resolution = scene_transform.viewport.zw;
     float2 p0_screen  = toScreen(p0_DC, resolution);
     float2 p1_screen  = toScreen(p1_DC, resolution);
-    float2 x_basis = normalize(p1_screen - p0_screen);
+    float2 segment = p1_screen - p0_screen;
+    float  span    = length(segment);
+    float2 x_basis = span > 0.f ? segment / span : float2(1.f, 0.f);
     float2 y_basis = float2(-x_basis.y, x_basis.x);
     output.impostor_0 = impostorVC(p0_DC, width, resolution);
     output.impostor_1 = impostorVC(p1_DC, width, resolution);
-    if (getRenderLinesAsTubes(actor.render_options.flags))
+#ifdef VTK_PIPELINE_LINES_ROUND
+    float2 offset = p_coord.xy * width;
+#else
+    float2 offset = float2(p_coord.x, p_coord.y * width);
+#endif
+    bool tubes = getRenderLinesAsTubes(actor.render_options.flags);
+    if (tubes) {
+        // Cover both end spheres, including when the segment projects to a point.
+        // The ray intersection determines the silhouette for every join style.
         width *= max(impostorFootprint(output.impostor_0), impostorFootprint(output.impostor_1)) +
             2.f / width;
-#ifdef VTK_PIPELINE_LINES_ROUND
-    float2 adjusted_p1 = p0_screen + (p_coord.x * x_basis + p_coord.y * y_basis) * width;
-    float2 adjusted_p2 = p1_screen + (p_coord.x * x_basis + p_coord.y * y_basis) * width;
-    output.position    = fromScreen(lerp(adjusted_p1, adjusted_p2, p_coord.z),
-                                    lerp(p0_DC, p1_DC, p_coord.z), resolution);
-#else
-    float2 adjusted_p1 = p0_screen + p_coord.x * x_basis + p_coord.y * y_basis * width;
-    float2 adjusted_p2 = p1_screen + p_coord.x * x_basis + p_coord.y * y_basis * width;
-    output.position    = fromScreen(lerp(adjusted_p1, adjusted_p2, p_coord.x),
-                                    lerp(p0_DC, p1_DC, p_coord.x), resolution);
-#endif
+        offset = float2(at_p1 ? 0.5f : -0.5f, p_coord.y) * width;
+    }
+    float2 screen = (at_p1 ? p1_screen : p0_screen) + offset.x * x_basis + offset.y * y_basis;
+    output.position = fromScreen(screen, at_p1 ? p1_DC : p0_DC, resolution);
 #if defined(VTK_PIPELINE_LINES_MITER) && !defined(VTK_HOMOGENEOUS_CELL_SIZE)
     bool is_polyline_rl = false;
     bool is_polyline_lr = false;
@@ -505,7 +508,7 @@ VertexOutput vertexMain(uint vertex_id : SV_VertexID, uint instance_id : SV_Inst
         is_polyline_rl = cell_ids[primitive_id - 1u] == cell_ids[primitive_id];
     else if (primitive_id < cell_count - 1u && p_coord.x == 1.f)
         is_polyline_lr = cell_ids[primitive_id + 1u] == cell_ids[primitive_id];
-    if (is_polyline_lr || is_polyline_rl) {
+    if (!tubes && (is_polyline_lr || is_polyline_rl)) {
         uint   q0_id = is_polyline_lr ? pull_vertex_id - 1u : pull_vertex_id + 1u;
         uint   q2_id = is_polyline_lr ? pull_vertex_id + 2u : pull_vertex_id - 2u;
         float2 pos   = p_coord.x == 1.f ? float2(1.f - p_coord.x, -p_coord.y) : p_coord;
@@ -610,11 +613,8 @@ struct VtkSurface : ISurfaceSource
 
     uint sceneLightCount()
     {
-#ifdef VTK_UNLIT
-        return 0u;
-#else
-        return isLightingEnabled(actor.render_options.flags_2) ? scene_lights.Load(0u) : 0u;
-#endif
+        return VTK_PRIMITIVE_LIGHTING && isLightingEnabled(actor.render_options.flags_2)
+            ? scene_lights.Load(0u) : 0u;
     }
 
 #ifdef VTK_TRIANGLES_PIPELINE
