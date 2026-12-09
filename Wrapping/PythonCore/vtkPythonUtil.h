@@ -15,6 +15,8 @@
 #include "vtkPython.h"
 #include "vtkPythonCompatibility.h"
 
+#include <string>
+
 #if defined(_MSC_VER) // Visual Studio
 // some docstrings trigger "decimal digit terminates octal escape sequence"
 #pragma warning(disable : 4125)
@@ -243,9 +245,9 @@ public:
   static PyObject* BuildDocString(const char* docstring[]);
 
   /**
-   * Utility function for creating SWIG-style mangled pointer string.
+   * Utility function for creating a SWIG-style mangled pointer string.
    */
-  static char* ManglePointer(const void* ptr, const char* type);
+  static std::string ManglePointer(const void* ptr, const char* type);
 
   /**
    * Utility function decoding a SWIG-style mangled pointer string.

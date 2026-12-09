@@ -856,8 +856,7 @@ inline PyObject* vtkPythonArgs::BuildValue(const void* a)
 {
   if (a)
   {
-    const char* s = vtkPythonUtil::ManglePointer(a, "p_void");
-    return PyUnicode_FromString(s);
+    return PyUnicode_FromString(vtkPythonUtil::ManglePointer(a, "p_void").c_str());
   }
   Py_INCREF(Py_None);
   return Py_None;

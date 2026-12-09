@@ -1292,17 +1292,12 @@ void vtkPythonUtil::AddModule(const char* name)
 
 //------------------------------------------------------------------------------
 // mangle a void pointer into a SWIG-style string
-char* vtkPythonUtil::ManglePointer(const void* ptr, const char* type)
+std::string vtkPythonUtil::ManglePointer(const void* ptr, const char* type)
 {
-  static char ptrText[128];
   int ndigits = 2 * (int)sizeof(void*);
   union vtkPythonUtilConstPointerUnion u;
   u.p = ptr;
-  auto result = vtk::format_to_n(
-    ptrText, sizeof(ptrText), "_{:0{}x}_{}", static_cast<unsigned long long>(u.l), ndigits, type);
-  *result.out = '\0';
-
-  return ptrText;
+  return vtk::format("_{:0{}x}_{}", static_cast<unsigned long long>(u.l), ndigits, type);
 }
 
 //------------------------------------------------------------------------------
