@@ -110,6 +110,40 @@ const vtkWebGPUSlangInternals::Program& SlangRayCastSource()
   return program;
 }
 
+/// The module, the types and the search paths that a shader property customizes the Slang ray
+/// caster with: empty when it selects none. Imported files are not watched, so a property with
+/// search paths compiles again whenever it is modified.
+std::string SlangCustomization(vtkWebGPUShaderProperty* property)
+{
+  std::string customization;
+  if (property == nullptr)
+  {
+    return customization;
+  }
+  if (const char* module = property->GetSlangModule())
+  {
+    customization += module;
+  }
+  for (int i = 0; i < property->GetNumberOfSlangSpecializations(); ++i)
+  {
+    customization += std::string("\n") + property->GetNthSlangSpecializationInterface(i) + " = " +
+      property->GetNthSlangSpecializationType(i);
+  }
+  if (customization.empty())
+  {
+    return customization;
+  }
+  for (int i = 0; i < property->GetNumberOfSlangSearchPaths(); ++i)
+  {
+    customization += std::string("\npath ") + property->GetNthSlangSearchPath(i);
+  }
+  if (property->GetNumberOfSlangSearchPaths() > 0)
+  {
+    customization += "\nmodified " + std::to_string(property->GetMTime());
+  }
+  return customization;
+}
+
 /// A pipeline constant, named for the WGSL shaders and by its id for the Slang ones, whose
 /// overrides carry the ids rather than the names.
 WGPUConstantEntry PipelineConstant(const char* name, int id, bool slang, double value)
@@ -989,6 +1023,8 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::ReleaseDeviceResources()
   this->BindGroup = nullptr;
   this->Pipeline = nullptr;
   this->Pipelines.clear();
+  this->ReleaseSlangHooks();
+  this->SlangRayCastPrograms.clear();
   this->PipelineColorFormat = WGPUTextureFormat_Undefined;
   this->DeviceIdentity = nullptr;
 }
@@ -2640,16 +2676,160 @@ bool vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UsesSlang() const
 }
 
 //------------------------------------------------------------------------------
+void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::ReleaseSlangHooks()
+{
+  this->SlangRayCast = nullptr;
+  this->SlangHooks.Release();
+  this->SlangHookBindGroupLayout = nullptr;
+  this->SlangHookBindGroup = nullptr;
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateSlangRayCast(
+  vtkWebGPURenderWindow* window, vtkRenderer* renderer)
+{
+  this->SlangRayCast = nullptr;
+  if (!this->UsesSlang())
+  {
+    this->ReleaseSlangHooks();
+    this->SlangRayCastError.clear();
+    return;
+  }
+
+  // One program draws every volume of the pass, so the types of the first volume that selects
+  // any shade all of them. A hook tells the volumes apart by VolumeSample::volume. What goes
+  // wrong with those types is reported by that volume's mapper.
+  vtkWebGPUShaderProperty* customized = nullptr;
+  vtkObject* reporter = this->Self;
+  std::string customization;
+  bool conflict = false;
+  for (const auto& contribution : this->Contributions)
+  {
+    auto* property = contribution.Volume
+      ? vtkWebGPUShaderProperty::SafeDownCast(contribution.Volume->GetShaderProperty())
+      : nullptr;
+    const std::string selected = SlangCustomization(property);
+    if (selected.empty())
+    {
+      continue;
+    }
+    if (customized == nullptr)
+    {
+      customized = property;
+      customization = selected;
+      reporter = contribution.Mapper;
+    }
+    else if (property != customized && selected != customization)
+    {
+      conflict = true;
+    }
+  }
+  if (conflict && !this->SlangConflictReported)
+  {
+    vtkWarningWithObjectMacro(reporter,
+      << "The volumes drawn together select different Slang types. One program draws them all, "
+         "so the types of the first volume are used for every one of them.");
+  }
+  this->SlangConflictReported = conflict;
+  vtkWebGPUSlangInternals::ReportIgnoredSpecializations(
+    reporter, SlangRayCastSource(), customized, this->SlangIgnoredSpecializations);
+
+  const std::string key = (this->RenderToImage ? "image\n" : "window\n") + customization;
+  auto found = this->SlangRayCastPrograms.find(key);
+  if (found == this->SlangRayCastPrograms.end())
+  {
+    vtkSlangShaderManager::StringPairs defines;
+    if (this->RenderToImage)
+    {
+      defines.emplace_back("VTK_RENDER_TO_IMAGE", "1");
+    }
+    SlangRayCastProgram program;
+    std::string error;
+    std::string customizationError;
+    if (!vtkWebGPUSlangInternals::Compile(SlangRayCastSource(), customized, defines, program.WGSL,
+          program.Parameters, error, "VolumeRayCast", &customizationError))
+    {
+      program.WGSL.clear();
+      program.Parameters = {};
+      program.Error = error + "; using the WGSL shaders.";
+    }
+    else if (!customizationError.empty())
+    {
+      program.Error = customizationError + "; using the program's default types.";
+    }
+    found = this->SlangRayCastPrograms.emplace(key, std::move(program)).first;
+  }
+  const SlangRayCastProgram& program = found->second;
+  if (program.Error != this->SlangRayCastError)
+  {
+    if (!program.Error.empty())
+    {
+      vtkErrorWithObjectMacro(reporter, << "Slang shading for VolumeRayCast: " << program.Error);
+    }
+    this->SlangRayCastError = program.Error;
+  }
+  if (program.WGSL.empty())
+  {
+    this->ReleaseSlangHooks();
+    return;
+  }
+
+  auto* configuration = window->GetWGPUConfiguration();
+  if (program.Parameters != this->SlangHooks.Plan)
+  {
+    this->ReleaseSlangHooks();
+    this->SlangHooks.Plan = program.Parameters;
+    this->SlangHooks.CreateBuffers(configuration, "VolumeRayCast");
+  }
+  const bool hasFields =
+    !this->SlangHooks.Plan.Blocks.empty() || !this->SlangHooks.Plan.Resources.empty();
+  const bool texturesChanged =
+    this->SlangHooks.UpdateTextures(renderer, customized, nullptr, reporter);
+  if (!this->SlangHooks.TextureProblems.empty())
+  {
+    // A texture that a field needs is missing, so the frame is drawn with the WGSL shaders.
+    return;
+  }
+  if (hasFields && (texturesChanged || this->SlangHookBindGroup == nullptr))
+  {
+    WGPUDevice device = window->GetDevice();
+    std::vector<WGPUBindGroupLayoutEntry> layoutEntries;
+    this->SlangHooks.AppendLayoutEntries(layoutEntries, WGPUShaderStage_Fragment);
+    WGPUBindGroupLayoutDescriptor layoutDescriptor = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
+    layoutDescriptor.label = WGPUStringView{ "VolumeRayCastSlangBindGroupLayout", WGPU_STRLEN };
+    layoutDescriptor.entryCount = static_cast<std::uint32_t>(layoutEntries.size());
+    layoutDescriptor.entries = layoutEntries.data();
+    this->SlangHookBindGroupLayout = vtkWebGPU::BindGroupLayout::Acquire(
+      wgpuDeviceCreateBindGroupLayout(device, &layoutDescriptor));
+
+    std::vector<WGPUBindGroupEntry> entries;
+    this->SlangHooks.AppendBindGroupEntries(entries);
+    WGPUBindGroupDescriptor descriptor = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+    descriptor.label = WGPUStringView{ "VolumeRayCastSlangBindGroup", WGPU_STRLEN };
+    descriptor.layout = this->SlangHookBindGroupLayout;
+    descriptor.entryCount = static_cast<std::uint32_t>(entries.size());
+    descriptor.entries = entries.data();
+    this->SlangHookBindGroup =
+      vtkWebGPU::BindGroup::Acquire(wgpuDeviceCreateBindGroup(device, &descriptor));
+  }
+  this->SlangHooks.Upload(configuration, customized, reporter);
+  this->SlangRayCast = &program;
+}
+
+//------------------------------------------------------------------------------
 void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::EnsurePipeline(vtkWebGPURenderWindow* window)
 {
   // The pass draws into the renderer's offscreen attachment, not into the surface; the two
   // formats differ and a pipeline built for the wrong one invalidates the command buffer.
   const WGPUTextureFormat colorFormat = window->GetOffscreenColorTextureFormat();
-  const bool useSlang = this->UsesSlang();
   PipelineKey key = this->Specialization;
   key.ColorFormat = colorFormat;
   key.RenderToImage = this->RenderToImage;
-  key.Slang = useSlang;
+  key.SlangProgram = this->SlangRayCast;
+  if (this->SlangRayCast != nullptr && this->SlangHookBindGroup != nullptr)
+  {
+    key.SlangHookLayout = this->SlangHooks.LayoutSignature;
+  }
   this->PipelineColorFormat = colorFormat;
   const auto found = this->Pipelines.find(key);
   if (found != this->Pipelines.end())
@@ -2673,21 +2853,10 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::EnsurePipeline(vtkWebGPURe
   vtkWebGPUVolumeReplace(source, "//VTK::FragmentOutput::SecondDef", secondDef);
   vtkWebGPUVolumeReplace(source, "//VTK::FragmentOutput::SecondWrite", secondWrite);
   source = window->PreprocessShaderSource(source);
-  bool slangSource = false;
-  if (useSlang)
+  const bool slangSource = this->SlangRayCast != nullptr;
+  if (slangSource)
   {
-    vtkSlangShaderManager::StringPairs defines;
-    if (this->RenderToImage)
-    {
-      defines.emplace_back("VTK_RENDER_TO_IMAGE", "1");
-    }
-    // Null when the compile fails, which this reports once.
-    if (const char* compiled = vtkWebGPUSlangInternals::GetPassSource(this->Self,
-          SlangRayCastSource(), defines, nullptr, true, this->SlangError, "VolumeRayCast"))
-    {
-      source = compiled;
-      slangSource = true;
-    }
+    source = this->SlangRayCast->WGSL;
   }
 
   WGPUShaderSourceWGSL wgsl = WGPU_SHADER_SOURCE_WGSL_INIT;
@@ -2741,9 +2910,11 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::EnsurePipeline(vtkWebGPURe
 
   WGPUPipelineLayoutDescriptor layoutDescriptor = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
   layoutDescriptor.label = WGPUStringView{ "VolumeRayCastPipelineLayout", WGPU_STRLEN };
-  layoutDescriptor.bindGroupLayoutCount = 1;
-  const WGPUBindGroupLayout bindGroupLayout = this->BindGroupLayout;
-  layoutDescriptor.bindGroupLayouts = &bindGroupLayout;
+  // The fields of a volume's Slang types, when it selects any that have some, are a second group.
+  const WGPUBindGroupLayout bindGroupLayouts[2] = { this->BindGroupLayout,
+    this->SlangHookBindGroupLayout };
+  layoutDescriptor.bindGroupLayoutCount = key.SlangHookLayout.empty() ? 1 : 2;
+  layoutDescriptor.bindGroupLayouts = bindGroupLayouts;
   auto layout =
     vtkWebGPU::PipelineLayout::Acquire(wgpuDeviceCreatePipelineLayout(device, &layoutDescriptor));
 
@@ -2986,6 +3157,10 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::RecordRenderPass(
     static_cast<std::uint32_t>(this->ViewportRectangle[3]));
   wgpuRenderPassEncoderSetPipeline(pass, this->Pipeline);
   wgpuRenderPassEncoderSetBindGroup(pass, 0, this->BindGroup, 0, nullptr);
+  if (this->SlangRayCast != nullptr && this->SlangHookBindGroup != nullptr)
+  {
+    wgpuRenderPassEncoderSetBindGroup(pass, 1, this->SlangHookBindGroup, 0, nullptr);
+  }
   wgpuRenderPassEncoderDraw(pass, this->DrawFullScreen ? 6 : 36, 1, 0, 0);
   wgpuRenderPassEncoderEnd(pass);
 }
@@ -3071,6 +3246,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::Render(
   this->UpdateCells(window);
   this->UpdateResidency(window, renderer);
   this->UpdateBindGroup(window);
+  this->UpdateSlangRayCast(window, renderer);
   this->EnsurePipeline(window);
   this->RecordRenderPass(window);
 }

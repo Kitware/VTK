@@ -14,7 +14,8 @@
 
 #include "vtkWebGPUVolumeRayCastCoordinator.h"
 
-#include "Private/vtkWebGPUHandle.h" // for the reference counted handle wrappers
+#include "Private/vtkWebGPUHandle.h"               // for the reference counted handle wrappers
+#include "Private/vtkWebGPUSlangParameterBlocks.h" // for the fields of a volume's Slang types
 #include "Private/vtkWebGPUVolumeBrickPool.h"
 #include "Private/vtkWebGPUVolumeRayCastContribution.h"
 
@@ -112,6 +113,10 @@ private:
   /// Whether the pass runs the Slang programs: asked for by the global switch or by the shader
   /// property of any volume in it, since every volume is drawn by the one pipeline.
   bool UsesSlang() const;
+  /// Compile the Slang ray caster with the types that a volume's shader property selects, and
+  /// keep the buffer and the textures that hold their fields up to date.
+  void UpdateSlangRayCast(vtkWebGPURenderWindow* window, vtkRenderer* renderer);
+  void ReleaseSlangHooks();
   void EnsurePlaceholders(vtkWebGPURenderWindow* window);
   void RecordRenderPass(vtkWebGPURenderWindow* window);
 
@@ -263,17 +268,19 @@ private:
     std::uint32_t PoolKind = 0;
     /// Whether the volume is one texture rather than bricks in a pool.
     bool WholeVolume = false;
-    /// Whether the pipeline runs the Slang program rather than the WGSL one.
-    bool Slang = false;
+    /// The Slang program the pipeline runs, or nullptr when it runs the WGSL one.
+    const void* SlangProgram = nullptr;
+    /// What the bind group of the Slang types' fields holds.
+    std::string SlangHookLayout;
 
     bool operator<(const PipelineKey& other) const
     {
       return std::tie(this->ColorFormat, this->RenderToImage, this->VolumeCount, this->BlendMode,
                this->PassFeatures, this->VolumeFeatures, this->ComponentLimit, this->PoolKind,
-               this->WholeVolume, this->Slang) <
+               this->WholeVolume, this->SlangProgram, this->SlangHookLayout) <
         std::tie(other.ColorFormat, other.RenderToImage, other.VolumeCount, other.BlendMode,
           other.PassFeatures, other.VolumeFeatures, other.ComponentLimit, other.PoolKind,
-          other.WholeVolume, other.Slang);
+          other.WholeVolume, other.SlangProgram, other.SlangHookLayout);
     }
   };
   /// What this frame needs of its pipeline, worked out with the uniforms.
@@ -286,6 +293,27 @@ private:
   /// The last Slang failure reported, so that a broken compile is reported once rather than
   /// every frame.
   std::string SlangError;
+
+  /// The ray caster compiled from Slang. A failed compile has no WGSL, and one whose types
+  /// failed to compile has the default types and the reason.
+  struct SlangRayCastProgram
+  {
+    std::string WGSL;
+    vtkWebGPUSlangInternals::Parameters Parameters;
+    std::string Error;
+  };
+  /// Kept by what they were compiled for, since the pipelines refer to them.
+  std::map<std::string, SlangRayCastProgram> SlangRayCastPrograms;
+  /// The one this frame draws with, or nullptr when it draws with the WGSL shaders.
+  const SlangRayCastProgram* SlangRayCast = nullptr;
+  std::string SlangRayCastError;
+  std::string SlangIgnoredSpecializations;
+  bool SlangConflictReported = false;
+  /// The fields of the Slang types that a volume's shader property selects, bound as a group of
+  /// their own after the pass's.
+  vtkWebGPUSlangParameterBlocks SlangHooks;
+  vtkWebGPU::BindGroupLayout SlangHookBindGroupLayout;
+  vtkWebGPU::BindGroup SlangHookBindGroup;
 
   bool DepthAvailable = false;
   /// Renderer viewport in framebuffer pixels: origin x, origin y, width, height.
