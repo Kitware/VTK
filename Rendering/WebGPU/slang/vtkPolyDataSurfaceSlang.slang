@@ -725,11 +725,21 @@ struct VtkSurface : ISurfaceSource
 #elif defined(VTK_POINTS_PIPELINE) || defined(VTK_LINES_PIPELINE)
         float3 normalVC = normalize(vertex.normal_VC);
 #else
-        // A back face's normal points the other way, as in vtkOpenGLPolyDataMapper.
         float3 normalVC = normalize(vertex.normal_VC);
+#if defined(VTK_POINT_NORMALS_BINDING) || defined(VTK_CELL_NORMALS_BINDING)
+        // A back face's normal points the other way, as in vtkOpenGLPolyDataMapper.
         if (!f.frontFacing) {
             normalVC = -normalVC;
         }
+#else
+        // A normal computed from the triangle's points faces the eye, as in
+        // vtkOpenGLPolyDataMapper. Whether the triangle is a front face says nothing
+        // about it: a transform that mirrors turns the front faces into back faces.
+        if (getUseParallelProjection(scene_transform.flags) ? normalVC.z < 0.f
+                                                            : dot(normalVC, vertex.position_VC.xyz) > 0.f) {
+            normalVC = -normalVC;
+        }
+#endif
 
         if (showsEdges() && hasLitEdges()) {
             float d               = edgeDistance();
