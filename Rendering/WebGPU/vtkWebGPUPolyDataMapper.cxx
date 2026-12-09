@@ -2639,37 +2639,6 @@ void vtkWebGPUPolyDataMapper::SetupGraphicsPipelines(
 }
 
 //------------------------------------------------------------------------------
-const char* vtkWebGPUPolyDataMapper::GetPrimitiveLightingCondition(
-  GraphicsPipelineType pipelineType, vtkProperty* property) const
-{
-  if (this->HasPointAttributes[POINT_NORMALS] && property->GetInterpolation() != VTK_FLAT)
-  {
-    return "true";
-  }
-
-  // Both shaders compute their own normals for spheres and tubes. Read the actor uniform so
-  // toggling either property also works when the renderer reuses the same pipeline.
-  switch (pipelineType)
-  {
-    case GFX_PIPELINE_POINTS_SHAPED:
-    case GFX_PIPELINE_POINTS_SHAPED_HOMOGENEOUS_CELL_SIZE:
-      return "getRenderPointsAsSpheres(actor.render_options.flags)";
-    case GFX_PIPELINE_LINES_THICK:
-    case GFX_PIPELINE_LINES_THICK_HOMOGENEOUS_CELL_SIZE:
-    case GFX_PIPELINE_LINES_ROUND_CAP_ROUND_JOIN:
-    case GFX_PIPELINE_LINES_ROUND_CAP_ROUND_JOIN_HOMOGENEOUS_CELL_SIZE:
-    case GFX_PIPELINE_LINES_MITER_JOIN:
-    case GFX_PIPELINE_LINES_MITER_JOIN_HOMOGENEOUS_CELL_SIZE:
-      return "getRenderLinesAsTubes(actor.render_options.flags)";
-    case GFX_PIPELINE_TRIANGLES:
-    case GFX_PIPELINE_TRIANGLES_HOMOGENEOUS_CELL_SIZE:
-      return property->GetRepresentation() == VTK_SURFACE ? "true" : "false";
-    default:
-      return "false";
-  }
-}
-
-//------------------------------------------------------------------------------
 std::vector<std::pair<std::string, std::string>> vtkWebGPUPolyDataMapper::GetSlangDefines(
   vtkWebGPUActor* wgpuActor, GraphicsPipelineType pipelineType)
 {
@@ -2753,8 +2722,16 @@ std::vector<std::pair<std::string, std::string>> vtkWebGPUPolyDataMapper::GetSla
   {
     defines.emplace_back(pipeline, "1");
   }
-  defines.emplace_back("VTK_PRIMITIVE_LIGHTING",
-    this->GetPrimitiveLightingCondition(pipelineType, wgpuActor->GetProperty()));
+  const std::string lighting =
+    this->GetPrimitiveLightingCondition(pipelineType, wgpuActor->GetProperty());
+  if (lighting == "false")
+  {
+    defines.emplace_back("VTK_UNLIT", "1");
+  }
+  else if (lighting != "true")
+  {
+    defines.emplace_back("VTK_PRIMITIVE_LIGHTING", lighting);
+  }
   if (IsPipelineForHomogeneousCellSize(pipelineType))
   {
     defines.emplace_back("VTK_HOMOGENEOUS_CELL_SIZE", "1");
@@ -4620,6 +4597,37 @@ void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderEdges(GraphicsPipelineType pi
       R"(output.color = vec4<f32>(
     mix(output.color.rgb, actor.color_options.edge_color, unlit_edge_weight), output.color.a);)",
       /*all=*/true);
+  }
+}
+
+//------------------------------------------------------------------------------
+const char* vtkWebGPUPolyDataMapper::GetPrimitiveLightingCondition(
+  GraphicsPipelineType pipelineType, vtkProperty* property) const
+{
+  if (this->HasPointAttributes[POINT_NORMALS] && property->GetInterpolation() != VTK_FLAT)
+  {
+    return "true";
+  }
+
+  // Both shaders compute their own normals for spheres and tubes. Read the actor uniform so
+  // toggling either property also works when the renderer reuses the same pipeline.
+  switch (pipelineType)
+  {
+    case GFX_PIPELINE_POINTS_SHAPED:
+    case GFX_PIPELINE_POINTS_SHAPED_HOMOGENEOUS_CELL_SIZE:
+      return "getRenderPointsAsSpheres(actor.render_options.flags)";
+    case GFX_PIPELINE_LINES_THICK:
+    case GFX_PIPELINE_LINES_THICK_HOMOGENEOUS_CELL_SIZE:
+    case GFX_PIPELINE_LINES_ROUND_CAP_ROUND_JOIN:
+    case GFX_PIPELINE_LINES_ROUND_CAP_ROUND_JOIN_HOMOGENEOUS_CELL_SIZE:
+    case GFX_PIPELINE_LINES_MITER_JOIN:
+    case GFX_PIPELINE_LINES_MITER_JOIN_HOMOGENEOUS_CELL_SIZE:
+      return "getRenderLinesAsTubes(actor.render_options.flags)";
+    case GFX_PIPELINE_TRIANGLES:
+    case GFX_PIPELINE_TRIANGLES_HOMOGENEOUS_CELL_SIZE:
+      return property->GetRepresentation() == VTK_SURFACE ? "true" : "false";
+    default:
+      return "false";
   }
 }
 

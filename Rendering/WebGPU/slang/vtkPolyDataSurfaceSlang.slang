@@ -613,8 +613,15 @@ struct VtkSurface : ISurfaceSource
 
     uint sceneLightCount()
     {
-        return VTK_PRIMITIVE_LIGHTING && isLightingEnabled(actor.render_options.flags_2)
-            ? scene_lights.Load(0u) : 0u;
+#ifdef VTK_UNLIT
+        return 0u;
+#else
+#ifdef VTK_PRIMITIVE_LIGHTING
+        if (!VTK_PRIMITIVE_LIGHTING)
+            return 0u;
+#endif
+        return isLightingEnabled(actor.render_options.flags_2) ? scene_lights.Load(0u) : 0u;
+#endif
     }
 
 #ifdef VTK_TRIANGLES_PIPELINE
