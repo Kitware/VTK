@@ -1265,7 +1265,6 @@ void vtkTRUCHASReader::SetBlockArrayStatus(const char* gridname, int status)
   {
     this->BlockChoices->DisableArray(gridname);
   }
-  this->Modified();
 }
 
 //------------------------------------------------------------------------------
@@ -1297,7 +1296,6 @@ void vtkTRUCHASReader::SetPointArrayStatus(const char* gridname, int status)
   {
     this->PointArrayChoices->DisableArray(gridname);
   }
-  this->Modified();
 }
 
 //------------------------------------------------------------------------------
@@ -1329,7 +1327,6 @@ void vtkTRUCHASReader::SetCellArrayStatus(const char* gridname, int status)
   {
     this->CellArrayChoices->DisableArray(gridname);
   }
-  this->Modified();
 }
 
 //------------------------------------------------------------------------------

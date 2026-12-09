@@ -681,7 +681,6 @@ void vtkH5PartReader::SetPointArrayStatus(const char* name, int status)
     {
       this->PointDataArraySelection->DisableArray(name);
     }
-    this->Modified();
   }
 }
 //------------------------------------------------------------------------------

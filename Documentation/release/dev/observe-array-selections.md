@@ -1,7 +1,7 @@
 ## Readers notice changes to their array selections
 
 Some readers did not re-execute when the user changed which arrays to load.
-`vtkAVSucdReader`, `vtkMFIXReader`, `vtkH5PartReader` and `vtkTRUCHASReader`
+`vtkAVSucdReader`, `vtkMFIXReader` and `vtkH5PartReader`
 changed their selections in `Set...ArrayStatus()` without marking themselves
 modified, so changing which arrays to load after an update read nothing new;
 `vtkNetCDFUGRIDReader` and `vtkOpenVDBReader` ignored changes made through

@@ -254,14 +254,12 @@ int vtkNetCDFUGRIDReader::GetCellArrayStatus(const char* name)
 void vtkNetCDFUGRIDReader::SetPointArrayStatus(const char* name, int status)
 {
   this->PointDataArraySelection->SetArraySetting(name, status);
-  this->Modified();
 }
 
 //--------------------------------------------------------------------------------------------------
 void vtkNetCDFUGRIDReader::SetCellArrayStatus(const char* name, int status)
 {
   this->CellDataArraySelection->SetArraySetting(name, status);
-  this->Modified();
 }
 
 //--------------------------------------------------------------------------------------------------
