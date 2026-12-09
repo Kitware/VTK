@@ -427,10 +427,35 @@ protected:
    */
   void CompleteEye();
 
+  /**
+   * Return whether stereo rendering is enabled with a mode composed on the GPU.
+   */
   bool IsCompositedStereo();
+
+  /**
+   * Reuse or create eye textures and compositor resources for the configured window.
+   * Return false on failure, releasing partial resources so the right eye remains visible.
+   * StereoUpdate() retries each frame; report an error once until allocation succeeds.
+   */
   bool EnsureStereoResources();
+
+  /**
+   * Release cached eye textures, bindings, options buffer and compositor pipeline.
+   * Safe to call when resources are absent or only partially initialized.
+   */
   void ReleaseStereoResources();
+
+  /**
+   * Encode a copy of the completed color attachment to eye 0 (left) or 1 (right).
+   * Requires stereo resources and an open command encoder after CompleteEye().
+   */
   void SnapshotEye(int eye);
+
+  /**
+   * Encode composition of both eye snapshots into the window's color attachment.
+   * Requires stereo resources, both snapshots and an open command encoder.
+   * Update the options buffer only when stereo settings change; do not submit commands.
+   */
   void ComposeStereo();
 
 private:
