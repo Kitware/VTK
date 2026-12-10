@@ -1122,9 +1122,13 @@ bool CreateRepresentativeFromSubfile(const Subfiles& subfiles, const std::string
 }
 
 //------------------------------------------------------------------------------
-int ReadNumberOfTimeSteps(hid_t root)
+int ReadNumberOfTimeSteps(hid_t root, double& lastTimeValue)
 {
-  int count = -1;
+  struct TimeStepInfo
+  {
+    int Count = -1;
+    double LastTimeValue = 0.0;
+  } info;
   auto readValues = [](hid_t location, const char* name, const H5O_info_t* object,
                       void* context) -> herr_t
   {
@@ -1141,12 +1145,30 @@ int ReadNumberOfTimeSteps(hid_t root)
     {
       return -1;
     }
-    *static_cast<int*>(context) = static_cast<int>(dimensions[0]);
+    auto& timeInfo = *static_cast<TimeStepInfo*>(context);
+    if (dimensions[0] > 0)
+    {
+      auto values = vtk::TakeSmartPointer(vtkHDFUtilities::NewArrayForGroup(location, name, {}));
+      if (!values)
+      {
+        return -1;
+      }
+      timeInfo.LastTimeValue = values->GetComponent(values->GetNumberOfTuples() - 1, 0);
+    }
+    timeInfo.Count = static_cast<int>(dimensions[0]);
     return 1;
   };
 
   // Iterate recursively datasets, find Steps/Values in composite leaves to get the number of steps
-  return H5Ovisit(root, H5_INDEX_NAME, H5_ITER_NATIVE, readValues, &count) == 1 ? count : -1;
+  if (H5Ovisit(root, H5_INDEX_NAME, H5_ITER_NATIVE, readValues, &info) != 1)
+  {
+    return -1;
+  }
+  if (info.Count > 0)
+  {
+    lastTimeValue = info.LastTimeValue;
+  }
+  return info.Count;
 }
 
 //------------------------------------------------------------------------------

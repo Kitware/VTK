@@ -11,6 +11,7 @@
 #include "vtkForceStaticMesh.h"
 #include "vtkHDFReader.h"
 #include "vtkHDFWriter.h"
+#include "vtkInformation.h"
 #include "vtkLogger.h"
 #include "vtkMPIController.h"
 #include "vtkMultiBlockDataSet.h"
@@ -39,7 +40,9 @@ bool WriteToFile(vtkHDFWriter* writer, vtkDataObjectAlgorithm* source, const Con
   writer->SetUseExternalTimeSteps(config.External & ExternalType::Time);
   writer->SetUseExternalDistributed(
     controller->GetNumberOfProcesses() > 1 && (config.External & ExternalType::Distributed));
-  writer->SetWriteAllTimeSteps(true);
+  const bool appendTimeStep = config.Temporal == TemporalType::AddTemporal;
+  writer->SetWriteAllTimeSteps(!appendTimeStep);
+  writer->SetAppendTimeStep(appendTimeStep);
   writer->SetController(controller);
   // Compressed collective writes can hang with the CI's MPICH
   writer->SetCompressionLevel(0);
@@ -61,7 +64,6 @@ bool WriteToFile(vtkHDFWriter* writer, vtkDataObjectAlgorithm* source, const Con
       vtksys::SystemTools::RemoveFile(filename);
     }
     controller->Barrier();
-    writer->SetAppendTimeSteps(true);
     vtkSmartPointer<vtkAlgorithm> inputSource = writer->GetInputAlgorithm();
 
     // Loop on time steps, append them one by one
@@ -69,11 +71,12 @@ bool WriteToFile(vtkHDFWriter* writer, vtkDataObjectAlgorithm* source, const Con
     {
       inputSource->UpdateTimeStep(
         step, controller->GetLocalProcessId(), controller->GetNumberOfProcesses(), 0);
-      writer->SetInputDataObject(inputSource->GetOutputDataObject(0));
-      if (config.StaticMesh == StaticMeshType::Static)
-      {
-        writer->SetCurrentTimeValue(2.0 * step);
-      }
+      auto* output = inputSource->GetOutputDataObject(0);
+      auto input = vtk::TakeSmartPointer(output->NewInstance());
+      input->ShallowCopy(output);
+      input->GetInformation()->Set(vtkDataObject::DATA_TIME_STEP(),
+        config.StaticMesh == StaticMeshType::Static ? 2.0 * step : static_cast<double>(step));
+      writer->SetInputDataObject(input);
       if (!writer->Write())
       {
         return false;

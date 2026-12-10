@@ -144,9 +144,10 @@ bool CreateRepresentativeFromSubfile(const Subfiles& subfiles, const std::string
 bool CreateArraysFromNonNullPart(hid_t group, vtkDataObject* data);
 
 /**
- * Read the existing timestep count, including composite leaves. Return -1 on failure.
+ * Read the existing timestep count and last time value, including composite leaves.
+ * Return -1 on failure.
  */
-int ReadNumberOfTimeSteps(hid_t root);
+int ReadNumberOfTimeSteps(hid_t root, double& lastTimeValue);
 
 /**
  * Return true if the current partition in the current rank is a placeholder used only for

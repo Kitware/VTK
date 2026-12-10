@@ -268,7 +268,7 @@ int vtkHDFWriter::RequestInformation(vtkInformation* vtkNotUsed(request),
   this->CurrentPiece = this->Controller ? this->Controller->GetLocalProcessId() : 0;
 
   vtkInformation* inInfo = inputVector[0]->GetInformationObject(0);
-  if (this->AppendTimeSteps)
+  if (this->AppendTimeStep)
   {
     this->IsTemporal = true;
     this->NumberOfTimeSteps = 1;
@@ -304,7 +304,7 @@ int vtkHDFWriter::RequestUpdateExtent(vtkInformation* vtkNotUsed(request),
   }
 
   vtkInformation* inInfo = inputVector[0]->GetInformationObject(0);
-  if (!this->AppendTimeSteps && this->WriteAllTimeSteps &&
+  if (!this->AppendTimeStep && this->WriteAllTimeSteps &&
     inInfo->Has(vtkStreamingDemandDrivenPipeline::TIME_STEPS()))
   {
     inInfo->Get(vtkStreamingDemandDrivenPipeline::TIME_STEPS(), this->timeSteps.data());
@@ -341,7 +341,7 @@ int vtkHDFWriter::RequestData(vtkInformation* request,
     return 0;
   }
 
-  if (this->IsTemporal && !this->AppendTimeSteps)
+  if (this->IsTemporal && !this->AppendTimeStep)
   {
     // Tell the pipeline to start looping in order to write all the timesteps
     request->Set(vtkStreamingDemandDrivenPipeline::CONTINUE_EXECUTING(), 1);
@@ -392,11 +392,12 @@ void vtkHDFWriter::PrintSelf(ostream& os, vtkIndent indent)
   os << indent << "FileName: " << (this->FileName ? this->FileName : "(none)") << "\n";
   os << indent << "Overwrite: " << (this->Overwrite ? "yes" : "no") << "\n";
   os << indent << "WriteAllTimeSteps: " << (this->WriteAllTimeSteps ? "yes" : "no") << "\n";
-  os << indent << "AppendTimeSteps: " << (this->AppendTimeSteps ? "yes" : "no") << "\n";
-  os << indent << "CurrentTimeValue: " << this->CurrentTimeValue << "\n";
+  os << indent << "AppendTimeStep: " << (this->AppendTimeStep ? "yes" : "no") << "\n";
   os << indent << "ChunkSize: " << this->ChunkSize << "\n";
   os << indent << "CompressionLevel: " << this->CompressionLevel << "\n";
 
+  os << indent << "UseExternalDistributed: " << (this->UseExternalDistributed ? "yes" : "no")
+     << "\n";
   os << indent << "UseExternalComposite: " << (this->UseExternalComposite ? "yes" : "no") << "\n";
   os << indent << "UseExternalTimeSteps: " << (this->UseExternalTimeSteps ? "yes" : "no") << "\n";
   os << indent << "UseExternalPartitions: " << (this->UseExternalPartitions ? "yes" : "no") << "\n";
@@ -405,12 +406,31 @@ void vtkHDFWriter::PrintSelf(ostream& os, vtkIndent indent)
 //------------------------------------------------------------------------------
 bool vtkHDFWriter::InitializeAppendTimeIndex()
 {
-  const int previousSteps = this->Impl->ReadNumberOfTimeSteps();
+  double previousTimeValue = 0.0;
+  const int previousSteps = this->Impl->ReadNumberOfTimeSteps(previousTimeValue);
   if (previousSteps < 0)
   {
-    vtkErrorMacro("AppendTimeSteps requires an existing temporal VTKHDF file");
+    vtkErrorMacro("AppendTimeStep requires an existing temporal VTKHDF file");
     return false;
   }
+  vtkInformation* inputInfo = this->GetInput()->GetInformation();
+  if (inputInfo->Has(vtkDataObject::DATA_TIME_STEP()))
+  {
+    this->AppendTimeValue = inputInfo->Get(vtkDataObject::DATA_TIME_STEP());
+  }
+  else
+  {
+    this->AppendTimeValue = previousSteps > 0 ? previousTimeValue + 1.0 : 0.0;
+  }
+
+  if (previousSteps > 0 && this->AppendTimeValue <= previousTimeValue)
+  {
+    vtkErrorMacro("Appended time value ("
+      << this->AppendTimeValue << ") must be strictly greater than the previous time value ("
+      << previousTimeValue << ")");
+    return false;
+  }
+
   this->CurrentTimeIndex = previousSteps;
   this->NumberOfTimeSteps = previousSteps + 1;
   return true;
@@ -419,11 +439,16 @@ bool vtkHDFWriter::InitializeAppendTimeIndex()
 //------------------------------------------------------------------------------
 bool vtkHDFWriter::CheckOptionsCompatibility(vtkDataObject* input)
 {
-  if (this->AppendTimeSteps)
+  if (this->AppendTimeStep)
   {
+    if (this->WriteAllTimeSteps)
+    {
+      vtkWarningMacro("AppendTimeStep overrides WriteAllTimeSteps."
+                      "Only the current input timestep will be appended.");
+    }
     if (this->ExternalFlags > 0)
     {
-      vtkWarningMacro("AppendTimeSteps disables all external-file options");
+      vtkWarningMacro("AppendTimeStep disables all external-file options");
     }
     this->ExternalFlags = 0;
   }
@@ -432,11 +457,11 @@ bool vtkHDFWriter::CheckOptionsCompatibility(vtkDataObject* input)
   // And is not compatible with other external files options.
   // Other distributed inputs use external files.
   bool singleFileEnabled = !this->ExternalFlags && this->NbPieces > 1;
-  const bool supportedInput = (singleFileEnabled || this->AppendTimeSteps) &&
+  const bool supportedInput = (singleFileEnabled || this->AppendTimeStep) &&
     ::IsDistributedSingleFileSupported(input, this->Controller);
-  if (this->AppendTimeSteps && !supportedInput)
+  if (this->AppendTimeStep && !supportedInput)
   {
-    vtkErrorMacro("AppendTimeSteps supports only UnstructuredGrid and PolyData inputs, "
+    vtkErrorMacro("AppendTimeStep supports only UnstructuredGrid and PolyData inputs, "
                   "including partitioned/composite containers with those leaf types");
     return false;
   }
@@ -444,9 +469,9 @@ bool vtkHDFWriter::CheckOptionsCompatibility(vtkDataObject* input)
   vtkDebugMacro(<< "Using single file distributed mode? "
                 << (this->Impl->GetUseDistributedWriting() ? "yes" : "no"));
 
-  if (this->AppendTimeSteps && this->NbPieces > 1 && !this->Impl->GetUseDistributedWriting())
+  if (this->AppendTimeStep && this->NbPieces > 1 && !this->Impl->GetUseDistributedWriting())
   {
-    vtkErrorMacro("AppendTimeSteps requires supported shared-file distributed writing");
+    vtkErrorMacro("AppendTimeStep requires supported shared-file distributed writing");
     return false;
   }
   return true;
@@ -470,18 +495,15 @@ bool vtkHDFWriter::WriteDataAndReturn()
     return false;
   }
 
-  if (this->AppendTimeSteps)
+  if (this->AppendTimeStep)
   {
     // Retrieve existing temporal data from the file
     int exists = vtksys::SystemTools::FileExists(this->FileName) ? 1 : 0;
     this->Controller->Broadcast(&exists, 1, 0);
-    if (exists)
+    if ((exists && !this->Impl->OpenFile(this->FileName)) || !this->InitializeAppendTimeIndex())
     {
-      if (!this->Impl->OpenFile(this->FileName) || !this->InitializeAppendTimeIndex())
-      {
-        this->Impl->CloseFile();
-        return false;
-      }
+      this->Impl->CloseFile();
+      return false;
     }
   }
 
@@ -1313,7 +1335,7 @@ bool vtkHDFWriter::UpdateStepsGroupCommon(hid_t group, vtkDataObject* input, uns
     }
   }
 
-  else if (this->AppendTimeSteps && partId == 0 &&
+  else if (this->AppendTimeStep && partId == 0 &&
     this->Impl->GetDataSetSize(this->Impl->GetStepsGroup(group), "Values") <
       static_cast<hsize_t>(this->NumberOfTimeSteps))
   {
@@ -2735,12 +2757,10 @@ bool vtkHDFWriter::AppendTimeValues(hid_t group)
     return false;
   }
 
-  if (this->AppendTimeSteps)
+  if (this->AppendTimeStep)
   {
-    const double timeValue = std::isnan(this->CurrentTimeValue)
-      ? static_cast<double>(this->CurrentTimeIndex)
-      : this->CurrentTimeValue;
-    return this->Impl->AppendTimeValue(group, numberOfSteps, this->NumberOfTimeSteps, timeValue);
+    return this->Impl->AppendTimeValue(
+      group, numberOfSteps, this->NumberOfTimeSteps, this->AppendTimeValue);
   }
 
   return this->Impl->WriteTimeValues(group, this->timeSteps);
@@ -2819,7 +2839,7 @@ bool vtkHDFWriter::HasGeometryChangedFromPreviousStep(vtkDataSet* input)
     !this->Impl->GetSubFilesReady();
   const bool externalTimeLayout = this->IsTemporal &&
     (this->ExternalFlags & (ExternalTimeSteps | ExternalPartitions | ExternalComposite));
-  int localGeometryChanged = this->AppendTimeSteps || externalTimeLayout || externalRankFile ||
+  int localGeometryChanged = this->AppendTimeStep || externalTimeLayout || externalRankFile ||
     input->GetMeshMTime() != this->PreviousStepMeshMTime;
   if (!this->Impl->GetUseDistributedWriting() || this->Impl->GetSubFilesReady())
   {

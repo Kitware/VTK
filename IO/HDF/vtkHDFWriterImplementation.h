@@ -154,9 +154,11 @@ public:
    */
   bool CreateArraysFromNonNullPart(hid_t group, vtkDataObject* input);
   /**
-   * Read the existing timestep count, including composite leaves. Return -1 on failure.
+   * Read the existing timestep count and last time value, including composite leaves.
+   * Return zero when no root group is open.
+   * Return -1 on failure.
    */
-  int ReadNumberOfTimeSteps();
+  int ReadNumberOfTimeSteps(double& lastTimeValue);
 
   //--------------- Attributes ---------------
   /**
