@@ -21,6 +21,7 @@
 #include "vtkResourceParser.h"
 #include "vtkSmartPointer.h"
 #include "vtkStringArray.h"
+#include "vtkStringScanner.h"
 #include "vtkUnsignedCharArray.h"
 
 #include <vtksys/SystemTools.hxx>
@@ -28,6 +29,9 @@
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
+#include <cstring>
+#include <map>
+#include <utility>
 #include <vector>
 
 VTK_ABI_NAMESPACE_BEGIN
@@ -80,6 +84,39 @@ bool FuzzyEqual(double* f, double* s, double t)
 {
   return vtkMathUtilities::FuzzyCompare(f[0], s[0], t) &&
     vtkMathUtilities::FuzzyCompare(f[1], s[1], t) && vtkMathUtilities::FuzzyCompare(f[2], s[2], t);
+}
+
+int GetVTKType(int plyType)
+{
+  switch (plyType)
+  {
+    case PLY_CHAR:
+    case PLY_INT8:
+      return VTK_TYPE_INT8;
+    case PLY_UCHAR:
+    case PLY_UINT8:
+      return VTK_TYPE_UINT8;
+    case PLY_SHORT:
+    case PLY_INT16:
+      return VTK_TYPE_INT16;
+    case PLY_USHORT:
+    case PLY_UINT16:
+      return VTK_TYPE_UINT16;
+    case PLY_INT:
+    case PLY_INT32:
+      return VTK_TYPE_INT32;
+    case PLY_UINT:
+    case PLY_UINT32:
+      return VTK_TYPE_UINT32;
+    case PLY_FLOAT:
+    case PLY_FLOAT32:
+      return VTK_FLOAT;
+    case PLY_DOUBLE:
+    case PLY_FLOAT64:
+      return VTK_DOUBLE;
+    default:
+      return VTK_VOID;
+  }
 }
 }
 
@@ -367,7 +404,7 @@ int vtkPLYReader::RequestData(vtkInformation* vtkNotUsed(request),
     {
       // Create a list of points
       numPts = numElems;
-      vtkPoints* pts = vtkPoints::New();
+      vtkNew<vtkPoints> pts;
       pts->SetDataTypeToFloat();
       pts->SetNumberOfPoints(numPts);
 
@@ -403,10 +440,147 @@ int vtkPLYReader::RequestData(vtkInformation* vtkNotUsed(request),
         rgbPoints->SetNumberOfTuples(numPts);
       }
 
-      plyVertex vertex;
+      // Collect custom properties before allocation to group numbered fields
+      // independently of their order in the file.
+      std::vector<vtkSmartPointer<vtkDataArray>> customArrays;
+      // Maps each property to its component in customArrays. Grouped fields
+      // share an array; ungrouped fields use component zero.
+      std::vector<int> customComponents;
+      std::vector<PlyProperty> customProperties;
+      // An array name and (numeric suffix, customProperties index) pairs.
+      // Example: scale_2, scale_0 become { "scale", { { 2, 0 }, { 0, 1 } } }.
+      using PropertyGroup =
+        std::pair<std::string, std::vector<std::pair<unsigned long long, size_t>>>;
+      std::vector<PropertyGroup> groups;
+      // array name -> index in groups
+      std::map<std::string, size_t> groupIndices;
+      elem = vtkPLY::find_element(ply, elemName);
+      for (int propertyIndex = 0; propertyIndex < elem->nprops; ++propertyIndex)
+      {
+        const auto* property = elem->props[propertyIndex];
+        // store_prop marks properties registered by the built-in handling.
+        // Skip those and variable-length lists, leaving custom scalars.
+        if (elem->store_prop[propertyIndex] || property->is_list)
+        {
+          continue;
+        }
+        // Registration finds properties by name, so a repeated name would
+        // redirect the first property's storage. Keep only the first one.
+        int firstIndex = -1;
+        vtkPLY::find_property(elem, property->name, &firstIndex);
+        if (firstIndex != propertyIndex)
+        {
+          vtkWarningMacro(<< "Skipping duplicate vertex property '" << property->name << "'.");
+          continue;
+        }
+        std::string name = property->name;
+        unsigned long long component = 0;
+        const auto separator = name.rfind('_');
+        if (this->GroupNumberedProperties && separator != std::string::npos && separator > 0 &&
+          separator + 1 < name.size())
+        {
+          const char* begin = name.data() + separator + 1;
+          const char* end = name.data() + name.size();
+          const auto result = vtk::from_chars(begin, end, component);
+          if (result.ec == std::errc{} && result.ptr == end)
+          {
+            name.resize(separator);
+          }
+        }
+        const auto inserted = groupIndices.emplace(name, groups.size());
+        if (inserted.second)
+        {
+          groups.push_back({ name, {} });
+        }
+        groups[inserted.first->second].second.emplace_back(component, customProperties.size());
+        customProperties.push_back(*property);
+      }
+
+      customArrays.resize(customProperties.size());
+      customComponents.resize(customProperties.size());
+      vtkPointData* pointData = output->GetPointData();
+      // Add an array for the given properties, one component each, and map
+      // the properties to it.
+      auto addArray = [&](const std::string& name, int type,
+                        const std::vector<std::pair<unsigned long long, size_t>>& properties)
+      {
+        vtkSmartPointer<vtkDataArray> array;
+        array.TakeReference(vtkDataArray::CreateDataArray(type));
+        array->SetName(name.c_str());
+        array->SetNumberOfComponents(static_cast<int>(properties.size()));
+        array->SetNumberOfTuples(numPts);
+        for (size_t component = 0; component < properties.size(); ++component)
+        {
+          const size_t propertyIndex = properties[component].second;
+          customArrays[propertyIndex] = array;
+          customComponents[propertyIndex] = static_cast<int>(component);
+          array->SetComponentName(
+            static_cast<int>(component), customProperties[propertyIndex].name);
+        }
+        pointData->AddArray(array);
+      };
+      // Validate each group and allocate its array in numeric suffix order.
+      // A group that cannot be formed falls back to one array per property,
+      // and a property whose name is already used is skipped.
+      for (auto& group : groups)
+      {
+        auto& properties = group.second;
+        std::sort(properties.begin(), properties.end());
+        const int type = GetVTKType(customProperties[properties.front().second].external_type);
+        bool canGroup = !pointData->HasArray(group.first.c_str());
+        for (const auto& entry : properties)
+        {
+          const auto& property = customProperties[entry.second];
+          const bool nameCollision = properties.size() > 1 && group.first == property.name;
+          if (GetVTKType(property.external_type) != type || nameCollision)
+          {
+            canGroup = false;
+            break;
+          }
+        }
+        if (canGroup)
+        {
+          addArray(group.first, type, properties);
+          continue;
+        }
+        if (properties.size() > 1)
+        {
+          vtkWarningMacro(<< "Cannot group vertex properties into '" << group.first
+                          << "': properties must have the same numeric type and a unique "
+                             "array name. Reading them as separate arrays.");
+        }
+        for (const auto& entry : properties)
+        {
+          const auto& property = customProperties[entry.second];
+          if (pointData->HasArray(property.name))
+          {
+            vtkWarningMacro(<< "Skipping vertex property '" << property.name
+                            << "': a point-data array with that name already exists.");
+            continue;
+          }
+          addArray(property.name, GetVTKType(property.external_type), { entry });
+        }
+      }
+      // register properties for reading
+      for (size_t propertyIndex = 0; propertyIndex < customProperties.size(); ++propertyIndex)
+      {
+        if (!customArrays[propertyIndex])
+        {
+          continue;
+        }
+        auto& property = customProperties[propertyIndex];
+        property.internal_type = property.external_type;
+        property.offset = static_cast<int>(sizeof(plyVertex) + propertyIndex * sizeof(double));
+        vtkPLY::ply_get_property(ply, elemName, &property);
+      }
+
+      // Each custom scalar's slot can hold any PLY scalar type.
+      std::vector<char> vertexBuffer(sizeof(plyVertex) + customArrays.size() * sizeof(double));
       for (int j = 0; j < numPts; j++)
       {
-        vtkPLY::ply_get_element(ply, (void*)&vertex);
+        vtkPLY::ply_get_element(ply, vertexBuffer.data());
+        plyVertex vertex;
+        std::memcpy(&vertex, vertexBuffer.data(), sizeof(vertex));
         pts->SetPoint(j, vertex.x);
         if (texCoordsPointsAvailable)
         {
@@ -427,9 +601,19 @@ int vtkPLYReader::RequestData(vtkInformation* vtkNotUsed(request),
             rgbPoints->SetTuple3(j, vertex.red, vertex.green, vertex.blue);
           }
         }
+        for (size_t k = 0; k < customArrays.size(); ++k)
+        {
+          if (!customArrays[k])
+          {
+            continue;
+          }
+          const double value =
+            vtkPLY::get_item_value(vertexBuffer.data() + sizeof(plyVertex) + k * sizeof(double),
+              customProperties[k].internal_type);
+          customArrays[k]->SetComponent(j, customComponents[k], value);
+        }
       }
       output->SetPoints(pts);
-      pts->Delete();
     } // if vertex
 
     else if (elemName && !strcmp("face", elemName))
@@ -671,6 +855,9 @@ bool vtkPLYReader::CanReadFile(vtkResourceStream* stream)
 void vtkPLYReader::PrintSelf(ostream& os, vtkIndent indent)
 {
   this->Superclass::PrintSelf(os, indent);
+
+  os << indent << "GroupNumberedProperties: " << (this->GroupNumberedProperties ? "On" : "Off")
+     << "\n";
 
   os << indent << "Comments:\n";
   indent = indent.GetNextIndent();

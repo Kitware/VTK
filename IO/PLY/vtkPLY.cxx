@@ -78,7 +78,9 @@ void* plyAllocateMemory(size_t n)
 const char* type_names[] = { "invalid", "char", "short", "int", "int8", "int16", "int32", "uchar",
   "ushort", "uint", "uint8", "uint16", "uint32", "float", "float32", "double", "float64" };
 
-constexpr int ply_type_size[] = { 0, 1, 2, 4, 1, 2, 4, 1, 2, 4, 1, 2, 4, 4, 4, 8 };
+constexpr int ply_type_size[] = { 0, 1, 2, 4, 1, 2, 4, 1, 2, 4, 1, 2, 4, 4, 4, 8, 8 };
+static_assert(sizeof(ply_type_size) / sizeof(ply_type_size[0]) == PLY_END_TYPE,
+  "ply_type_size needs one entry per PLY type");
 }
 
 #define NO_OTHER_PROPS (-1)
@@ -1494,13 +1496,13 @@ bool vtkPLY::ascii_get_element(PlyFile* plyfile, char* elem_ptr)
   std::vector<char*> words;
   char *elem_data, *item = nullptr;
   char* item_ptr;
-  int item_size;
+  int item_size = 0;
   int int_val = 0;
   unsigned int uint_val = 0;
   double double_val = 0.0;
   int list_count;
   int store_it;
-  char** store_array;
+  char** store_array = nullptr;
   char* other_data = nullptr;
   int other_flag;
 
@@ -1546,8 +1548,11 @@ bool vtkPLY::ascii_get_element(PlyFile* plyfile, char* elem_ptr)
 
       /* allocate space for an array of items and store a ptr to the array */
       list_count = int_val;
-      item_size = ply_type_size[prop->internal_type];
-      store_array = (char**)(elem_data + prop->offset);
+      if (store_it)
+      {
+        item_size = ply_type_size[prop->internal_type];
+        store_array = (char**)(elem_data + prop->offset);
+      }
 
       if (list_count == 0)
       {
@@ -1610,7 +1615,7 @@ bool vtkPLY::binary_get_element(PlyFile* plyfile, char* elem_ptr)
   double double_val;
   int list_count;
   int store_it;
-  char** store_array;
+  char** store_array = nullptr;
   char* other_data = nullptr;
   int other_flag;
 
@@ -1669,8 +1674,8 @@ bool vtkPLY::binary_get_element(PlyFile* plyfile, char* elem_ptr)
       if (store_it)
       {
         item_size = ply_type_size[prop->internal_type];
+        store_array = (char**)(elem_data + prop->offset);
       }
-      store_array = (char**)(elem_data + prop->offset);
       if (list_count == 0)
       {
         if (store_it)
