@@ -8,6 +8,7 @@
 
 #include "vtkCellArray.h"
 #include "vtkCellData.h"
+#include "vtkCommand.h"
 #include "vtkDataArraySelection.h"
 #include "vtkDoubleArray.h"
 #include "vtkErrorCode.h"
@@ -71,6 +72,7 @@ vtkMFIXReader::vtkMFIXReader()
   this->VersionNumber = 0;
 
   this->CellDataArraySelection = vtkDataArraySelection::New();
+  this->CellDataArraySelection->AddObserver(vtkCommand::ModifiedEvent, this, &vtkObject::Modified);
   this->Points = vtkPoints::New();
   this->Mesh = vtkUnstructuredGrid::New();
   this->AHexahedron = vtkHexahedron::New();
