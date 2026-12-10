@@ -41,15 +41,13 @@ public:
     }
   };
 
-  /// A StructuredBuffer field's storage buffer, from the array set with
-  /// vtkWebGPUShaderProperty::SetSlangBuffer.
+  /// A StructuredBuffer field's storage buffer: the shader property's device buffer
+  /// (vtkWebGPUSlangDeviceBuffers) of its SetSlangBuffer array or computed buffer.
   struct StorageBuffer
   {
     std::uint32_t Binding = 0;
-    vtkSmartPointer<vtkDataArray> Source;
     vtkWebGPU::Buffer Buffer;
     std::uint64_t SizeBytes = 0;
-    vtkMTimeType Uploaded = 0;
   };
 
   Parameters Plan;

@@ -9,10 +9,12 @@
 #include "vtkUniforms.h"
 #include "vtkWebGPUShaderProperty.h"
 
+#include "vtkComputeThreadsSlang.h"
 #include "vtkPolyDataSurfaceSlang.h"
 
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <mutex>
 
@@ -218,6 +220,44 @@ bool vtkWebGPUSlangInternals::CompileSource(const std::string& source,
 }
 
 //------------------------------------------------------------------------------
+bool vtkWebGPUSlangInternals::CompileCompute(vtkShaderProperty* property,
+  const std::string& entryPoint, std::string& wgsl, std::vector<ComputeBinding>& bindings,
+  std::string& error)
+{
+  auto* wgpuProperty = vtkWebGPUShaderProperty::SafeDownCast(property);
+  const char* module = wgpuProperty ? wgpuProperty->GetSlangModule() : nullptr;
+  if (!module || !*module)
+  {
+    error = "no Slang module holds the compute entry point '" + entryPoint + "'";
+    return false;
+  }
+  std::vector<std::string> searchPaths;
+  for (int i = 0; i < wgpuProperty->GetNumberOfSlangSearchPaths(); ++i)
+  {
+    searchPaths.emplace_back(wgpuProperty->GetNthSlangSearchPath(i));
+  }
+  std::lock_guard<std::mutex> lock(GetManagerMutex());
+  vtkSlangShaderManager* manager = GetManager();
+  // vtk_compute: the dispatch's thread count and a thread's number, for the entry point
+  // to import.
+  wgsl = manager->CompileSourceToWGSL(module, { entryPoint }, {}, { vtkComputeThreadsSlang }, {},
+    searchPaths, "SlangCompute-" + entryPoint);
+  if (wgsl.empty())
+  {
+    error = "the Slang compute entry point '" + entryPoint + "' failed to compile:\n" +
+      manager->GetLastDiagnostics();
+    return false;
+  }
+  bindings.clear();
+  for (const auto& binding : manager->GetLastBindings())
+  {
+    bindings.push_back({ binding.Name, binding.Group, binding.Index,
+      binding.Kind == vtkSlangShaderManager::Binding::StorageBuffer });
+  }
+  return true;
+}
+
+//------------------------------------------------------------------------------
 const char* vtkWebGPUSlangInternals::GetPassSource(vtkObject* reporter, const Program& program,
   const vtkSlangShaderManager::StringPairs& defines, const char* wgsl, bool requested,
   std::string& reported, const std::string& label)
@@ -331,6 +371,12 @@ bool vtkWebGPUSlangInternals::CompileOnce(const Program& program, vtkShaderPrope
       const char* module = wgpuProperty->GetSlangModule();
       if (module && *module)
       {
+        // A module with compute entry points for its computed buffers imports vtk_compute,
+        // and is compiled here too.
+        if (std::strstr(module, "vtk_compute"))
+        {
+          modules.emplace_back(vtkComputeThreadsSlang);
+        }
         modules.emplace_back(module);
       }
       const auto interfaces = GetProgramInterfaces(program.Source);

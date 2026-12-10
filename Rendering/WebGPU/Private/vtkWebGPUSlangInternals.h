@@ -65,6 +65,25 @@ public:
     const vtkSlangShaderManager::StringPairs& defines, const char* wgsl, bool requested,
     std::string& reported, const std::string& label);
 
+  /// A resource of a compute entry point: its name (the global's), group and binding, and
+  /// whether it is a storage buffer.
+  struct ComputeBinding
+  {
+    std::string Name;
+    std::uint32_t Group = 0;
+    std::uint32_t Index = 0;
+    bool StorageBuffer = false;
+  };
+
+  /// The name of vtk_compute's buffer: the dispatch's thread count and threads per row.
+  static constexpr const char* ComputeThreadsBuffer = "vtkComputeThreads";
+
+  /// Compile the compute entry point `entryPoint` of the property's Slang module (the
+  /// module is the program), with the property's search paths. The module may import
+  /// vtk_compute (ComputeThreadsBuffer).
+  static bool CompileCompute(vtkShaderProperty* property, const std::string& entryPoint,
+    std::string& wgsl, std::vector<ComputeBinding>& bindings, std::string& error);
+
   static const char* GetSource();
 
   static bool IsSampler(const Parameters::Resource& resource);

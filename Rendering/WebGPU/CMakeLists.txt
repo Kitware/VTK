@@ -92,6 +92,7 @@ set(private_headers
   "Private/vtkWebGPURenderPipelineDescriptorInternals.h"
   "Private/vtkWebGPUShaderModuleInternals.h"
   "Private/vtkWebGPUSlangInternals.h"
+  "Private/vtkWebGPUSlangDeviceBuffers.h"
   "Private/vtkWebGPUSlangParameterBlocks.h"
   "Private/vtkWebGPUTextureInternals.h"
   "Private/vtkWebGPUBatchedLabeledDataMapperInternals.h"
@@ -125,6 +126,7 @@ set(private_sources
   "Private/vtkWebGPURenderPipelineDescriptorInternals.cxx"
   "Private/vtkWebGPUShaderModuleInternals.cxx"
   "Private/vtkWebGPUSlangInternals.cxx"
+  "Private/vtkWebGPUSlangDeviceBuffers.cxx"
   "Private/vtkWebGPUSlangParameterBlocks.cxx"
   "Private/vtkWebGPUTextureInternals.cxx"
   "Private/vtkWebGPUBatchedLabeledDataMapperInternals.cxx")
@@ -218,7 +220,8 @@ set(private_shader_files
   slang/vtkOcclusionCullingCopyDepthTextureSlang.slang
   slang/vtkOcclusionCullingDepthMipmapsSlang.slang
   slang/vtkOcclusionCullingPropsCullingSlang.slang
-  slang/vtkContextDevice2DSlang.slang)
+  slang/vtkContextDevice2DSlang.slang
+  slang/vtkComputeThreadsSlang.slang)
 
 set(public_shader_files
   Testing/Cxx/TestShaders/TestComputePassShader.wgsl
