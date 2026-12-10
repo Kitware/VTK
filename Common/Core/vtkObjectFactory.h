@@ -7,19 +7,11 @@
  * vtkObjectFactory is used to create vtk objects.   The base class
  * vtkObjectFactory contains a static method CreateInstance which is used
  * to create vtk objects from the list of registered vtkObjectFactory
- * sub-classes.   The first time CreateInstance is called, all dll's or shared
- * libraries in the environment variable VTK_AUTOLOAD_PATH are loaded into
- * the current process.   The C functions vtkLoad, and vtkGetFactoryVersion are
- * called on each dll.  To implement these functions in a shared library or
- * dll, use the macro:
- * VTK_FACTORY_INTERFACE_IMPLEMENT.
- * VTK_AUTOLOAD_PATH is an environment variable
- * containing a colon separated (semi-colon on win32) list of paths.
+ * sub-classes.
  *
  * The vtkObjectFactory can be use to override the creation of any object
  * in VTK with a sub-class of that object.  The factories can be registered
- * either at run time with the VTK_AUTOLOAD_PATH, or at compile time
- * with the vtkObjectFactory::RegisterFactory method.
+ * at compile time with the vtkObjectFactory::RegisterFactory method.
  *
  * The behavior of vtkObjectFactory can be influenced by setting a preferences string
  * of the form: "keyA=valueA1,valueA2,...;keyB=valueB1,valueB2,...;..."
@@ -207,13 +199,6 @@ public:
    */
   virtual void Disable(const char* className);
 
-  ///@{
-  /**
-   * This returns the path to a dynamically loaded factory.
-   */
-  vtkGetFilePathMacro(LibraryPath);
-  ///@}
-
   typedef vtkObject* (*CreateFunction)();
 
   /**
@@ -287,23 +272,9 @@ private:
    * Register default factories which are not loaded at run time.
    */
   static void RegisterDefaults();
-  /**
-   * Load dynamic factories from the VTK_AUTOLOAD_PATH
-   */
-  static void LoadDynamicFactories();
-  /**
-   * Load all dynamic libraries in the given path
-   */
-  static void LoadLibrariesInPath(const std::string&);
 
   // list of registered factories
   static vtkObjectFactoryCollection* RegisteredFactories;
-
-  // member variables for a factory set by the base class
-  // at load or register time
-  void* LibraryHandle;
-  char* LibraryVTKVersion;
-  char* LibraryPath;
 
   static std::string& Preferences();
 
@@ -335,23 +306,6 @@ static vtkObjectFactoryRegistryCleanup vtkObjectFactoryRegistryCleanupInstance;
 
 VTK_ABI_NAMESPACE_END
 #endif
-
-#define VTK_FACTORY_INTERFACE_EXPORT VTKCOMMONCORE_EXPORT
-
-// Macro to create the interface "C" functions used in
-// a dll or shared library that contains a VTK object factory.
-// Put this function in the .cxx file of your object factory,
-// and pass in the name of the factory sub-class that you want
-// the dll to create.
-#define VTK_FACTORY_INTERFACE_IMPLEMENT(factoryName)                                               \
-  extern "C" VTK_FACTORY_INTERFACE_EXPORT const char* vtkGetFactoryVersion()                       \
-  {                                                                                                \
-    return VTK_SOURCE_VERSION;                                                                     \
-  }                                                                                                \
-  extern "C" VTK_FACTORY_INTERFACE_EXPORT vtkObjectFactory* vtkLoad()                              \
-  {                                                                                                \
-    return factoryName ::New();                                                                    \
-  }
 
 // Macro to implement the body of the object factory form of the New() method.
 #define VTK_OBJECT_FACTORY_NEW_BODY(thisClass)                                                     \
