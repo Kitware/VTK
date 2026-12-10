@@ -98,12 +98,20 @@ sel = vtkSelection().from_locations(
 # Viewing frustum (8 corners x 4 homogeneous components = 32 values)
 sel = vtkSelection().from_frustum(corners_array)
 
-# Composite-dataset block selection
+# Composite-dataset block selection, by flat index or selector
 sel = vtkSelection().from_blocks([0, 2, 5])
 sel = vtkSelection().from_block_selectors(
     ["//Block[@name='Mesh']"], assembly_name="Hierarchy",
 )
 ```
+
+A flat index is the one the dataset's iterator reports. In a multiblock
+dataset or a partitioned dataset collection, 0 is the root and block `n` of a
+multiblock dataset of datasets is `n + 1`; in an AMR dataset, whose iterator
+numbers only the datasets, 0 is the first dataset. Block selections select cells
+(`field_type="CELL"`), like `vtkSelectionSource`, so they combine with other
+cell selections, and `from_block_selectors()` uses the assembly that
+`assembly_name` names.
 
 All of these helpers accept the same qualifier kwargs as the constructor,
 so e.g. `vtkSelection().from_thresholds("T", (0, 100), inverse=True)`
