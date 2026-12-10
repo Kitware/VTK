@@ -14,6 +14,7 @@
 #include "vtkAbstractMapper.h"
 #include "vtkAbstractVolumeMapper.h"
 #include "vtkActor2D.h"
+#include "vtkCollectionRange.h"
 #include "vtkCuller.h"
 #include "vtkCullerCollection.h"
 #include "vtkFrameBufferObjectBase.h"
@@ -26,6 +27,7 @@
 #include "vtkRenderPass.h"
 #include "vtkRenderState.h"
 #include "vtkRenderer.h"
+#include "vtkRendererCollection.h"
 #include "vtkTransform.h"
 #include "vtkVolume.h"
 #include "vtkWebGPUActor.h"
@@ -796,6 +798,70 @@ void vtkWebGPURenderer::DeviceRender()
   this->RecordRenderCommands();
 
   this->DrawBackgroundInClearPass = true;
+
+  // The render window renders the post rasterization props once every renderer has drawn. A
+  // renderer drawn after this one (on a higher layer, or later on the same one) would then be
+  // covered by them, and might have cleared the depth they read: render them now, over this
+  // renderer's own frame.
+  if (!this->PostRasterizationProps.empty() && this->IsFollowedByAnotherRenderer())
+  {
+    this->RenderPostRasterizationNow();
+  }
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPURenderer::IsFollowedByAnotherRenderer()
+{
+  auto* window = this->RenderWindow;
+  if (window == nullptr || window->GetRenderers() == nullptr)
+  {
+    return false;
+  }
+  // vtkRendererCollection::Render() draws the layers in order, each in collection order.
+  const int layers = window->GetNumberOfLayers();
+  bool seenSelf = false;
+  for (auto* renderer : vtk::Range(window->GetRenderers()))
+  {
+    if (renderer == this)
+    {
+      seenSelf = true;
+      continue;
+    }
+    const int layer = renderer->GetLayer();
+    if (!renderer->GetDraw() || layer < 0 || layer >= layers)
+    {
+      continue;
+    }
+    if (layer > this->GetLayer() || (layer == this->GetLayer() && seenSelf))
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPURenderer::RenderPostRasterizationNow()
+{
+  auto* window = vtkWebGPURenderWindow::SafeDownCast(this->RenderWindow);
+  if (window == nullptr || window->CommandEncoder == nullptr)
+  {
+    return;
+  }
+  // As vtkWebGPURenderWindow::Frame() does: flush what has been recorded, so that the attachments
+  // can be read and sampled, then give the post rasterization props a new command encoder, which
+  // the renderers drawn after this one record into too.
+  {
+    vtkWebGPU::CommandBuffer commandBuffer =
+      vtkWebGPU::CommandBuffer::Acquire(wgpuCommandEncoderFinish(window->CommandEncoder, nullptr));
+    WGPUCommandBuffer buffer = commandBuffer;
+    vtkWebGPU::ReleaseAndNull(window->CommandEncoder, wgpuCommandEncoderRelease);
+    window->FlushCommandBuffers(1, &buffer);
+  }
+  this->PostRenderComputePipelines();
+  this->PostRenderComputePipelinesDispatched = true;
+  window->CreateCommandEncoder();
+  this->PostRasterizationRender();
 }
 
 //------------------------------------------------------------------------------
@@ -1657,6 +1723,13 @@ void vtkWebGPURenderer::PreRenderComputePipelines()
 //------------------------------------------------------------------------------
 void vtkWebGPURenderer::PostRenderComputePipelines()
 {
+  if (this->PostRenderComputePipelinesDispatched)
+  {
+    // Already dispatched this frame, before rendering the post rasterization props early
+    // (RenderPostRasterizationNow()).
+    this->PostRenderComputePipelinesDispatched = false;
+    return;
+  }
   // Executing the compute pipelines before the rendering so that the
   // render can take the compute pipelines results into account
   for (const auto& pipeline : this->SetupPostRenderComputePipelines)
@@ -2078,7 +2151,12 @@ void vtkWebGPURenderer::PostRasterizationRender()
 //------------------------------------------------------------------------------
 void vtkWebGPURenderer::AddPostRasterizationProp(vtkProp3D* prop)
 {
-  this->PostRasterizationProps.push_back(prop);
+  // An occlusion culler records the frame twice; the prop is rendered once.
+  if (std::find(this->PostRasterizationProps.begin(), this->PostRasterizationProps.end(), prop) ==
+    this->PostRasterizationProps.end())
+  {
+    this->PostRasterizationProps.push_back(prop);
+  }
 }
 
 //------------------------------------------------------------------------------

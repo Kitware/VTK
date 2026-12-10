@@ -17,6 +17,7 @@ DEPENDS
   VTK::RenderingVolume
   VTK::RenderingWebGPU
 PRIVATE_DEPENDS
+  VTK::CommonExecutionModel
   VTK::CommonMath
   VTK::CommonTransforms
 TEST_DEPENDS
