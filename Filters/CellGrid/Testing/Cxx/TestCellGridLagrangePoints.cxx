@@ -48,26 +48,17 @@ constexpr double tolerance = 1e-9;
 /// report. The calculator must refuse these rather than invent points, and the
 /// test fails if the set ever changes in either direction.
 ///
-/// The 18-node quadratic pyramid is one: its face functions reach just 8/9 at
-/// the corresponding face centroid, with the surrounding corner and edge
-/// functions taking up the remainder, so its degrees of freedom are not values
-/// the function takes on anywhere.
-///
-/// The tetrahedron's and pyramid's "G" bases are the others. The G bases are
+/// The tetrahedron's and pyramid's "G" bases are these. The G bases are
 /// nodal on Gauss points for the edge, triangle, quadrilateral, hexahedron and
 /// wedge, but on these two shapes they are built from Jacobi polynomials and
 /// are modal: no point of the cell exists where one function is 1 and the rest
 /// are 0. Sampling the reference tetrahedron uniformly shows functions whose
 /// greatest value over the whole cell is below 1 (0.98 at G1, falling to 0.54
 /// by G5), so there is nothing for the calculator to report.
-bool HasNoNodalPoints(vtkDGCell* cellType, vtkStringToken basis, int order)
+bool HasNoNodalPoints(vtkDGCell* cellType, vtkStringToken basis, int vtkNotUsed(order))
 {
   using namespace vtk::literals;
   auto shape = cellType->GetShape();
-  if (shape == vtkDGCell::Shape::Pyramid && basis == "C"_token && order == 2)
-  {
-    return true;
-  }
   return basis == "G"_token &&
     (shape == vtkDGCell::Shape::Tetrahedron || shape == vtkDGCell::Shape::Pyramid);
 }

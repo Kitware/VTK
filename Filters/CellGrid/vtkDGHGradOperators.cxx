@@ -1251,11 +1251,31 @@ LagrangePointMapType BuildLagrangePointMap()
     { +.5, +.5,  .5 },
     { -.5, +.5,  .5 },
   };
-  // NB: The 18-node quadratic pyramid has no entry here. Unlike its I2 and F2
-  //     siblings it is not a nodal basis: its face functions reach only 8/9 at
-  //     the corresponding face centroid, so there is no set of points at which
-  //     its degrees of freedom are the values taken on. Callers must fall back
-  //     to sampling the basis wherever they need it.
+  lagrangePointMap[vtkDGCell::Shape::Pyramid]["C"_token][2] = {
+    // corners
+    { +1., +1.,  0. },
+    { -1., +1.,  0. },
+    { -1., -1.,  0. },
+    { +1., -1.,  0. },
+    {  0.,  0., +1. },
+    // mid-edge nodes of base
+    {  0., +1.,  0. },
+    { -1.,  0.,  0. },
+    {  0., -1.,  0. },
+    { +1.,  0.,  0. },
+    // mid-edge nodes of center
+    { +0.5, +0.5, 0.5 },
+    { -0.5, +0.5, 0.5 },
+    { -0.5, -0.5, 0.5 },
+    { +0.5, -0.5, 0.5 },
+    // mid-face (bottom)
+    {  0.,  0.,  0. },
+    // mid-face (sides)
+    {   0.,  2/3., 1/3. },
+    { -2/3.,  0,   1/3. },
+    {   0,  -2/3., 1/3. },
+    {  2/3.,  0.,  1/3. }
+  };
   lagrangePointMap[vtkDGCell::Shape::Pyramid]["F"_token][2] = {
     // corners
     { +1., +1.,  0. },
@@ -1686,8 +1706,11 @@ bool FixedOrderGaussPoints(
 
     // The tetrahedron's and pyramid's "G" bases are modal rather than nodal:
     // built from Jacobi polynomials, their functions do not reach 1 anywhere in
-    // the cell, so there are no points to report. This mirrors the 18-node
-    // quadratic pyramid handled by FixedOrderLagrangePoints().
+    // the cell, so there are no points to report. Unlike the hexahedron's, the
+    // pyramid's points must not be derived from its "C" order-2 table: the
+    // 18-node pyramid's nodes (the corners, the edges' middles, the base's
+    // centre and the triangular faces' centroids) are not Gauss points, and the
+    // pyramid's "G" basis of order 2 is a different one, of 14 functions.
     case vtkDGCell::Shape::Tetrahedron:
     case vtkDGCell::Shape::Pyramid:
     default:

@@ -12,10 +12,11 @@
 // shape in this directory where Cn at order 2 is not C2; for the edge,
 // quadrilateral, hexahedron, triangle, tetrahedron and wedge they coincide.
 //
-// The functions here are also not nodal in the sense the Cn bases are: they do
-// not interpolate their degrees of freedom at any point set, which is why
-// vtkDGHGradOperators.cxx's Lagrange-point table has an entry for the pyramid's
-// "C" at order 1 but none at order 2.
+// The functions are nodal at the corners, the edges' middles, the base's centre
+// and the triangular faces' centroids, the first 18 of PyrF2Basis.h's points,
+// which vtkDGHGradOperators.cxx's Lagrange-point table lists for them. (The
+// face functions are scaled by 27/8; a constant here once made it 27/9, which
+// left them 8/9 at their centroids, so the basis interpolated nowhere.)
 
 const RealT ZERO = 0.;
 const RealT HALF = 0.5;
@@ -24,7 +25,7 @@ const RealT NINTH = 1. / 9.;
 const RealT FOURNINTHS = 4. / 9.;
 const RealT ONE = 1.;
 const RealT TWO = 2.;
-const RealT EIGHT = 9.;
+const RealT EIGHT = 8.;
 const RealT TWENTYSEVEN = 27.;
 
 const RealT K1 = -FOURTH;

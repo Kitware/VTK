@@ -6,7 +6,7 @@ const RealT FOURNINTHS = 4. / 9.;
 const RealT ONE = 1.;
 const RealT TWO = 2.;
 const RealT FOUR = 4.;
-const RealT EIGHT = 9.;
+const RealT EIGHT = 8.;
 const RealT TWENTYSEVEN = 27.;
 
 const RealT K1 = -FOURTH;

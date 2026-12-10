@@ -93,10 +93,10 @@ bool vtkDGLagrangePoints::GetParameters(std::vector<std::vector<double>>& params
 
   // Only the arbitrary-order basis is defined at an arbitrary order. A fixed
   // basis that reaches here has no table entry above and so no nodal points
-  // to report - the pyramid's 18-node "C2" basis and the tetrahedron's and
-  // pyramid's modal "G" bases are the examples, whose functions do not
-  // interpolate their degrees of freedom anywhere - so return false rather
-  // than treating a legitimate case as an error.
+  // to report - the tetrahedron's and pyramid's modal "G" bases are the
+  // examples, whose functions do not interpolate their degrees of freedom
+  // anywhere - so return false rather than treating a legitimate case as an
+  // error.
   if (this->Basis != "A"_token)
   {
     return false;
