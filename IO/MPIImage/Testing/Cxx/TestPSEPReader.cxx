@@ -41,7 +41,12 @@ void TestPSEPReader(vtkMultiProcessController* controller, void* _args)
   *(args->retval) = 1;
   auto rank = controller->GetLocalProcessId();
 
-  vtkNew<vtkPSEPReader> PSEPReader;
+  vtkNew<vtkSEPReader> PSEPReader;
+  if (std::string(PSEPReader->GetClassName()) != "vtkPSEPReader")
+  {
+    vtkLog(ERROR, "Factory of vtkSEPReader is not initializing a vtkPSEPReader ");
+    return;
+  }
 
   char* fname = vtkTestUtilities::ExpandDataFileName(argc, argv, "Data/small.H");
   const std::string filename = fname;
