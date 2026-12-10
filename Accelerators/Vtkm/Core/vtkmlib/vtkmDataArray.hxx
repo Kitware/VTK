@@ -302,8 +302,12 @@ bool ArrayHandleHelperBase<T>::ComputeVectorRange(const vtkmDataArray<T>* self, 
 template <typename T>
 void ArrayHandleHelperBase<T>::ResetHelper(const vtkmDataArray<T>* self)
 {
-  auto newHelper = MakeArrayHandleHelperUnknown<T>(this->VtkmArray);
-  self->Helper.swap(newHelper);
+  // Only Reallocate and the range computations call this. Both are reached through vtkDataArray
+  // methods that are not thread-safe (resizing, GetRange/ComputeRange), so no other thread
+  // accesses self here and the replaced helpers can be freed. `this` is kept because it is the
+  // current helper (Helpers.back()) and is still running.
+  self->Helpers.erase(self->Helpers.begin(), self->Helpers.end() - 1);
+  self->SetHelper(MakeArrayHandleHelperUnknown<T>(this->VtkmArray));
 }
 
 //-----------------------------------------------------------------------------
@@ -313,12 +317,12 @@ void ArrayHandleHelperUnknown<T>::GetTuple(
 {
   std::scoped_lock<std::mutex> lock(self->Mutex);
   // Check if we already have a suitable helper for reading
-  if (self->Helper->GetHelperType() != HelperType::Read &&
-    self->Helper->GetHelperType() != HelperType::Write)
+  auto* helper = self->Helper.load(std::memory_order_relaxed);
+  if (helper->GetHelperType() != HelperType::Read && helper->GetHelperType() != HelperType::Write)
   {
-    this->SwapReadHelper(self);
+    helper = this->SwapReadHelper(self);
   }
-  self->Helper->GetTuple(self, valIdx, values);
+  helper->GetTuple(self, valIdx, values);
 }
 
 template <typename T>
@@ -327,11 +331,12 @@ void ArrayHandleHelperUnknown<T>::SetTuple(
 {
   std::scoped_lock<std::mutex> lock(self->Mutex);
   // Check if we already have a suitable helper for writing
-  if (self->Helper->GetHelperType() != HelperType::Write)
+  auto* helper = self->Helper.load(std::memory_order_relaxed);
+  if (helper->GetHelperType() != HelperType::Write)
   {
-    this->SwapWriteHelper(self);
+    helper = this->SwapWriteHelper(self);
   }
-  self->Helper->SetTuple(self, valIdx, values);
+  helper->SetTuple(self, valIdx, values);
 }
 
 template <typename T>
@@ -340,12 +345,12 @@ T ArrayHandleHelperUnknown<T>::GetComponent(
 {
   std::scoped_lock<std::mutex> lock(self->Mutex);
   // Check if we already have a suitable helper for reading
-  if (self->Helper->GetHelperType() != HelperType::Read &&
-    self->Helper->GetHelperType() != HelperType::Write)
+  auto* helper = self->Helper.load(std::memory_order_relaxed);
+  if (helper->GetHelperType() != HelperType::Read && helper->GetHelperType() != HelperType::Write)
   {
-    this->SwapReadHelper(self);
+    helper = this->SwapReadHelper(self);
   }
-  return self->Helper->GetComponent(self, valIdx, compIdx);
+  return helper->GetComponent(self, valIdx, compIdx);
 }
 
 template <typename T>
@@ -354,11 +359,12 @@ void ArrayHandleHelperUnknown<T>::SetComponent(
 {
   std::scoped_lock<std::mutex> lock(self->Mutex);
   // Check if we already have a suitable helper for writing
-  if (self->Helper->GetHelperType() != HelperType::Write)
+  auto* helper = self->Helper.load(std::memory_order_relaxed);
+  if (helper->GetHelperType() != HelperType::Write)
   {
-    this->SwapWriteHelper(self);
+    helper = this->SwapWriteHelper(self);
   }
-  self->Helper->SetComponent(self, valIdx, compIdx, value);
+  helper->SetComponent(self, valIdx, compIdx, value);
 }
 
 template <typename T>
@@ -402,8 +408,8 @@ ArrayHandleHelperBase<T>* ArrayHandleHelperUnknown<T>::SwapReadHelper(
         MakeArrayHandleHelperRead(this->VtkmArray.template ExtractArrayFromComponents<T>());
     }
   }
-  self->Helper.swap(newHelper);
-  return self->Helper.get();
+  self->SetHelper(std::move(newHelper));
+  return self->Helper.load(std::memory_order_relaxed);
 }
 
 template <typename T>
@@ -421,8 +427,8 @@ ArrayHandleHelperBase<T>* ArrayHandleHelperUnknown<T>::SwapWriteHelper(
     newHelper =
       MakeArrayHandleHelperWrite(this->VtkmArray.template ExtractArrayFromComponents<T>());
   }
-  self->Helper.swap(newHelper);
-  return self->Helper.get();
+  self->SetHelper(std::move(newHelper));
+  return self->Helper.load(std::memory_order_relaxed);
 }
 
 //-----------------------------------------------------------------------------
@@ -548,12 +554,13 @@ void ArrayHandleHelperRead<ArrayHandleType>::SetTuple(
 {
   std::scoped_lock<std::mutex> lock(self->Mutex);
   // Check if we already have a suitable helper for writing
-  if (self->Helper->GetHelperType() != HelperType::Write)
+  auto* helper = self->Helper.load(std::memory_order_relaxed);
+  if (helper->GetHelperType() != HelperType::Write)
   {
-    auto helper = MakeArrayHandleHelperWrite(this->TypedArray);
-    self->Helper.swap(helper);
+    self->SetHelper(MakeArrayHandleHelperWrite(this->TypedArray));
+    helper = self->Helper.load(std::memory_order_relaxed);
   }
-  self->Helper->SetTuple(self, valIdx, values);
+  helper->SetTuple(self, valIdx, values);
 }
 
 template <typename ArrayHandleType>
@@ -571,12 +578,13 @@ void ArrayHandleHelperRead<ArrayHandleType>::SetComponent(
 {
   std::scoped_lock<std::mutex> lock(self->Mutex);
   // Check if we already have a suitable helper for writing
-  if (self->Helper->GetHelperType() != HelperType::Write)
+  auto* helper = self->Helper.load(std::memory_order_relaxed);
+  if (helper->GetHelperType() != HelperType::Write)
   {
-    auto helper = MakeArrayHandleHelperWrite(this->TypedArray);
-    self->Helper.swap(helper);
+    self->SetHelper(MakeArrayHandleHelperWrite(this->TypedArray));
+    helper = self->Helper.load(std::memory_order_relaxed);
   }
-  self->Helper->SetComponent(self, valIdx, compIdx, value);
+  helper->SetComponent(self, valIdx, compIdx, value);
 }
 
 VTK_ABI_NAMESPACE_END
@@ -597,11 +605,20 @@ vtkmDataArray<T>* vtkmDataArray<T>::New()
 }
 
 template <typename T>
+void vtkmDataArray<T>::SetHelper(std::unique_ptr<fromvtkm::ArrayHandleHelperBase<T>> helper) const
+{
+  this->Helper.store(helper.get(), std::memory_order_release);
+  this->Helpers.push_back(std::move(helper));
+}
+
+template <typename T>
 void vtkmDataArray<T>::SetVtkmArrayHandle(const viskores::cont::UnknownArrayHandle& ah)
 {
-  this->Helper = fromvtkm::MakeArrayHandleHelperUnknown<T>(ah);
+  this->Helpers.clear();
+  this->SetHelper(fromvtkm::MakeArrayHandleHelperUnknown<T>(ah));
 
-  this->SetNumberOfComponents(this->Helper->GetNumberOfComponents());
+  this->SetNumberOfComponents(
+    this->Helper.load(std::memory_order_acquire)->GetNumberOfComponents());
   this->Capacity = ah.GetNumberOfValues() * this->GetNumberOfComponents();
   this->MaxId = this->Capacity - 1;
 }
@@ -609,9 +626,10 @@ void vtkmDataArray<T>::SetVtkmArrayHandle(const viskores::cont::UnknownArrayHand
 template <typename T>
 viskores::cont::UnknownArrayHandle vtkmDataArray<T>::GetVtkmUnknownArrayHandle() const
 {
-  if (this->Helper)
+  auto* helper = this->Helper.load(std::memory_order_acquire);
+  if (helper)
   {
-    return this->Helper->GetArrayHandle();
+    return helper->GetArrayHandle();
   }
   return {};
 }
@@ -706,26 +724,28 @@ void* vtkmDataArray<T>::WriteVoidPointer(vtkIdType valueIdx, vtkIdType numValues
 template <typename T>
 auto vtkmDataArray<T>::GetValue(vtkIdType valueIdx) const -> ValueType
 {
-  assert(this->Helper);
+  auto* helper = this->Helper.load(std::memory_order_acquire);
+  assert(helper);
   auto idx = valueIdx / this->GetNumberOfComponents();
   auto comp = valueIdx % this->GetNumberOfComponents();
-  return this->Helper->GetComponent(this, idx, comp);
+  return helper->GetComponent(this, idx, comp);
 }
 
 template <typename T>
 void vtkmDataArray<T>::SetValue(vtkIdType valueIdx, ValueType value)
 {
-  assert(this->Helper);
+  auto* helper = this->Helper.load(std::memory_order_acquire);
+  assert(helper);
 
   auto idx = valueIdx / this->GetNumberOfComponents();
   auto comp = valueIdx % this->GetNumberOfComponents();
   try
   {
-    this->Helper->SetComponent(this, idx, comp, value);
+    helper->SetComponent(this, idx, comp, value);
   }
   catch (viskores::cont::Error)
   {
-    vtkErrorMacro(<< "Underlying ArrayHandle (" << this->Helper->GetArrayHandle().GetArrayTypeName()
+    vtkErrorMacro(<< "Underlying ArrayHandle (" << helper->GetArrayHandle().GetArrayTypeName()
                   << ") does not support writes through vtkmDataArray");
   }
 }
@@ -733,22 +753,24 @@ void vtkmDataArray<T>::SetValue(vtkIdType valueIdx, ValueType value)
 template <typename T>
 void vtkmDataArray<T>::GetTypedTuple(vtkIdType tupleIdx, ValueType* tuple) const
 {
-  assert(this->Helper);
-  this->Helper->GetTuple(this, tupleIdx, tuple);
+  auto* helper = this->Helper.load(std::memory_order_acquire);
+  assert(helper);
+  helper->GetTuple(this, tupleIdx, tuple);
 }
 
 template <typename T>
 void vtkmDataArray<T>::SetTypedTuple(vtkIdType tupleIdx, const ValueType* tuple)
 {
-  assert(this->Helper);
+  auto* helper = this->Helper.load(std::memory_order_acquire);
+  assert(helper);
 
   try
   {
-    this->Helper->SetTuple(this, tupleIdx, tuple);
+    helper->SetTuple(this, tupleIdx, tuple);
   }
   catch (viskores::cont::Error)
   {
-    vtkErrorMacro(<< "Underlying ArrayHandle (" << this->Helper->GetArrayHandle().GetArrayTypeName()
+    vtkErrorMacro(<< "Underlying ArrayHandle (" << helper->GetArrayHandle().GetArrayTypeName()
                   << ") is read-only");
   }
 }
@@ -756,22 +778,24 @@ void vtkmDataArray<T>::SetTypedTuple(vtkIdType tupleIdx, const ValueType* tuple)
 template <typename T>
 auto vtkmDataArray<T>::GetTypedComponent(vtkIdType tupleIdx, int compIdx) const -> ValueType
 {
-  assert(this->Helper);
-  return this->Helper->GetComponent(this, tupleIdx, compIdx);
+  auto* helper = this->Helper.load(std::memory_order_acquire);
+  assert(helper);
+  return helper->GetComponent(this, tupleIdx, compIdx);
 }
 
 template <typename T>
 void vtkmDataArray<T>::SetTypedComponent(vtkIdType tupleIdx, int compIdx, ValueType value)
 {
-  assert(this->Helper);
+  auto* helper = this->Helper.load(std::memory_order_acquire);
+  assert(helper);
 
   try
   {
-    this->Helper->SetComponent(this, tupleIdx, compIdx, value);
+    helper->SetComponent(this, tupleIdx, compIdx, value);
   }
   catch (viskores::cont::Error)
   {
-    vtkErrorMacro(<< "Underlying ArrayHandle (" << this->Helper->GetArrayHandle().GetArrayTypeName()
+    vtkErrorMacro(<< "Underlying ArrayHandle (" << helper->GetArrayHandle().GetArrayTypeName()
                   << ") is read-only");
   }
 }
@@ -781,9 +805,10 @@ template <typename T>
 bool vtkmDataArray<T>::ComputeScalarRange(
   double* ranges, const unsigned char* ghosts, unsigned char ghostsToSkip)
 {
-  if (this->Helper)
+  auto* helper = this->Helper.load(std::memory_order_acquire);
+  if (helper)
   {
-    return this->Helper->ComputeScalarRange(this, ranges, ghosts, ghostsToSkip, false);
+    return helper->ComputeScalarRange(this, ranges, ghosts, ghostsToSkip, false);
   }
   return false;
 }
@@ -792,9 +817,10 @@ template <typename T>
 bool vtkmDataArray<T>::ComputeVectorRange(
   double range[2], const unsigned char* ghosts, unsigned char ghostsToSkip)
 {
-  if (this->Helper)
+  auto* helper = this->Helper.load(std::memory_order_acquire);
+  if (helper)
   {
-    return this->Helper->ComputeVectorRange(this, range, ghosts, ghostsToSkip, false);
+    return helper->ComputeVectorRange(this, range, ghosts, ghostsToSkip, false);
   }
   return false;
 }
@@ -803,9 +829,10 @@ template <typename T>
 bool vtkmDataArray<T>::ComputeFiniteScalarRange(
   double* ranges, const unsigned char* ghosts, unsigned char ghostsToSkip)
 {
-  if (this->Helper)
+  auto* helper = this->Helper.load(std::memory_order_acquire);
+  if (helper)
   {
-    return this->Helper->ComputeScalarRange(this, ranges, ghosts, ghostsToSkip, true);
+    return helper->ComputeScalarRange(this, ranges, ghosts, ghostsToSkip, true);
   }
   return false;
 }
@@ -814,9 +841,10 @@ template <typename T>
 bool vtkmDataArray<T>::ComputeFiniteVectorRange(
   double range[2], const unsigned char* ghosts, unsigned char ghostsToSkip)
 {
-  if (this->Helper)
+  auto* helper = this->Helper.load(std::memory_order_acquire);
+  if (helper)
   {
-    return this->Helper->ComputeVectorRange(this, range, ghosts, ghostsToSkip, true);
+    return helper->ComputeVectorRange(this, range, ghosts, ghostsToSkip, true);
   }
   return false;
 }
@@ -828,7 +856,8 @@ bool vtkmDataArray<T>::AllocateTuples(vtkIdType numberOfTuples)
   viskores::cont::ArrayHandleRuntimeVec<T> arrayHandle(this->NumberOfComponents);
   arrayHandle.Allocate(numberOfTuples);
   // Reset helper since any held portals have been invalidated.
-  this->Helper = fromvtkm::MakeArrayHandleHelperUnknown<T>(arrayHandle);
+  this->Helpers.clear();
+  this->SetHelper(fromvtkm::MakeArrayHandleHelperUnknown<T>(arrayHandle));
 
   // Capacity and MaxId are updated by the caller
   return true;
@@ -838,18 +867,18 @@ bool vtkmDataArray<T>::AllocateTuples(vtkIdType numberOfTuples)
 template <typename T>
 bool vtkmDataArray<T>::ReallocateTuples(vtkIdType numberOfTuples)
 {
-  if (this->Helper)
+  auto* helper = this->Helper.load(std::memory_order_acquire);
+  if (helper)
   {
     // Capacity and MaxId are updated by the caller
     try
     {
-      this->Helper->Reallocate(this, numberOfTuples);
+      helper->Reallocate(this, numberOfTuples);
       return true;
     }
     catch (viskores::cont::Error)
     {
-      vtkErrorMacro(<< "Underlying ArrayHandle ("
-                    << this->Helper->GetArrayHandle().GetArrayTypeName()
+      vtkErrorMacro(<< "Underlying ArrayHandle (" << helper->GetArrayHandle().GetArrayTypeName()
                     << ") does not support reallocation through vtkmDataArray");
       return false;
     }

@@ -36,8 +36,10 @@
 #include <viskores/cont/ArrayHandle.h>        // For viskores::cont::ArrayHandle
 #include <viskores/cont/UnknownArrayHandle.h> // For viskores::cont::UnknownArrayHandle
 
+#include <atomic> // For std::atomic<>
 #include <memory> // For std::unique_ptr<>
 #include <mutex>  // For std::mutex
+#include <vector> // For std::vector<>
 
 namespace fromvtkm
 {
@@ -179,7 +181,15 @@ private:
   template <typename ArrayHandleType>
   friend class fromvtkm::ArrayHandleHelperWrite;
 
-  mutable std::unique_ptr<fromvtkm::ArrayHandleHelperBase<T>> Helper;
+  // Make helper the current one. The caller must hold Mutex, or no other thread may access the
+  // array.
+  void SetHelper(std::unique_ptr<fromvtkm::ArrayHandleHelperBase<T>> helper) const;
+
+  // The current helper, read without locking. It always points to Helpers.back().
+  mutable std::atomic<fromvtkm::ArrayHandleHelperBase<T>*> Helper{ nullptr };
+  // Owns the current helper (last) and the ones it replaced, which other threads may still be
+  // calling.
+  mutable std::vector<std::unique_ptr<fromvtkm::ArrayHandleHelperBase<T>>> Helpers;
 
   mutable std::mutex Mutex;
 
