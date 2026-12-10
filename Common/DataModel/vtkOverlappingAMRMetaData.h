@@ -28,6 +28,7 @@
 #include "vtkSmartPointer.h"          //for ivars
 
 VTK_ABI_NAMESPACE_BEGIN
+class vtkDataArray;
 class vtkIntArray;
 class vtkDoubleArray;
 class VTKCOMMONDATAMODEL_EXPORT vtkOverlappingAMRMetaData : public vtkAMRMetaData
@@ -115,6 +116,32 @@ public:
   void SetAMRBox(unsigned int level, unsigned int id, const vtkAMRBox& box);
   [[nodiscard]] const vtkAMRBox& GetAMRBox(unsigned int level, unsigned int id) const;
   bool GetAMRBox(unsigned int level, unsigned int id, vtkAMRBox& box) const;
+  ///@}
+
+  ///@{
+  /**
+   * Set or get the AMR boxes of every block at once: one tuple of 6 integers per
+   * block, the box's low corner then its high corner (i, j, k each, as
+   * vtkAMRBox::GetLoCorner and GetHiCorner give them), blocks in the order of their
+   * absolute index (level 0's blocks, then level 1's, and so on).
+   *
+   * SetAMRBoxes is SetAMRBox for each block, so the levels' spacing should be set
+   * first, as for SetAMRBox. `boxes` must be an integer array of 6 components and
+   * GetNumberOfBlocks() tuples, whose values fit in an int; anything else is refused
+   * with an error, changing nothing, and false returned. A tuple whose high corner
+   * is below its low corner minus 1 on some axis leaves the block's box invalid
+   * (unset, as vtkAMRBox::Invalidate makes it), so the boxes GetAMRBoxes gives can
+   * be set back as they are.
+   *
+   * GetAMRBoxes resizes `boxes` to hold every block's box.
+   *
+   * From Python, a NumPy array of shape (n, 6) (or (n, 2, 3) reshaped), wrapped as
+   * a VTK array of its type, is taken without copying it, and
+   * `numpy.asarray(boxes)` reads GetAMRBoxes' result without a copy: building or
+   * reading a hierarchy of thousands of blocks without a call for each.
+   */
+  bool SetAMRBoxes(vtkDataArray* boxes);
+  void GetAMRBoxes(vtkIntArray* boxes) const;
   ///@}
 
   /**

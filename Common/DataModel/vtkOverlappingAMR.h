@@ -39,6 +39,8 @@
 VTK_ABI_NAMESPACE_BEGIN
 class vtkAMRBox;
 class vtkCompositeDataIterator;
+class vtkDataArray;
+class vtkIntArray;
 class vtkOverlappingAMRMetaData;
 class vtkInformationIdTypeKey;
 
@@ -86,6 +88,18 @@ public:
    */
   void SetAMRBox(unsigned int level, unsigned int id, const vtkAMRBox& box);
   const vtkAMRBox& GetAMRBox(unsigned int level, unsigned int id);
+  ///@}
+
+  ///@{
+  /**
+   * Set or get every block's AMRBox at once, one tuple of 6 integers per block (the
+   * low corner, then the high corner), blocks in the order of their absolute
+   * index. See vtkOverlappingAMRMetaData::SetAMRBoxes and GetAMRBoxes. Without
+   * meta data (before Initialize), SetAMRBoxes returns false and GetAMRBoxes gives
+   * an empty array.
+   */
+  bool SetAMRBoxes(vtkDataArray* boxes);
+  void GetAMRBoxes(vtkIntArray* boxes);
   ///@}
 
   using Superclass::SetDataSet;
