@@ -52,6 +52,7 @@ vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   TestWebGPUContextDevice2DSprites.cxx
   TestWebGPUContextDevice2DText.cxx
   TestWebGPUContext2D.cxx,NO_DATA,NO_VALID
+  TestToneMappingSSAAPass.cxx,NO_DATA,NO_VALID
   TestTriangleStrips.cxx,NO_SERDES)
 
 if (NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
@@ -78,6 +79,7 @@ set_property(TEST
   VTK::RenderingWebGPUCxx-TestDeepFramebufferImageBasedLighting
   VTK::RenderingWebGPUCxx-TestDeepFramebufferOpaqueOcclusion
   VTK::RenderingWebGPUCxx-TestEdgeFlagsTriangleStrips
+  VTK::RenderingWebGPUCxx-TestToneMappingSSAAPass
   VTK::RenderingWebGPUCxx-TestTriangleStrips
   VTK::RenderingWebGPUCxx-TestStereoEyeCompletion
   APPEND PROPERTY FAIL_REGULAR_EXPRESSION "Validation error")

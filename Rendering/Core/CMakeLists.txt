@@ -111,6 +111,7 @@ set(classes
   vtkSequencePass
   vtkShaderProperty
   vtkSkybox
+  vtkSSAAPass
   vtkStereoCompositor
   vtkTextActor
   vtkTextActor3D

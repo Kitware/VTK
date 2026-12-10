@@ -164,6 +164,7 @@ set(cxx_tests
   TestResetCameraVerticalAspectRatioParallel.cxx
   TestResizingWindowToImageFilter.cxx,NO_DATA
   TestResizingWindowToImageFilterScaleFactors.cxx,NO_DATA,NO_VALID
+  TestSSAAPass.cxx
   TestScalarModeToggle.cxx,NO_DATA
   TestSelectVisiblePoints.cxx,NO_VALID
   TestSkyboxCubeRotation.cxx

@@ -149,6 +149,12 @@ public:
 
   void ReleaseGraphicsResources(vtkWindow* w) override;
 
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_IS_INTERNAL)
+  void SetRenderPassEncoder(WGPURenderPassEncoder renderEncoder)
+  {
+    this->WGPURenderEncoder = renderEncoder;
+  }
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_IS_INTERNAL)
   WGPURenderPassEncoder GetRenderPassEncoder() { return this->WGPURenderEncoder; }
 
   ///@{
@@ -166,6 +172,17 @@ public:
    * renderer configures its render passes.
    */
   void SetToneMappingPass(vtkWebGPUToneMappingPass* pass) { this->ToneMappingPass = pass; }
+
+  /**
+   * Whether the render pass that draws the geometry of this frame has to clear the color texture
+   * first. The color texture of a tone mapping pass only holds the frame of this renderer, unless
+   * an occlusion culler already drew part of the frame into it.
+   */
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_IS_INTERNAL)
+  bool ShouldClearColorTexture() const
+  {
+    return this->ToneMappingPass != nullptr && this->DrawBackgroundInClearPass;
+  }
 
   WGPURenderBundleEncoder GetRenderBundleEncoder() { return this->WGPUBundleEncoder; }
   WGPUBindGroup GetSceneBindGroup() { return this->SceneBindGroup; }

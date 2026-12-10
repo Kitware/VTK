@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include "vtkSSAAPass.h"
+#include "vtkOpenGLSSAAPass.h"
 #include "vtkObjectFactory.h"
 #include "vtkOpenGLError.h"
 #include "vtkOpenGLFramebufferObject.h"
@@ -9,6 +9,7 @@
 #include "vtkOpenGLShaderCache.h"
 #include "vtkOpenGLState.h"
 #include "vtkOpenGLVertexArrayObject.h"
+#include "vtkOverrideAttribute.h"
 #include "vtkRenderState.h"
 #include "vtkRenderer.h"
 #include "vtkShaderProgram.h"
@@ -23,41 +24,40 @@
 #include "vtkRenderbuffer.h"
 
 VTK_ABI_NAMESPACE_BEGIN
-vtkStandardNewMacro(vtkSSAAPass);
-
-vtkCxxSetSmartPointerMacro(vtkSSAAPass, DelegatePass, vtkRenderPass);
+vtkObjectFactoryNewMacro(vtkOpenGLSSAAPass);
 
 //------------------------------------------------------------------------------
-vtkSSAAPass::vtkSSAAPass()
+vtkOpenGLSSAAPass::vtkOpenGLSSAAPass()
   : SSAAHelper(new vtkOpenGLHelper())
 {
+  this->SetColorFormat(vtkTextureObject::Fixed8);  // framebuffer color texture format
+  this->SetDepthFormat(vtkTextureObject::Fixed24); // framebuffer depth texture format
 }
 
 //------------------------------------------------------------------------------
-vtkSSAAPass::~vtkSSAAPass() = default;
+vtkOpenGLSSAAPass::~vtkOpenGLSSAAPass() = default;
 
 //------------------------------------------------------------------------------
-void vtkSSAAPass::PrintSelf(ostream& os, vtkIndent indent)
+vtkOverrideAttribute* vtkOpenGLSSAAPass::CreateOverrideAttributes()
+{
+  auto* renderingBackendAttribute =
+    vtkOverrideAttribute::CreateAttributeChain("RenderingBackend", "OpenGL", nullptr);
+  return renderingBackendAttribute;
+}
+
+//------------------------------------------------------------------------------
+void vtkOpenGLSSAAPass::PrintSelf(ostream& os, vtkIndent indent)
 {
   this->Superclass::PrintSelf(os, indent);
-
-  os << indent << "DelegatePass:";
-  if (this->DelegatePass != nullptr)
-  {
-    this->DelegatePass->PrintSelf(os, indent);
-  }
-  else
-  {
-    os << "(none)" << endl;
-  }
 }
 
 //------------------------------------------------------------------------------
 // Description:
 // Perform rendering according to a render state \p s.
 // \pre s_exists: s!=0
-void vtkSSAAPass::Render(const vtkRenderState* s)
+void vtkOpenGLSSAAPass::Render(const vtkRenderState* s)
 {
+
   assert("pre: s_exists" && s != nullptr);
 
   vtkOpenGLClearErrorMacro();
@@ -103,12 +103,12 @@ void vtkSSAAPass::Render(const vtkRenderState* s)
 
   if (!this->Pass1->GetHandle())
   {
-    if (this->ColorFormat == vtkTextureObject::Float16)
+    if (this->GetColorFormat() == vtkTextureObject::Float16)
     {
       this->Pass1->SetInternalFormat(GL_RGBA16F);
       this->Pass1->SetDataType(GL_FLOAT);
     }
-    if (this->ColorFormat == vtkTextureObject::Float32)
+    if (this->GetColorFormat() == vtkTextureObject::Float32)
     {
       this->Pass1->SetInternalFormat(GL_RGBA32F);
       this->Pass1->SetDataType(GL_FLOAT);
@@ -143,7 +143,7 @@ void vtkSSAAPass::Render(const vtkRenderState* s)
     }
     else
     {
-      this->DepthTexture1->AllocateDepth(modifiedWidth, modifiedHeight, this->DepthFormat);
+      this->DepthTexture1->AllocateDepth(modifiedWidth, modifiedHeight, this->GetDepthFormat());
     }
     this->DepthTexture1->Activate();
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -169,12 +169,12 @@ void vtkSSAAPass::Render(const vtkRenderState* s)
 
   if (!this->Pass2->GetHandle())
   {
-    if (this->ColorFormat == vtkTextureObject::Float16)
+    if (this->GetColorFormat() == vtkTextureObject::Float16)
     {
       this->Pass2->SetInternalFormat(GL_RGBA16F);
       this->Pass2->SetDataType(GL_FLOAT);
     }
-    if (this->ColorFormat == vtkTextureObject::Float32)
+    if (this->GetColorFormat() == vtkTextureObject::Float32)
     {
       this->Pass2->SetInternalFormat(GL_RGBA32F);
       this->Pass2->SetDataType(GL_FLOAT);
@@ -201,7 +201,7 @@ void vtkSSAAPass::Render(const vtkRenderState* s)
     }
     else
     {
-      this->DepthTexture2->AllocateDepth(width, modifiedHeight, this->DepthFormat);
+      this->DepthTexture2->AllocateDepth(width, modifiedHeight, this->GetDepthFormat());
     }
     this->DepthTexture2->Activate();
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -308,7 +308,7 @@ void vtkSSAAPass::Render(const vtkRenderState* s)
 // Release graphics resources and ask components to release their own
 // resources.
 // \pre w_exists: w!=0
-void vtkSSAAPass::ReleaseGraphicsResources(vtkWindow* w)
+void vtkOpenGLSSAAPass::ReleaseGraphicsResources(vtkWindow* w)
 {
   assert("pre: w_exists" && w != nullptr);
 
@@ -337,10 +337,6 @@ void vtkSSAAPass::ReleaseGraphicsResources(vtkWindow* w)
   if (this->DepthTexture2 != nullptr)
   {
     this->DepthTexture2->ReleaseGraphicsResources(w);
-  }
-  if (this->DelegatePass != nullptr)
-  {
-    this->DelegatePass->ReleaseGraphicsResources(w);
   }
 }
 VTK_ABI_NAMESPACE_END

@@ -66,6 +66,7 @@ set(classes
   vtkOpenGLRenderUtilities
   vtkOpenGLRenderWindow
   vtkOpenGLRenderer
+  vtkOpenGLSSAAPass
   vtkOpenGLShaderCache
   vtkOpenGLShaderProperty
   vtkOpenGLSkybox
@@ -95,7 +96,6 @@ set(classes
   vtkPixelBufferObject
   vtkPointFillPass
   vtkRenderbuffer
-  vtkSSAAPass
   vtkSSAOPass
   vtkShader
   vtkShaderProgram
@@ -244,6 +244,7 @@ set(opengl_overrides
   PolyDataMapper
   PolyDataMapper2D
   Property
+  SSAAPass
   ShaderProperty
   Uniforms
   Renderer
