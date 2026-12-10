@@ -1,5 +1,8 @@
 vtk_module_test_data(
+  Data/AMR/amr_rg.vth
+  Data/AMR/amr_rg/,REGEX:.*
   Data/beach.jpg
+  Data/HTG/shell_3d.htg
 )
 
 add_subdirectory(Cxx)

@@ -16,8 +16,8 @@
 /*
  * We need an up-to-date version of Emscripten for the API support.
  */
-#if __EMSCRIPTEN_major__ == 1 &&                                                                   \
-  (__EMSCRIPTEN_minor__ < 40 || (__EMSCRIPTEN_minor__ == 40 && __EMSCRIPTEN_tiny__ < 1))
+#if __EMSCRIPTEN_MAJOR__ == 1 &&                                                                   \
+  (__EMSCRIPTEN_MINOR__ < 40 || (__EMSCRIPTEN_MINOR__ == 40 && __EMSCRIPTEN_TINY__ < 1))
 #error "Emscripten 1.40.1 or higher required"
 #endif
 #endif // __EMSCRIPTEN__
