@@ -1053,6 +1053,7 @@ void vtkWebGPURenderer::UpdateBuffers()
 {
   this->ConfigurePasses();
   this->RenderStage = RenderStageEnum::SyncDeviceResources;
+  this->DeviceResourcesSyncTime.Modified();
   this->UpdateEnvironmentMap();
   this->SetupBindGroupLayouts();
   this->DeepFramebufferPopulated = this->PrepareDeepFramebuffer();

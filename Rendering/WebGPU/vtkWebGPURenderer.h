@@ -387,7 +387,7 @@ private:
   friend class vtkWebGPURenderWindow;
   // For the actor to access RenderBundleBuildTime
   friend class vtkWebGPUActor;
-  // For the mapper to query 'HasImageBasedLighting'
+  // For the mapper to query 'HasImageBasedLighting' and DeviceResourcesSyncTime
   friend class vtkWebGPUPolyDataMapper;
 
   /**
@@ -639,6 +639,9 @@ private:
 
   /// Records the last time the render bundle began recording commands.
   vtkTimeStamp RenderBundleBuildTime;
+
+  /// Records the last time props began synchronizing their device resources.
+  vtkTimeStamp DeviceResourcesSyncTime;
 
   /// The vtkFrustumCoverageCuller that vtkRenderer's constructor installs. Not owned.
   vtkWeakPtr<vtkCuller> DefaultCuller;

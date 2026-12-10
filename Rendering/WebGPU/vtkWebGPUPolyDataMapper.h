@@ -405,6 +405,13 @@ protected:
    */
   static bool IsSelectingPoints(vtkWebGPURenderer* wgpuRenderer);
 
+  /**
+   * Whether the fragment shader needs to replace the rasterized depth. Ordinary
+   * triangles can use fixed-function depth when coincident topology is off.
+   */
+  virtual bool UsesFragmentDepth(
+    GraphicsPipelineType pipelineType, vtkWebGPURenderer* renderer, vtkWebGPUActor* actor);
+
   virtual void ReplaceFragmentShaderOutputDef(GraphicsPipelineType pipelineType,
     vtkWebGPURenderer* renderer, vtkWebGPUActor* actor, std::string& fss);
 
@@ -587,14 +594,21 @@ the actor's display properties select it and it matches the required topology so
   vtkNew<vtkWebGPUCellToPrimitiveConverter> CellConverter;
   TopologyBindGroupInfo
     TopologyBindGroupInfos[vtkWebGPUCellToPrimitiveConverter::NUM_TOPOLOGY_SOURCE_TYPES] = {};
+  ///@{
+  /**
+   * Keys of the pipelines of the actor that last built its pipelines.
+   */
   std::string GraphicsPipelineKeys[GFX_PIPELINE_NB_TYPES] = {};
   std::string PointSelectionDepthKeys[GFX_PIPELINE_NB_TYPES] = {};
+  ///@}
 
 private:
   vtkWebGPUPolyDataMapper(const vtkWebGPUPolyDataMapper&) = delete;
   void operator=(const vtkWebGPUPolyDataMapper&) = delete;
   friend class vtkWebGPUComputeRenderBuffer;
   friend class vtkWebGPURenderer;
+  // For the batched mapper to synchronize the pipelines of every actor that shares it
+  friend class vtkWebGPUBatchedPolyDataMapper;
 
   /**
    * Bit field of the shading features of an actor that select a shader variant. The graphics
@@ -637,7 +651,8 @@ private:
    * This method checks MTime of the vtkActor's vtkProperty instance against the build timestamp of
    * the graphics pipeline.
    */
-  bool GetNeedToRebuildGraphicsPipelines(vtkActor* actor, vtkRenderer* renderer);
+  bool GetNeedToRebuildGraphicsPipelines(vtkActor* actor, vtkRenderer* renderer,
+    bool hasTranslucentPolygonalGeometry, vtkTypeUInt32 triangleFragmentDepth);
 
   /**
    * This method keeps track of few properties of the actor which when changed,
@@ -649,7 +664,21 @@ private:
    * This method returns true if the cached properties have changed or the properties of the actor
    * are cached for the first time, false otherwise.
    */
-  bool CacheActorRendererProperties(vtkActor* actor, vtkRenderer* renderer);
+  bool CacheActorRendererProperties(vtkActor* actor, vtkRenderer* renderer,
+    bool hasTranslucentPolygonalGeometry, vtkTypeUInt32 triangleFragmentDepth);
+
+  /**
+   * Builds the graphics pipelines of this actor when they are out of date and records that the
+   * actor synchronized this mapper in the current render pass. The mesh buffers are left as
+   * they are.
+   */
+  void SynchronizeActorPipelines(vtkRenderer* renderer, vtkActor* actor);
+
+  /**
+   * Which triangle pipelines write the fragment depth for this actor: bit 0 is set for
+   * GFX_PIPELINE_TRIANGLES and bit 1 for GFX_PIPELINE_TRIANGLES_HOMOGENEOUS_CELL_SIZE.
+   */
+  vtkTypeUInt32 GetTriangleFragmentDepth(vtkWebGPURenderer* renderer, vtkWebGPUActor* actor);
 
   /**
    * Reset the internal `Has{Point,Cell}Attribute` booleans to `false`.
@@ -750,6 +779,8 @@ private:
   int LastScalarMode = -1;
   bool LastScalarVisibility = false;
   vtkTypeUInt32 LastNumClipPlanes = 0;
+  std::size_t PipelineGeneration = 0;
+  using PipelineKeys = std::array<std::string, GFX_PIPELINE_NB_TYPES>;
   struct ActorState
   {
     bool LastActorBackfaceCulling = false;
@@ -763,8 +794,22 @@ private:
     bool LastSelectingPoints = false;
     vtkTypeUInt32 LastShadingFeatures = 0;
     vtkMTimeType LastShaderPropertyMTime = 0;
+    vtkTypeUInt32 LastTriangleFragmentDepth = 0;
+    std::size_t LastPipelineGeneration = 0;
+    PipelineKeys GraphicsPipelineKeys = {};
+    PipelineKeys PointSelectionDepthKeys = {};
+    // When the actor last synchronized this mapper, compared with the renderer's sync time.
+    vtkTimeStamp SyncTime;
   };
   std::map<std::pair<vtkActor*, vtkRenderer*>, ActorState> CachedActorRendererProperties;
+
+  /**
+   * Keys of the pipelines that draw this actor, indexed by GraphicsPipelineType. An actor that
+   * synchronized this mapper in the current render pass uses the pipelines built for it.
+   * Otherwise it uses those of the actor that last built its pipelines.
+   */
+  const std::string* GetActorPipelineKeys(
+    vtkRenderer* renderer, vtkActor* actor, bool pointSelectionDepth = false) const;
 };
 #define vtkWebGPUPolyDataMapper_OVERRIDE_ATTRIBUTES                                                \
   vtkWebGPUPolyDataMapper::CreateOverrideAttributes()

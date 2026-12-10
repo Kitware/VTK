@@ -3,6 +3,7 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
 endif ()
 # (vtk/vtk#19322): Add baselines for these unit tests
 vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
+  TestClippingPlaneRemoval.cxx,NO_DATA,NO_VALID
   TestComputeDoublePipelineRenderBuffer.cxx,NO_DATA
   TestDeepFramebufferCapacity.cxx,NO_DATA,NO_SERDES
   TestDeepFramebufferTraversalLimit.cxx,NO_DATA,NO_VALID
@@ -16,6 +17,8 @@ vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   TestComputeFrustumCulling.cxx,NO_DATA,NO_VALID
   TestSelectorPropIds.cxx,NO_DATA,NO_VALID
   TestComputeAMR3DVolume.cxx
+  TestSharedCompositeMapperSelection.cxx,NO_DATA,NO_VALID
+  TestSharedMapperPipelines.cxx,NO_DATA,NO_VALID
   TestShaderCompilationMessages.cxx,NO_DATA,NO_VALID,WASM_ALLOW_ERROR_OUTPUT
   TestComputeHTG3DVolumeInterface.cxx
   TestComputeHTGVolume.cxx,NO_DATA,NO_SERDES
@@ -38,6 +41,7 @@ vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   TestFastCellToGraphicsPrimitiveConversion.cxx,NO_DATA,NO_VALID
   TestHardwareWindowOwnership.cxx,NO_DATA,NO_VALID
   TestRenderBundleReuse.cxx,NO_DATA,NO_VALID
+  TestConditionalFragmentDepth.cxx,NO_DATA,NO_VALID
   TestLowPowerRenderWindow.cxx,NO_DATA,NO_SERDES
   TestPBRDebugView.cxx,NO_DATA,NO_VALID
   TestPolygonCellIdOffset.cxx,NO_DATA,NO_VALID
