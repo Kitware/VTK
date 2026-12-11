@@ -28,7 +28,7 @@ VTK_DATA_ROOT = vtkGetDataRoot()
 ren1 = vtkRenderer()
 renWin = vtkRenderWindow()
 renWin.AddRenderer(ren1)
-renWin.SetSize(1000,1000)
+renWin.SetSize(300,300)
 iren = vtkRenderWindowInteractor()
 iren.SetRenderWindow(renWin)
 
