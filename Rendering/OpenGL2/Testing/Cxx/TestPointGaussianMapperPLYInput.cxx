@@ -5,6 +5,7 @@
 #include "vtkCellArray.h"
 #include "vtkCommand.h"
 #include "vtkFloatArray.h"
+#include "vtkMultiBlockDataSet.h"
 #include "vtkNew.h"
 #include "vtkObjectFactory.h"
 #include "vtkOpenGLBufferObject.h"
@@ -83,6 +84,7 @@ public:
     return this->Helpers.empty() ? std::vector<unsigned char>{}
                                  : static_cast<ColorHelper*>(this->Helpers[0])->GetColors(count);
   }
+  size_t GetNumberOfHelpers() const { return this->Helpers.size(); }
   ColorHelper* GetHelper()
   {
     return this->Helpers.empty() ? nullptr : static_cast<ColorHelper*>(this->Helpers[0]);
@@ -470,6 +472,83 @@ int TestShortManualArrays(bool instancing)
   return EXIT_SUCCESS;
 }
 
+/**
+ * Check that a leaf with invalid known arrays is reported once and skipped,
+ * while the other leaves of a composite input are still drawn, and that an
+ * invalid polydata input is not decoded again on every render.
+ */
+int TestInvalidKnownLeaf()
+{
+  auto makeLeaf = [](bool valid)
+  {
+    vtkNew<vtkPoints> points;
+    points->InsertNextPoint(0, 0, 0);
+    points->InsertNextPoint(0, 0, 1);
+    auto leaf = vtkSmartPointer<vtkPolyData>::New();
+    leaf->SetPoints(points);
+    // Composite bounds come from cells, so give each leaf vertices.
+    vtkNew<vtkCellArray> vertices;
+    for (vtkIdType id = 0; id < 2; ++id)
+    {
+      vertices->InsertNextCell(1, &id);
+    }
+    leaf->SetVerts(vertices);
+    auto scales = MakeArray("scale", 3);
+    scales->FillValue(0.25);
+    leaf->GetPointData()->AddArray(scales);
+    auto rotations = MakeArray("rotation", 4);
+    rotations->SetComponent(0, 0, 1);
+    rotations->SetComponent(1, 0, 1);
+    leaf->GetPointData()->AddArray(rotations);
+    if (valid)
+    {
+      vtkNew<vtkUnsignedCharArray> rgba;
+      rgba->SetName("color");
+      rgba->SetNumberOfComponents(4);
+      rgba->InsertNextTuple4(80, 120, 160, 64);
+      rgba->InsertNextTuple4(160, 120, 80, 192);
+      leaf->GetPointData()->AddArray(rgba);
+    }
+    return leaf;
+  };
+  vtkNew<vtkMultiBlockDataSet> blocks;
+  blocks->SetNumberOfBlocks(3);
+  blocks->SetBlock(0, makeLeaf(true));
+  blocks->SetBlock(1, makeLeaf(false));
+  blocks->SetBlock(2, makeLeaf(true));
+
+  vtkNew<ColorMapper> mapper;
+  mapper->SetInputDataObject(blocks);
+  mapper->UseKnownArraysOn();
+  // Instancing also works on WebGL2, which has no geometry shaders.
+  mapper->UseInstancingOn();
+  vtkNew<vtkTest::ErrorObserver> errors;
+  mapper->AddObserver(vtkCommand::ErrorEvent, errors);
+  vtkNew<vtkActor> actor;
+  actor->SetMapper(mapper);
+  vtkNew<vtkRenderer> renderer;
+  renderer->AddActor(actor);
+  vtkNew<vtkRenderWindow> window;
+  window->AddRenderer(renderer);
+  window->SetSize(64, 64);
+  window->Render();
+  CHECK(mapper->GetNumberOfHelpers() == 2);
+  CHECK(errors->GetNumberOfErrors() == 1);
+  CHECK(errors->CheckErrorMessage("color") == 0);
+  window->Render();
+  CHECK(mapper->GetNumberOfHelpers() == 2);
+  CHECK(!errors->GetError());
+
+  mapper->SetInputData(makeLeaf(false));
+  window->Render();
+  CHECK(mapper->GetNumberOfHelpers() == 0);
+  CHECK(errors->GetNumberOfErrors() == 1);
+  errors->Clear();
+  window->Render();
+  CHECK(!errors->GetError());
+  return EXIT_SUCCESS;
+}
+
 // WebGL2 cannot read the color buffer back.
 #if !VTK_MODULE_vtkglad_GLES3
 /**
@@ -666,6 +745,7 @@ int TestPointGaussianMapperPLYInput(int, char*[])
 {
   CHECK(TestRawInput() == EXIT_SUCCESS);
   CHECK(TestDecodedInput() == EXIT_SUCCESS);
+  CHECK(TestInvalidKnownLeaf() == EXIT_SUCCESS);
   // WebGL2 has no geometry shaders, so it only draws instanced splats.
 #if VTK_MODULE_vtkglad_GLES3
   CHECK(TestShortManualArrays(true) == EXIT_SUCCESS);

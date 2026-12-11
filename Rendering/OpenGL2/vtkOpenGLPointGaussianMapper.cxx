@@ -1660,7 +1660,8 @@ void vtkOpenGLPointGaussianMapper::Render(vtkRenderer* ren, vtkActor* actor)
         auto prepared = this->PrepareInput(pd);
         if (!prepared)
         {
-          return;
+          // PrepareInput reported the invalid arrays; draw the other leaves.
+          continue;
         }
         vtkOpenGLPointGaussianMapperHelper* helper = this->CreateHelper();
         this->CopyMapperValuesToHelper(helper);
@@ -1672,13 +1673,15 @@ void vtkOpenGLPointGaussianMapper::Render(vtkRenderer* ren, vtkActor* actor)
     else
     {
       vtkPolyData* pd = vtkPolyData::SafeDownCast(this->GetInputDataObject(0, 0));
+      // Invalid known arrays leave no helper. Still record the rebuild below so
+      // the error is reported once, not on every render.
+      vtkSmartPointer<vtkPolyData> prepared;
       if (pd && pd->GetPoints())
       {
-        auto prepared = this->PrepareInput(pd);
-        if (!prepared)
-        {
-          return;
-        }
+        prepared = this->PrepareInput(pd);
+      }
+      if (prepared)
+      {
         vtkOpenGLPointGaussianMapperHelper* helper = this->CreateHelper();
         this->CopyMapperValuesToHelper(helper);
         helper->SetInputData(prepared);

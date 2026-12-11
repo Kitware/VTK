@@ -60,7 +60,8 @@
  * Detection is per polydata leaf, so composite inputs may mix the two layouts.
  * The presence of "rot", "f_dc", or "f_rest" selects the raw PLY layout;
  * otherwise the decoded layout is expected. Missing or malformed required
- * arrays are reported as errors.
+ * arrays are reported as errors, and that leaf is not drawn; the other leaves
+ * of a composite input still are.
  *
  * @par Manual array selection (UseKnownArrays = false, the default)
  * Supply decoded attributes and configure the mapper's array settings yourself:

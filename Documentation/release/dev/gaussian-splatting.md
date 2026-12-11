@@ -34,7 +34,8 @@ sorting, and spherical harmonic color evaluation paths from F3D's
     with optional named higher-order SH arrays from SPZ.
   Both layouts automatically select anisotropic splats and direct point colors,
   and take opacity from the `color` alpha.
-  Each composite leaf is detected independently. The flag defaults to false;
+  Each composite leaf is detected independently; a leaf with missing or
+  malformed known arrays is reported and skipped. The flag defaults to false;
   when off, callers select decoded arrays through the usual mapper settings.
 - Higher-order colors use one unsigned-char array per degree: `sh_degree_1`
   (9 components), `sh_degree_2` (15 components), and `sh_degree_3` (21 components).
