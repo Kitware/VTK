@@ -27,6 +27,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <string>
 #include <vector>
 
 namespace
@@ -419,6 +420,56 @@ int TestDecodedInput()
   return EXIT_SUCCESS;
 }
 
+/**
+ * Check that manual scale and rotation arrays with fewer tuples than points are
+ * ignored with a warning instead of being read past their end, for isotropic
+ * and anisotropic splats, drawn with and without instancing.
+ */
+int TestShortManualArrays(bool instancing)
+{
+  vtkNew<vtkPoints> points;
+  for (int i = 0; i < 64; ++i)
+  {
+    points->InsertNextPoint(0, 0, i * 0.01);
+  }
+  vtkNew<vtkPolyData> input;
+  input->SetPoints(points);
+  vtkNew<vtkFloatArray> scales;
+  scales->SetName("shortScale");
+  scales->SetNumberOfComponents(3);
+  scales->InsertNextTuple3(0.1, 0.1, 0.1);
+  input->GetPointData()->AddArray(scales);
+  vtkNew<vtkFloatArray> rotations;
+  rotations->SetName("shortRotation");
+  rotations->SetNumberOfComponents(4);
+  rotations->InsertNextTuple4(1, 0, 0, 0);
+  input->GetPointData()->AddArray(rotations);
+
+  vtkNew<ColorMapper> mapper;
+  mapper->SetInputData(input);
+  mapper->SetUseInstancing(instancing);
+  mapper->SetScaleArray("shortScale");
+  mapper->SetRotationArray("shortRotation");
+  vtkNew<vtkActor> actor;
+  actor->SetMapper(mapper);
+  vtkNew<vtkRenderer> renderer;
+  renderer->AddActor(actor);
+  vtkNew<vtkRenderWindow> window;
+  window->AddRenderer(renderer);
+  window->SetSize(64, 64);
+  window->Render();
+  CHECK(mapper->HelperWarnings->HasWarningMessage("Ignoring scale array 'shortScale'"));
+  // Isotropic splats do not use the rotation array, so they do not warn about it.
+  CHECK(mapper->HelperWarnings->GetWarningMessage().find("rotation") == std::string::npos);
+  mapper->HelperWarnings->Clear();
+
+  mapper->AnisotropicOn();
+  window->Render();
+  CHECK(mapper->HelperWarnings->HasWarningMessage("Ignoring scale array 'shortScale'"));
+  CHECK(mapper->HelperWarnings->HasWarningMessage("Ignoring rotation array 'shortRotation'"));
+  return EXIT_SUCCESS;
+}
+
 // WebGL2 cannot read the color buffer back.
 #if !VTK_MODULE_vtkglad_GLES3
 /**
@@ -615,6 +666,15 @@ int TestPointGaussianMapperPLYInput(int, char*[])
 {
   CHECK(TestRawInput() == EXIT_SUCCESS);
   CHECK(TestDecodedInput() == EXIT_SUCCESS);
+  // WebGL2 has no geometry shaders, so it only draws instanced splats.
+#if VTK_MODULE_vtkglad_GLES3
+  CHECK(TestShortManualArrays(true) == EXIT_SUCCESS);
+#else
+  for (const bool instancing : { false, true })
+  {
+    CHECK(TestShortManualArrays(instancing) == EXIT_SUCCESS);
+  }
+#endif
 #if !VTK_MODULE_vtkglad_GLES3
   CHECK(TestKnownOpacityIgnoresOpacityFunction() == EXIT_SUCCESS);
   CHECK(TestOpacityArraySelection() == EXIT_SUCCESS);

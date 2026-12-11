@@ -1229,20 +1229,26 @@ void vtkOpenGLPointGaussianMapperHelper::BuildBufferObjects(
   const char* rotationArray = this->UseKnownArrays() ? "rotation" : this->Owner->GetRotationArray();
   // Known layouts carry opacity in the "color" alpha.
   const char* opacityArray = this->UseKnownArrays() ? nullptr : this->Owner->GetOpacityArray();
-  bool hasScaleArray = scaleArray && poly->GetPointData()->HasArray(scaleArray);
+  // Ignore a selected array with fewer tuples than points instead of reading past its end.
+  auto getPointArray = [this, poly](const char* role, const char* name) -> vtkDataArray*
+  {
+    vtkDataArray* array = name ? poly->GetPointData()->GetArray(name) : nullptr;
+    if (array && array->GetNumberOfTuples() < poly->GetNumberOfPoints())
+    {
+      vtkWarningMacro("Ignoring " << role << " array '" << name << "': it has "
+                                  << array->GetNumberOfTuples() << " tuples for "
+                                  << poly->GetNumberOfPoints() << " points.");
+      return nullptr;
+    }
+    return array;
+  };
+  vtkDataArray* scales = getPointArray("scale", scaleArray);
 
   this->UsingPoints = this->Owner->GetScaleFactor() == 0.0;
 
   // if we have an opacity array then get it and if we have
   // a ScalarOpacityFunction map the array through it
-  vtkDataArray* opacities = opacityArray ? poly->GetPointData()->GetArray(opacityArray) : nullptr;
-  if (opacities && opacities->GetNumberOfTuples() < poly->GetNumberOfPoints())
-  {
-    vtkWarningMacro("Ignoring opacity array '" << opacityArray << "': it has "
-                                               << opacities->GetNumberOfTuples() << " tuples for "
-                                               << poly->GetNumberOfPoints() << " points.");
-    opacities = nullptr;
-  }
+  vtkDataArray* opacities = getPointArray("opacity", opacityArray);
 
   // For vertex coloring, this sets this->Colors as side effect.
   // For texture map coloring, this sets ColorCoordinates
@@ -1287,11 +1293,9 @@ void vtkOpenGLPointGaussianMapperHelper::BuildBufferObjects(
 
   if (this->UseKnownArrays() || this->Owner->GetAnisotropic())
   {
+    this->CacheSplatAttribute("radiusMC", scales, ren, VTK_FLOAT);
     this->CacheSplatAttribute(
-      "radiusMC", poly->GetPointData()->GetArray(scaleArray), ren, VTK_FLOAT);
-
-    this->CacheSplatAttribute(
-      "rotationMC", poly->GetPointData()->GetArray(rotationArray), ren, VTK_FLOAT);
+      "rotationMC", getPointArray("rotation", rotationArray), ren, VTK_FLOAT);
   }
   else if (!this->UsingPoints)
   {
@@ -1300,14 +1304,13 @@ void vtkOpenGLPointGaussianMapperHelper::BuildBufferObjects(
     offsets->SetNumberOfTuples(numberOfPoints);
 
     vtkOpenGLPointGaussianMapperHelperSizes worker;
-    if (hasScaleArray)
+    if (scales)
     {
-      vtkDataArray* sizes = poly->GetPointData()->GetArray(scaleArray);
-      if (!vtkArrayDispatch::Dispatch::Execute(sizes, worker, offsets,
-            sizes->GetNumberOfComponents(), this->Owner->GetScaleArrayComponent(),
+      if (!vtkArrayDispatch::Dispatch::Execute(scales, worker, offsets,
+            scales->GetNumberOfComponents(), this->Owner->GetScaleArrayComponent(),
             poly->GetPoints()->GetNumberOfPoints(), this))
       {
-        worker(sizes, offsets, sizes->GetNumberOfComponents(),
+        worker(scales, offsets, scales->GetNumberOfComponents(),
           this->Owner->GetScaleArrayComponent(), poly->GetPoints()->GetNumberOfPoints(), this);
       }
     }
