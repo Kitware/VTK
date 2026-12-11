@@ -1598,11 +1598,20 @@ void vtkOpenGLPointGaussianMapper::Render(vtkRenderer* ren, vtkActor* actor)
     this->HelperUpdateTime < this->GetMTime())
   {
     // clear old helpers
+    const bool deletedHelpers = !this->Helpers.empty();
     for (auto hiter = this->Helpers.begin(); hiter != this->Helpers.end(); ++hiter)
     {
       (*hiter)->Delete();
     }
     this->Helpers.clear();
+    if (deletedHelpers)
+    {
+      // A deleted helper releases its resources in the window it was registered
+      // with, which may be another window. OSMesa and EGL do not restore this
+      // window's context in PopContext, so make it current again, as in
+      // GaussianRender, before the GL state calls below.
+      static_cast<vtkOpenGLRenderWindow*>(ren->GetRenderWindow())->MakeCurrent();
+    }
 
     // Keep decoded PLY data across mapper changes, but discard cached leaves
     // that are no longer used by the input rebuilt below.
