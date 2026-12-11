@@ -10,6 +10,8 @@
 #include "vtkOpenGLIndexBufferObject.h"
 #include "vtkOpenGLPointGaussianMapper.h"
 #include "vtkOpenGLPointGaussianMapperHelper.h"
+#include "vtkOpenGLVertexBufferObject.h"
+#include "vtkOpenGLVertexBufferObjectGroup.h"
 #include "vtkPoints.h"
 #include "vtkPolyData.h"
 #include "vtkProperty.h"
@@ -46,7 +48,22 @@ public:
   {
     auto* buffer = this->Primitives[PrimitivePoints].IBO;
     std::vector<unsigned int> order(buffer->IndexCount);
-    if (!order.empty())
+    if (order.empty())
+    {
+      return order;
+    }
+    if (auto* instanceIds = this->VBOs->GetVBO("pointIdMC"))
+    {
+      // Instanced draws read the sorted point IDs as four little-endian bytes.
+      std::vector<unsigned char> bytes(4 * order.size());
+      instanceIds->Download(bytes.data(), bytes.size());
+      for (size_t i = 0; i < order.size(); ++i)
+      {
+        order[i] = bytes[4 * i] | (bytes[4 * i + 1] << 8) | (bytes[4 * i + 2] << 16) |
+          (static_cast<unsigned int>(bytes[4 * i + 3]) << 24);
+      }
+    }
+    else
     {
       buffer->Download(order.data(), order.size());
     }
@@ -265,8 +282,15 @@ int TestDepthOrder()
       CHECK(std::is_sorted(finite.begin(), finite.end()));
     }
   }
-  if (!vtkShader::IsComputeShaderSupported())
+  // Instancing always sorts on the CPU; the geometry-shader path does so only
+  // without compute shaders.
+  for (const bool instancing : { false, true })
   {
+    if (!instancing && vtkShader::IsComputeShaderSupported())
+    {
+      continue;
+    }
+    mapper->SetUseInstancing(instancing);
     // CPU radix sorting must retain double precision, treat signed zeros as
     // equal, and break equal-depth ties by original point ID even when the
     // input Verts list is reversed. Compare both camera directions directly.
@@ -304,6 +328,7 @@ int TestDepthOrder()
       CHECK(mapper->GetOrder() == expected);
     }
   }
+  mapper->UseInstancingOff();
   return EXIT_SUCCESS;
 }
 }

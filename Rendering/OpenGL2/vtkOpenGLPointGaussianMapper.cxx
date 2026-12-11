@@ -87,7 +87,9 @@ struct vtkOpenGLPointGaussianMapperHelper::vtkInternals
   int MaxTextureSize = 0;
   std::vector<unsigned int> PointIds;
   std::vector<unsigned int> SortedIds;
+  // PointIds in ascending order, built on the first CPU sort after a rebuild.
   std::vector<unsigned int> CanonicalPointIds;
+  bool CanonicalPointIdsValid = false;
   std::vector<unsigned int> SortScratch;
   std::vector<std::uint64_t> DepthKeys;
   double LastDirection[3] = { 0.0, 0.0, 0.0 };
@@ -598,8 +600,19 @@ void vtkOpenGLPointGaussianMapperHelper::SortSplats(vtkRenderer* ren, vtkActor* 
 void vtkOpenGLPointGaussianMapperHelper::SortSplatsCPU(const double direction[3])
 {
   vtkLogScopeF(TRACE, "Gaussian CPU depth sort");
+  auto& canonical = this->Internals->CanonicalPointIds;
+  if (!this->Internals->CanonicalPointIdsValid)
+  {
+    canonical = this->Internals->PointIds;
+    // Without Verts, PointIds are 0 to n - 1 and already in order.
+    if (this->CurrentInput->GetVerts()->GetNumberOfCells())
+    {
+      std::sort(canonical.begin(), canonical.end());
+    }
+    this->Internals->CanonicalPointIdsValid = true;
+  }
   auto& ids = this->Internals->SortedIds;
-  ids = this->Internals->CanonicalPointIds;
+  ids = canonical;
   auto& scratch = this->Internals->SortScratch;
   scratch.resize(ids.size());
   auto& keys = this->Internals->DepthKeys;
@@ -1261,8 +1274,8 @@ void vtkOpenGLPointGaussianMapperHelper::BuildBufferObjects(
     this->Internals->PointIds.resize(numberOfPoints);
     std::iota(this->Internals->PointIds.begin(), this->Internals->PointIds.end(), 0);
   }
-  this->Internals->CanonicalPointIds = this->Internals->PointIds;
-  std::sort(this->Internals->CanonicalPointIds.begin(), this->Internals->CanonicalPointIds.end());
+  this->Internals->CanonicalPointIds.clear();
+  this->Internals->CanonicalPointIdsValid = false;
   this->Internals->Sorted = false;
   this->Internals->GPUIndicesPadded = false;
   if (poly->GetVerts()->GetNumberOfCells())
