@@ -949,8 +949,13 @@ void vtkOpenGLPointGaussianMapperHelper::BuildSphericalHarmonics(vtkRenderer* re
   }
   this->Internals->SphericalHarmonicsTexture->SetContext(
     static_cast<vtkOpenGLRenderWindow*>(ren->GetRenderWindow()));
-  this->Internals->SphericalHarmonicsTexture->Create2DArrayFromRaw(
-    width, height, 3, VTK_UNSIGNED_CHAR, layers, packedData.data());
+  if (!this->Internals->SphericalHarmonicsTexture->Create2DArrayFromRaw(
+        width, height, 3, VTK_UNSIGNED_CHAR, layers, packedData.data()))
+  {
+    // Without the texture, the shader would decode every coefficient as -1.
+    vtkWarningMacro("Could not create the spherical harmonics texture; drawing base colors only.");
+    this->Internals->SphericalHarmonicsDegree = 0;
+  }
 }
 
 //------------------------------------------------------------------------------
