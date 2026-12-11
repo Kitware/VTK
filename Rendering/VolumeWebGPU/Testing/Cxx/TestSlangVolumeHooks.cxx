@@ -23,7 +23,9 @@
 #include "vtkVolume.h"
 #include "vtkVolumeProperty.h"
 #include "vtkWebGPUShaderProperty.h"
+#include "vtkWebGPUVolumeRayCastMapper.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -66,6 +68,8 @@ public struct Probe : IVolumeShaderHooks
     {
         if (stage == 3)
             r.color = float4(tint * r.color.a, r.color.a);
+        if (stage == 4)
+            r.color = float4(tint, 1.f);
     }
 };
 
@@ -94,6 +98,29 @@ vtkSmartPointer<vtkImageData> Wavelet()
   source->Update();
   auto image = vtkSmartPointer<vtkImageData>::New();
   image->ShallowCopy(source->GetOutput());
+  return image;
+}
+
+/// A volume of the size of the wavelet whose scalars are 250 at the greatest x, 200 in the cells
+/// of least x, and 0 at one corner for the range of the transfer functions.
+vtkSmartPointer<vtkImageData> Step()
+{
+  auto image = vtkSmartPointer<vtkImageData>::New();
+  image->SetOrigin(-Half, -Half, -Half);
+  image->SetDimensions(2 * Half + 1, 2 * Half + 1, 2 * Half + 1);
+  image->AllocateScalars(VTK_FLOAT, 1);
+  auto* scalars = static_cast<float*>(image->GetScalarPointer());
+  for (int k = 0; k <= 2 * Half; ++k)
+  {
+    for (int j = 0; j <= 2 * Half; ++j)
+    {
+      for (int i = 0; i <= 2 * Half; ++i)
+      {
+        *scalars++ = i >= 14 ? 250.0f : 200.0f;
+      }
+    }
+  }
+  static_cast<float*>(image->GetScalarPointer())[0] = 0.0f;
   return image;
 }
 
@@ -319,6 +346,11 @@ int TestSlangVolumeHooks(int, char*[])
     const auto recolored = scene.Draw();
     check(recolored.CountLit(Background) > 0 && OnlyGreen(recolored),
       "output() changes the color of the ray");
+    scene.Set("hooks.stage", 4);
+    scene.Set("hooks.opacityScale", 0.0f);
+    check(scene.Draw().CountLit(Background) == 0,
+      "output() is not called for a ray that shows nothing");
+    scene.Set("hooks.opacityScale", 1.0f);
 
     scene.Set("hooks.stage", 1);
     scene.Mapper->SetBlendModeToIsoSurface();
@@ -360,6 +392,24 @@ int TestSlangVolumeHooks(int, char*[])
       "a texture field without a texture leaves the volume as the WGSL shaders draw it");
   }
 
+  // An intensity projection steps over the cells that cannot hold a greater scalar than one its
+  // ray is sure to reach. Here the cells that hold the greatest scalars are clipped away, and
+  // what is left is only drawn if the projection did not count on them.
+  {
+    Scene scene(Step());
+    scene.SelectProbe();
+    auto* mapper = vtkWebGPUVolumeRayCastMapper::SafeDownCast(scene.Mapper);
+    mapper->SetBlendModeToMaximumIntensity();
+    scene.Set("hooks.cut", -0.4f * Half);
+    const auto skipping = scene.Draw();
+    mapper->EmptySpaceSkippingOff();
+    const auto visiting = scene.Draw();
+    check(visiting.CountLit(Background) > 0 && DifferingFraction(visiting, skipping) <= 0.001,
+      "clip() keeps part of an intensity projection whatever the projection skips (" +
+        std::to_string(skipping.CountLit(Background)) + " of " +
+        std::to_string(visiting.CountLit(Background)) + " pixels)");
+  }
+
   // Several volumes, which the ray caster's own march draws. The hook sees which is which.
   {
     Scene scene(wavelet, true);
@@ -382,6 +432,9 @@ int TestSlangVolumeHooks(int, char*[])
     scene.Set("hooks.opacityScale", 0.0f);
     check(scene.Draw().CountLit(Background) == 0,
       "opacity() can make every sample of several volumes transparent");
+    scene.Set("hooks.stage", 4);
+    check(scene.Draw().CountLit(Background) == 0,
+      "output() is not called for a ray through several volumes that shows nothing");
 
     // One program draws both volumes, so the second cannot have types of its own.
     scene.Set("hooks.opacityScale", 1.0f);
@@ -397,6 +450,29 @@ int TestSlangVolumeHooks(int, char*[])
       "volumes of a pass that select different types warn");
     check(!scene.Messages->GetError() && DifferingFraction(tinted, conflicting) <= 0.001,
       "the types of the first volume draw every volume of the pass");
+  }
+
+  // The fields hold the values of the first volume that selects the types. When that volume
+  // leaves the pass, the next one's values take their place, even if they were set long before.
+  {
+    Scene scene(wavelet, true);
+    scene.SecondShader->SetSlangModule(Hooks);
+    scene.SecondShader->SetSlangSpecialization("IVolumeShaderHooks", "Probe");
+    auto* secondValues = scene.SecondShader->GetFragmentCustomUniforms();
+    const float green[3] = { 0.0f, 1.0f, 0.0f };
+    secondValues->SetUniform3f("hooks.tint", green);
+    secondValues->SetUniformf("hooks.cut", 1.0e9f);
+    secondValues->SetUniformf("hooks.opacityScale", 1.0f);
+    secondValues->SetUniformi("hooks.hidden", -1);
+    secondValues->SetUniformi("hooks.stage", 1);
+    scene.SelectProbe();
+    const auto firstValues = scene.Draw();
+    check(!scene.Messages->GetWarning() && !OnlyGreen(firstValues),
+      "volumes that select the same types draw with the values of the first");
+    scene.Volume->VisibilityOff();
+    const auto secondAlone = scene.Draw();
+    check(LitIn(secondAlone, true) > 0 && OnlyGreen(secondAlone),
+      "the values of the next volume are uploaded when the first leaves the pass");
   }
 
   // A module that does not compile says why, and the default types draw the volume.

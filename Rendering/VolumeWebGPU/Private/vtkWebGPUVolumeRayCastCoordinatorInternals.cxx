@@ -2680,6 +2680,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::ReleaseSlangHooks()
 {
   this->SlangRayCast = nullptr;
   this->SlangHooks.Release();
+  this->SlangHookProperty = nullptr;
   this->SlangHookBindGroupLayout = nullptr;
   this->SlangHookBindGroup = nullptr;
 }
@@ -2742,6 +2743,10 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateSlangRayCast(
     if (this->RenderToImage)
     {
       defines.emplace_back("VTK_RENDER_TO_IMAGE", "1");
+    }
+    if (customized != nullptr)
+    {
+      defines.emplace_back("VTK_VOLUME_HOOKS_SELECTED", "1");
     }
     SlangRayCastProgram program;
     std::string error;
@@ -2811,6 +2816,13 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateSlangRayCast(
     descriptor.entries = entries.data();
     this->SlangHookBindGroup =
       vtkWebGPU::BindGroup::Acquire(wgpuDeviceCreateBindGroup(device, &descriptor));
+  }
+  // The values uploaded are those of one property. Another one that selects the same types takes
+  // over the same buffers, with values that may be older than the last upload.
+  if (customized != this->SlangHookProperty)
+  {
+    this->SlangHookProperty = customized;
+    this->SlangHooks.LastUploaded = vtkTimeStamp();
   }
   this->SlangHooks.Upload(configuration, customized, reporter);
   this->SlangRayCast = &program;

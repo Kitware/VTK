@@ -15,6 +15,15 @@ import slangkit_volume;
 type_param H : IVolumeShaderHooks;
 typealias Default_IVolumeShaderHooks = DefaultVolumeShaderHooks;
 
+// The intensity projections step over the cells that cannot move the value a ray is sure to
+// reach. A clip() can take away the samples that value was counted on, so a program that is
+// compiled for a selected type visits every cell.
+#ifdef VTK_VOLUME_HOOKS_SELECTED
+static const bool HOOKS_SELECTED = true;
+#else
+static const bool HOOKS_SELECTED = false;
+#endif
+
 static const uint MAX_VOLUMES = 12u;
 static const uint MAX_LIGHTS = 6u;
 static const uint MAX_CLIP_PLANES = 6u;
@@ -1079,6 +1088,7 @@ FragmentOutput fragmentMain(float4 frag_coord : SV_Position)
     bool  compositing  = BLEND_MODE == BLEND_COMPOSITE;
     bool  skip_empty   = compositing && passHas(FLAG_SKIP_EMPTY);
     bool  skip_settled = !adaptive && passHas(FLAG_SKIP_EMPTY) && !passHas(FLAG_PER_VOLUME_BLEND) &&
+                        !HOOKS_SELECTED &&
                         (BLEND_MODE == BLEND_MAXIMUM_INTENSITY || BLEND_MODE == BLEND_MINIMUM_INTENSITY);
     bool  isosurface   = BLEND_MODE == BLEND_ISOSURFACE;
     float jitter       = passHas(FLAG_JITTER) ? jitterHash(frag_coord.xy) * globals.jitter_scale : 0.f;
@@ -1102,7 +1112,7 @@ FragmentOutput fragmentMain(float4 frag_coord : SV_Position)
         m.adaptive        = adaptive;
         m.minStepFactor   = globals.min_step_factor;
         m.maxStepFactor   = globals.max_step_factor;
-        m.skipEmpty       = passHas(FLAG_SKIP_EMPTY);
+        m.skipEmpty       = passHas(FLAG_SKIP_EMPTY) && (compositing || !HOOKS_SELECTED);
         m.emptyThreshold  = globals.empty_threshold;
         m.normalFromOpacity = volumeHas(flags, VOLUME_FLAG_NORMAL_FROM_OPACITY);
         m.averageMinimum  = globals.average_range_minimum;
@@ -1530,16 +1540,19 @@ FragmentOutput fragmentMain(float4 frag_coord : SV_Position)
             state.alpha = min(state.alpha, 1.f);
         }
 
+        // A projection that gets here kept a value. Compositing and isosurfaces cover a ray once a
+        // sample shows on it, as marchVolume() has it.
         VolumeResult r    = VolumeResult();
         r.color           = float4(state.color, state.alpha);
-        r.covered         = true;
+        r.covered         = (!compositing && !isosurface) || state.alpha > 0.f || seen_any;
         r.hit             = seen_any;
         r.tHit            = seen_t;
         r.texCoordHit     = seen_coord;
         r.visible         = id_found;
         r.tVisible        = id_t;
         r.texCoordVisible = id_coord;
-        hookBlock.hooks.output(r);
+        if (r.covered)
+            hookBlock.hooks.output(r);
         state.color = r.color.rgb;
         state.alpha = r.color.a;
     }

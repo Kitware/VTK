@@ -97,6 +97,11 @@ nothing, is used otherwise. Both marches call the type at the same points of a s
 | `lit()`     | After lighting                                                    |
 | `output()`  | Once per ray that the volumes cover, on its composited color      |
 
+`opacity()`, `color()` and `lit()` run where a sample is classified: when compositing, on an
+isosurface and on a slice. The intensity projections and the additive and average blend modes
+call `clip()` and `output()` only. The opacity of a label of a label map does not pass through
+`opacity()`.
+
 `marchVolume` takes the type as an argument. The WGSL-shaped march calls it through
 `hookSample()`, `hookOpacity()` and `classify()`: with independent components `opacity()` runs
 once per component, and `color()` and `lit()` once on the color the components blend into.
@@ -108,13 +113,16 @@ textures and samplers in the same group, set with `SetSlangTexture`. A type with
 second group. The pass keeps one compiled program per module, set of types and output kind, and
 the pipeline key holds the program and the layout of the group.
 
-One program draws every volume of the pass, so the types of the first volume that selects any
-apply to all of them; the pass warns once when two volumes select different ones.
+One program draws every volume of the pass, so the types of the first volume that selects any,
+with the values of that volume's shader property, apply to all of them; the pass warns once when
+two volumes select different types.
 `VolumeSample::volume` is the index of the volume in the pass. A module or type that does not
 compile reports an error through that volume's mapper and the default types are used. A texture
 field without a texture warns, and the frame is drawn with the WGSL shaders. The cell
 classification program takes no customization, so the cells that the transfer functions empty are
-skipped before any hook runs.
+skipped before any hook runs. The program of a selected type is compiled with
+`VTK_VOLUME_HOOKS_SELECTED`, which turns off the cell skipping of the maximum and minimum
+intensity projections: their bound counts on samples that `clip()` may hide.
 
 The vertex stage draws the world space box that bounds every input, keeping the
 faces that point away from the camera so that one ray is cast per covered pixel

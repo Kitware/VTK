@@ -110,7 +110,9 @@
  * IVolumeShaderHooks (module slangkit_volume, fields under `hooks.`), whose methods run on the
  * samples of a ray: clip() before a sample is read, opacity() after the opacity transfer function,
  * color() after the color transfer function, lit() after lighting, and output() once on the color
- * of the ray. Each is a no-op unless overridden:
+ * of a ray that the volumes cover. opacity(), color() and lit() run when compositing, on
+ * isosurfaces and on slices; the other blend modes call clip() and output() only. Each is a no-op
+ * unless overridden:
  *
  * \code{.cpp}
  * auto* prop = vtkWebGPUShaderProperty::SafeDownCast(volume->GetShaderProperty());
@@ -126,7 +128,8 @@
  * \endcode
  *
  * One program draws every volume of a render pass, so the types of the first volume that selects
- * any are used for all of them, with a warning when two volumes select different ones. A hook
+ * any, with that volume's values, are used for all of them, with a warning when two volumes select
+ * different types. A hook
  * tells the volumes apart by VolumeSample::volume.
  */
 

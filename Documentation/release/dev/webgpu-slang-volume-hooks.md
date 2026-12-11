@@ -13,6 +13,10 @@ calls it on the samples it takes. Each method does nothing unless it is overridd
 | `lit()`     | After lighting                                                    | `color`        |
 | `output()`  | Once per ray that the volumes cover                               | the ray's color |
 
+`opacity()`, `color()` and `lit()` run where samples are classified: in the composite blend mode,
+on isosurfaces and on slices. The intensity projections and the additive and average blend modes
+call `clip()` and `output()` only.
+
 The first four take a `VolumeSample`: the index of the volume in the pass, the texture and world
 coordinates of the sample, its distance along the ray and the step, the values read, the
 normalized scalar, the gradient when the march computed one, and the color and opacity so far.
@@ -37,14 +41,16 @@ Fields of the type are set as fragment custom uniforms named `hooks.<field>`, an
 with `SetSlangTexture("hooks.<field>", texture)`, as for the polydata mappers. Selecting a module
 or a type turns the Slang ray caster on for the pass.
 
-One program draws every volume of a pass, so the types of the first volume that selects any are
-used for all of them, and the mapper warns when two volumes select different ones. A hook tells
-the volumes apart by `VolumeSample::volume`.
+One program draws every volume of a pass, so the types of the first volume that selects any, with
+that volume's values for their fields, are used for all of them. The mapper warns when two volumes
+select different types. A hook tells the volumes apart by `VolumeSample::volume`.
 
 A module or type that does not compile reports an error and the volumes are drawn with the default
 types. A texture field without a texture warns and the pass uses its WGSL shaders. The ray caster
 takes `IVolumeShaderHooks` only: a type selected for another interface warns and is ignored.
 Empty space skipping leaves out the cells that the transfer functions empty before any hook runs,
-so `opacity()` cannot make those visible.
+so `opacity()` cannot make those visible. A maximum or minimum intensity projection with a
+selected type visits every cell, since `clip()` may hide the samples that its skipping counts
+on.
 
 This needs a SlangKit that has `IVolumeShaderHooks` (`kVolumeInterfaceVersion` 2).

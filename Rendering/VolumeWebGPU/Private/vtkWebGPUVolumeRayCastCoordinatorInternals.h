@@ -275,12 +275,15 @@ private:
 
     bool operator<(const PipelineKey& other) const
     {
+      // Pointers to unrelated objects only have an order through their addresses.
+      const auto program = reinterpret_cast<std::uintptr_t>(this->SlangProgram);
+      const auto otherProgram = reinterpret_cast<std::uintptr_t>(other.SlangProgram);
       return std::tie(this->ColorFormat, this->RenderToImage, this->VolumeCount, this->BlendMode,
                this->PassFeatures, this->VolumeFeatures, this->ComponentLimit, this->PoolKind,
-               this->WholeVolume, this->SlangProgram, this->SlangHookLayout) <
+               this->WholeVolume, program, this->SlangHookLayout) <
         std::tie(other.ColorFormat, other.RenderToImage, other.VolumeCount, other.BlendMode,
           other.PassFeatures, other.VolumeFeatures, other.ComponentLimit, other.PoolKind,
-          other.WholeVolume, other.SlangProgram, other.SlangHookLayout);
+          other.WholeVolume, otherProgram, other.SlangHookLayout);
     }
   };
   /// What this frame needs of its pipeline, worked out with the uniforms.
@@ -312,6 +315,8 @@ private:
   /// The fields of the Slang types that a volume's shader property selects, bound as a group of
   /// their own after the pass's.
   vtkWebGPUSlangParameterBlocks SlangHooks;
+  /// The shader property whose values the fields hold. Only compared, never dereferenced.
+  const void* SlangHookProperty = nullptr;
   vtkWebGPU::BindGroupLayout SlangHookBindGroupLayout;
   vtkWebGPU::BindGroup SlangHookBindGroup;
 
