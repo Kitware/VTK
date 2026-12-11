@@ -8,8 +8,10 @@ set(tests_with_baseline
   TestAnariWindowResize
 )
 
-# Switching ANARI libraries only has to avoid crashing, so there is no baseline.
+# Switching ANARI libraries only has to avoid crashing and a selection is
+# checked against the data, so there is no baseline.
 set(tests_without_baseline
+  TestAnariHardwareSelection
   TestAnariLibrarySwitch
 )
 

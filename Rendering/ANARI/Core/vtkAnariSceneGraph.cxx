@@ -20,6 +20,10 @@
 #include "vtkAbstractVolumeMapper.h"
 #include "vtkCamera.h"
 #include "vtkColorTransferFunction.h"
+#include "vtkDataArray.h"
+#include "vtkDataObject.h"
+#include "vtkHardwareSelector.h"
+#include "vtkIdTypeArray.h"
 #include "vtkInformation.h"
 #include "vtkInformationIntegerKey.h"
 #include "vtkInformationKey.h"
@@ -29,6 +33,7 @@
 #include "vtkLightCollection.h"
 #include "vtkMapper.h"
 #include "vtkObjectFactory.h"
+#include "vtkProp.h"
 #include "vtkRenderMaterialLibrary.h"
 #include "vtkRenderWindow.h"
 #include "vtkRenderer.h"
@@ -36,7 +41,9 @@
 #include "vtkTexture.h"
 #include "vtkWeakPointer.h"
 
+#include <algorithm>
 #include <cmath>
+#include <map>
 #include <vector>
 
 VTK_ABI_NAMESPACE_BEGIN
@@ -69,10 +76,28 @@ public:
   vtkAnariSceneGraphInternals(vtkAnariSceneGraph*);
   ~vtkAnariSceneGraphInternals();
 
+  struct SelectionTarget
+  {
+    vtkWeakPointer<vtkProp> Prop;
+    vtkAnariSceneGraph::SelectionInfo Info;
+    bool HasCells{ true };
+  };
+
+  uint32_t AddSelectionTarget(const vtkAnariSceneGraph::SelectionInfo& info, bool hasCells)
+  {
+    this->SelectionTargets.push_back({ info.Prop, info, hasCells });
+    return static_cast<uint32_t>(this->SelectionTargets.size());
+  }
+
   vtkAnariSceneGraph* Owner{ nullptr };
 
   std::vector<uint8_t> ColorBuffer;
   std::vector<float> DepthBuffer;
+  std::vector<uint32_t> ObjectIdBuffer;
+  std::vector<uint32_t> PrimitiveIdBuffer;
+  std::vector<uint8_t> SelectionBuffer;
+  std::vector<SelectionTarget> SelectionTargets;
+  bool IdChannelsRequested{ false };
 
   int ImageX;
   int ImageY;
@@ -435,6 +460,160 @@ void vtkAnariSceneGraph::CopyAnariFrameBufferData()
   }
 
   anari::unmap(anariDevice, anariFrame, "channel.depth");
+
+  this->Internal->ObjectIdBuffer.clear();
+  this->Internal->PrimitiveIdBuffer.clear();
+  if (this->Internal->IdChannelsRequested)
+  {
+    auto objectIds = anari::map<uint32_t>(anariDevice, anariFrame, "channel.objectId");
+    auto primitiveIds = anari::map<uint32_t>(anariDevice, anariFrame, "channel.primitiveId");
+    if (objectIds.data != nullptr && primitiveIds.data != nullptr &&
+      objectIds.pixelType == ANARI_UINT32 && primitiveIds.pixelType == ANARI_UINT32)
+    {
+      this->Internal->ObjectIdBuffer.assign(objectIds.data, objectIds.data + totalSize);
+      this->Internal->PrimitiveIdBuffer.assign(primitiveIds.data, primitiveIds.data + totalSize);
+    }
+    else
+    {
+      vtkWarningMacro(<< "Id buffers are not available");
+    }
+    anari::unmap(anariDevice, anariFrame, "channel.objectId");
+    anari::unmap(anariDevice, anariFrame, "channel.primitiveId");
+  }
+}
+
+//----------------------------------------------------------------------------
+bool vtkAnariSceneGraph::RequestAnariIdChannels()
+{
+  if (this->Internal->IdChannelsRequested)
+  {
+    return true;
+  }
+
+  const auto& extensions = this->GetDevice()->GetExtensions();
+  if (!extensions.ANARI_KHR_FRAME_CHANNEL_OBJECT_ID ||
+    !extensions.ANARI_KHR_FRAME_CHANNEL_PRIMITIVE_ID)
+  {
+    this->WarningMacroOnce(
+      this, "does not render object and primitive ids, which hardware selection needs.");
+    return false;
+  }
+
+  auto anariDevice = this->GetDevice()->GetHandle();
+  auto anariFrame = this->Internal->AnariFrame;
+  anari::setParameter(anariDevice, anariFrame, "channel.objectId", ANARI_UINT32);
+  anari::setParameter(anariDevice, anariFrame, "channel.primitiveId", ANARI_UINT32);
+  anari::commitParameters(anariDevice, anariFrame);
+  this->Internal->IdChannelsRequested = true;
+  return true;
+}
+
+//----------------------------------------------------------------------------
+bool vtkAnariSceneGraph::RenderSelectionBuffer(
+  vtkHardwareSelector* selector, vtkProp** propArray, int propArrayCount)
+{
+  const size_t numPixels = static_cast<size_t>(this->Size[0]) * this->Size[1];
+  auto& buffer = this->Internal->SelectionBuffer;
+  buffer.assign(numPixels * 4, 0);
+  for (size_t i = 0; i < numPixels; i++)
+  {
+    buffer[i * 4 + 3] = 255;
+  }
+
+  const std::map<vtkProp*, int> propIds = selector->RegisterProps(propArray, propArrayCount);
+
+  const auto& objectIds = this->Internal->ObjectIdBuffer;
+  const auto& primitiveIds = this->Internal->PrimitiveIdBuffer;
+  if (objectIds.size() != numPixels || primitiveIds.size() != numPixels)
+  {
+    return false;
+  }
+  if (selector->GetFieldAssociation() == vtkDataObject::FIELD_ASSOCIATION_POINTS &&
+    !selector->GetActorPassOnly())
+  {
+    this->WarningMacroOnce(this, "does not identify points, the selection of points is empty.");
+    return false;
+  }
+
+  const int pass = selector->GetCurrentPass();
+  const auto& targets = this->Internal->SelectionTargets;
+  const vtkAnariSceneGraphInternals::SelectionTarget* target = nullptr;
+  uint32_t targetId = 0;
+  int propId = -1;
+  vtkIdType maximumCell = 0;
+  for (size_t i = 0; i < numPixels; i++)
+  {
+    if (objectIds[i] != targetId)
+    {
+      targetId = objectIds[i];
+      target = nullptr;
+      if (targetId >= 1 && targetId <= targets.size())
+      {
+        auto found = propIds.find(targets[targetId - 1].Prop.GetPointer());
+        if (found != propIds.end())
+        {
+          target = &targets[targetId - 1];
+          propId = found->second;
+        }
+      }
+    }
+    if (!target)
+    {
+      continue;
+    }
+
+    const auto& info = target->Info;
+    vtkIdType cell = 0;
+    if (target->HasCells)
+    {
+      cell = primitiveIds[i];
+      if (info.Cells && primitiveIds[i] < info.Cells->size())
+      {
+        cell = (*info.Cells)[primitiveIds[i]];
+      }
+      cell += info.CellOffset;
+    }
+
+    vtkIdType value = 0;
+    switch (pass)
+    {
+      case vtkHardwareSelector::ACTOR_PASS:
+        value = propId + 1;
+        break;
+      case vtkHardwareSelector::COMPOSITE_INDEX_PASS:
+        value = info.CompositeIndex;
+        if (info.CompositeIds && cell < info.CompositeIds->GetNumberOfTuples())
+        {
+          value = static_cast<vtkIdType>(info.CompositeIds->GetComponent(cell, 0));
+        }
+        break;
+      case vtkHardwareSelector::PROCESS_PASS:
+        value = selector->GetProcessID() + 1;
+        break;
+      case vtkHardwareSelector::CELL_ID_LOW24:
+      case vtkHardwareSelector::CELL_ID_HIGH24:
+        if (info.CellIds && cell < info.CellIds->GetNumberOfTuples())
+        {
+          cell = info.CellIds->GetValue(cell);
+        }
+        maximumCell = std::max(maximumCell, cell);
+        value = pass == vtkHardwareSelector::CELL_ID_LOW24 ? cell : cell >> 24;
+        break;
+      default:
+        break;
+    }
+    buffer[i * 4] = value & 0xff;
+    buffer[i * 4 + 1] = (value >> 8) & 0xff;
+    buffer[i * 4 + 2] = (value >> 16) & 0xff;
+  }
+  selector->UpdateMaximumCellId(maximumCell);
+  return true;
+}
+
+//------------------------------------------------------------------------------
+const unsigned char* vtkAnariSceneGraph::GetSelectionBuffer()
+{
+  return this->Internal->SelectionBuffer.data();
 }
 
 //----------------------------------------------------------------------------
@@ -499,8 +678,16 @@ void vtkAnariSceneGraph::AddLight(anari::Light light)
 //----------------------------------------------------------------------------
 void vtkAnariSceneGraph::AddSurface(anari::Surface surface)
 {
+  this->AddSurface(surface, SelectionInfo());
+}
+
+//----------------------------------------------------------------------------
+void vtkAnariSceneGraph::AddSurface(anari::Surface surface, const SelectionInfo& selectionInfo)
+{
   if (surface != nullptr)
   {
+    const uint32_t id = this->Internal->AddSelectionTarget(selectionInfo, true);
+    anari::setParameter(this->GetDevice()->GetHandle(), surface, "id", id);
     this->Internal->AnariSurfaces.push_back(surface);
   }
 }
@@ -508,8 +695,18 @@ void vtkAnariSceneGraph::AddSurface(anari::Surface surface)
 //----------------------------------------------------------------------------
 void vtkAnariSceneGraph::AddVolume(anari::Volume volume)
 {
+  this->AddVolume(volume, nullptr);
+}
+
+//----------------------------------------------------------------------------
+void vtkAnariSceneGraph::AddVolume(anari::Volume volume, vtkProp* prop)
+{
   if (volume != nullptr)
   {
+    SelectionInfo selectionInfo;
+    selectionInfo.Prop = prop;
+    const uint32_t id = this->Internal->AddSelectionTarget(selectionInfo, false);
+    anari::setParameter(this->GetDevice()->GetHandle(), volume, "id", id);
     this->Internal->AnariVolumes.emplace_back(volume);
   }
 }
@@ -531,6 +728,7 @@ void vtkAnariSceneGraph::Traverse(int operation)
       this->Internal->AnariLights.clear();
       this->Internal->AnariVolumes.clear();
       this->Internal->AnariSurfaces.clear();
+      this->Internal->SelectionTargets.clear();
       for (auto val : this->Children)
       {
         val->Traverse(operation);
@@ -618,7 +816,8 @@ void vtkAnariSceneGraph::Render(bool prepass)
   // Render frame
   auto anariDevice = this->GetDevice()->GetHandle();
   auto anariFrame = this->Internal->AnariFrame;
-  int accumulationCount = this->GetAccumulationCount(ren);
+  const bool selecting = ren->GetSelector() != nullptr && this->RequestAnariIdChannels();
+  int accumulationCount = selecting ? 1 : this->GetAccumulationCount(ren);
   for (int i = 0; i < accumulationCount; i++)
   {
     anari::render(anariDevice, anariFrame);

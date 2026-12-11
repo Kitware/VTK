@@ -179,7 +179,8 @@ void vtkAnariCompositePolyDataMapperNode::SynchronizeBlock(
 
       double color[3] = { aColor.GetRed() * dColor.GetRed(), aColor.GetGreen() * dColor.GetGreen(),
         aColor.GetBlue() * dColor.GetBlue() };
-      this->AnariRenderPoly(aNode, ds, color, this->BlockState.Opacity.top(), material);
+      this->AnariRenderPoly(
+        aNode, ds, color, this->BlockState.Opacity.top(), material, flat_index - 1);
     }
   }
 

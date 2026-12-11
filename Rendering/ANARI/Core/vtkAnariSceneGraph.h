@@ -23,8 +23,12 @@
 
 #include "vtkRendererNode.h"
 #include "vtkRenderingAnariCoreModule.h" // For export macro
+#include "vtkSmartPointer.h"             // For vtkSmartPointer
 
 #include <anari/anari_cpp.hpp> // For ANARI handles
+
+#include <memory> // For std::shared_ptr
+#include <vector> // For std::vector
 
 VTK_ABI_NAMESPACE_BEGIN
 
@@ -34,6 +38,10 @@ class vtkInformationObjectBaseKey;
 class vtkInformationStringKey;
 class vtkInformationDoubleVectorKey;
 class vtkAnariSceneGraphInternals;
+class vtkDataArray;
+class vtkHardwareSelector;
+class vtkIdTypeArray;
+class vtkProp;
 class vtkRenderer;
 class vtkAnariRenderer;
 class vtkAnariDevice;
@@ -117,11 +125,58 @@ public:
   void AddSurface(anari::Surface);
 
   /**
+   * What a hardware selection reports for the pixels of a surface.
+   */
+  struct SelectionInfo
+  {
+    /**
+     * The prop the surface draws.
+     */
+    vtkProp* Prop = nullptr;
+
+    /**
+     * The flat index of the block the surface draws.
+     */
+    unsigned int CompositeIndex = 0;
+
+    ///@{
+    /**
+     * The cell of a primitive is its entry in Cells plus CellOffset, or its
+     * index plus CellOffset when Cells is null.
+     */
+    std::shared_ptr<const std::vector<unsigned int>> Cells;
+    vtkIdType CellOffset = 0;
+    ///@}
+
+    ///@{
+    /**
+     * Arrays of the cell data that hold the id and the composite index to
+     * report for each cell, in place of the ones above. See
+     * vtkPolyDataMapper::SetCellIdArrayName() and SetCompositeIdArrayName().
+     */
+    vtkSmartPointer<vtkIdTypeArray> CellIds;
+    vtkSmartPointer<vtkDataArray> CompositeIds;
+    ///@}
+  };
+
+  /**
+   * Add an ANARISurface to the world along with what a hardware selection
+   * reports for its pixels.
+   */
+  void AddSurface(anari::Surface, const SelectionInfo& selectionInfo);
+
+  /**
    * Accessed by the AnariVolumeMapperNode to add Volumes to the world.
    * Volumes in ANARI represent volumetric objects (complementing surfaces),
    * enscapsulating spatial data as well as appearance information.
    */
   void AddVolume(anari::Volume);
+
+  /**
+   * Add an ANARIVolume to the world along with the prop it draws, which is
+   * what a hardware selection reports for its pixels.
+   */
+  void AddVolume(anari::Volume, vtkProp* prop);
 
   /**
    * Accessed by the AnariCameraNode to set the ANARICamera on the ANARIFrame.
@@ -156,6 +211,28 @@ public:
    * Get the last rendered ZBuffer
    */
   virtual const float* GetZBuffer();
+
+  ///@{
+  /**
+   * Hardware selection. While the renderer has a selector, a frame also
+   * renders the ids of the surfaces and volumes it shows, which needs the
+   * ANARI_KHR_FRAME_CHANNEL_OBJECT_ID and ANARI_KHR_FRAME_CHANNEL_PRIMITIVE_ID
+   * extensions.
+   *
+   * RenderSelectionBuffer() registers the props of \c propArray with
+   * \c selector and draws, from the ids of the last frame, the buffer the
+   * selector expects of its current pass. It returns false, with nothing
+   * drawn in the buffer, when the ids are not available. The selection reports
+   * props, blocks and cells. Points are not identified, so a selection of
+   * points is empty.
+   *
+   * GetSelectionBuffer() returns that buffer. It is laid out as the color
+   * buffer is.
+   */
+  bool RenderSelectionBuffer(
+    vtkHardwareSelector* selector, vtkProp** propArray, int propArrayCount);
+  const unsigned char* GetSelectionBuffer();
+  ///@}
 
   // if you want to traverse your children in a specific order
   // or way override this method
@@ -222,6 +299,7 @@ protected:
   void UpdateAnariSurfaces();
   void UpdateAnariVolumes();
   void CopyAnariFrameBufferData();
+  bool RequestAnariIdChannels();
   void DebugOutputWorldBounds();
   void ResetReservedPropIds();
 

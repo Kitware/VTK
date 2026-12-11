@@ -14,6 +14,7 @@
 #include "vtkDataArray.h"
 #include "vtkDataSetSurfaceFilter.h"
 #include "vtkFloatArray.h"
+#include "vtkIdTypeArray.h"
 #include "vtkImageData.h"
 #include "vtkInformation.h"
 #include "vtkMapper.h"
@@ -39,6 +40,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -167,7 +169,8 @@ public:
   void RenderSurfaces(anari::Sampler, vtkActor*, vtkPolyData*, std::vector<vec3>&,
     std::vector<uint32_t>&, bool, double, double, vtkDataArray*, vtkPiecewiseFunction*,
     std::vector<vec2>&, std::vector<vec2>&, std::vector<vec4>&, AttributeArrayCollection&,
-    vtkPolyDataMapperNode::vtkPDConnectivity& conn, int);
+    vtkPolyDataMapperNode::vtkPDConnectivity& conn, int, const std::vector<unsigned int>&,
+    vtkIdType);
 
   /**
    * Create an ANARI surface with a geometry consisting of individual spheres, each
@@ -286,6 +289,14 @@ public:
   bool IsPhysicallyBased(const std::string& implName) const;
 
   /**
+   * Keep a surface along with the cell of each of its primitives, which a
+   * hardware selection reports. The cells are in \c reverse, one entry per
+   * index of a primitive, and count from \c cellOffset.
+   */
+  void AddSurface(
+    anari::Surface, const std::vector<unsigned int>& reverse, size_t stride, vtkIdType cellOffset);
+
+  /**
    * Send surfaces to the renderer.
    */
   void RenderSurfaceModels();
@@ -305,6 +316,10 @@ public:
   vtkAnariSceneGraph* AnariRendererNode{ nullptr };
 
   std::vector<anari::Surface> Surfaces;
+  std::vector<vtkAnariSceneGraph::SelectionInfo> SelectionInfos;
+
+  // What a hardware selection reports for the surfaces of the dataset being rendered.
+  vtkAnariSceneGraph::SelectionInfo DataSelectionInfo;
 
   double DataTimeStep = std::numeric_limits<double>::quiet_NaN();
   std::string ActorName;
@@ -345,6 +360,34 @@ vtkAnariPolyDataMapperNodeInternals::~vtkAnariPolyDataMapperNodeInternals()
 }
 
 //----------------------------------------------------------------------------
+void vtkAnariPolyDataMapperNodeInternals::AddSurface(anari::Surface surface,
+  const std::vector<unsigned int>& reverse, size_t stride, vtkIdType cellOffset)
+{
+  vtkAnariSceneGraph::SelectionInfo info = this->DataSelectionInfo;
+  if (surface != nullptr && this->InheritInterface->GetBaseUpdateResponsibility().Indices)
+  {
+    info.CellOffset = cellOffset;
+    const size_t numPrimitives = reverse.size() / stride;
+    size_t first = 0;
+    while (first < numPrimitives && reverse[first * stride] == first)
+    {
+      first++;
+    }
+    if (first < numPrimitives)
+    {
+      auto primitiveCells = std::make_shared<std::vector<unsigned int>>(numPrimitives);
+      for (size_t i = 0; i < numPrimitives; i++)
+      {
+        (*primitiveCells)[i] = reverse[i * stride];
+      }
+      info.Cells = primitiveCells;
+    }
+  }
+  this->Surfaces.emplace_back(surface);
+  this->SelectionInfos.emplace_back(info);
+}
+
+//----------------------------------------------------------------------------
 void vtkAnariPolyDataMapperNodeInternals::RenderSurfaceModels()
 {
   if (this->AnariRendererNode == nullptr)
@@ -352,9 +395,9 @@ void vtkAnariPolyDataMapperNodeInternals::RenderSurfaceModels()
     return;
   }
 
-  for (auto s : this->Surfaces)
+  for (size_t i = 0; i < this->Surfaces.size(); i++)
   {
-    this->AnariRendererNode->AddSurface(s);
+    this->AnariRendererNode->AddSurface(this->Surfaces[i], this->SelectionInfos[i]);
   }
 }
 
@@ -371,6 +414,7 @@ void vtkAnariPolyDataMapperNodeInternals::ClearSurfaces()
     anari::release(this->AnariDevice->GetHandle(), surface);
   }
   this->Surfaces.clear();
+  this->SelectionInfos.clear();
 }
 
 //----------------------------------------------------------------------------
@@ -1518,7 +1562,7 @@ void vtkAnariPolyDataMapperNodeInternals::RenderSurfaces(anari::Sampler anariSam
   vtkDataArray* scaleArray, vtkPiecewiseFunction* scaleFunction, std::vector<vec2>& textureCoords,
   std::vector<vec2>& pointValueTextureCoords, std::vector<vec4>& pointColors,
   AttributeArrayCollection& attributeArrays, vtkPolyDataMapperNode::vtkPDConnectivity& conn,
-  int cellFlag)
+  int cellFlag, const std::vector<unsigned int>& reverse, vtkIdType cellOffset)
 {
   vtkAnariProfiling startProfiling("VTKAPDMNInternals::RenderSurfaces", vtkAnariProfiling::LIME);
   vtkProperty* property = actor->GetProperty();
@@ -1540,19 +1584,21 @@ void vtkAnariPolyDataMapperNodeInternals::RenderSurfaces(anari::Sampler anariSam
 
       if (anariSurface != nullptr)
       {
-        this->Surfaces.emplace_back(anariSurface);
+        this->AddSurface(anariSurface, reverse, 1, cellOffset);
       }
       break;
     }
     case VTK_WIREFRAME:
     {
       anari::Surface anariSurface = nullptr;
+      size_t stride = 1;
 
       if (this->AnariDevice->GetExtensions().ANARI_KHR_GEOMETRY_CYLINDER)
       {
         anariSurface = this->RenderAsCylinders(anariSampler, property, poly, vertices, indexArray,
           lineWidth, scaleArray, scaleFunction, textureCoords, pointValueTextureCoords, pointColors,
           attributeArrays, cellFlag);
+        stride = 2;
       }
       else if (this->AnariDevice->GetExtensions().ANARI_KHR_GEOMETRY_CURVE)
       {
@@ -1563,7 +1609,7 @@ void vtkAnariPolyDataMapperNodeInternals::RenderSurfaces(anari::Sampler anariSam
 
       if (anariSurface != nullptr)
       {
-        this->Surfaces.emplace_back(anariSurface);
+        this->AddSurface(anariSurface, reverse, stride, cellOffset);
       }
       break;
     }
@@ -1593,7 +1639,8 @@ void vtkAnariPolyDataMapperNodeInternals::RenderSurfaces(anari::Sampler anariSam
 
         if (anariSurface != nullptr)
         {
-          this->Surfaces.emplace_back(anariSurface);
+          this->AddSurface(anariSurface,
+            isTriangleIndex ? conn.triangle_reverse : conn.strip_reverse, 2, cellOffset);
         }
       }
 
@@ -1631,7 +1678,7 @@ void vtkAnariPolyDataMapperNodeInternals::RenderSurfaces(anari::Sampler anariSam
 
       if (anariSurface != nullptr)
       {
-        this->Surfaces.emplace_back(anariSurface);
+        this->AddSurface(anariSurface, reverse, 3, cellOffset);
       }
     }
   }
@@ -2667,12 +2714,31 @@ void vtkAnariPolyDataMapperNode::Invalidate(bool prepass)
 //----------------------------------------------------------------------------
 void vtkAnariPolyDataMapperNode::AnariRenderPoly(vtkAnariActorNode* const anariActorNode,
   vtkPolyData* const poly, double* const diffuse, const double opacity,
-  const std::string& materialName)
+  const std::string& materialName, unsigned int compositeIndex)
 {
   vtkAnariProfiling startProfiling("VTKAPDMN::AnariRenderPoly", vtkAnariProfiling::GREEN);
 
   vtkActor* actor = vtkActor::SafeDownCast(anariActorNode->GetRenderable());
   vtkProperty* property = actor->GetProperty();
+
+  auto& selectionInfo = this->Internal->DataSelectionInfo;
+  selectionInfo = vtkAnariSceneGraph::SelectionInfo();
+  selectionInfo.Prop = actor;
+  selectionInfo.CompositeIndex = compositeIndex;
+  if (auto* polyDataMapper = vtkPolyDataMapper::SafeDownCast(actor->GetMapper()))
+  {
+    vtkCellData* cellData = poly->GetCellData();
+    if (const char* name = polyDataMapper->GetCellIdArrayName())
+    {
+      selectionInfo.CellIds = vtkArrayDownCast<vtkIdTypeArray>(cellData->GetArray(name));
+    }
+    const char* name = polyDataMapper->GetCompositeIdArrayName();
+    vtkDataArray* compositeIds = name ? cellData->GetArray(name) : nullptr;
+    if (compositeIds && compositeIds->GetDataType() == VTK_UNSIGNED_INT)
+    {
+      selectionInfo.CompositeIds = compositeIds;
+    }
+  }
 
   if (diffuse)
   {
@@ -3019,12 +3085,17 @@ void vtkAnariPolyDataMapperNode::AnariRenderPoly(vtkAnariActorNode* const anariA
         pointValueTextureCoords, pointColors, attributeArrays, cellFlag);
     }
 
-    this->Internal->Surfaces.emplace_back(anariSurface);
+    this->Internal->AddSurface(anariSurface, conn.vertex_reverse, 1, 0);
   }
+
+  const vtkIdType lineOffset = poly->GetNumberOfVerts();
+  const vtkIdType polyOffset = lineOffset + poly->GetNumberOfLines();
+  const vtkIdType stripOffset = polyOffset + poly->GetNumberOfPolys();
 
   if (!conn.line_index.empty())
   {
     anari::Surface anariSurface = nullptr;
+    size_t stride = 1;
 
     if (connRepresentation == VTK_POINTS)
     {
@@ -3046,6 +3117,7 @@ void vtkAnariPolyDataMapperNode::AnariRenderPoly(vtkAnariActorNode* const anariA
         anariSurface = this->Internal->RenderAsCylinders(anariSampler, property, poly, vertices,
           conn.line_index, lineWidth, scaleArray, scaleFunction, cellValueTextureCoords,
           pointValueTextureCoords, pointColors, attributeArrays, cellFlag);
+        stride = 2;
       }
       else if (anariDeviceExtensions.ANARI_KHR_GEOMETRY_CURVE)
       {
@@ -3057,7 +3129,7 @@ void vtkAnariPolyDataMapperNode::AnariRenderPoly(vtkAnariActorNode* const anariA
       }
     }
 
-    this->Internal->Surfaces.emplace_back(anariSurface);
+    this->Internal->AddSurface(anariSurface, conn.line_reverse, stride, lineOffset);
   }
 
   vtkPolyDataMapperNode::vtkPDConnectivity conn2;
@@ -3069,7 +3141,8 @@ void vtkAnariPolyDataMapperNode::AnariRenderPoly(vtkAnariActorNode* const anariA
       "albedoTex", "attribute0", anariSamplerInTransform, tmpAlbedoTex);
     this->Internal->RenderSurfaces(anariSampler, actor, poly, vertices, conn.triangle_index, true,
       pointSize, lineWidth, scaleArray, scaleFunction, cellValueTextureCoords,
-      pointValueTextureCoords, pointColors, attributeArrays, conn2, cellFlag);
+      pointValueTextureCoords, pointColors, attributeArrays, conn2, cellFlag, conn.triangle_reverse,
+      polyOffset);
   }
 
   if (!conn.strip_index.empty())
@@ -3078,7 +3151,8 @@ void vtkAnariPolyDataMapperNode::AnariRenderPoly(vtkAnariActorNode* const anariA
       "albedoTex", "attribute0", anariSamplerInTransform, tmpAlbedoTex);
     this->Internal->RenderSurfaces(anariSampler, actor, poly, vertices, conn.strip_index, false,
       pointSize, lineWidth, scaleArray, scaleFunction, cellValueTextureCoords,
-      pointValueTextureCoords, pointColors, attributeArrays, conn2, cellFlag);
+      pointValueTextureCoords, pointColors, attributeArrays, conn2, cellFlag, conn.strip_reverse,
+      stripOffset);
   }
 }
 

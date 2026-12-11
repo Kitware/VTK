@@ -4,6 +4,7 @@
 #include "vtkAnariPass.h"
 
 #include "vtkCamera.h"
+#include "vtkHardwareSelector.h"
 #include "vtkObjectFactory.h"
 #include "vtkOpenGLFramebufferObject.h"
 #include "vtkOpenGLQuadHelper.h"
@@ -60,6 +61,23 @@ void vtkAnariPass::Render(const vtkRenderState* states)
     vtkWindow* renderWindow = renderer->GetRenderWindow();
     renderWindow->GetTileViewport(frameInfo.TileViewport);
     renderWindow->GetTileScale(frameInfo.TileScale);
+  }
+
+  if (vtkHardwareSelector* selector = renderer->GetSelector())
+  {
+    // The first pass of a selection renders the ids that every pass draws its buffer from.
+    if (selector->GetCurrentPass() == vtkHardwareSelector::ACTOR_PASS || !this->SceneGraph)
+    {
+      this->RenderAnariFrame(renderer, frameInfo);
+    }
+    if (this->SceneGraph)
+    {
+      this->SceneGraph->RenderSelectionBuffer(
+        selector, states->GetPropArray(), states->GetPropArrayCount());
+      this->BlitAnariFrameToOpenGLFrame(renderer, frameInfo, true);
+      selector->CapturePass();
+    }
+    return;
   }
 
   this->RenderAnariFrame(renderer, frameInfo);
@@ -164,7 +182,7 @@ void vtkAnariPass::RenderAnariFrame(vtkRenderer* renderer, const vtkFrameInforma
 
 // ----------------------------------------------------------------------------
 void vtkAnariPass::BlitAnariFrameToOpenGLFrame(
-  vtkRenderer* renderer, const vtkFrameInformation& frameInfo)
+  vtkRenderer* renderer, const vtkFrameInformation& frameInfo, bool selection)
 {
   if (!this->SceneGraph)
   {
@@ -185,7 +203,9 @@ void vtkAnariPass::BlitAnariFrameToOpenGLFrame(
 
   // upload to the texture //
   this->ColorTexture->Create2DFromRaw(frameInfo.ViewportWidth, frameInfo.ViewportHeight, 4,
-    VTK_UNSIGNED_CHAR, const_cast<unsigned char*>(this->SceneGraph->GetBuffer()));
+    VTK_UNSIGNED_CHAR,
+    const_cast<unsigned char*>(
+      selection ? this->SceneGraph->GetSelectionBuffer() : this->SceneGraph->GetBuffer()));
   this->DepthTexture->CreateDepthFromRaw(frameInfo.ViewportWidth, frameInfo.ViewportHeight,
     vtkTextureObject::Float32, VTK_FLOAT, const_cast<float*>(this->SceneGraph->GetZBuffer()));
 
@@ -212,7 +232,7 @@ void vtkAnariPass::BlitAnariFrameToOpenGLFrame(
   vtkOpenGLState::ScopedglDepthFunc depthFunctionSaver(openGLState);
   openGLState->vtkglDepthFunc(GL_ALWAYS);
 
-  if (renderer->GetLayer() == 0)
+  if (renderer->GetLayer() == 0 || selection)
   {
     openGLState->vtkglDisable(GL_BLEND);
   }
