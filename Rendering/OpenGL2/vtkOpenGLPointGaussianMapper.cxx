@@ -1907,8 +1907,17 @@ void vtkOpenGLPointGaussianMapper::ComputeBounds()
     vtkPolyData* pd = vtkPolyData::SafeDownCast(iter->GetCurrentDataObject());
     if (pd)
     {
+      // Leaves without cells still draw every point, so use the point bounds,
+      // as vtkPolyDataMapper does. 3DGS PLY files have no vertex cells.
       double bounds[6];
-      pd->GetCellsBounds(bounds);
+      if (pd->GetNumberOfCells())
+      {
+        pd->GetCellsBounds(bounds);
+      }
+      else
+      {
+        pd->GetBounds(bounds);
+      }
       bbox.AddBounds(bounds);
     }
     iter->GoToNextItem();

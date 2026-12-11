@@ -24,6 +24,7 @@
 #include "vtkUnsignedCharArray.h"
 #include "vtk_glad.h" // for GLES3 detection support
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -475,7 +476,8 @@ int TestShortManualArrays(bool instancing)
 /**
  * Check that a leaf with invalid known arrays is reported once and skipped,
  * while the other leaves of a composite input are still drawn, and that an
- * invalid polydata input is not decoded again on every render.
+ * invalid polydata input is not decoded again on every render. Also check that
+ * composite bounds include leaves that have points but no cells.
  */
 int TestInvalidKnownLeaf()
 {
@@ -486,13 +488,6 @@ int TestInvalidKnownLeaf()
     points->InsertNextPoint(0, 0, 1);
     auto leaf = vtkSmartPointer<vtkPolyData>::New();
     leaf->SetPoints(points);
-    // Composite bounds come from cells, so give each leaf vertices.
-    vtkNew<vtkCellArray> vertices;
-    for (vtkIdType id = 0; id < 2; ++id)
-    {
-      vertices->InsertNextCell(1, &id);
-    }
-    leaf->SetVerts(vertices);
     auto scales = MakeArray("scale", 3);
     scales->FillValue(0.25);
     leaf->GetPointData()->AddArray(scales);
@@ -511,11 +506,16 @@ int TestInvalidKnownLeaf()
     }
     return leaf;
   };
+  // The leaves have points but no cells, like 3DGS PLY files. Composite
+  // bounds must still include them, or the actor is culled.
   vtkNew<vtkMultiBlockDataSet> blocks;
   blocks->SetNumberOfBlocks(3);
   blocks->SetBlock(0, makeLeaf(true));
   blocks->SetBlock(1, makeLeaf(false));
   blocks->SetBlock(2, makeLeaf(true));
+  auto* leaf = vtkPolyData::SafeDownCast(blocks->GetBlock(2));
+  leaf->GetPoints()->SetPoint(1, 3, 4, 5);
+  leaf->GetPoints()->Modified();
 
   vtkNew<ColorMapper> mapper;
   mapper->SetInputDataObject(blocks);
@@ -531,6 +531,9 @@ int TestInvalidKnownLeaf()
   vtkNew<vtkRenderWindow> window;
   window->AddRenderer(renderer);
   window->SetSize(64, 64);
+  const double* bounds = mapper->GetBounds();
+  const double expectedBounds[] = { 0, 3, 0, 4, 0, 5 };
+  CHECK(std::equal(bounds, bounds + 6, expectedBounds));
   window->Render();
   CHECK(mapper->GetNumberOfHelpers() == 2);
   CHECK(errors->GetNumberOfErrors() == 1);
