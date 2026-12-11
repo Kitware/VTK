@@ -4,7 +4,6 @@
 // SPDX-FileCopyrightText: Copyright (c) Tim Gfrerer
 // SPDX-License-Identifier: BSD-3-Clause AND MIT
 // Adapted from F3D and https://github.com/tgfrerer/island.
-// See F3D_LICENSE.txt and vtkPointGaussianBitonicSortFunctions.glsl.
 
 //VTK::BitonicDefines::Dec
 

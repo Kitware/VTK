@@ -75,8 +75,7 @@
 
 VTK_ABI_NAMESPACE_BEGIN
 
-// Rendering paths and spherical harmonics adapted from F3D's
-// vtkF3DPointSplatMapper. See F3D_LICENSE.txt for attribution and license.
+// Rendering paths and spherical harmonics adapted from F3D's vtkF3DPointSplatMapper.
 struct vtkOpenGLPointGaussianMapperHelper::vtkInternals
 {
   vtkNew<vtkTextureObject> SphericalHarmonicsTexture;

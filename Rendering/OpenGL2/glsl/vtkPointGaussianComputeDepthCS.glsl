@@ -2,7 +2,7 @@
 
 // SPDX-FileCopyrightText: Copyright (c) F3D contributors
 // SPDX-License-Identifier: BSD-3-Clause
-// Adapted from F3D's vtkF3DComputeDepthCS. See F3D_LICENSE.txt.
+// Adapted from F3D's vtkF3DComputeDepthCS.
 
 layout(local_size_x = 32) in;
 layout(std430, binding = 0) readonly buffer Points { float point[]; };

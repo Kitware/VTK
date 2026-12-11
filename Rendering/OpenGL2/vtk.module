@@ -18,8 +18,6 @@ SPDX_COPYRIGHT_TEXT
   Copyright (c) 2021-2025 Michael Migliore, Mathieu Westphal
   Copyright (c) 2025 F3D-APP Foundation
   Copyright (c) Tim Gfrerer
-LICENSE_FILES
-  F3D_LICENSE.txt
 DEPENDS
   VTK::CommonCore
   VTK::CommonDataModel
