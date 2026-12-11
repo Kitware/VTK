@@ -1497,16 +1497,32 @@ def isin(array, *args):
     from ..util.functions import apply_ufunc
     return apply_ufunc(numpy.isin, array, args)
 
+def _owned_blocks(array, generate=True, weights=None):
+    """The blocks of ``array`` without their ghost tuples, for the statistics
+    over all the tuples, and the blocks of ``weights`` (a partitioned array
+    like ``array``) without the same tuples. ``generate`` marks the points
+    that pieces without ghost arrays share, for the statistics they would
+    change. See the ghost section of ``vtkmodules.util.functions``.
+    """
+    from ..util.functions import _ghost_masks, _apply_ghost_masks
+    blocks, masks = _ghost_masks(array, None, generate)
+    kept = _apply_ghost_masks(blocks, masks)
+    if type(weights) == VTKPartitionedArray:
+        weights = _apply_ghost_masks(list(weights.arrays), masks)
+    return kept, weights
+
 @_override_numpy(numpy.any)
 def any(array, axis=None, **kwargs):
     """Local (non-parallel) any dispatched from numpy.any()."""
     if type(array) == VTKPartitionedArray:
+        if axis is None or axis == 0:
+            blocks, _ = _owned_blocks(array, generate=False)
         if axis is None:
             return _builtin_any(
-                numpy.any(a) for a in array.arrays if a is not NoneArray)
+                numpy.any(a) for a in blocks if a is not NoneArray)
         if axis == 0:
             results = [numpy.any(a, axis=0, **kwargs)
-                       for a in array.arrays if a is not NoneArray]
+                       for a in blocks if a is not NoneArray]
             if not results:
                 return numpy.array([], dtype=bool)
             combined = results[0]
@@ -1528,8 +1544,9 @@ def prod(array, axis=None, **kwargs):
     """Local (non-parallel) prod dispatched from numpy.prod()."""
     if type(array) == VTKPartitionedArray:
         if axis is None or axis == 0:
+            blocks, _ = _owned_blocks(array)
             results = [numpy.prod(a, axis=axis, **kwargs)
-                       for a in array.arrays if a is not NoneArray]
+                       for a in blocks if a is not NoneArray]
             if not results:
                 return numpy.intp(1)
             combined = results[0]
@@ -1796,8 +1813,9 @@ def count_nonzero(array, axis=None, **kwargs):
     """Per-block count_nonzero, results summed."""
     if type(array) == VTKPartitionedArray:
         if axis is None or axis == 0:
+            blocks, _ = _owned_blocks(array)
             results = [numpy.count_nonzero(a, axis=axis, **kwargs)
-                       for a in array.arrays if a is not NoneArray]
+                       for a in blocks if a is not NoneArray]
             if not results:
                 return numpy.intp(0)
             combined = results[0]
@@ -1848,14 +1866,12 @@ def average(array, axis=None, weights=None, **kwargs):
                     _mean(array, axis=axis, controller=False),
                     numpy.average, array, axis)
             # Weighted average: sum(a*w) / sum(w)
-            w_arrays = weights
-            if type(weights) == VTKPartitionedArray:
-                w_blocks = weights.arrays
-            else:
-                w_blocks = [weights] * len(array.arrays)
+            blocks, w_blocks = _owned_blocks(array, weights=weights)
+            if type(weights) != VTKPartitionedArray:
+                w_blocks = [weights] * len(blocks)
             numer = None
             denom = None
-            for a, w in zip(array.arrays, w_blocks):
+            for a, w in zip(blocks, w_blocks):
                 if a is not NoneArray:
                     aw = numpy.sum(a * w, axis=axis)
                     sw = numpy.sum(w, axis=axis)
@@ -1902,12 +1918,15 @@ def histogram(array, bins=10, range=None, density=None, weights=None, **kwargs):
             range = None  # already baked into edges
 
         # Second pass: accumulate per-block counts
+        blocks, w_blocks = _owned_blocks(array, weights=weights)
+        if type(weights) != VTKPartitionedArray:
+            w_blocks = [weights] * len(blocks)
         total_counts = None
-        for a in array.arrays:
+        for a, w in zip(blocks, w_blocks):
             if a is not NoneArray:
                 counts, edges = numpy.histogram(
                     a, bins=bins, range=range, density=False,
-                    weights=weights, **kwargs)
+                    weights=w, **kwargs)
                 if total_counts is None:
                     total_counts = counts.astype(numpy.float64)
                 else:
@@ -1930,10 +1949,10 @@ def bincount(array, weights=None, minlength=0, **kwargs):
     """Per-block bincount, counts summed."""
     if type(array) == VTKPartitionedArray:
         total = None
-        w_blocks = None
-        if weights is not None and type(weights) == VTKPartitionedArray:
-            w_blocks = weights.arrays
-        for i, a in enumerate(array.arrays):
+        blocks, w_blocks = _owned_blocks(array, weights=weights)
+        if type(weights) != VTKPartitionedArray:
+            w_blocks = None
+        for i, a in enumerate(blocks):
             if a is not NoneArray:
                 w = w_blocks[i] if w_blocks is not None else weights
                 counts = numpy.bincount(
@@ -2015,3 +2034,41 @@ class VTKPartitionedPoints(object):
 
     def __repr__(self):
         return "VTKPartitionedPoints(%d points)" % self.number_of_points
+
+
+# Order statistics and the NaN-ignoring reductions: over all the tuples,
+# each point and cell counts once (see _owned_blocks). Over other axes,
+# they work on all the values, like any function without an override.
+
+def _over_owned(func, generate):
+    import inspect
+    signature = inspect.signature(func)
+    first = next(iter(signature.parameters))
+
+    def override(*args, **kwargs):
+        bound = signature.bind(*args, **kwargs)
+        array = bound.arguments[first]
+        axis = bound.arguments.get("axis")
+        if type(array) == VTKPartitionedArray:
+            if axis is None or axis == 0:
+                blocks, _ = _owned_blocks(array, generate)
+                blocks = [numpy.asarray(a) for a in blocks if a is not NoneArray]
+                array = (numpy.concatenate(blocks) if blocks
+                         else numpy.empty((0,)))
+            else:
+                array = numpy.asarray(array)
+            bound.arguments[first] = array
+        return func(*bound.args, **bound.kwargs)
+    override.__name__ = func.__name__
+    override.__doc__ = (f"numpy.{func.__name__}() over the values of all the "
+                        "blocks, ghosts skipped.")
+    return _override_numpy(func)(override)
+
+for _func, _generate in (
+        (numpy.median, True), (numpy.percentile, True), (numpy.quantile, True),
+        (numpy.nanmedian, True), (numpy.nanpercentile, True),
+        (numpy.nanquantile, True), (numpy.nansum, True), (numpy.nanmean, True),
+        (numpy.nanvar, True), (numpy.nanstd, True), (numpy.nanprod, True),
+        (numpy.nanmin, False), (numpy.nanmax, False)):
+    _over_owned(_func, _generate)
+del _func, _generate

@@ -280,13 +280,17 @@ def _reduction_controller(controller):
     return None
 
 
-def _ghost_block_info(block):
+def _ghost_block_info(block, leaf=None, leaf_association=None):
     """``(dataset, association)`` for a block whose tuples are the points or
-    cells of its dataset, else None."""
+    cells of its dataset, else None. A block without a dataset, such as a
+    comparison result, which is a NumPy array, can take ``leaf`` and
+    ``leaf_association`` from its partitioned array."""
     if not _has_data(block) or numpy.ndim(block) == 0:
         return None
     dataset = getattr(block, 'dataset', None)
     association = getattr(block, 'association', None)
+    if dataset is None:
+        dataset, association = leaf, leaf_association
     if dataset is None or not dataset.IsA('vtkDataSet'):
         return None
     if association == ArrayAssociation.POINT:
@@ -373,18 +377,16 @@ def _can_generate():
         return False
 
 
-def _skip_ghosts(array, axis, controller, generate=True):
-    """``array`` without the ghost tuples that a reduction over ``axis``
-    skips, as NumPy arrays (in a VTKPartitionedArray for a partitioned
-    array). Without ghosts to skip, returns ``array`` itself.
+def _ghost_masks(array, controller, generate=True):
+    """The blocks of ``array`` (itself, unless it is partitioned) and, for
+    each, the mask of the tuples that the reductions keep, or None to keep
+    them all.
 
     ``controller`` is the MPI controller of the reduction, or None for a
     reduction on this rank only. With ``generate``, marks the points shared
     by pieces without ghost arrays, which with a controller is collective:
     every rank must call this, whatever data it has.
     """
-    if axis is not None and axis != 0:
-        return array
     if isinstance(array, VTKPartitionedArray):
         blocks = list(array.arrays)
         composite = array.dataset
@@ -392,7 +394,17 @@ def _skip_ghosts(array, axis, controller, generate=True):
         blocks, composite = [], None
     else:
         blocks, composite = [array], None
-    infos = [_ghost_block_info(b) for b in blocks]
+    # The leaves of the composite dataset, one per block, in the order of
+    # the blocks.
+    leaves = [None] * len(blocks)
+    association = None
+    if composite is not None:
+        association = array.association
+        found = [leaf for leaf in composite]
+        if len(found) == len(blocks):
+            leaves = found
+    infos = [_ghost_block_info(b, leaf, association)
+             for b, leaf in zip(blocks, leaves)]
     masks = [None if info is None else _existing_ghost_mask(*info)
              for info in infos]
 
@@ -421,11 +433,28 @@ def _skip_ghosts(array, axis, controller, generate=True):
                 _ghost_cache[key] = cached
             for k, mask in zip(points, cached):
                 masks[k] = mask
+    return blocks, masks
 
+
+def _apply_ghost_masks(blocks, masks):
+    """The blocks without the tuples their masks drop."""
+    return [block if mask is None or block is NoneArray
+            else numpy.asarray(block)[mask]
+            for block, mask in zip(blocks, masks)]
+
+
+def _skip_ghosts(array, axis, controller, generate=True):
+    """``array`` without the ghost tuples that a reduction over ``axis``
+    skips, as NumPy arrays (in a VTKPartitionedArray for a partitioned
+    array). Without ghosts to skip, returns ``array`` itself. See
+    ``_ghost_masks`` for ``controller`` and ``generate``.
+    """
+    if axis is not None and axis != 0:
+        return array
+    blocks, masks = _ghost_masks(array, controller, generate)
     if _builtin_all(mask is None for mask in masks):
         return array
-    kept = [block if mask is None else numpy.asarray(block)[mask]
-            for block, mask in zip(blocks, masks)]
+    kept = _apply_ghost_masks(blocks, masks)
     if isinstance(array, VTKPartitionedArray):
         return VTKPartitionedArray(kept)
     return kept[0]
