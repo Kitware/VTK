@@ -60,5 +60,5 @@ void main()
 
   //VTK::LineWidthGLES30::Impl
 
-  //VTK::CustomEnd::Endl
+  //VTK::CustomEnd::Impl
 }
