@@ -189,7 +189,10 @@ set(private_shader_files
   wgsl/vtkPolyDataVSWGSL.wgsl
   wgsl/vtkPolyDataFSWGSL.wgsl
   wgsl/vtkSSAAPassFSWGSL.wgsl
-  slang/vtkPolyDataSurfaceSlang.slang)
+  slang/vtkPolyDataSurfaceSlang.slang
+  slang/vtkLabelsSlang.slang
+  slang/vtkPolyData2DSlang.slang
+  slang/vtkPointCloudSlang.slang)
 
 set(public_shader_files
   Testing/Cxx/TestShaders/TestComputePassShader.wgsl

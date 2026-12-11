@@ -2750,6 +2750,23 @@ const char* vtkWebGPUPolyDataMapper::GetSlangShaderSource()
 }
 
 //------------------------------------------------------------------------------
+const char* vtkWebGPUPolyDataMapper::GetSlangProgramSource()
+{
+  return vtkWebGPUSlangInternals::GetSource();
+}
+
+namespace
+{
+//------------------------------------------------------------------------------
+vtkWebGPUSlangInternals::Program SlangProgram(const char* source)
+{
+  vtkWebGPUSlangInternals::Program program = vtkWebGPUSlangInternals::GetSurfaceProgram();
+  program.Source = source;
+  return program;
+}
+}
+
+//------------------------------------------------------------------------------
 std::vector<std::pair<std::string, std::string>> vtkWebGPUPolyDataMapper::GetSlangDefines(
   vtkWebGPUActor* wgpuActor, GraphicsPipelineType pipelineType)
 {
@@ -2883,7 +2900,7 @@ bool vtkWebGPUPolyDataMapper::PrepareSlangShaders(vtkWebGPUActor* wgpuActor, vtk
   }
   else if (vtkWebGPUSlangInternals::IsRequested(shaderProperty))
   {
-    const auto& program = vtkWebGPUSlangInternals::GetSurfaceProgram();
+    const auto program = SlangProgram(this->GetSlangProgramSource());
     vtkWebGPUSlangInternals::ReportIgnoredSpecializations(
       this, program, shaderProperty, this->SlangIgnoredSpecializations);
     std::string wgsl;
@@ -2936,7 +2953,7 @@ bool vtkWebGPUPolyDataMapper::BuildSlangShaders(vtkWebGPURenderer* wgpuRenderer,
   defines.emplace_back("VTK_DEPTH_BITS", depth16 ? "16" : "24");
   std::string compiled, error, customizationError;
   vtkWebGPUSlangInternals::Parameters parameters;
-  if (!vtkWebGPUSlangInternals::Compile(vtkWebGPUSlangInternals::GetSurfaceProgram(),
+  if (!vtkWebGPUSlangInternals::Compile(SlangProgram(this->GetSlangProgramSource()),
         wgpuActor->GetShaderProperty(), defines, compiled, parameters, error,
         this->GetObjectDescription() + "-" + this->GetGraphicsPipelineTypeAsString(pipelineType),
         &customizationError))

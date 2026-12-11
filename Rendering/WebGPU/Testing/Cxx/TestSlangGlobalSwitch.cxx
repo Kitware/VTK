@@ -2,8 +2,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include "vtkActor.h"
+#include "vtkActor2D.h"
 #include "vtkNew.h"
 #include "vtkPolyDataMapper.h"
+#include "vtkPolyDataMapper2D.h"
+#include "vtkProperty2D.h"
+#include "vtkRegularPolygonSource.h"
 #include "vtkRenderWindow.h"
 #include "vtkRenderer.h"
 #include "vtkSlangShaderManager.h"
@@ -53,21 +57,25 @@ double DifferingFraction(vtkUnsignedCharArray* a, vtkUnsignedCharArray* b, int t
   return static_cast<double>(differing) / static_cast<double>(n);
 }
 
-int CountBundles(const std::filesystem::path& dump)
+void CountBundles(const std::filesystem::path& dump, int& surface, int& twoD)
 {
-  int surface = 0;
+  surface = twoD = 0;
   if (!std::filesystem::exists(dump))
   {
-    return surface;
+    return;
   }
   for (const auto& entry : std::filesystem::directory_iterator(dump))
   {
-    if (entry.path().filename().string().find("PolyDataMapper") != std::string::npos)
+    const std::string name = entry.path().filename().string();
+    if (name.find("PolyDataMapper2D") != std::string::npos)
+    {
+      ++twoD;
+    }
+    else if (name.find("PolyDataMapper") != std::string::npos)
     {
       ++surface;
     }
   }
-  return surface;
 }
 }
 
@@ -106,9 +114,22 @@ int TestSlangGlobalSwitch(int, char*[])
   actor->SetMapper(mapper);
   renderer->AddActor(actor);
 
+  vtkNew<vtkRegularPolygonSource> square;
+  square->SetNumberOfSides(4);
+  square->SetCenter(20, 20, 0);
+  square->SetRadius(12);
+  vtkNew<vtkPolyDataMapper2D> mapper2D;
+  mapper2D->SetInputConnection(square->GetOutputPort());
+  vtkNew<vtkActor2D> actor2D;
+  actor2D->SetMapper(mapper2D);
+  actor2D->GetProperty()->SetColor(1, 0.5, 0);
+  renderer->AddViewProp(actor2D);
+
   vtkNew<vtkUnsignedCharArray> wgsl, slang, back;
   Grab(renWin, wgsl);
-  if (CountBundles(dump) != 0)
+  int surface = 0, twoD = 0;
+  CountBundles(dump, surface, twoD);
+  if (surface != 0 || twoD != 0)
   {
     return Fail("Slang compiled with the global switch off");
   }
@@ -119,9 +140,11 @@ int TestSlangGlobalSwitch(int, char*[])
     return Fail("GetGlobalUseSlang does not return the switch");
   }
   Grab(renWin, slang);
-  if (CountBundles(dump) == 0)
+  CountBundles(dump, surface, twoD);
+  if (surface == 0 || twoD == 0)
   {
-    return Fail("turning the global switch on did not rebuild with Slang");
+    return Fail("turning the global switch on did not rebuild with Slang (surface " +
+      std::to_string(surface) + ", 2D " + std::to_string(twoD) + ")");
   }
   const double differing = DifferingFraction(wgsl, slang, 1);
   if (differing > 0.001)
@@ -132,7 +155,8 @@ int TestSlangGlobalSwitch(int, char*[])
   vtkWebGPUShaderProperty::GlobalUseSlangOff();
   std::filesystem::remove_all(dump);
   Grab(renWin, back);
-  if (CountBundles(dump) != 0)
+  CountBundles(dump, surface, twoD);
+  if (surface != 0 || twoD != 0)
   {
     return Fail("turning the global switch off did not rebuild with WGSL");
   }

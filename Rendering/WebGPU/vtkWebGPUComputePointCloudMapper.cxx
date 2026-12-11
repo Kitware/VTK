@@ -71,6 +71,7 @@ void vtkWebGPUComputePointCloudMapper::RenderPiece(vtkRenderer* renderer, vtkAct
     {
       this->Internals->UploadPointsToGPU();
       this->Internals->UploadColorsToGPU();
+      this->Internals->UpdateSlang(act);
 
       break;
     }

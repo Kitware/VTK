@@ -14,14 +14,20 @@
 #include "Private/vtkWebGPURenderPassDescriptorInternals.h"
 #include "Private/vtkWebGPURenderPipelineDescriptorInternals.h"
 #include "Private/vtkWebGPUShaderModuleInternals.h"
+#include "vtkActor.h"
 #include "vtkCamera.h"
 #include "vtkMatrix4x4.h"
+#include "vtkPointCloudSlang.h"
 #include "vtkPointData.h"
 #include "vtkRenderer.h"
+#include "vtkShaderProperty.h"
+#include "vtkStringFormatter.h"
+#include "vtkUniforms.h"
 #include "vtkWebGPUCommandEncoderDebugGroup.h"
 #include "vtkWebGPUComputeBuffer.h"
 #include "vtkWebGPUComputePass.h"
 #include "vtkWebGPUComputePipeline.h"
+#include "vtkWebGPUConfiguration.h"
 #include "vtkWebGPURenderWindow.h"
 
 #include <vector>
@@ -396,6 +402,17 @@ void vtkWebGPUPointCloudMapperInternals::InitializePointRenderPass(vtkRenderer* 
   cameraVPBuffer->SetMode(vtkWebGPUComputeBuffer::BufferMode::UNIFORM_BUFFER);
 
   this->CameraVPBufferIndex = this->RenderPointsPass->AddBuffer(cameraVPBuffer);
+
+  // The WGSL shader reads the number of workgroups from its num_workgroups builtin. Slang has no
+  // such builtin for WGSL, so the Slang program reads the number from this buffer.
+  vtkNew<vtkWebGPUComputeBuffer> workgroupCountBuffer;
+  workgroupCountBuffer->SetGroup(0);
+  workgroupCountBuffer->SetBinding(5);
+  workgroupCountBuffer->SetByteSize(sizeof(std::uint32_t));
+  workgroupCountBuffer->SetLabel("Point cloud mapper - point render pass - workgroup count");
+  workgroupCountBuffer->SetDataType(vtkWebGPUComputeBuffer::BufferDataType::STD_VECTOR);
+  workgroupCountBuffer->SetMode(vtkWebGPUComputeBuffer::BufferMode::UNIFORM_BUFFER);
+  this->WorkgroupCountBufferIndex = this->RenderPointsPass->AddBuffer(workgroupCountBuffer);
   this->RenderPointsPass->SetLabel("Point cloud mapper - Render point pass pass");
 }
 
@@ -436,6 +453,8 @@ void vtkWebGPUPointCloudMapperInternals::UploadPointsToGPU()
   int groupsX =
     static_cast<int>(std::min(65535.0f, std::ceil(points->GetNumberOfPoints() / 256.0f)));
   this->RenderPointsPass->SetWorkgroups(groupsX, 1, 1);
+  this->RenderPointsPass->UpdateBufferData(this->WorkgroupCountBufferIndex,
+    std::vector<std::uint32_t>{ static_cast<std::uint32_t>(groupsX) });
   this->RenderPointsPass->ResizeBuffer(
     this->PointBufferIndex, points->GetNumberOfPoints() * sizeof(float) * 3);
   this->RenderPointsPass->UpdateBufferData(this->PointBufferIndex, floatPointsData);
@@ -489,6 +508,100 @@ void vtkWebGPUPointCloudMapperInternals::UploadCameraVPMatrix(vtkRenderer* rende
   }
 
   this->RenderPointsPass->UpdateBufferData(this->CameraVPBufferIndex, matrixData);
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUPointCloudMapperInternals::UpdateSlang(vtkActor* actor)
+{
+  vtkShaderProperty* property = actor->GetShaderProperty();
+  const bool requested = vtkWebGPUSlangInternals::IsRequested(property);
+  const vtkMTimeType shaderMTime = property->GetMTime();
+  if (shaderMTime != this->LastShaderPropertyMTime || requested != this->SlangRequested)
+  {
+    this->LastShaderPropertyMTime = shaderMTime;
+    this->SlangRequested = requested;
+    std::string source = PointCloudMapperShader;
+    vtkWebGPUSlangInternals::Parameters plan;
+    if (requested)
+    {
+      static const vtkWebGPUSlangInternals::Program program{ vtkPointCloudSlang,
+        { "pointCloudRenderEntryPoint" }, 1, vtkWebGPUSlangInternals::ParameterBinding };
+      vtkWebGPUSlangInternals::ReportIgnoredSpecializations(
+        this->ParentMapper, program, property, this->SlangIgnoredSpecializations);
+      const std::string label = "vtkWebGPUComputePointCloudMapper";
+      std::string wgsl, error, customizationError;
+      bool compiled = vtkWebGPUSlangInternals::Compile(
+        program, property, {}, wgsl, plan, error, label, &customizationError);
+      if (compiled && !plan.Resources.empty())
+      {
+        customizationError = "the point cloud Slang program takes plain data parameters only, "
+                             "not textures or samplers";
+        compiled = vtkWebGPUSlangInternals::Compile(program, nullptr, {}, wgsl, plan, error, label);
+      }
+      if (compiled)
+      {
+        source = std::move(wgsl);
+        if (!customizationError.empty())
+        {
+          vtkErrorWithObjectMacro(
+            this->ParentMapper, << "Slang point cloud shading: " << customizationError
+                                << "; using the program's default types.");
+        }
+      }
+      else
+      {
+        vtkErrorWithObjectMacro(this->ParentMapper,
+          << "Slang point cloud shading: " << error << "; using the WGSL shader.");
+        plan = {};
+      }
+    }
+    // vtkWebGPUComputePass cannot remove a buffer, so the parameter buffers of an earlier Slang
+    // program stay on the pass. They are used again when a later program has the same blocks.
+    for (const auto& block : plan.Blocks)
+    {
+      const vtkIdType size =
+        static_cast<vtkIdType>(vtkWebGPUConfiguration::Align(block.SizeBytes, 16));
+      auto found = this->SlangBufferIndices.find(block.Index);
+      if (found == this->SlangBufferIndices.end())
+      {
+        vtkNew<vtkWebGPUComputeBuffer> buffer;
+        buffer->SetGroup(block.Group);
+        buffer->SetBinding(block.Index);
+        buffer->SetByteSize(size);
+        buffer->SetDataType(vtkWebGPUComputeBuffer::BufferDataType::STD_VECTOR);
+        buffer->SetMode(vtkWebGPUComputeBuffer::BufferMode::UNIFORM_BUFFER);
+        buffer->SetLabel("Point cloud mapper - point render pass - Slang parameters " +
+          vtk::to_string(block.Index));
+        this->SlangBufferIndices[block.Index] = this->RenderPointsPass->AddBuffer(buffer);
+      }
+      else if (static_cast<vtkIdType>(this->RenderPointsPass->GetBufferByteSize(found->second)) !=
+        size)
+      {
+        this->RenderPointsPass->ResizeBuffer(found->second, size);
+      }
+    }
+    this->SlangPlan = std::move(plan);
+    this->SlangUniformsUploaded = 0;
+    this->RenderPointsPass->SetShaderSource(source);
+  }
+  if (!this->SlangPlan.Blocks.empty())
+  {
+    vtkUniforms* fragment = property->GetFragmentCustomUniforms();
+    vtkUniforms* vertex = property->GetVertexCustomUniforms();
+    const vtkMTimeType uniformsMTime = std::max(fragment->GetMTime(), vertex->GetMTime());
+    if (uniformsMTime > this->SlangUniformsUploaded)
+    {
+      for (std::size_t i = 0; i < this->SlangPlan.Blocks.size(); ++i)
+      {
+        const int index = this->SlangBufferIndices[this->SlangPlan.Blocks[i].Index];
+        std::vector<std::uint8_t> data =
+          vtkWebGPUSlangInternals::Pack(this->SlangPlan, i, fragment, vertex);
+        data.resize(static_cast<std::size_t>(this->RenderPointsPass->GetBufferByteSize(index)));
+        this->RenderPointsPass->UpdateBufferData(index, data);
+      }
+      this->SlangUniformsUploaded = uniformsMTime;
+    }
+  }
 }
 
 VTK_ABI_NAMESPACE_END

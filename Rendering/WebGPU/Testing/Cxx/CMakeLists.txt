@@ -69,6 +69,8 @@ if (NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
     TestSlangSurfaceShading.cxx,NO_DATA,NO_VALID
     TestSlangSurfaceShadingCustomization.cxx,NO_DATA,NO_VALID
     TestSlangSurfaceShadingParity.cxx,NO_DATA,NO_VALID
+    TestSlangMapperParity.cxx,NO_DATA,NO_VALID
+    TestSlangMapperSelection.cxx,NO_DATA,NO_VALID
     TestSlangSurfaceShadingTexture.cxx,NO_DATA,NO_VALID
     TestSlangShaderTools.cxx,NO_DATA,NO_VALID)
 endif ()

@@ -90,6 +90,22 @@ void vtkWebGPUComputePass::SetLabel(const std::string& label)
 }
 
 //------------------------------------------------------------------------------
+void vtkWebGPUComputePass::SetShaderSource(const std::string& source)
+{
+  if (this->ShaderSource == source)
+  {
+    return;
+  }
+  this->ShaderSource = source;
+  if (this->Internals->Initialized)
+  {
+    this->Internals->Initialized = false;
+    this->Internals->BindGroupOrLayoutsInvalidated = true;
+  }
+  this->Modified();
+}
+
+//------------------------------------------------------------------------------
 void vtkWebGPUComputePass::SetShaderSourceFromPath(const char* shaderFilePath)
 {
   if (!vtksys::SystemTools::FileExists(shaderFilePath))

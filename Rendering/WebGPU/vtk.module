@@ -31,6 +31,7 @@ TEST_DEPENDS
   VTK::CommonSystem
   VTK::RenderingAnnotation
   VTK::FiltersCore
+  VTK::RenderingFreeType
   VTK::FiltersExtraction
   VTK::FiltersGeneral
   VTK::FiltersSources

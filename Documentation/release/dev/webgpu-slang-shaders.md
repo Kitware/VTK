@@ -1,15 +1,34 @@
-# Customizable Slang shaders for WebGPU polydata
+# Customizable Slang shaders for WebGPU mappers
 
 `vtkWebGPUPolyDataMapper` can render with Slang shaders (both stages, for
 points, lines, and triangles, in
 `Rendering/WebGPU/slang/vtkPolyDataSurfaceSlang.slang`). By default they
-render exactly like the WGSL template. Unlike the template, they can be
-customized at runtime through `vtkWebGPUShaderProperty` with Slang types that
-implement SlangKit interfaces. The types are type-checked by the Slang
-compiler, and can live in `.slang` files (`LoadSlangModule`) where
-Slang's language server gives completion and diagnostics. A module that fails
-to compile reports an error while the mapper renders the program's default
-types.
+render exactly like the WGSL template. Every other WebGPU mapper follows the
+same request on its prop's shader property:
+
+| Mapper | Slang program | Customization |
+|---|---|---|
+| Composite (batched) polydata, `vtkWebGPUGlyph3DMapper`, `vtkWebGPUImageSliceMapper` | `vtkPolyDataSurfaceSlang.slang` | All interfaces below |
+| Batched labeled data mapper | `vtkLabelsSlang.slang` | All but `ILightingModel` |
+| `vtkWebGPUPolyDataMapper2D`, `vtkWebGPUImageMapper` | `vtkPolyData2DSlang.slang` | All but `ILightingModel` |
+| `vtkWebGPUComputePointCloudMapper` | `vtkPointCloudSlang.slang` (compute) | All but `ILightingModel` |
+
+A specialization of an interface that a program does not take warns and is
+ignored, and a module that fails to compile reports an error while the mapper
+renders its program's default types. The point cloud program takes plain
+data parameters only, not textures.
+
+With `vtkWebGPUGlyph3DMapper`, `FragmentContext::cellId` is the id the glyph
+is selected by, not a cell of the glyph's source, as in the WGSL shaders.
+
+`vtkWebGPUComputePass::SetShaderSource()` now rebuilds the shader of a pass
+that has already run. Before, the pass kept the shader it first compiled.
+
+Unlike the WGSL template, the Slang shaders can be customized at runtime
+through `vtkWebGPUShaderProperty` with Slang types that implement SlangKit
+interfaces. The types are type-checked by the Slang compiler, and can live in
+`.slang` files (`LoadSlangModule`) where Slang's language server gives
+completion and diagnostics.
 
 - **Typed hooks** (`IShaderHooks`, module `slangkit_hooks`): one method per
   insertion point, each a no-op unless overridden. They replace OpenGL's
@@ -42,9 +61,10 @@ path (`hooks.tint`, `material.tint`, `vertex.amplitude`). Each field has one
 value for both stages, so a field set both as a fragment and as a vertex custom
 uniform takes the fragment value, with a warning. Texture fields are
 the textures of the same path set with
-`vtkWebGPUShaderProperty::SetSlangTexture` or on the actor's `vtkProperty`, as
-with OpenGL. A property texture named by such a path is bound to its field
-only: it is not the actor's color texture, and it can be 1D or 3D.
+`vtkWebGPUShaderProperty::SetSlangTexture`, which every prop has; actors also
+find `vtkProperty` textures, as with OpenGL. A property texture named by such
+a path is bound to its field only: it is not the actor's color texture, and
+it can be 1D or 3D.
 
 ## OpenGL tags and their typed counterparts
 

@@ -21,6 +21,7 @@
 #include "vtkQuaternion.h"
 #include "vtkRenderer.h"
 #include "vtkStateStorage.h"
+#include "vtkStringFormatter.h"
 #include "vtkTimeStamp.h"
 #include "vtkWebGPUActor.h"
 #include "vtkWebGPUCellToPrimitiveConverter.h"
@@ -114,10 +115,10 @@ public:
     const std::string label = "InstanceProperties-" + this->CurrentInput->GetObjectDescription();
     if (this->InstancePropertiesBuffer == nullptr)
     {
-      this->InstancePropertiesBuffer =
-        vtkWebGPU::Buffer::Acquire(wgpuConfiguration->CreateBuffer(sizeof(InstanceProperties),
-          static_cast<WGPUBufferUsage>(WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst),
-          /*mappedAtCreation=*/false, label.c_str()));
+      this->InstancePropertiesBuffer = vtkWebGPU::Buffer::Acquire(wgpuConfiguration->CreateBuffer(
+        vtkWebGPUConfiguration::Align(sizeof(InstanceProperties), 16),
+        static_cast<WGPUBufferUsage>(WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst),
+        /*mappedAtCreation=*/false, label.c_str()));
       // Rebuild pipeline and bindgroups when buffer is re-created.
       this->RebuildGraphicsPipelines = true;
     }
@@ -534,6 +535,16 @@ protected:
 
   // Defines parametric coordinates for a TriangleList (6 elements) instead of TriangleStrip (4
   // elements) because we use the instance_id for glyphing.
+  std::vector<std::pair<std::string, std::string>> GetSlangDefines(
+    vtkWebGPUActor* wgpuActor, GraphicsPipelineType pipelineType) override
+  {
+    auto defines = this->Superclass::GetSlangDefines(wgpuActor, pipelineType);
+    defines.emplace_back("VTK_GLYPH_INSTANCES", "1");
+    defines.emplace_back("VTK_GLYPH_PROPERTIES_BINDING",
+      vtk::to_string(this->Superclass::GetMeshBindGroupLayoutEntries().size()));
+    return defines;
+  }
+
   void ReplaceShaderConstantsDef(GraphicsPipelineType pipelineType, vtkWebGPURenderer* wgpuRenderer,
     vtkWebGPUActor* wgpuActor, std::string& vss, std::string& fss) override
   {

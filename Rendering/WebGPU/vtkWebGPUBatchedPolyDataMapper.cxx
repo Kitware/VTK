@@ -14,6 +14,7 @@
 #include "vtkPolyData.h"
 #include "vtkProperty.h"
 #include "vtkRenderer.h"
+#include "vtkStringFormatter.h"
 #include "vtkWebGPUActor.h"
 #include "vtkWebGPUCellToPrimitiveConverter.h"
 #include "vtkWebGPUPolyDataMapper.h"
@@ -747,6 +748,16 @@ std::vector<WGPUBindGroupEntry> vtkWebGPUBatchedPolyDataMapper::GetTopologyBindG
     return this->Superclass::GetTopologyBindGroupEntries(
       topologySourceType, homogeneousCellSize, useEdgeArray);
   }
+}
+
+//------------------------------------------------------------------------------
+std::vector<std::pair<std::string, std::string>> vtkWebGPUBatchedPolyDataMapper::GetSlangDefines(
+  vtkWebGPUActor* wgpuActor, GraphicsPipelineType pipelineType)
+{
+  auto defines = this->Superclass::GetSlangDefines(wgpuActor, pipelineType);
+  defines.emplace_back("VTK_COMPOSITE_PROPERTIES_BINDING",
+    vtk::to_string(this->Superclass::GetMeshBindGroupLayoutEntries().size()));
+  return defines;
 }
 
 //------------------------------------------------------------------------------
