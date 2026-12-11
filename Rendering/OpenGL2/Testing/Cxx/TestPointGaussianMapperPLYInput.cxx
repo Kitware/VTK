@@ -8,6 +8,7 @@
 #include "vtkNew.h"
 #include "vtkObjectFactory.h"
 #include "vtkOpenGLBufferObject.h"
+#include "vtkOpenGLIndexBufferObject.h"
 #include "vtkOpenGLPointGaussianMapper.h"
 #include "vtkOpenGLPointGaussianMapperHelper.h"
 #include "vtkOpenGLVertexBufferObject.h"
@@ -66,6 +67,8 @@ public:
     }
     return colors;
   }
+  bool HasVBO(const char* name) { return this->VBOs->GetVBO(name) != nullptr; }
+  vtkIdType GetIndexCount() { return this->Primitives[PrimitivePoints].IBO->IndexCount; }
 };
 vtkStandardNewMacro(ColorHelper);
 
@@ -78,6 +81,10 @@ public:
   {
     return this->Helpers.empty() ? std::vector<unsigned char>{}
                                  : static_cast<ColorHelper*>(this->Helpers[0])->GetColors(count);
+  }
+  ColorHelper* GetHelper()
+  {
+    return this->Helpers.empty() ? nullptr : static_cast<ColorHelper*>(this->Helpers[0]);
   }
   // Warnings reported by the rendering helpers.
   vtkNew<vtkTest::ErrorObserver> HelperWarnings;
@@ -522,6 +529,85 @@ int TestOpacityArraySelection()
   CHECK(colors[7] == 192);
   return EXIT_SUCCESS;
 }
+
+/**
+ * Check that instancing uploads only the point IDs and colors as VBOs, with the
+ * other Gaussian attributes read from the instance texture, and no index buffer.
+ */
+int TestInstancedBuffers()
+{
+  vtkNew<vtkPoints> points;
+  points->InsertNextPoint(0, 0, 0);
+  points->InsertNextPoint(0, 0, 1);
+  points->InsertNextPoint(0, 0, 2);
+  vtkNew<vtkPolyData> input;
+  input->SetPoints(points);
+  // Draw points 2 and 0 only, so the instance count comes from Verts.
+  vtkNew<vtkCellArray> vertices;
+  const vtkIdType ids[] = { 2, 0 };
+  vertices->InsertNextCell(2, ids);
+  input->SetVerts(vertices);
+  auto scales = vtkSmartPointer<vtkFloatArray>::New();
+  scales->SetName("scale");
+  scales->SetNumberOfComponents(3);
+  scales->SetNumberOfTuples(3);
+  scales->FillValue(0.25);
+  input->GetPointData()->AddArray(scales);
+  auto rotations = vtkSmartPointer<vtkFloatArray>::New();
+  rotations->SetName("rotation");
+  rotations->SetNumberOfComponents(4);
+  rotations->SetNumberOfTuples(3);
+  rotations->FillValue(0);
+  for (vtkIdType i = 0; i < 3; ++i)
+  {
+    rotations->SetComponent(i, 0, 1);
+  }
+  input->GetPointData()->AddArray(rotations);
+  vtkNew<vtkUnsignedCharArray> rgba;
+  rgba->SetName("color");
+  rgba->SetNumberOfComponents(4);
+  rgba->InsertNextTuple4(80, 120, 160, 64);
+  rgba->InsertNextTuple4(160, 120, 80, 128);
+  rgba->InsertNextTuple4(10, 20, 30, 192);
+  input->GetPointData()->AddArray(rgba);
+
+  vtkNew<ColorMapper> mapper;
+  mapper->SetInputData(input);
+  mapper->UseKnownArraysOn();
+  mapper->UseInstancingOn();
+  vtkNew<vtkActor> actor;
+  actor->SetMapper(mapper);
+  vtkNew<vtkRenderer> renderer;
+  renderer->AddActor(actor);
+  vtkNew<vtkRenderWindow> window;
+  window->AddRenderer(renderer);
+  window->SetSize(64, 64);
+  window->Render();
+  auto* helper = mapper->GetHelper();
+  CHECK(helper);
+  CHECK(helper->HasVBO("pointIdMC"));
+  CHECK(helper->HasVBO("scalarColor"));
+  CHECK(!helper->HasVBO("vertexMC"));
+  CHECK(!helper->HasVBO("radiusMC"));
+  CHECK(!helper->HasVBO("rotationMC"));
+  CHECK(helper->GetIndexCount() == 2);
+  auto colors = helper->GetColors(3);
+  CHECK(colors.size() == 12);
+  CHECK(colors[3] == 64);
+  CHECK(colors[11] == 192);
+
+  // Switching back uploads every attribute and the index buffer again.
+  mapper->UseInstancingOff();
+  window->Render();
+  helper = mapper->GetHelper();
+  CHECK(helper);
+  CHECK(helper->HasVBO("vertexMC"));
+  CHECK(helper->HasVBO("radiusMC"));
+  CHECK(helper->HasVBO("rotationMC"));
+  CHECK(!helper->HasVBO("pointIdMC"));
+  CHECK(helper->GetIndexCount() == 2);
+  return EXIT_SUCCESS;
+}
 #endif
 }
 
@@ -532,6 +618,7 @@ int TestPointGaussianMapperPLYInput(int, char*[])
 #if !VTK_MODULE_vtkglad_GLES3
   CHECK(TestKnownOpacityIgnoresOpacityFunction() == EXIT_SUCCESS);
   CHECK(TestOpacityArraySelection() == EXIT_SUCCESS);
+  CHECK(TestInstancedBuffers() == EXIT_SUCCESS);
 #endif
   return EXIT_SUCCESS;
 }

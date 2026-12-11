@@ -93,12 +93,11 @@ struct vtkOpenGLPointGaussianMapperHelper::vtkInternals
   double LastDirection[3] = { 0.0, 0.0, 0.0 };
   bool Sorted = false;
   bool GPUIndicesPadded = false;
-  struct InstanceAttribute
-  {
-    vtkSmartPointer<vtkDataArray> Source;
-    int Type;
-  };
-  std::map<std::string, InstanceAttribute> InstanceAttributes;
+  // Gaussian attributes to pack into InstanceTexture, cleared once packed.
+  std::map<std::string, vtkSmartPointer<vtkDataArray>> InstanceAttributes;
+  // Instanced colors are also kept as a VBO: the superclass emits the color
+  // shader code only when a "scalarColor" VBO exists.
+  vtkSmartPointer<vtkDataArray> InstanceColors;
   vtkNew<vtkOpenGLBufferObject> DepthBuffer;
   vtkNew<vtkShaderProgram> DepthProgram;
   // GPU bitonic sorting uses four different compute shaders, one for each operation
@@ -454,7 +453,7 @@ void vtkOpenGLPointGaussianMapperHelper::CacheSplatAttribute(
 {
   if (array && this->UseInstancing())
   {
-    this->Internals->InstanceAttributes[name] = { array, type };
+    this->Internals->InstanceAttributes[name] = array;
     return;
   }
   this->VBOs->CacheDataArray(name, array, ren, type);
@@ -492,7 +491,7 @@ void vtkOpenGLPointGaussianMapperHelper::BuildInstanceTexture(vtkRenderer* ren)
     {
       continue;
     }
-    auto* array = found->second.Source.GetPointer();
+    auto* array = found->second.GetPointer();
     const int components = std::min(array->GetNumberOfComponents(), 4);
     for (vtkIdType id = 0; id < count; ++id)
     {
@@ -529,11 +528,13 @@ void vtkOpenGLPointGaussianMapperHelper::UpdateInstanceOrder(vtkRenderer* ren)
     }
   }
   array->Modified();
-  // Retain the static VBO metadata used by the superclass shader replacements.
-  // Their arrays have not changed, so BuildAllVBOs only uploads the ID array.
-  for (auto& entry : this->Internals->InstanceAttributes)
+  // The other attributes are read from InstanceTexture. BuildAllVBOs frees VBOs
+  // that are not cached again, so cache the unchanged colors, which it does not
+  // upload again, along with the IDs.
+  if (this->Internals->InstanceColors)
   {
-    this->VBOs->CacheDataArray(entry.first.c_str(), entry.second.Source, ren, entry.second.Type);
+    this->VBOs->CacheDataArray(
+      "scalarColor", this->Internals->InstanceColors, ren, VTK_UNSIGNED_CHAR);
   }
   this->VBOs->CacheDataArray("pointIdMC", array, ren, VTK_UNSIGNED_CHAR);
   this->VBOs->BuildAllVBOs(ren);
@@ -826,6 +827,7 @@ void vtkOpenGLPointGaussianMapperHelper::ReleaseGraphicsResources(vtkWindow* win
   this->Internals->GPUIndicesPadded = false;
   this->Superclass::ReleaseGraphicsResources(window);
   this->Internals->InstanceAttributes.clear();
+  this->Internals->InstanceColors = nullptr;
 }
 
 namespace
@@ -1324,11 +1326,16 @@ void vtkOpenGLPointGaussianMapperHelper::BuildBufferObjects(
   if (this->UseInstancing())
   {
     this->BuildInstanceTexture(ren);
+    auto colors = this->Internals->InstanceAttributes.find("scalarColor");
+    this->Internals->InstanceColors =
+      colors != this->Internals->InstanceAttributes.end() ? colors->second : nullptr;
+    this->Internals->InstanceAttributes.clear();
     this->Internals->SortedIds = this->Internals->PointIds;
     this->UpdateInstanceOrder(ren);
   }
   else
   {
+    this->Internals->InstanceColors = nullptr;
     this->VBOs->BuildAllVBOs(ren);
   }
   this->BuildSphericalHarmonics(ren);
@@ -1339,7 +1346,13 @@ void vtkOpenGLPointGaussianMapperHelper::BuildBufferObjects(
     this->Primitives[i].IBO->IndexCount = 0;
   }
 
-  if (poly->GetVerts()->GetNumberOfCells() > 0)
+  if (this->UseInstancing())
+  {
+    // Instanced draws read point IDs from the "pointIdMC" VBO; only the count is needed.
+    this->Primitives[PrimitivePoints].IBO->ReleaseGraphicsResources();
+    this->Primitives[PrimitivePoints].IBO->IndexCount = this->Internals->PointIds.size();
+  }
+  else if (poly->GetVerts()->GetNumberOfCells() > 0)
   {
     this->Primitives[PrimitivePoints].IBO->CreatePointIndexBuffer(poly->GetVerts());
   }
