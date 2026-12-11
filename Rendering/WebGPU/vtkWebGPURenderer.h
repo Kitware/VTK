@@ -23,11 +23,12 @@ class vtkFrameBufferObjectBase;
 class vtkOverrideAttribute;
 VTK_ABI_NAMESPACE_BEGIN
 
+class vtkHexagonalBokehBlurPass;
 class vtkWebGPUComputeOcclusionCuller;
 class vtkWebGPUDeepFramebuffer;
 class vtkWebGPUEnvironmentMap;
+class vtkWebGPUImageProcessingStage;
 class vtkWebGPUTexture;
-class vtkWebGPUToneMappingPass;
 
 class VTKRENDERINGWEBGPU_EXPORT VTK_MARSHALAUTO vtkWebGPURenderer : public vtkRenderer
 {
@@ -167,21 +168,26 @@ public:
   ///@}
 
   /**
-   * Draw the geometry of this frame into the color texture of `pass`, which tone maps it into the
-   * render window once the renderer has recorded its commands. The pass calls this while the
-   * renderer configures its render passes.
+   * Add the stage of an image processing pass of the WebGPU backend, such as
+   * vtkWebGPUToneMappingPass. The passes call this while the renderer configures its render
+   * passes. The renderer then draws into the color texture of the last stage that was added. Once
+   * it has recorded its commands, each stage processes its texture into the texture of the stage
+   * added before it, and the first one into the render window. The stages of the pass that blurs
+   * the background are kept apart, and the first one resolves into the color texture of the
+   * geometry instead.
    */
-  void SetToneMappingPass(vtkWebGPUToneMappingPass* pass) { this->ToneMappingPass = pass; }
+  VTK_WRAPEXCLUDE void AddImageProcessingStage(vtkWebGPUImageProcessingStage* stage);
 
   /**
    * Whether the render pass that draws the geometry of this frame has to clear the color texture
-   * first. The color texture of a tone mapping pass only holds the frame of this renderer, unless
-   * an occlusion culler already drew part of the frame into it.
+   * first. The color texture of an image processing stage only holds the frame of this renderer,
+   * unless the blurred background or an occlusion culler already drew part of the frame into it.
    */
   VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_IS_INTERNAL)
   bool ShouldClearColorTexture() const
   {
-    return this->ToneMappingPass != nullptr && this->DrawBackgroundInClearPass;
+    return !this->ImageProcessingStages.empty() && this->DrawBackgroundInClearPass &&
+      !this->BackgroundRecorded;
   }
 
   WGPURenderBundleEncoder GetRenderBundleEncoder() { return this->WGPUBundleEncoder; }
@@ -411,6 +417,17 @@ private:
   void WriteIBLUniformBuffer();
   void UpdateEnvironmentMap();
   void ConfigurePasses();
+  bool RecordBackground();
+  ///@{
+  /**
+   * Draw the blurred background with RecordBackground(), and keep it under the geometry of this
+   * frame until EndKeepingBackground().
+   */
+  void BeginKeepingBackground();
+  void EndKeepingBackground();
+  ///@}
+  void ResolveImageProcessingStages(const std::vector<vtkWebGPUImageProcessingStage*>& stages,
+    WGPUTextureView destination, WGPUTextureFormat destinationFormat);
 
   /**
    * Sets the device and adapter of the render window of this renderer to the given pipeline
@@ -525,7 +542,18 @@ private:
   int PBRDebugView = PBR_DEBUG_VIEW_NONE;
   bool EnvironmentIsSRGB = false;
   std::unique_ptr<vtkWebGPUEnvironmentMap> EnvironmentMap;
-  vtkWebGPUToneMappingPass* ToneMappingPass = nullptr;
+  std::vector<vtkWebGPUImageProcessingStage*> ImageProcessingStages;
+  // Blurs the background prop, which is only set when SkyboxBlurEnabled is true.
+  vtkSmartPointer<vtkHexagonalBokehBlurPass> BackgroundPass;
+  std::vector<vtkWebGPUImageProcessingStage*> BackgroundImageProcessingStages;
+  bool DrawingBackground = false;
+  // Whether BeginKeepingBackground() drew the background, and the buffers preserved before.
+  bool BackgroundRecorded = false;
+  vtkTypeBool PreserveColorBufferBeforeBackground = false;
+  vtkTypeBool PreserveDepthBufferBeforeBackground = false;
+  // Depth attachment of RecordBackground(), which does not use the depth of the window.
+  WGPUTexture BackgroundDepthTexture = nullptr;
+  WGPUTextureView BackgroundDepthView = nullptr;
   WGPUTextureFormat LastColorTextureFormat = WGPUTextureFormat_Undefined;
 
   bool UseDeepFramebufferTransparency = true;

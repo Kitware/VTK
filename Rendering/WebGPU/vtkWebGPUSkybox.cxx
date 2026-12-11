@@ -347,6 +347,7 @@ void vtkWebGPUSkybox::CreatePipeline(vtkWebGPURenderer* wgpuRenderer)
   this->LastProjection = this->Projection;
   this->LastGammaCorrect = this->GammaCorrect;
   this->LastUnfilterableTexture = this->GetUnfilterableTexture();
+  this->LastColorTextureFormat = wgpuRenderer->GetColorTextureFormat();
 }
 
 //------------------------------------------------------------------------------
@@ -505,9 +506,10 @@ void vtkWebGPUSkybox::Render(vtkRenderer* ren, vtkMapper* vtkNotUsed(mapper))
     // Note: Texture is already loaded by vtkActor::RenderOpaqueGeometry
     // before this method is called.
 
-    // Recreate pipeline if projection/gamma changed
+    // Recreate pipeline if projection/gamma/color format changed
     if (this->LastProjection != this->Projection || this->LastGammaCorrect != this->GammaCorrect ||
-      this->LastUnfilterableTexture != this->GetUnfilterableTexture() || !this->Pipeline)
+      this->LastUnfilterableTexture != this->GetUnfilterableTexture() ||
+      this->LastColorTextureFormat != wgpuRen->GetColorTextureFormat() || !this->Pipeline)
     {
       this->CreatePipeline(wgpuRen);
       // Force bind group recreation since pipeline layout changed
@@ -566,6 +568,7 @@ void vtkWebGPUSkybox::ReleaseGraphicsResources(vtkWindow* vtkNotUsed(window))
   this->PipelineKey.clear();
   this->LastProjection = -1;
   this->LastGammaCorrect = false;
+  this->LastColorTextureFormat = WGPUTextureFormat_Undefined;
   this->TextureBuildTime = 0;
 }
 VTK_ABI_NAMESPACE_END

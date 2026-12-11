@@ -2,18 +2,21 @@
 // SPDX-FileCopyrightText: Copyright 2025 F3D-APP Foundation
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include "vtkHexagonalBokehBlurPass.h"
+#include "vtkOpenGLHexagonalBokehBlurPass.h"
 
 #include "vtkLogger.h"
 #include "vtkObjectFactory.h"
 #include "vtkOpenGLError.h"
 #include "vtkOpenGLFramebufferObject.h"
+#include "vtkOpenGLQuadHelper.h"
+#include "vtkOpenGLRenderPass.h"
 #include "vtkOpenGLRenderUtilities.h"
 #include "vtkOpenGLRenderWindow.h"
 #include "vtkOpenGLRenderer.h"
 #include "vtkOpenGLShaderCache.h"
 #include "vtkOpenGLState.h"
 #include "vtkOpenGLVertexArrayObject.h"
+#include "vtkOverrideAttribute.h"
 #include "vtkRenderState.h"
 #include "vtkRenderer.h"
 #include "vtkShaderProgram.h"
@@ -84,20 +87,48 @@ vtkSmartPointer<vtkTextureObject> CreateTextureConfig(
   return texture;
 }
 
+// Adds itself to the render pass keys of the props that the delegate renders, as
+// vtkHexagonalBokehBlurPass did when it was an OpenGL render pass.
+class vtkBokehBlurPropKeysPass : public vtkOpenGLRenderPass
+{
+public:
+  static vtkBokehBlurPropKeysPass* New();
+  vtkTypeMacro(vtkBokehBlurPropKeysPass, vtkOpenGLRenderPass);
+  void Render(const vtkRenderState*) override {}
+  using vtkOpenGLRenderPass::PostRender;
+  using vtkOpenGLRenderPass::PreRender;
+};
+vtkStandardNewMacro(vtkBokehBlurPropKeysPass);
 }
 
 //------------------------------------------------------------------------------
-vtkStandardNewMacro(vtkHexagonalBokehBlurPass);
+vtkStandardNewMacro(vtkOpenGLHexagonalBokehBlurPass);
 
 //------------------------------------------------------------------------------
-void vtkHexagonalBokehBlurPass::PrintSelf(ostream& os, vtkIndent indent)
+vtkOpenGLHexagonalBokehBlurPass::vtkOpenGLHexagonalBokehBlurPass()
+  : PropKeysPass(vtkSmartPointer<vtkBokehBlurPropKeysPass>::New())
+{
+}
+
+//------------------------------------------------------------------------------
+vtkOpenGLHexagonalBokehBlurPass::~vtkOpenGLHexagonalBokehBlurPass() = default;
+
+//------------------------------------------------------------------------------
+vtkOverrideAttribute* vtkOpenGLHexagonalBokehBlurPass::CreateOverrideAttributes()
+{
+  auto* renderingBackendAttribute =
+    vtkOverrideAttribute::CreateAttributeChain("RenderingBackend", "OpenGL", nullptr);
+  return renderingBackendAttribute;
+}
+
+//------------------------------------------------------------------------------
+void vtkOpenGLHexagonalBokehBlurPass::PrintSelf(ostream& os, vtkIndent indent)
 {
   this->Superclass::PrintSelf(os, indent);
-  os << indent << "CircleOfConfusionRadius: " << this->CircleOfConfusionRadius;
 }
 
 //------------------------------------------------------------------------------
-void vtkHexagonalBokehBlurPass::InitializeGraphicsResources(
+void vtkOpenGLHexagonalBokehBlurPass::InitializeGraphicsResources(
   vtkOpenGLRenderWindow* renderWindow, int width, int height)
 {
   if (!this->BackgroundTexture)
@@ -121,9 +152,11 @@ void vtkHexagonalBokehBlurPass::InitializeGraphicsResources(
 }
 
 //------------------------------------------------------------------------------
-void vtkHexagonalBokehBlurPass::RenderDelegate(const vtkRenderState* state, int width, int height)
+void vtkOpenGLHexagonalBokehBlurPass::RenderDelegate(
+  const vtkRenderState* state, int width, int height)
 {
-  this->PreRender(state);
+  auto* propKeysPass = static_cast<vtkBokehBlurPropKeysPass*>(this->PropKeysPass.Get());
+  propKeysPass->PreRender(state);
 
   this->FrameBufferObject->GetContext()->GetState()->PushFramebufferBindings();
   this->FrameBufferObject->Bind();
@@ -143,11 +176,11 @@ void vtkHexagonalBokehBlurPass::RenderDelegate(const vtkRenderState* state, int 
 
   this->FrameBufferObject->GetContext()->GetState()->PopFramebufferBindings();
 
-  this->PostRender(state);
+  propKeysPass->PostRender(state);
 }
 
 //------------------------------------------------------------------------------
-void vtkHexagonalBokehBlurPass::RenderDirectionalBlur(
+void vtkOpenGLHexagonalBokehBlurPass::RenderDirectionalBlur(
   vtkOpenGLRenderWindow* renderWindow, int width, int height, float coc)
 {
   if (!this->BlurQuadHelper)
@@ -214,7 +247,7 @@ void vtkHexagonalBokehBlurPass::RenderDirectionalBlur(
 }
 
 //------------------------------------------------------------------------------
-void vtkHexagonalBokehBlurPass::RenderRhomboidBlur(
+void vtkOpenGLHexagonalBokehBlurPass::RenderRhomboidBlur(
   vtkOpenGLRenderWindow* renderWindow, int width, int height, float coc)
 {
   if (!this->RhomboidQuadHelper)
@@ -273,7 +306,7 @@ void vtkHexagonalBokehBlurPass::RenderRhomboidBlur(
 }
 
 //------------------------------------------------------------------------------
-void vtkHexagonalBokehBlurPass::Render(const vtkRenderState* states)
+void vtkOpenGLHexagonalBokehBlurPass::Render(const vtkRenderState* states)
 {
   vtkOpenGLClearErrorMacro();
 
@@ -332,7 +365,7 @@ void vtkHexagonalBokehBlurPass::Render(const vtkRenderState* states)
 }
 
 //------------------------------------------------------------------------------
-void vtkHexagonalBokehBlurPass::ReleaseGraphicsResources(vtkWindow* renderWindow)
+void vtkOpenGLHexagonalBokehBlurPass::ReleaseGraphicsResources(vtkWindow* renderWindow)
 {
   assert(renderWindow != nullptr);
 

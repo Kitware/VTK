@@ -97,6 +97,7 @@ set(cxx_tests
   TestGradientBackgroundWithTiledViewports.cxx,NO_DATA
 # TestHardwarePicker.cxx,NO_DATA
   TestHardwareSelector.cxx,NO_DATA,NO_VALID
+  TestHexagonalBokehBlurPass.cxx,NO_DATA,NO_VALID
   TestHomogeneousTransformOfActor.cxx
   TestImageAndAnnotations.cxx,NO_DATA
   TestInteractorStyleImageProperty.cxx,NO_VALID
@@ -167,6 +168,9 @@ set(cxx_tests
   TestSSAAPass.cxx
   TestScalarModeToggle.cxx,NO_DATA
   TestSelectVisiblePoints.cxx,NO_VALID
+  TestSkyboxBlur.cxx
+  TestSkyboxBlurLayers.cxx,NO_DATA,NO_VALID
+  TestSkyboxBlurToggle.cxx,NO_VALID
   TestSkyboxCubeRotation.cxx
   TestSplitViewportStereoHorizontal.cxx
   TestStereoBackgroundLeft.cxx
@@ -321,6 +325,9 @@ if (TARGET VTK::RenderingWebGPU)
   endif()
   set_tests_properties(VTK::RenderingCoreCxx-WebGPU-TestManyRenderWindows
     PROPERTIES TIMEOUT ${VTK_TEST_TIMEOUT_TestManyRenderWindows})
+  # A validation error invalidates a command buffer, which can leave an image that still passes.
+  set_property(TEST VTK::RenderingCoreCxx-WebGPU-TestSkyboxBlurLayers
+    APPEND PROPERTY FAIL_REGULAR_EXPRESSION "Validation error")
 endif ()
 
 # Serialization tests do not need a render window, so they are registered once rather than

@@ -54,6 +54,7 @@ set(classes
   vtkGraphicsFactory
   vtkHardwarePicker
   vtkHardwareSelector
+  vtkHexagonalBokehBlurPass
   vtkHardwareWindow
   vtkHierarchicalPolyDataMapper
   vtkImageActor

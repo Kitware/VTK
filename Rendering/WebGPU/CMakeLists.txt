@@ -36,6 +36,7 @@ set(classes
   vtkWebGPUGlyph3DMapper
   vtkWebGPUHardwareSelector
   vtkWebGPUHelpers
+  vtkWebGPUHexagonalBokehBlurPass
   vtkWebGPUImageMapper
   vtkWebGPUImageSliceMapper
   vtkWebGPULight
@@ -73,6 +74,7 @@ set(private_headers
   "Private/vtkWebGPUConfigurationInternals.h"
   "Private/vtkWebGPUEnvironmentMap.h"
   "Private/vtkWebGPUHandle.h"
+  "Private/vtkWebGPUImageProcessingStage.h"
   "Private/vtkWebGPUMipmapGenerator.h"
   "Private/vtkWebGPUPipelineLayoutInternals.h"
   "Private/vtkWebGPUPointCloudMapperInternals.h"
@@ -104,6 +106,7 @@ set(private_sources
   "Private/vtkWebGPUConfigurationInternals.cxx"
   "Private/vtkWebGPUMipmapGenerator.cxx"
   "Private/vtkWebGPUEnvironmentMap.cxx"
+  "Private/vtkWebGPUImageProcessingStage.cxx"
   "Private/vtkWebGPUPipelineLayoutInternals.cxx"
   "Private/vtkWebGPUPointCloudMapperInternals.cxx"
   "Private/vtkWebGPUAMRMapperInternals.cxx"
@@ -134,6 +137,7 @@ set(webgpu_overrides
   ContextDevice2D
   # NI: LabeledContourMapper
   HardwareSelector
+  HexagonalBokehBlurPass
   ImageMapper
   ImageSliceMapper
   Glyph3DMapper

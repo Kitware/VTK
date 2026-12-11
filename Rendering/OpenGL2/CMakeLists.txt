@@ -17,7 +17,6 @@ set(classes
   vtkGLSLModifierFactory
   vtkGLSLModLight
   vtkGLSLModPixelDebugger
-  vtkHexagonalBokehBlurPass
   vtkGaussianBlurPass
   vtkGenericOpenGLRenderWindow
   vtkHiddenLineRemovalPass
@@ -43,6 +42,7 @@ set(classes
   vtkOpenGLGlyph3DHelper
   vtkOpenGLGlyph3DMapper
   vtkOpenGLHardwareSelector
+  vtkOpenGLHexagonalBokehBlurPass
   vtkOpenGLHelper
   vtkOpenGLHyperTreeGridMapper
   vtkOpenGLImageAlgorithmHelper
@@ -234,6 +234,7 @@ set(opengl_overrides
   ClearRGBPass
   LabeledContourMapper
   HardwareSelector
+  HexagonalBokehBlurPass
   ImageMapper
   ImageSliceMapper
   BatchedLabeledDataMapper
