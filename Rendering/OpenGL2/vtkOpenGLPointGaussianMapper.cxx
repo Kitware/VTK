@@ -1184,14 +1184,22 @@ void vtkOpenGLPointGaussianMapperHelper::BuildBufferObjects(
 
   const char* scaleArray = this->UseKnownArrays() ? "scale" : this->Owner->GetScaleArray();
   const char* rotationArray = this->UseKnownArrays() ? "rotation" : this->Owner->GetRotationArray();
-  const char* opacityArray = this->UseKnownArrays() ? "opacity" : this->Owner->GetOpacityArray();
+  // Known layouts carry opacity in the "color" alpha.
+  const char* opacityArray = this->UseKnownArrays() ? nullptr : this->Owner->GetOpacityArray();
   bool hasScaleArray = scaleArray && poly->GetPointData()->HasArray(scaleArray);
 
   this->UsingPoints = this->Owner->GetScaleFactor() == 0.0;
 
   // if we have an opacity array then get it and if we have
   // a ScalarOpacityFunction map the array through it
-  bool hasOpacityArray = opacityArray && poly->GetPointData()->HasArray(opacityArray);
+  vtkDataArray* opacities = opacityArray ? poly->GetPointData()->GetArray(opacityArray) : nullptr;
+  if (opacities && opacities->GetNumberOfTuples() < poly->GetNumberOfPoints())
+  {
+    vtkWarningMacro("Ignoring opacity array '" << opacityArray << "': it has "
+                                               << opacities->GetNumberOfTuples() << " tuples for "
+                                               << poly->GetNumberOfPoints() << " points.");
+    opacities = nullptr;
+  }
 
   // For vertex coloring, this sets this->Colors as side effect.
   // For texture map coloring, this sets ColorCoordinates
@@ -1280,8 +1288,7 @@ void vtkOpenGLPointGaussianMapperHelper::BuildBufferObjects(
 
     vtkOpenGLPointGaussianMapperHelperColors(clrs, poly->GetPoints()->GetNumberOfPoints(),
       this->Colors ? this->Colors->GetPointer(0) : nullptr,
-      this->Colors ? this->Colors->GetNumberOfComponents() : 0,
-      hasOpacityArray ? poly->GetPointData()->GetArray(opacityArray) : nullptr,
+      this->Colors ? this->Colors->GetNumberOfComponents() : 0, opacities,
       this->UseKnownArrays() ? 0 : this->Owner->GetOpacityArrayComponent(), this);
     this->CacheSplatAttribute("scalarColor", clrs, ren, VTK_UNSIGNED_CHAR);
   }
@@ -1930,12 +1937,10 @@ vtkSmartPointer<vtkPolyData> vtkOpenGLPointGaussianMapper::PrepareInput(vtkPolyD
   decodedScales->SetName("scale");
   decodedScales->SetNumberOfComponents(3);
   decodedScales->SetNumberOfTuples(numberOfPoints);
-  vtkNew<vtkFloatArray> decodedOpacities;
-  decodedOpacities->SetName("opacity");
-  decodedOpacities->SetNumberOfTuples(numberOfPoints);
+  // Pack opacity into the color alpha, matching the decoded SPZ/SPLAT layout.
   vtkNew<vtkUnsignedCharArray> colors;
   colors->SetName("color");
-  colors->SetNumberOfComponents(3);
+  colors->SetNumberOfComponents(4);
   colors->SetNumberOfTuples(numberOfPoints);
   // The degree-zero, order-zero spherical harmonic is constant in every direction:
   // Y_0^0 = 1/sqrt(4*pi).
@@ -1953,10 +1958,9 @@ vtkSmartPointer<vtkPolyData> vtkOpenGLPointGaussianMapper::PrepareInput(vtkPolyD
     // Opacity is stored as an unrestricted logit v. Apply sigmoid(v) = 1/(1+exp(-v))
     // to obtain the opacity in [0, 1] expected by the mapper (v = 0 gives opacity 0.5).
     const double value = opacities->GetComponent(i, 0);
-    decodedOpacities->SetValue(i, 1.0 / (1.0 + std::exp(-value)));
+    colors->SetComponent(i, 3, 255.0 * (1.0 / (1.0 + std::exp(-value))));
   }
   target->AddArray(decodedScales);
-  target->AddArray(decodedOpacities);
   target->SetScalars(colors);
 
   // Only raw PLY coefficients determine higher-order colors in this input mode.

@@ -26,12 +26,14 @@ sorting, and spherical harmonic color evaluation paths from F3D's
   - Raw PLY arrays from `vtkPLYReader`: `scale` (logarithmic), `rot` (WXYZ),
     `opacity` (logit), `f_dc`, and optional `f_rest`. The mapper decodes these
     parameters into an internal copy, leaving the original input unchanged.
+    Decoded opacity is stored in the alpha of an RGBA `color` array.
     Decoded copies are cached per input leaf until its modification time changes,
     so changing mapper settings does not repeat PLY decoding.
   - Decoded arrays from `vtkSPZReader` or `vtkSplatReader`: `scale` (linear),
     `rotation` (WXYZ), and `color` (unsigned-char RGBA, including opacity),
     with optional named higher-order SH arrays from SPZ.
-  Both layouts automatically select anisotropic splats and direct point colors.
+  Both layouts automatically select anisotropic splats and direct point colors,
+  and take opacity from the `color` alpha.
   Each composite leaf is detected independently. The flag defaults to false;
   when off, callers select decoded arrays through the usual mapper settings.
 - Higher-order colors use one unsigned-char array per degree: `sh_degree_1`

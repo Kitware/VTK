@@ -79,12 +79,15 @@ public:
     return this->Helpers.empty() ? std::vector<unsigned char>{}
                                  : static_cast<ColorHelper*>(this->Helpers[0])->GetColors(count);
   }
+  // Warnings reported by the rendering helpers.
+  vtkNew<vtkTest::ErrorObserver> HelperWarnings;
 
 protected:
   vtkOpenGLPointGaussianMapperHelper* CreateHelper() override
   {
     auto* helper = ColorHelper::New();
     helper->Owner = this;
+    helper->AddObserver(vtkCommand::WarningEvent, this->HelperWarnings);
     return helper;
   }
 };
@@ -181,6 +184,12 @@ int TestRawInput()
       auto* attributes = output->GetPointData();
       auto* color = vtkUnsignedCharArray::SafeDownCast(attributes->GetScalars());
       constexpr int secondColor[] = { 0, 199, 255 };
+      // Opacity logits 0 and log(3) decode to 0.5 and 0.75 in the color alpha,
+      // truncated to 127 and 191. The raw logits are not replaced.
+      CHECK(color && color->GetNumberOfComponents() == 4);
+      CHECK(color->GetComponent(0, 3) == 127);
+      CHECK(color->GetComponent(1, 3) == 191);
+      CHECK(attributes->GetArray("opacity") == opacities.GetPointer());
       for (int c = 0; c < 3; ++c)
       {
         CHECK(color);
@@ -188,8 +197,6 @@ int TestRawInput()
         CHECK(color->GetComponent(1, c) == secondColor[c]);
         CHECK(attributes->GetArray("scale")->GetComponent(0, c) == 1);
         CHECK(std::abs(attributes->GetArray("scale")->GetComponent(1, c) - (c + 2)) <= 1.e-6);
-        CHECK(attributes->GetArray("opacity")->GetComponent(0, 0) == 0.5);
-        CHECK(std::abs(attributes->GetArray("opacity")->GetComponent(1, 0) - 0.75) <= 1.e-6);
         CHECK(attributes->GetArray("rot") == rotations.GetPointer());
         CHECK(attributes->GetArray("rotation"));
         CHECK(
@@ -258,8 +265,7 @@ int TestRawInput()
   opacities->Modified();
   updatedOutput = mapper->PrepareInput(input);
   CHECK(updatedOutput != cachedOutput);
-  CHECK(std::abs(updatedOutput->GetPointData()->GetArray("opacity")->GetComponent(0, 0) - 0.75) <
-    1.e-6);
+  CHECK(updatedOutput->GetPointData()->GetScalars()->GetComponent(0, 3) == 191);
 
   cachedOutput = updatedOutput;
   dc->SetComponent(0, 0, 2);
@@ -455,6 +461,67 @@ int TestKnownOpacityIgnoresOpacityFunction()
   CHECK(colors[7] == 191);
   return EXIT_SUCCESS;
 }
+
+/**
+ * Check that decoded known input takes opacity only from the "color" alpha,
+ * ignoring an unrelated "opacity" array, and that manual mode ignores an
+ * opacity array with fewer tuples than points instead of reading past its end.
+ */
+int TestOpacityArraySelection()
+{
+  vtkNew<vtkPoints> points;
+  points->InsertNextPoint(0, 0, 0);
+  points->InsertNextPoint(0, 0, 1);
+  vtkNew<vtkPolyData> input;
+  input->SetPoints(points);
+  auto scales = MakeArray("scale", 3);
+  scales->FillValue(0.25);
+  input->GetPointData()->AddArray(scales);
+  auto rotations = MakeArray("rotation", 4);
+  rotations->SetComponent(0, 0, 1);
+  rotations->SetComponent(1, 0, 1);
+  input->GetPointData()->AddArray(rotations);
+  vtkNew<vtkUnsignedCharArray> rgba;
+  rgba->SetName("color");
+  rgba->SetNumberOfComponents(4);
+  rgba->InsertNextTuple4(80, 120, 160, 64);
+  rgba->InsertNextTuple4(160, 120, 80, 192);
+  input->GetPointData()->AddArray(rgba);
+  input->GetPointData()->SetScalars(rgba);
+  // One tuple for two points: reading it per point would go out of bounds.
+  vtkNew<vtkFloatArray> opacity;
+  opacity->SetName("opacity");
+  opacity->InsertNextValue(1.0);
+  input->GetPointData()->AddArray(opacity);
+
+  vtkNew<ColorMapper> mapper;
+  mapper->SetInputData(input);
+  mapper->UseKnownArraysOn();
+  vtkNew<vtkActor> actor;
+  actor->SetMapper(mapper);
+  vtkNew<vtkRenderer> renderer;
+  renderer->AddActor(actor);
+  vtkNew<vtkRenderWindow> window;
+  window->AddRenderer(renderer);
+  window->SetSize(64, 64);
+  window->Render();
+  auto colors = mapper->GetColors(2);
+  CHECK(colors.size() == 8);
+  CHECK(colors[3] == 64);
+  CHECK(colors[7] == 192);
+  CHECK(!mapper->HelperWarnings->GetWarning());
+
+  mapper->UseKnownArraysOff();
+  mapper->SetColorModeToDirectScalars();
+  mapper->SetOpacityArray("opacity");
+  window->Render();
+  CHECK(mapper->HelperWarnings->CheckWarningMessage("Ignoring opacity array 'opacity'") == 0);
+  colors = mapper->GetColors(2);
+  CHECK(colors.size() == 8);
+  CHECK(colors[3] == 64);
+  CHECK(colors[7] == 192);
+  return EXIT_SUCCESS;
+}
 #endif
 }
 
@@ -464,6 +531,7 @@ int TestPointGaussianMapperPLYInput(int, char*[])
   CHECK(TestDecodedInput() == EXIT_SUCCESS);
 #if !VTK_MODULE_vtkglad_GLES3
   CHECK(TestKnownOpacityIgnoresOpacityFunction() == EXIT_SUCCESS);
+  CHECK(TestOpacityArraySelection() == EXIT_SUCCESS);
 #endif
   return EXIT_SUCCESS;
 }

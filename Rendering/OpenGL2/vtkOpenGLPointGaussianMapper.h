@@ -26,7 +26,8 @@
  * Use the grouped numeric point arrays produced by vtkPLYReader:
  * - "scale": three logarithmic axis scales, converted to linear scales with exp().
  * - "rot": four quaternion components in WXYZ order.
- * - "opacity": one opacity logit, converted to [0, 1] with the sigmoid function.
+ * - "opacity": one opacity logit, converted to [0, 1] with the sigmoid function
+ *   and stored in the alpha of the decoded "color" array.
  * - "f_dc": three degree-zero spherical harmonic (SH) coefficients, converted
  *   to base RGB colors with 0.5 + Y_0^0 * f_dc, clamped and encoded as unsigned chars.
  * - "f_rest" (optional): 9, 24, or 45 higher-order SH components for degrees
@@ -52,8 +53,9 @@
  *   SPLAT files do not contain higher-order SH coefficients.
  *
  * These decoded values are used directly. In both known layouts the mapper
- * selects anisotropic splats, direct point colors from "color", and the known
- * scale, rotation, and opacity arrays automatically. Manual array selections
+ * selects anisotropic splats, direct RGBA point colors from "color", and the
+ * known scale and rotation arrays automatically. Opacity always comes from the
+ * "color" alpha; an input array named "opacity" is not used. Manual array selections
  * are ignored while UseKnownArrays is true, but are retained for later use.
  * Detection is per polydata leaf, so composite inputs may mix the two layouts.
  * The presence of "rot", "f_dc", or "f_rest" selects the raw PLY layout;
@@ -125,7 +127,8 @@ public:
    * - Raw PLY: scale (3 log scales), rot (4 WXYZ quaternion components),
    *   opacity (1 logit), f_dc (3 degree-zero SH coefficients), and optional
    *   f_rest (9, 24, or 45 channel-major higher-order SH components).
-   *   Decode scales, opacity, and SH values in an internal copy.
+   *   Decode scales, opacity, and SH values in an internal copy, with opacity
+   *   stored in the alpha of an RGBA color array.
    * - Decoded SPZ/SPLAT: scale (3 linear scales), rotation (4 WXYZ components),
    *   color (unsigned-char RGBA, including opacity), and optional named SH arrays.
    *   Use these values directly.
