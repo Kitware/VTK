@@ -104,6 +104,30 @@
  * takes plain data parameters only. Selecting any type, or a module, turns the Slang shaders on for
  * all of the mapper's pipelines (points, lines, triangles). UseSlang turns them on with the default
  * types, and SetGlobalUseSlang (or VTK_WEBGPU_SLANG=1) turns them on for every prop.
+ *
+ * vtkWebGPUVolumeRayCastMapper reads the shader property of its volume. Its ray caster
+ * (Rendering/VolumeWebGPU/slang/vtkVolumeRayCastSlang.slang) takes one interface,
+ * IVolumeShaderHooks (module slangkit_volume, fields under `hooks.`), whose methods run on the
+ * samples of a ray: clip() before a sample is read, opacity() after the opacity transfer function,
+ * color() after the color transfer function, lit() after lighting, and output() once on the color
+ * of the ray. Each is a no-op unless overridden:
+ *
+ * \code{.cpp}
+ * auto* prop = vtkWebGPUShaderProperty::SafeDownCast(volume->GetShaderProperty());
+ * prop->SetSlangModule(R"(
+ *   module my_volume_hooks;
+ *   import slangkit_volume;
+ *   public struct CutAway : IVolumeShaderHooks {
+ *     float cut;
+ *     public override bool clip(VolumeSample s) { return s.position.x < cut; }
+ *   };)");
+ * prop->SetSlangSpecialization("IVolumeShaderHooks", "CutAway");
+ * prop->GetFragmentCustomUniforms()->SetUniformf("hooks.cut", 0.f);
+ * \endcode
+ *
+ * One program draws every volume of a render pass, so the types of the first volume that selects
+ * any are used for all of them, with a warning when two volumes select different ones. A hook
+ * tells the volumes apart by VolumeSample::volume.
  */
 
 #ifndef vtkWebGPUShaderProperty_h

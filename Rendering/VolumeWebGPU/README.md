@@ -79,8 +79,42 @@ by id on the Slang programs.
 The pass compiles them through SlangKit when the global switch
 (`vtkWebGPUShaderProperty::SetGlobalUseSlang`, or `VTK_WEBGPU_SLANG=1`) or the shader property of
 any volume in the pass (`UseSlang`, a Slang module or a specialization) asks for it, since one
-pipeline draws every volume. They render like the WGSL programs and take no customization yet; if
-one fails to compile, the pass reports the error once and uses the WGSL.
+pipeline draws every volume. With their default types they render like the WGSL programs; if one
+fails to compile, the pass reports the error once and uses the WGSL.
+
+### Shader hooks
+
+The ray caster has one type parameter, `H : IVolumeShaderHooks`, the interface of
+`slangkit_volume` for a user's module. A volume's `vtkWebGPUShaderProperty` selects the type with
+`SetSlangSpecialization("IVolumeShaderHooks", ...)`, and `DefaultVolumeShaderHooks`, which changes
+nothing, is used otherwise. Both marches call the type at the same points of a sample:
+
+| Method      | Runs                                                              |
+|-------------|-------------------------------------------------------------------|
+| `clip()`    | Before a sample is read, in every blend mode; `false` skips it    |
+| `opacity()` | After the opacity transfer function, before the step correction  |
+| `color()`   | After the color transfer function, on samples that are not clear |
+| `lit()`     | After lighting                                                    |
+| `output()`  | Once per ray that the volumes cover, on its composited color      |
+
+`marchVolume` takes the type as an argument. The WGSL-shaped march calls it through
+`hookSample()`, `hookOpacity()` and `classify()`: with independent components `opacity()` runs
+once per component, and `color()` and `lit()` once on the color the components blend into.
+
+The fields of the type are one more bind group, group 1, laid out by
+`vtkWebGPUSlangParameterBlocks` as for the polydata mappers: plain fields in a uniform buffer
+(`hookBlock`, binding 32), set from the fragment custom uniforms named `hooks.<field>`, and
+textures and samplers in the same group, set with `SetSlangTexture`. A type without fields has no
+second group. The pass keeps one compiled program per module, set of types and output kind, and
+the pipeline key holds the program and the layout of the group.
+
+One program draws every volume of the pass, so the types of the first volume that selects any
+apply to all of them; the pass warns once when two volumes select different ones.
+`VolumeSample::volume` is the index of the volume in the pass. A module or type that does not
+compile reports an error through that volume's mapper and the default types are used. A texture
+field without a texture warns, and the frame is drawn with the WGSL shaders. The cell
+classification program takes no customization, so the cells that the transfer functions empty are
+skipped before any hook runs.
 
 The vertex stage draws the world space box that bounds every input, keeping the
 faces that point away from the camera so that one ray is cast per covered pixel
