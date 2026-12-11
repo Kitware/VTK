@@ -140,6 +140,8 @@ struct Scene
   vtkSmartPointer<vtkVolume> Volume;
   vtkGPUVolumeRayCastMapper* Mapper = nullptr;
   vtkWebGPUShaderProperty* Shader = nullptr;
+  /// The shader property of the second volume, when there are two.
+  vtkWebGPUShaderProperty* SecondShader = nullptr;
   /// What the first volume's mapper warned of and reported as errors.
   vtkNew<vtkTest::ErrorObserver> Messages;
 
@@ -168,6 +170,10 @@ struct Scene
         this->Shader = vtkWebGPUShaderProperty::SafeDownCast(volume->GetShaderProperty());
         mapper->AddObserver(vtkCommand::WarningEvent, this->Messages);
         mapper->AddObserver(vtkCommand::ErrorEvent, this->Messages);
+      }
+      else
+      {
+        this->SecondShader = vtkWebGPUShaderProperty::SafeDownCast(volume->GetShaderProperty());
       }
     }
     this->Renderer->ResetCamera();
@@ -376,6 +382,21 @@ int TestSlangVolumeHooks(int, char*[])
     scene.Set("hooks.opacityScale", 0.0f);
     check(scene.Draw().CountLit(Background) == 0,
       "opacity() can make every sample of several volumes transparent");
+
+    // One program draws both volumes, so the second cannot have types of its own.
+    scene.Set("hooks.opacityScale", 1.0f);
+    scene.Set("hooks.stage", 1);
+    check(!scene.Messages->GetWarning() && !scene.Messages->GetError(),
+      "two volumes with one set of types draw without a message: " +
+        scene.Messages->GetWarningMessage() + scene.Messages->GetErrorMessage());
+    scene.SecondShader->SetSlangModule(Hooks);
+    scene.SecondShader->SetSlangSpecialization("IVolumeShaderHooks", "Ramped");
+    const auto conflicting = scene.Draw();
+    check(
+      scene.Messages->GetWarningMessage().find("select different Slang types") != std::string::npos,
+      "volumes of a pass that select different types warn");
+    check(!scene.Messages->GetError() && DifferingFraction(tinted, conflicting) <= 0.001,
+      "the types of the first volume draw every volume of the pass");
   }
 
   // A module that does not compile says why, and the default types draw the volume.
