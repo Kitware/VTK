@@ -16,6 +16,7 @@
 #include "vtkProperty.h"
 #include "vtkRenderWindow.h"
 #include "vtkRenderer.h"
+#include "vtkSOADataArrayTemplate.h"
 #include "vtkUnsignedCharArray.h"
 #include "vtkWindowToImageFilter.h"
 #include "vtk_glad.h"
@@ -194,9 +195,10 @@ int TestSHDegrees(vtkRenderWindow* window)
   return EXIT_SUCCESS;
 }
 
-// Check that clearing a manual selection disables SH, higher degrees require
-// preceding degrees, and invalid component counts, tuple counts, or types are
-// rejected before packing the GPU texture. Each rejected input keeps base RGB.
+// Check that clearing a manual selection disables SH, non-AOS unsigned-char
+// arrays are accepted, higher degrees require preceding degrees, and invalid
+// component counts, tuple counts, or types are rejected before packing the GPU
+// texture. Each rejected input keeps base RGB.
 int TestSHArraySelection(vtkRenderWindow* window, bool instancing)
 {
   Scene scene(window);
@@ -221,7 +223,17 @@ int TestSHArraySelection(vtkRenderWindow* window, bool instancing)
   sh->SetComponent(1, 3, 230);
   scene.Data->GetPointData()->AddArray(sh);
   scene.Mapper->SetSHDegree1Array("selectedSH");
-  CHECK(std::abs(centerRed() - base) > 20);
+  const double shRed = centerRed();
+  CHECK(std::abs(shRed - base) > 20);
+  vtkNew<vtkSOADataArrayTemplate<unsigned char>> soa;
+  soa->SetName("soaSH");
+  soa->SetNumberOfComponents(9);
+  soa->SetNumberOfTuples(2);
+  soa->FillValue(128);
+  soa->SetComponent(1, 3, 230);
+  scene.Data->GetPointData()->AddArray(soa);
+  scene.Mapper->SetSHDegree1Array("soaSH");
+  CHECK(centerRed() == shRed);
   scene.Mapper->SetSHDegree1Array(nullptr);
   CHECK(std::abs(centerRed() - base) < 3);
 

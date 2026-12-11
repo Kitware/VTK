@@ -828,6 +828,39 @@ void vtkOpenGLPointGaussianMapperHelper::ReleaseGraphicsResources(vtkWindow* win
   this->Internals->InstanceAttributes.clear();
 }
 
+namespace
+{
+// Input tuples group all RGB coefficients of a degree for each Gaussian.
+// The shader instead addresses one RGB texture layer per basis function:
+// degree l, coefficient c uses layer l*l - 1 + c, so degree 1 uses layers 0-2,
+// degree 2 uses 3-7, and degree 3 uses 8-14. Each layer holds one texel per
+// Gaussian, filled row by row, so Gaussian id is at texel (id % width, id / width)
+// and starts at byte 3 * id of its layer. layerSize is the byte size of one layer,
+// 3 * width * height, and packed holds all layers back to back.
+struct PackSphericalHarmonicsWorker
+{
+  template <typename ArrayT>
+  void operator()(ArrayT* array, int degree, size_t layerSize, unsigned char* packed) const
+  {
+    const int coefficients = 2 * degree + 1;
+    size_t id = 0;
+    for (const auto tuple : vtk::DataArrayTupleRange(array))
+    {
+      for (int coefficient = 0; coefficient < coefficients; ++coefficient)
+      {
+        auto* target =
+          packed + static_cast<size_t>(degree * degree - 1 + coefficient) * layerSize + 3 * id;
+        for (int c = 0; c < 3; ++c)
+        {
+          target[c] = static_cast<unsigned char>(tuple[3 * coefficient + c]);
+        }
+      }
+      ++id;
+    }
+  }
+};
+}
+
 //------------------------------------------------------------------------------
 void vtkOpenGLPointGaussianMapperHelper::BuildSphericalHarmonics(vtkRenderer* ren)
 {
@@ -847,7 +880,7 @@ void vtkOpenGLPointGaussianMapperHelper::BuildSphericalHarmonics(vtkRenderer* re
   const char* names[] = { this->UseKnownArrays() ? "sh_degree_1" : owner->GetSHDegree1Array(),
     this->UseKnownArrays() ? "sh_degree_2" : owner->GetSHDegree2Array(),
     this->UseKnownArrays() ? "sh_degree_3" : owner->GetSHDegree3Array() };
-  vtkUnsignedCharArray* arrays[3] = {};
+  vtkDataArray* arrays[3] = {};
   int layers = 0;
   for (int degree = 1; degree <= 3; ++degree)
   {
@@ -856,8 +889,10 @@ void vtkOpenGLPointGaussianMapperHelper::BuildSphericalHarmonics(vtkRenderer* re
     {
       break;
     }
-    arrays[degree - 1] = vtkUnsignedCharArray::SafeDownCast(array);
-    if (!arrays[degree - 1] || array->GetNumberOfComponents() != 3 * (2 * degree + 1) ||
+    // Accept any unsigned-char array layout, not only AOS vtkUnsignedCharArray.
+    arrays[degree - 1] = array;
+    if (array->GetDataType() != VTK_UNSIGNED_CHAR ||
+      array->GetNumberOfComponents() != 3 * (2 * degree + 1) ||
       array->GetNumberOfTuples() != splatCount)
     {
       vtkWarningMacro("Invalid SH degree "
@@ -885,23 +920,16 @@ void vtkOpenGLPointGaussianMapperHelper::BuildSphericalHarmonics(vtkRenderer* re
     static_cast<int>(std::min<vtkIdType>(splatCount, this->Internals->MaxTextureSize));
   this->Internals->MaxTextureSize = width;
   const int height = static_cast<int>((splatCount + width - 1) / width);
-  const size_t sliceSize = size_t{ 3 } * width * height;
-  std::vector<unsigned char> packedData(sliceSize * layers, 0);
-  // Input tuples group all RGB coefficients of a degree for each Gaussian.
-  // The shader instead addresses one RGB texture layer per basis function.
+  const size_t layerSize = size_t{ 3 } * width * height;
+  std::vector<unsigned char> packedData(layerSize * layers, 0);
+  PackSphericalHarmonicsWorker worker;
   for (int degree = 1; degree <= this->Internals->SphericalHarmonicsDegree; ++degree)
   {
-    const int coefficients = 2 * degree + 1;
-    const auto* source = arrays[degree - 1]->GetPointer(0);
-    for (int coefficient = 0; coefficient < coefficients; ++coefficient)
+    auto* array = arrays[degree - 1];
+    if (!vtkArrayDispatch::DispatchByValueType<vtkTypeList::Create<unsigned char>>::Execute(
+          array, worker, degree, layerSize, packedData.data()))
     {
-      auto* target =
-        packedData.data() + static_cast<size_t>(degree * degree - 1 + coefficient) * sliceSize;
-      for (vtkIdType id = 0; id < splatCount; ++id)
-      {
-        std::copy_n(source + static_cast<size_t>(id) * 3 * coefficients + 3 * coefficient, 3,
-          target + static_cast<size_t>(id) * 3);
-      }
+      worker(array, degree, layerSize, packedData.data());
     }
   }
   this->Internals->SphericalHarmonicsTexture->SetContext(
