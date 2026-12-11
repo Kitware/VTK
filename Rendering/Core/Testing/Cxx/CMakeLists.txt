@@ -120,6 +120,7 @@ set(cxx_tests
   TestNViewportsNActorsNMappersOneInput.cxx,NO_DATA
   TestNViewportsNActorsOneMapper.cxx,NO_DATA
   TestNViewportsOneActor.cxx,NO_DATA
+  TestOffAxisDepthRange.cxx,NO_DATA,NO_VALID
   TestOffAxisStereo.cxx
   TestOnAndOffScreenConeCxx.cxx
   TestOpacity.cxx

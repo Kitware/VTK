@@ -506,29 +506,10 @@ void vtkCamera::ComputeOffAxisProjectionFrustum()
   double b = vtkMath::Dot(vu, va) * (nOverD);
   double t = vtkMath::Dot(vu, vc) * (nOverD);
 
-  // Populate it as glFrustum would do
-  this->ProjectionTransform->GetMatrix()->SetElement(0, 0, (2.0 * n) / (r - l));
-  this->ProjectionTransform->GetMatrix()->SetElement(0, 1, 0.0);
-  this->ProjectionTransform->GetMatrix()->SetElement(0, 2, (r + l) / (r - l));
-  this->ProjectionTransform->GetMatrix()->SetElement(0, 3, 0.0);
-
-  this->ProjectionTransform->GetMatrix()->SetElement(1, 0, 0.0);
-  this->ProjectionTransform->GetMatrix()->SetElement(1, 1, (2.0 * n) / (t - b));
-  this->ProjectionTransform->GetMatrix()->SetElement(1, 2, (t + b) / (t - b));
-  this->ProjectionTransform->GetMatrix()->SetElement(1, 3, 0.0);
-
-  this->ProjectionTransform->GetMatrix()->SetElement(2, 0, 0.0);
-  this->ProjectionTransform->GetMatrix()->SetElement(2, 1, 0.0);
-  this->ProjectionTransform->GetMatrix()->SetElement(2, 2, -(f + n) / (f - n));
-  this->ProjectionTransform->GetMatrix()->SetElement(2, 3, -(2.0 * f * n) / (f - n));
-
-  this->ProjectionTransform->GetMatrix()->SetElement(3, 0, 0.0);
-  this->ProjectionTransform->GetMatrix()->SetElement(3, 1, 0.0);
-  this->ProjectionTransform->GetMatrix()->SetElement(3, 2, -1.0);
-  this->ProjectionTransform->GetMatrix()->SetElement(3, 3, 0.0);
-
-  vtkMatrix4x4::Multiply4x4(this->ProjectionTransform->GetMatrix(),
-    this->ProjectionPlaneOrientationMatrix, this->ProjectionTransform->GetMatrix());
+  // The transform already contains the depth range adjustment (from AdjustZBuffer)
+  // and the UserTransform, so concatenate it with the computed frustum parameters.
+  this->ProjectionTransform->Frustum(l, r, b, t, n, f);
+  this->ProjectionTransform->Concatenate(this->ProjectionPlaneOrientationMatrix);
 
   // The viewer offset translation matrix, T, described in the paper, is kept
   // in the view transform (see ComputeViewTransform()).  It's important to keep
