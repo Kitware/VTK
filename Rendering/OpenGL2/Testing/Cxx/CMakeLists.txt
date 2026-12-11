@@ -75,6 +75,7 @@ vtk_add_test_cxx(vtkRenderingOpenGL2CxxTests tests
   TestProgramPointSize.cxx
   TestPropPicker2Renderers.cxx,NO_DATA
   TestRemoveActorNonCurrentContext.cxx
+  TestRenderPassChangeLights.cxx,NO_DATA,NO_SERDES
   TestRenderToImage.cxx
   TestSetZBuffer.cxx,NO_SERDES
   TestShadowMapBakerPass.cxx,NO_SERDES
