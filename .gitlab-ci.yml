@@ -711,6 +711,28 @@ wheel-linux-abi3-x86_64-py314:test-x11:
     needs:
         - wheel-linux-abi3-x86_64:build
 
+wheel-linux-abi3-x86_64-py315:test:
+    extends:
+        - .wheel_linux_abi3_x86_64_py315_test
+        - .manylinux_2_28_x86_64
+        - .cmake_test_wheel_linux
+        - .linux_x86_64_builder_tags
+        - .rules_variables_wheel_latest_test
+        - .cdash_annotations_artifacts
+    needs:
+        - wheel-linux-abi3-x86_64:build
+
+wheel-linux-abi3-x86_64-py315:test-x11:
+    extends:
+        - .wheel_linux_abi3_x86_64_py315_test
+        - .manylinux_2_28_x86_64
+        - .cmake_test_wheel_linux_x11
+        - .linux_x86_64_tester_tags
+        - .rules_variables_wheel_latest_test
+        - .cdash_annotations_artifacts
+    needs:
+        - wheel-linux-abi3-x86_64:build
+
 wheel-linux-abi3-x86_64-osmesa:test:
     extends:
         - .wheel_linux_abi3_x86_64_osmesa
@@ -917,6 +939,26 @@ wheel-linux-abi3-aarch64-py314:test-x11:
     needs:
         - wheel-linux-abi3-aarch64:build
 
+wheel-linux-abi3-aarch64-py315:test:
+    extends:
+        - .wheel_linux_abi3_aarch64_py315_test
+        - .cmake_test_wheel_linux
+        - .linux_aarch64_builder_tags
+        - .rules_variables_wheel_latest_test
+        - .cdash_annotations_artifacts
+    needs:
+        - wheel-linux-abi3-aarch64:build
+
+wheel-linux-abi3-aarch64-py315:test-x11:
+    extends:
+        - .wheel_linux_abi3_aarch64_py315_test
+        - .cmake_test_wheel_linux_x11_aarch64
+        - .linux_aarch64_tester_tags
+        - .rules_variables_wheel_latest_test
+        - .cdash_annotations_artifacts
+    needs:
+        - wheel-linux-abi3-aarch64:build
+
 wheel-linux-abi3-aarch64-osmesa:test:
     extends:
         - .wheel_linux_abi3_aarch64_osmesa
@@ -1067,6 +1109,10 @@ wheel-linux-abi3-x86_64:pypi:upload:
           artifacts: false
         - job: wheel-linux-abi3-x86_64-py314:test-x11
           artifacts: false
+        - job: wheel-linux-abi3-x86_64-py315:test
+          artifacts: false
+        - job: wheel-linux-abi3-x86_64-py315:test-x11
+          artifacts: false
 
 wheel-linux-abi3-x86_64:upload:
     extends:
@@ -1133,6 +1179,10 @@ wheel-linux-abi3-aarch64:pypi:upload:
           artifacts: false
         - job: wheel-linux-abi3-aarch64-py314:test-x11
           artifacts: false
+        - job: wheel-linux-abi3-aarch64-py315:test
+          artifacts: false
+        - job: wheel-linux-abi3-aarch64-py315:test-x11
+          artifacts: false
 
 wheel-linux-abi3-aarch64:upload:
     extends:
@@ -1183,6 +1233,8 @@ wheel-macos-abi3-arm64:pypi:upload:
           artifacts: false
         - job: wheel-macos-abi3-arm64-py314:test
           artifacts: false
+        - job: wheel-macos-abi3-arm64-py315:test
+          artifacts: false
 
 wheel-macos-abi3-arm64:upload:
     extends:
@@ -1210,6 +1262,8 @@ wheel-macos-abi3-x86_64:pypi:upload:
         - job: wheel-macos-abi3-x86_64-py313:test
           artifacts: false
         - job: wheel-macos-abi3-x86_64-py314:test
+          artifacts: false
+        - job: wheel-macos-abi3-x86_64-py315:test
           artifacts: false
 
 wheel-macos-abi3-x86_64:upload:
@@ -1260,6 +1314,8 @@ wheel-windows-abi3-x86_64:pypi:upload:
         - job: wheel-windows-abi3-x86_64-py313:test
           artifacts: false
         - job: wheel-windows-abi3-x86_64-py314:test
+          artifacts: false
+        - job: wheel-windows-abi3-x86_64-py315:test
           artifacts: false
 
 wheel-windows-abi3-x86_64:upload:
@@ -1731,6 +1787,19 @@ wheel-macos-abi3-arm64-py314:test:
     needs:
         - wheel-macos-abi3-arm64:build
 
+wheel-macos-abi3-arm64-py315:test:
+    extends:
+        - .wheel_macos_abi3_arm64_py315_test
+        - .cmake_test_wheel_macos
+        - .macos_arm64_wheel_tags
+        - .rules_variables_wheel_latest_test
+        - .cdash_annotations_artifacts
+    variables:
+        VTK_CI_MERGED_ONLY: "true"
+        VTK_CI_NIGHTLY_ONLY: "true"
+    needs:
+        - wheel-macos-abi3-arm64:build
+
 wheel-macos-abi3-x86_64:build:
     extends:
         - .wheel_macos_abi3_x86_64
@@ -1786,6 +1855,19 @@ wheel-macos-abi3-x86_64-py313:test:
 wheel-macos-abi3-x86_64-py314:test:
     extends:
         - .wheel_macos_abi3_x86_64_py314_test
+        - .cmake_test_wheel_macos
+        - .macos_x86_64_wheel_tags
+        - .rules_variables_wheel_latest_test
+        - .cdash_annotations_artifacts
+    variables:
+        VTK_CI_MERGED_ONLY: "true"
+        VTK_CI_NIGHTLY_ONLY: "true"
+    needs:
+        - wheel-macos-abi3-x86_64:build
+
+wheel-macos-abi3-x86_64-py315:test:
+    extends:
+        - .wheel_macos_abi3_x86_64_py315_test
         - .cmake_test_wheel_macos
         - .macos_x86_64_wheel_tags
         - .rules_variables_wheel_latest_test
@@ -2075,6 +2157,16 @@ wheel-windows-abi3-x86_64-py313:test:
 wheel-windows-abi3-x86_64-py314:test:
     extends:
         - .wheel_windows_abi3_x86_64_py314_test
+        - .cmake_test_wheel_windows_x86-64
+        - .windows_wheel_builder_tags_x86-64
+        - .rules_variables_wheel_latest_test
+        - .cdash_annotations_artifacts
+    needs:
+        - wheel-windows-abi3-x86_64:build
+
+wheel-windows-abi3-x86_64-py315:test:
+    extends:
+        - .wheel_windows_abi3_x86_64_py315_test
         - .cmake_test_wheel_windows_x86-64
         - .windows_wheel_builder_tags_x86-64
         - .rules_variables_wheel_latest_test

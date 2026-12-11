@@ -174,6 +174,13 @@
         CMAKE_CONFIGURATION: wheel_linux_abi3_x86_64_py314_test
         PYTHON_PREFIX: /opt/python/cp314-cp314
 
+.wheel_linux_abi3_x86_64_py315_test:
+    extends: .wheel_linux_abi3_x86_64
+
+    variables:
+        CMAKE_CONFIGURATION: wheel_linux_abi3_x86_64_py315_test
+        PYTHON_PREFIX: /opt/python/cp315-cp315
+
 .wheel_linux312_aarch64:
     extends: .manylinux_2_28_aarch64
 
@@ -309,6 +316,13 @@
     variables:
         CMAKE_CONFIGURATION: wheel_linux_abi3_aarch64_py314_test
         PYTHON_PREFIX: /opt/python/cp314-cp314
+
+.wheel_linux_abi3_aarch64_py315_test:
+    extends: .wheel_linux_abi3_aarch64
+
+    variables:
+        CMAKE_CONFIGURATION: wheel_linux_abi3_aarch64_py315_test
+        PYTHON_PREFIX: /opt/python/cp315-cp315
 
 .fedora44:
     extends: .linux
