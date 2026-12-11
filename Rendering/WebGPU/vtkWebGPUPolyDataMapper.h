@@ -611,6 +611,10 @@ private:
   // For the batched mapper to synchronize the pipelines of every actor that shares it
   friend class vtkWebGPUBatchedPolyDataMapper;
 
+  /** Shader expression enabling lighting for primitives with supplied or generated normals. */
+  const char* GetPrimitiveLightingCondition(
+    GraphicsPipelineType pipelineType, vtkProperty* property) const;
+
   /**
    * Bit field of the shading features of an actor that select a shader variant. The graphics
    * pipelines are rebuilt when it changes.

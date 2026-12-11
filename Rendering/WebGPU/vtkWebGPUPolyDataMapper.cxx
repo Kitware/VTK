@@ -2850,14 +2850,15 @@ std::vector<std::pair<std::string, std::string>> vtkWebGPUPolyDataMapper::GetSla
   {
     defines.emplace_back(pipeline, "1");
   }
-  vtkProperty* property = wgpuActor->GetProperty();
-  const bool smoothNormals =
-    this->HasPointAttributes[POINT_NORMALS] && property->GetInterpolation() != VTK_FLAT;
-  const bool needLighting =
-    pipeline ? smoothNormals : (property->GetRepresentation() == VTK_SURFACE || smoothNormals);
-  if (!needLighting)
+  const std::string lighting =
+    this->GetPrimitiveLightingCondition(pipelineType, wgpuActor->GetProperty());
+  if (lighting == "false")
   {
     defines.emplace_back("VTK_UNLIT", "1");
+  }
+  else if (lighting != "true")
+  {
+    defines.emplace_back("VTK_PRIMITIVE_LIGHTING", lighting);
   }
   if (IsPipelineForHomogeneousCellSize(pipelineType))
   {
@@ -4765,6 +4766,37 @@ void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderEdges(GraphicsPipelineType pi
 }
 
 //------------------------------------------------------------------------------
+const char* vtkWebGPUPolyDataMapper::GetPrimitiveLightingCondition(
+  GraphicsPipelineType pipelineType, vtkProperty* property) const
+{
+  if (this->HasPointAttributes[POINT_NORMALS] && property->GetInterpolation() != VTK_FLAT)
+  {
+    return "true";
+  }
+
+  // Both shaders compute their own normals for spheres and tubes. Read the actor uniform so
+  // toggling either property also works when the renderer reuses the same pipeline.
+  switch (pipelineType)
+  {
+    case GFX_PIPELINE_POINTS_SHAPED:
+    case GFX_PIPELINE_POINTS_SHAPED_HOMOGENEOUS_CELL_SIZE:
+      return "getRenderPointsAsSpheres(actor.render_options.flags)";
+    case GFX_PIPELINE_LINES_THICK:
+    case GFX_PIPELINE_LINES_THICK_HOMOGENEOUS_CELL_SIZE:
+    case GFX_PIPELINE_LINES_ROUND_CAP_ROUND_JOIN:
+    case GFX_PIPELINE_LINES_ROUND_CAP_ROUND_JOIN_HOMOGENEOUS_CELL_SIZE:
+    case GFX_PIPELINE_LINES_MITER_JOIN:
+    case GFX_PIPELINE_LINES_MITER_JOIN_HOMOGENEOUS_CELL_SIZE:
+      return "getRenderLinesAsTubes(actor.render_options.flags)";
+    case GFX_PIPELINE_TRIANGLES:
+    case GFX_PIPELINE_TRIANGLES_HOMOGENEOUS_CELL_SIZE:
+      return property->GetRepresentation() == VTK_SURFACE ? "true" : "false";
+    default:
+      return "false";
+  }
+}
+
+//------------------------------------------------------------------------------
 void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderLights(GraphicsPipelineType pipelineType,
   vtkWebGPURenderer* wgpuRenderer, vtkWebGPUActor* wgpuActor, std::string& fss)
 {
@@ -4798,42 +4830,13 @@ void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderLights(GraphicsPipelineType p
     return;
   }
 
-  bool needLighting = false;
-  switch (pipelineType)
-  {
-    case GFX_PIPELINE_POINTS:
-    case GFX_PIPELINE_POINTS_HOMOGENEOUS_CELL_SIZE:
-    case GFX_PIPELINE_POINTS_SHAPED:
-    case GFX_PIPELINE_POINTS_SHAPED_HOMOGENEOUS_CELL_SIZE:
-    case GFX_PIPELINE_LINES:
-    case GFX_PIPELINE_LINES_HOMOGENEOUS_CELL_SIZE:
-    case GFX_PIPELINE_LINES_THICK:
-    case GFX_PIPELINE_LINES_THICK_HOMOGENEOUS_CELL_SIZE:
-    case GFX_PIPELINE_LINES_ROUND_CAP_ROUND_JOIN:
-    case GFX_PIPELINE_LINES_ROUND_CAP_ROUND_JOIN_HOMOGENEOUS_CELL_SIZE:
-    case GFX_PIPELINE_LINES_MITER_JOIN:
-    case GFX_PIPELINE_LINES_MITER_JOIN_HOMOGENEOUS_CELL_SIZE:
-      needLighting = this->HasPointAttributes[POINT_NORMALS] &&
-        wgpuActor->GetProperty()->GetInterpolation() != VTK_FLAT;
-      break;
-    case GFX_PIPELINE_TRIANGLES:
-    case GFX_PIPELINE_TRIANGLES_HOMOGENEOUS_CELL_SIZE:
-      // need lighting when
-      // 1. representation==surface or
-      // 2. point normals are present and
-      // 3. interpolation is not flat
-      needLighting = (wgpuActor->GetProperty()->GetRepresentation() == VTK_SURFACE) ||
-        (this->HasPointAttributes[POINT_NORMALS] &&
-          (wgpuActor->GetProperty()->GetInterpolation() != VTK_FLAT));
-      break;
-    case GFX_PIPELINE_NB_TYPES:
-      break;
-  }
-  if (needLighting)
+  const std::string lighting =
+    this->GetPrimitiveLightingCondition(pipelineType, wgpuActor->GetProperty());
+  if (lighting != "false")
   {
     vtkWebGPURenderPipelineCache::Substitute(fss, "//VTK::Lights::Impl",
       R"(
-if scene_lights.count == 0u || !isLightingEnabled(actor.render_options.flags_2)
+if !VTK_PRIMITIVE_LIGHTING || scene_lights.count == 0u || !isLightingEnabled(actor.render_options.flags_2)
 {
   // No lights: ambient + diffuse only
   output.color = vec4<f32>(
@@ -4914,6 +4917,7 @@ else
 }
 )",
       /*all=*/true);
+    vtkWebGPURenderPipelineCache::Substitute(fss, "VTK_PRIMITIVE_LIGHTING", lighting, true);
   }
   else
   {
