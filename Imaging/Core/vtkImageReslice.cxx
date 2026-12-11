@@ -2777,9 +2777,9 @@ void vtkReslicePermuteExecute(vtkImageReslice* self, vtkDataArray* scalars,
     {
       *tmpm2++ = *tmpm1++;
     }
-    smatrix[0][3] -= 0.5 * smatrix[0][2] * nsamples;
-    smatrix[1][3] -= 0.5 * smatrix[1][2] * nsamples;
-    smatrix[2][3] -= 0.5 * smatrix[2][2] * nsamples;
+    smatrix[0][3] -= 0.5 * smatrix[0][2] * (nsamples - 1);
+    smatrix[1][3] -= 0.5 * smatrix[1][2] * (nsamples - 1);
+    smatrix[2][3] -= 0.5 * smatrix[2][2] * (nsamples - 1);
     newmat = smatrix;
     for (int jj = 0; jj < 6; ++jj)
     {
