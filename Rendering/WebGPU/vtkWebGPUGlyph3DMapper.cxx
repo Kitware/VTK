@@ -1207,7 +1207,7 @@ public:
       if (auto* sourceCompositeDataSet =
             vtkCompositeDataSet::SafeDownCast(glyphParameters->SourceDataObject))
       {
-        sourceCompositeDataIterator = sourceCompositeDataSet->NewIterator();
+        sourceCompositeDataIterator = vtk::TakeSmartPointer(sourceCompositeDataSet->NewIterator());
         sourceCompositeDataIterator->InitTraversal();
       }
 
@@ -1295,7 +1295,7 @@ public:
       vtkSmartPointer<vtkCompositeDataIterator> sourceCompositeDataIterator;
       if (sourceCompositeDataSet)
       {
-        sourceCompositeDataIterator = sourceCompositeDataSet->NewIterator();
+        sourceCompositeDataIterator = vtk::TakeSmartPointer(sourceCompositeDataSet->NewIterator());
         sourceCompositeDataIterator->InitTraversal();
       }
 
