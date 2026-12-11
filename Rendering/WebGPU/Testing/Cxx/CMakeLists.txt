@@ -48,6 +48,7 @@ vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   TestPBRDumpTextures.cxx,NO_DATA,NO_VALID
   TestReportWebGPUCapabilities.cxx,NO_DATA,NO_VALID
   TestRenderWindowChangeDeviceLater.cxx,NO_DATA,NO_SERDES
+  TestStereoCompositorModes.cxx,NO_DATA,NO_VALID
   TestStereoEyeCompletion.cxx,NO_DATA,NO_VALID
   TestWebGPUTextureDataUpdates.cxx,NO_DATA,NO_VALID
   TestWebGPUUniforms.cxx,NO_DATA,NO_VALID
@@ -87,6 +88,7 @@ set_property(TEST
   VTK::RenderingWebGPUCxx-TestEdgeFlagsTriangleStrips
   VTK::RenderingWebGPUCxx-TestToneMappingSSAAPass
   VTK::RenderingWebGPUCxx-TestTriangleStrips
+  VTK::RenderingWebGPUCxx-TestStereoCompositorModes
   VTK::RenderingWebGPUCxx-TestStereoEyeCompletion
   APPEND PROPERTY FAIL_REGULAR_EXPRESSION "Validation error")
 
