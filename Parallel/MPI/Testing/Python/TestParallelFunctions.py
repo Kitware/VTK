@@ -3,6 +3,10 @@
 Every rank holds part of the data. The reductions must give the result for
 the data on all ranks, without needing mpi4py. Every rank can rebuild the
 data of every other rank, so the expected results come from plain numpy.
+
+The pieces of the image share the points on their boundaries, and the
+reductions count each of them once, so their results are those of the whole
+image.
 """
 import sys
 import warnings
@@ -85,7 +89,7 @@ def check_reductions(label, local, whole):
 # One piece per rank.
 images = [piece(i, nranks) for i in range(nranks)]
 for name in ("RTData", "vec"):
-    whole = numpy.concatenate([values(im, name) for im in images])
+    whole = values(piece(0, 1), name)
     check_reductions(f"{name} one piece per rank",
                      images[rank].point_data[name], whole)
 
@@ -149,7 +153,7 @@ pds = vtkPartitionedDataSet()
 for j in range(2):
     pds.SetPartition(j, parts[2 * rank + j])
 for name in ("RTData", "vec"):
-    whole = numpy.concatenate([values(p, name) for p in parts])
+    whole = values(piece(0, 1), name)
     check_reductions(f"{name} two partitions per rank", pds.point_data[name], whole)
 
 # An empty filter output keeps its arrays, with zero tuples. Rank 0 has all

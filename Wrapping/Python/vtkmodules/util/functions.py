@@ -250,6 +250,187 @@ def _reduce_dims(array, controller):
 
     return (max_dims, size)
 
+# ---------------------------------------------------------------------------
+# Ghost points and cells
+# ---------------------------------------------------------------------------
+#
+# The partitions of a mesh share the points on their common boundaries, and
+# ghost cells are copies of cells that another partition owns. So that every
+# point and cell counts once, the reductions over all the tuples (axis None
+# or 0) skip the tuples that the ghost array (vtkGhostType) marks as
+# duplicates, or with a bit that the point or cell data skips in its ranges
+# (GetGhostsToSkip(): hidden points, hidden and refined cells).
+#
+# The pieces of a mesh often have no ghost array: the partitions of a
+# vtkPartitionedDataSet, or one dataset per rank. For the reductions that
+# count values (all but min, max and all), the points they share are then
+# marked with vtkGhostCellsGenerator, which adds no ghost cells. The data
+# isn't changed: the marks are kept here, for as long as the data isn't
+# modified.
+
+_GHOST_CACHE_SIZE = 8
+_ghost_cache = {}
+
+
+def _reduction_controller(controller):
+    """The MPI controller of a reduction over more than one rank, or None."""
+    controller = _mpi_controller(controller)
+    if controller is not None and controller.GetNumberOfProcesses() > 1:
+        return controller
+    return None
+
+
+def _ghost_block_info(block):
+    """``(dataset, association)`` for a block whose tuples are the points or
+    cells of its dataset, else None."""
+    if not _has_data(block) or numpy.ndim(block) == 0:
+        return None
+    dataset = getattr(block, 'dataset', None)
+    association = getattr(block, 'association', None)
+    if dataset is None or not dataset.IsA('vtkDataSet'):
+        return None
+    if association == ArrayAssociation.POINT:
+        count = dataset.GetNumberOfPoints()
+    elif association == ArrayAssociation.CELL:
+        count = dataset.GetNumberOfCells()
+    else:
+        return None
+    if numpy.shape(block)[0] != count:
+        return None
+    return dataset, association
+
+
+def _ghost_keep_mask(attributes, association, ghosts):
+    """The tuples to keep, given the ghost values ``ghosts``."""
+    from ..vtkCommonDataModel import vtkDataSetAttributes
+    if association == ArrayAssociation.POINT:
+        duplicate = vtkDataSetAttributes.DUPLICATEPOINT
+    else:
+        duplicate = vtkDataSetAttributes.DUPLICATECELL
+    skip = duplicate | attributes.GetGhostsToSkip()
+    return (numpy.asarray(ghosts) & skip) == 0
+
+
+def _existing_ghost_mask(dataset, association):
+    """The tuples to keep according to the dataset's ghost array, or None if
+    it has none."""
+    from ..vtkCommonDataModel import vtkDataSetAttributes
+    if association == ArrayAssociation.POINT:
+        attributes = dataset.GetPointData()
+    else:
+        attributes = dataset.GetCellData()
+    ghosts = attributes.GetArray(vtkDataSetAttributes.GhostArrayName())
+    if ghosts is None:
+        return None
+    return _ghost_keep_mask(
+        attributes, association, numpy_support.vtk_to_numpy(ghosts))
+
+
+def _ghost_cache_key(datasets, controller):
+    return (controller is not None,) + tuple(
+        (ds.GetAddressAsString('vtkObject'), ds.GetMTime()) for ds in datasets)
+
+
+def _generate_point_masks(datasets, controller):
+    """The points to keep in each of ``datasets``, pieces of one mesh, once
+    the points they share with other pieces (on this rank, and on the other
+    ranks of ``controller``) are marked. Collective over ``controller``."""
+    from ..vtkCommonDataModel import vtkDataSetAttributes, vtkPartitionedDataSet
+    from ..vtkFiltersParallelDIY2 import vtkGhostCellsGenerator
+    from ..vtkParallelCore import vtkDummyController
+
+    pieces = vtkPartitionedDataSet()
+    for i, ds in enumerate(datasets):
+        pieces.SetPartition(i, ds)
+    generator = vtkGhostCellsGenerator()
+    generator.SetController(controller if controller is not None
+                            else vtkDummyController())
+    generator.BuildIfRequiredOff()
+    generator.SetNumberOfGhostLayers(0)
+    generator.SetInputDataObject(pieces)
+    generator.Update()
+    marked = generator.GetOutputDataObject(0)
+
+    masks = []
+    for i, ds in enumerate(datasets):
+        out = marked.GetPartition(i)
+        ghosts = None if out is None else out.GetPointData().GetArray(
+            vtkDataSetAttributes.GhostArrayName())
+        if ghosts is None or out.GetNumberOfPoints() != ds.GetNumberOfPoints():
+            masks.append(None)
+        else:
+            masks.append(_ghost_keep_mask(
+                ds.GetPointData(), ArrayAssociation.POINT,
+                numpy_support.vtk_to_numpy(ghosts)))
+    return masks
+
+
+def _can_generate():
+    try:
+        from ..vtkFiltersParallelDIY2 import vtkGhostCellsGenerator  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+def _skip_ghosts(array, axis, controller, generate=True):
+    """``array`` without the ghost tuples that a reduction over ``axis``
+    skips, as NumPy arrays (in a VTKPartitionedArray for a partitioned
+    array). Without ghosts to skip, returns ``array`` itself.
+
+    ``controller`` is the MPI controller of the reduction, or None for a
+    reduction on this rank only. With ``generate``, marks the points shared
+    by pieces without ghost arrays, which with a controller is collective:
+    every rank must call this, whatever data it has.
+    """
+    if axis is not None and axis != 0:
+        return array
+    if isinstance(array, VTKPartitionedArray):
+        blocks = list(array.arrays)
+        composite = array.dataset
+    elif array is NoneArray:
+        blocks, composite = [], None
+    else:
+        blocks, composite = [array], None
+    infos = [_ghost_block_info(b) for b in blocks]
+    masks = [None if info is None else _existing_ghost_mask(*info)
+             for info in infos]
+
+    if generate:
+        points = [k for k, info in enumerate(infos)
+                  if info is not None and info[1] == ArrayAssociation.POINT]
+        datasets = [infos[k][0] for k in points]
+        # Only the partitions of a vtkPartitionedDataSet, or one dataset per
+        # rank, are pieces of one mesh.
+        veto = (composite is not None
+                and not composite.IsA('vtkPartitionedDataSet'))
+        veto = veto or not _can_generate()
+        present = any(masks[k] is not None for k in points)
+        key = _ghost_cache_key(datasets, controller)
+        cached = _ghost_cache.get(key)
+        flags = numpy.array([len(points), present, veto, cached is None],
+                            dtype=numpy.int64)
+        if controller is not None:
+            flags = _allreduce(controller, flags, 'sum')
+        npieces, present, veto, missing = (int(f) for f in flags)
+        if npieces > 1 and not present and not veto:
+            if missing:
+                cached = _generate_point_masks(datasets, controller)
+                if len(_ghost_cache) >= _GHOST_CACHE_SIZE:
+                    _ghost_cache.pop(next(iter(_ghost_cache)))
+                _ghost_cache[key] = cached
+            for k, mask in zip(points, cached):
+                masks[k] = mask
+
+    if _builtin_all(mask is None for mask in masks):
+        return array
+    kept = [block if mask is None else numpy.asarray(block)[mask]
+            for block, mask in zip(blocks, masks)]
+    if isinstance(array, VTKPartitionedArray):
+        return VTKPartitionedArray(kept)
+    return kept[0]
+
+
 def global_func(impl, array, axis, controller):
     """Reduction driver with MPI parallel support."""
     if isinstance(array, VTKPartitionedArray):
@@ -300,7 +481,12 @@ def _local_array_count(array, axis):
         return numpy.int64(numpy.shape(array)[0])
 
 def array_count(array, axis, controller):
-    """Count elements in a VTK or NumPy array, with MPI support."""
+    """Count elements in a VTK or NumPy array, with MPI support. Ghost
+    points and cells don't count."""
+    array = _skip_ghosts(array, axis, _reduction_controller(controller))
+    return _global_count(array, axis, controller)
+
+def _global_count(array, axis, controller):
     if array is NoneArray:
         size = numpy.int64(0)
     elif axis is None:
@@ -428,6 +614,8 @@ def _cell_quality(dataset, quality):
 
     ans = filter.GetOutput().GetCellData().GetArray("CellQuality")
     ans._association = ArrayAssociation.CELL
+    # Its tuples are the cells or points of the input dataset.
+    ans._set_dataset(dataset)
 
     return ans
 
@@ -787,6 +975,8 @@ def _volume(dataset):
     ans = filter.GetOutput().GetCellData().GetArray("Volume")
     ans.SetName("CellQuality")
     ans._association = ArrayAssociation.CELL
+    # Its tuples are the cells or points of the input dataset.
+    ans._set_dataset(dataset)
 
     return ans
 
@@ -814,6 +1004,8 @@ def _surface_normal(dataset):
 
     ans = filter.GetOutput().GetCellData().GetNormals()
     ans._association = ArrayAssociation.CELL
+    # Its tuples are the cells or points of the input dataset.
+    ans._set_dataset(dataset)
 
     return ans
 
@@ -841,6 +1033,8 @@ def _vertex_normal(dataset):
 
     ans = filter.GetOutput().GetPointData().GetNormals()
     ans._association = ArrayAssociation.POINT
+    # Its tuples are the cells or points of the input dataset.
+    ans._set_dataset(dataset)
 
     return ans
 
@@ -867,7 +1061,11 @@ def _make_vector(ax, ay, az=None):
 # ===========================================================================
 
 def sum(array, axis=None, controller=None):
-    """Composite + MPI aware sum."""
+    """Composite + MPI aware sum. Skips ghost points and cells."""
+    array = _skip_ghosts(array, axis, _reduction_controller(controller))
+    return _global_sum(array, axis, controller)
+
+def _global_sum(array, axis=None, controller=None):
     class SumImpl:
         def op(self):
             return _sum
@@ -890,7 +1088,11 @@ def sum(array, axis=None, controller=None):
     return global_func(SumImpl(), array, axis, controller)
 
 def max(array, axis=None, controller=None):
-    """Composite + MPI aware max."""
+    """Composite + MPI aware max. Skips ghost points and cells."""
+    array = _skip_ghosts(array, axis, _reduction_controller(controller), generate=False)
+    return _global_max(array, axis, controller)
+
+def _global_max(array, axis=None, controller=None):
     class MaxImpl:
         def op(self):
             return _max
@@ -909,7 +1111,11 @@ def max(array, axis=None, controller=None):
     return global_func(MaxImpl(), array, axis, controller)
 
 def min(array, axis=None, controller=None):
-    """Composite + MPI aware min."""
+    """Composite + MPI aware min. Skips ghost points and cells."""
+    array = _skip_ghosts(array, axis, _reduction_controller(controller), generate=False)
+    return _global_min(array, axis, controller)
+
+def _global_min(array, axis=None, controller=None):
     class MinImpl:
         def op(self):
             return _min
@@ -928,7 +1134,11 @@ def min(array, axis=None, controller=None):
     return global_func(MinImpl(), array, axis, controller)
 
 def all(array, axis=None, controller=None):
-    """Composite + MPI aware all."""
+    """Composite + MPI aware all. Skips ghost points and cells."""
+    array = _skip_ghosts(array, axis, _reduction_controller(controller), generate=False)
+    return _global_all(array, axis, controller)
+
+def _global_all(array, axis=None, controller=None):
     class AllImpl:
         def op(self):
             return _all
@@ -947,16 +1157,20 @@ def all(array, axis=None, controller=None):
     return global_func(AllImpl(), array, axis, controller)
 
 def mean(array, axis=None, controller=None, size=None):
-    """Composite + MPI aware mean."""
+    """Composite + MPI aware mean. Skips ghost points and cells."""
     if axis is None or axis == 0:
-        if size is None:
-            size = array_count(array, axis, controller)
-        return sum(array, axis, controller) / size
+        array = _skip_ghosts(array, axis, _reduction_controller(controller))
+        return _global_mean(array, axis, controller, size)
     else:
         if isinstance(array, VTKPartitionedArray):
             return apply_ufunc(_mean, array, (axis,))
         else:
             return _mean(array, axis)
+
+def _global_mean(array, axis, controller, size=None):
+    if size is None:
+        size = _global_count(array, axis, controller)
+    return _global_sum(array, axis, controller) / size
 
 def var(array, axis=None, controller=None):
     """Composite + MPI aware variance.
@@ -969,15 +1183,16 @@ def var(array, axis=None, controller=None):
         array([ 6, 6, 6])
     """
     if axis is None or axis == 0:
-        size = array_count(array, axis, controller)
-        center = mean(array, axis, controller, size)
+        array = _skip_ghosts(array, axis, _reduction_controller(controller))
+        size = _global_count(array, axis, controller)
+        center = _global_mean(array, axis, controller, size)
         if axis == 0 and center is not NoneArray:
             # One mean per component, broadcast along the tuples. As a 1-D
             # array it would be taken as one value per tuple by any block
             # that happens to have as many tuples as components.
             center = numpy.reshape(center, (1,) + numpy.shape(center))
         tmp = array - center
-        return sum(tmp * tmp, axis, controller) / size
+        return _global_sum(tmp * tmp, axis, controller) / size
     else:
         if isinstance(array, VTKPartitionedArray):
             return apply_ufunc(_var, array, (axis,))
@@ -1100,9 +1315,13 @@ def _global_per_block(impl, array, axis=None, controller=None):
         ds.SetPartition(0, 0, dataset)
         dataset = ds
     # A block with no values gets NoneArray, like a block without the array.
+    # The ghosts that a block's ghost array marks don't count. The points
+    # that blocks share aren't marked here: which block counts such a point
+    # is arbitrary, and a per-block value should describe the whole block.
     op2 = impl.op2()
-    results = [] if array is NoneArray else [
-        op2(a, axis) if _has_data(a) else NoneArray for a in array.arrays]
+    blocks = [] if array is NoneArray else [
+        _skip_ghosts(a, axis, None, generate=False) for a in array.arrays]
+    results = [op2(a, axis) if _has_data(a) else NoneArray for a in blocks]
     controller = _mpi_controller(controller)
     if controller is not None:
         res = NoneArray
