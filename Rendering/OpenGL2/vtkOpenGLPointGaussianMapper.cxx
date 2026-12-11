@@ -95,6 +95,9 @@ struct vtkOpenGLPointGaussianMapperHelper::vtkInternals
   double LastDirection[3] = { 0.0, 0.0, 0.0 };
   bool Sorted = false;
   bool GPUIndicesPadded = false;
+  // Set when a compute program fails to build, so later sorts go straight to
+  // the CPU instead of compiling again. Reset when graphics resources are released.
+  bool GPUSortFailed = false;
   // Gaussian attributes to pack into InstanceTexture, cleared once packed.
   std::map<std::string, vtkSmartPointer<vtkDataArray>> InstanceAttributes;
   // Instanced colors are also kept as a VBO: the superclass emits the color
@@ -677,7 +680,7 @@ bool vtkOpenGLPointGaussianMapperHelper::SortSplatsGPU(vtkRenderer* ren, const d
   (void)direction;
   return false;
 #else
-  if (!vtkShader::IsComputeShaderSupported())
+  if (!vtkShader::IsComputeShaderSupported() || this->Internals->GPUSortFailed)
   {
     return false;
   }
@@ -710,12 +713,14 @@ bool vtkOpenGLPointGaussianMapperHelper::SortSplatsGPU(vtkRenderer* ren, const d
   // if a driver cannot compile one of the compute programs.
   if (!cache->ReadyShaderProgram(this->Internals->DepthProgram))
   {
+    this->Internals->GPUSortFailed = true;
     return false;
   }
   for (auto& program : this->Internals->SortPrograms)
   {
     if (!cache->ReadyShaderProgram(program))
     {
+      this->Internals->GPUSortFailed = true;
       return false;
     }
   }
@@ -838,6 +843,7 @@ void vtkOpenGLPointGaussianMapperHelper::ReleaseGraphicsResources(vtkWindow* win
   }
   this->Internals->Sorted = false;
   this->Internals->GPUIndicesPadded = false;
+  this->Internals->GPUSortFailed = false;
   this->Superclass::ReleaseGraphicsResources(window);
   this->Internals->InstanceAttributes.clear();
   this->Internals->InstanceColors = nullptr;
