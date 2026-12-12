@@ -1,42 +1,22 @@
 # QVTKWebGPUWidget
 
-`QVTKWebGPUWidget` shows a `vtkWebGPURenderWindow` inside a Qt application. The
-render window renders off screen, with no window or WebGPU surface of its own,
-and the widget hands each image to Qt, which composites it with the rest of the
-window, as it does `QVTKOpenGLNativeWidget`.
+`QVTKWebGPUWidget` is no longer a native window. Its `vtkWebGPURenderWindow`
+renders off screen and the widget hands each image to Qt, which composites it
+with the rest of the window, as it does `QVTKOpenGLNativeWidget`. The widget no
+longer turns its parent and sibling widgets into native windows, which on macOS
+broke the separators of a `QMainWindow` holding dock widgets, and the module no
+longer requires Qt 6 on X11.
 
-The widget is never a native window. It does not turn its parent and sibling
-widgets into native windows, which on macOS broke the separators of a
-`QMainWindow` holding dock widgets. It works in a `QMainWindow`, `QScrollArea`
-or `QMdiArea`, sibling widgets placed over it are drawn over it, and its events
-go through the regular `QWidget` event path. Since it no longer uses native
-window handles, the module no longer requires Qt 6 on X11.
+With Qt 6.7 or newer the widget is a `QRhiWidget`, which needs Qt's private Gui
+module. When VTK is built with `VTK_USE_DAWN_WEBGPU` and runs on Dawn, each
+image reaches Qt on the GPU with Metal on macOS, Direct3D 11 on Windows and
+OpenGL on Linux; otherwise it is read back to the CPU.
+`QVTKWebGPUWidget::isZeroCopy()` tells which path the last frame took.
 
-With Qt 6.7 or newer the widget is a `QRhiWidget`, on every platform. When VTK
-runs on Dawn (built with `VTK_USE_DAWN_WEBGPU`), each image is copied on the GPU
-into memory that Qt reads directly, with the graphics API Qt uses by default on
-each platform:
-
-- Metal, on macOS: an IOSurface.
-- Direct3D 11, on Windows: a texture shared through an NT handle.
-- OpenGL, on Linux: memory that Vulkan, loaded at run time, allocates and that
-  OpenGL imports. This needs the `GL_EXT_memory_object_fd` and
-  `GL_EXT_semaphore_fd` OpenGL extensions, and Qt and Dawn on the same GPU.
-
-With any other graphics API, or when sharing is not possible, the image is read
-back to the CPU and uploaded to Qt. `QVTKWebGPUWidget::isZeroCopy()` tells which
-path the last frame took. The module links Qt's private Gui module for the QRhi
-API, whose compatibility Qt keeps within a minor release only. A window that
-also holds an OpenGL widget must use OpenGL for this widget too:
-`setApi(QRhiWidget::Api::OpenGL)`.
-
-With an older Qt, Qt 5 included, or with the new `VTK_QTWEBGPU_USE_QRHIWIDGET`
-option off, for instance because Qt's private Gui module is not installed, the
-widget is a `QWidget` that reads every image back to the CPU and paints it. Its
-API is the same, except for the methods it would inherit from `QRhiWidget`, and
-`isZeroCopy()` is always false. The base class thus depends on how VTK was
-built: `vtkGUISupportQtWebGPUConfigure.h` defines `VTK_QTWEBGPU_USE_QRHIWIDGET`
-when it is a `QRhiWidget`, and `QVTKWebGPUWidgetBase` names it.
+With an older Qt, or with the new `VTK_QTWEBGPU_USE_QRHIWIDGET` option off, the
+widget is a `QWidget` that reads every image back to the CPU.
+`vtkGUISupportQtWebGPUConfigure.h` defines `VTK_QTWEBGPU_USE_QRHIWIDGET` to 1
+or 0 accordingly. The `QVTKWebGPUWidget` class documentation has the details.
 
 ## WebGPU texture sharing
 
