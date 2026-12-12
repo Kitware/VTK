@@ -30,7 +30,7 @@ int TestCompositePolyDataMapperOpacityInheritance(int argc, char* argv[])
   renderer->SetBackground(1, 1, 1);
   vtkNew<vtkRenderWindow> window;
   window->SetMultiSamples(0);
-  window->SetSize(400, 800);
+  window->SetSize(300, 600);
   window->AddRenderer(renderer);
   vtkNew<vtkRenderWindowInteractor> interactor;
   interactor->SetRenderWindow(window);
