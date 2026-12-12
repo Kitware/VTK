@@ -24,4 +24,22 @@ wide. `vtkLight::SetShadowAttenuation()` tells how much of the light a shadow re
 The shadows differ from those of the OpenGL backend, whose `vtkShadowMapPass` filters exponential
 shadow maps: those let light through where a prop is close to the surface it shadows.
 
-Props drawn by the Slang programs are not shadowed yet.
+The Slang programs draw the same shadows, and a user's module can change them with the new
+`shadow()` hook of `IShaderHooks`, which runs once per light on a `ShadowContext`: the fragment,
+the light, whether the light has a shadow map there, and `visibility`, the fraction of the light
+that reaches the fragment.
+
+```slang
+module my_hooks;
+import slangkit_hooks;
+public struct SoftShadows : IShaderHooks {
+  float floor;
+  public override void shadow(inout ShadowContext s) {
+    if (s.mapped)
+      s.visibility = max(s.visibility, floor);
+  }
+};
+```
+
+The hook needs a SlangKit library that has it. With an older one, a prop that receives shadows is
+drawn by the WGSL shaders, with a warning.

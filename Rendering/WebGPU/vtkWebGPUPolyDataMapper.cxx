@@ -3085,6 +3085,8 @@ bool vtkWebGPUPolyDataMapper::PrepareSlangShaders(vtkWebGPUActor* wgpuActor, vtk
   vtkWebGPUSlangInternals::Parameters parameters;
   bool enabled = false;
   std::string error, customizationError;
+  auto* wgpuRenderer = vtkWebGPURenderer::SafeDownCast(renderer);
+  const bool hasShadows = wgpuRenderer && wgpuRenderer->HasShadows();
   if (vtkWebGPUSlangInternals::IsRequested(shaderProperty) &&
     wgpuActor->GetProperty()->GetInterpolation() == VTK_PBR)
   {
@@ -3095,15 +3097,28 @@ bool vtkWebGPUPolyDataMapper::PrepareSlangShaders(vtkWebGPUActor* wgpuActor, vtk
       vtkWarningMacro(<< "Slang shading: " << error << "; using the WGSL shaders.");
     }
   }
+  else if (vtkWebGPUSlangInternals::IsRequested(shaderProperty) && hasShadows &&
+    !vtkWebGPUSlangInternals::HasShadowHook())
+  {
+    error = "this SlangKit library has no shadow() hook, which the shadows of the renderer need";
+    if (error != this->SlangCompileError)
+    {
+      vtkWarningMacro(<< "Slang shading: " << error << "; using the WGSL shaders.");
+    }
+  }
   else if (vtkWebGPUSlangInternals::IsRequested(shaderProperty))
   {
     const auto program = SlangProgram(this->GetSlangProgramSource());
     vtkWebGPUSlangInternals::ReportIgnoredSpecializations(
       this, program, shaderProperty, this->SlangIgnoredSpecializations);
     std::string wgsl;
-    enabled = vtkWebGPUSlangInternals::Compile(program, shaderProperty,
-      this->GetSlangDefines(wgpuActor, GFX_PIPELINE_TRIANGLES), wgsl, parameters, error,
-      std::string(), &customizationError);
+    auto defines = this->GetSlangDefines(wgpuActor, GFX_PIPELINE_TRIANGLES);
+    if (hasShadows)
+    {
+      defines.emplace_back("VTK_SHADOWS", "1");
+    }
+    enabled = vtkWebGPUSlangInternals::Compile(program, shaderProperty, defines, wgsl, parameters,
+      error, std::string(), &customizationError);
     if (!enabled)
     {
       if (error != this->SlangCompileError)
@@ -3143,6 +3158,10 @@ bool vtkWebGPUPolyDataMapper::BuildSlangShaders(vtkWebGPURenderer* wgpuRenderer,
   if (this->BuildingPointSelectionDepthPass)
   {
     defines.emplace_back("VTK_POINT_SELECTION_DEPTH_PASS", "1");
+  }
+  if (wgpuRenderer->HasShadows())
+  {
+    defines.emplace_back("VTK_SHADOWS", "1");
   }
   auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(wgpuRenderer->GetRenderWindow());
   const bool depth16 =

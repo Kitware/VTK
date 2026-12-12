@@ -102,6 +102,7 @@ pass->SetShaderEntryPoint("computeMain");
 | `Clip` (FS) | `clip()`: false discards | `ISurfaceOutput::keep` |
 | `Color`, `TCoord`, `TMap` (FS) | `color()` (`FragmentContext`: ambient, diffuse, specular colors, opacity, uv) | `IMaterial` |
 | `Normal`, `Edges` (FS) | `normal()` (normal, after VTK's normal and tube edges) | `INormalModifier` |
+| `Light` (FS), the shader code of `vtkShadowMapPass` | `shadow()` (`ShadowContext`: the visibility of each light, from the shadow maps of the renderer) | — |
 | `Light`, `PBR`, `DepthPeeling::PreColor` (FS) | `lit()` (the lit color, after surface edges) | `ILightingModel`, `ISurfaceOutput::finish` |
 | `Depth`, `Coincident`, `Picking`, `PrimID` (FS) | `output()` (color, depth, picking ids) | `ISurfaceOutput::depth` |
 | `CustomUniforms::Dec` | fields of the hook type | fields of the type |

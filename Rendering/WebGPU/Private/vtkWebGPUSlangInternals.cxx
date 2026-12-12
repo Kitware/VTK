@@ -138,6 +138,15 @@ bool vtkWebGPUSlangInternals::IsRequested(vtkShaderProperty* property)
 }
 
 //------------------------------------------------------------------------------
+bool vtkWebGPUSlangInternals::HasShadowHook()
+{
+  static const bool hasShadowHook =
+    vtkSlangShaderManager::GetLibraryModuleSource("slangkit_hooks").find("ShadowContext") !=
+    std::string::npos;
+  return hasShadowHook;
+}
+
+//------------------------------------------------------------------------------
 bool vtkWebGPUSlangInternals::GetGlobalRequest()
 {
   return GetGlobalRequestState().Requested;
