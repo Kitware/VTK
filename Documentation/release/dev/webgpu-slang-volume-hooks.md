@@ -57,5 +57,5 @@ the volumes on its ports. A maximum or minimum intensity projection with a
 selected type visits every cell, since `clip()` may hide the samples that its skipping counts
 on.
 
-This needs a SlangKit that has `IVolumeShaderHooks` (`kVolumeInterfaceVersion` 2). With an older
+This needs a SlangKit whose `kVolumeInterfaceVersion` is 3 or more. With an older
 one the Slang ray caster reports that and the pass uses its WGSL shaders.

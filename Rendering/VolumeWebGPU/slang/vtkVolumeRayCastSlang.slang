@@ -923,6 +923,9 @@ void writeSecondOutput(inout FragmentOutput output, float3 near_point, float3 ra
 [shader("fragment")]
 FragmentOutput fragmentMain(float4 frag_coord : SV_Position)
 {
+    // From version 3 marchVolume() finds an isosurface only between samples that clip() keeps.
+    // The coordinator asks the same of the module when this program fails to compile.
+    static_assert(kVolumeInterfaceVersion >= 3, "slangkit_volume is older than version 3");
     uint   id_volume   = 0u;
     float3 id_coord    = float3(0.f);
     float  id_t        = 0.f;
@@ -1195,9 +1198,11 @@ FragmentOutput fragmentMain(float4 frag_coord : SV_Position)
                     float2 cell = cellAt(i, voxel);
                     if (skip_empty && cell.x <= globals.empty_threshold)
                     {
-                        // Not sampled either when another volume keeps the ray from skipping, or
-                        // a hook would see the cell only where volumes overlap.
-                        page_of[i].flags = 0u;
+                        // A hook does not see the cell when another volume keeps the ray from
+                        // skipping, as it does not when the ray skips it. The default types
+                        // still sample it there, as the WGSL ray caster does.
+                        if (HOOKS_SELECTED)
+                            page_of[i].flags = 0u;
                         skip_to = min(skip_to, t + volumeBlockExit(i, origin_of[i], direction_of[i], t,
                                                                    volumes.entries[i].cell_size));
                         if (!adaptive)

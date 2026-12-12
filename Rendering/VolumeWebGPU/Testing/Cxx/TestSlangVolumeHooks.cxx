@@ -32,6 +32,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -109,6 +111,18 @@ public struct Derived : IVolumeShaderHooks
     public override void color(inout VolumeSample s)
     {
         s.color = ramp.Sample(rampSampler, float2(s.normalized, 0.5f)).rgb;
+    }
+};
+
+// Slang compiles this too, and its shader module is valid. The texture a property gives the
+// field holds floats, so the pipeline is what WebGPU turns down.
+public struct Counted : IVolumeShaderHooks
+{
+    Texture2D<uint4> counts;
+
+    public override void color(inout VolumeSample s)
+    {
+        s.color = float3(counts.Load(int3(0, 0, 0)).rgb) / 255.f;
     }
 };
 )";
@@ -392,7 +406,7 @@ std::size_t LitIn(const vtkWebGPUVolumeTest::Frame& frame, bool right)
 }
 }
 
-int TestSlangVolumeHooks(int, char*[])
+int TestSlangVolumeHooks(int argc, char* argv[])
 {
   if (!vtkSlangShaderManager::IsSlangAvailable())
   {
@@ -882,11 +896,13 @@ int TestSlangVolumeHooks(int, char*[])
   {
     Scene scene(wavelet, true);
     scene.Shader->SetSlangSpecialization("IMaterial", "HostDrivenMaterial");
+    scene.Shader->SetSlangSpecialization("ILightingModel", "LambertLightingModel");
     scene.SecondShader->SetSlangSpecialization("ILightingModel", "LambertLighting");
     scene.Draw();
     const std::string warnings = scene.Messages->GetWarningMessage();
-    check(warnings.find("IMaterial") != std::string::npos &&
-        warnings.find("ILightingModel") != std::string::npos,
+    check(warnings.find("IMaterial = HostDrivenMaterial") != std::string::npos &&
+        warnings.find("ILightingModel = LambertLightingModel,") != std::string::npos &&
+        warnings.find("ILightingModel = LambertLighting.") != std::string::npos,
       "the types that the ray caster does not take are named for every volume: " + warnings);
   }
 
@@ -941,6 +957,61 @@ int TestSlangVolumeHooks(int, char*[])
       "a module whose WGSL WebGPU does not take reports the error: " + messages);
     check(DifferingFraction(plain, drawn) <= 0.001,
       "a module whose WGSL WebGPU does not take leaves the volume as the default types draw it");
+  }
+  {
+    Scene scene(wavelet);
+    scene.Shader->SetSlangModule(Hooks);
+    scene.Shader->SetSlangSpecialization("IVolumeShaderHooks", "Counted");
+    scene.Shader->SetSlangTexture("hooks.counts", Flat(0, 255, 0));
+    const auto drawn = scene.Draw();
+    const std::string messages = scene.Messages->GetErrorMessage();
+    check(messages.find("WebGPU does not take the WGSL") != std::string::npos &&
+        messages.find("default types") != std::string::npos,
+      "a module whose pipeline WebGPU does not take reports the error: " + messages);
+    check(DifferingFraction(plain, drawn) <= 0.001,
+      "a module whose pipeline WebGPU does not take leaves the volume as the default types draw "
+      "it");
+  }
+
+  // A file that the module imports through a search path is read again when the property is
+  // modified: through an edit that breaks it, which the default types cover, and one that mends
+  // it.
+  {
+    vtkNew<vtkTesting> testing;
+    testing->AddArguments(argc, argv);
+    const std::filesystem::path directory =
+      std::filesystem::path(testing->GetTempDirectory()) / "TestSlangVolumeHooks";
+    std::filesystem::create_directories(directory);
+    const auto write = [&directory](const std::string& body)
+    {
+      std::ofstream file(directory / "volume_hook_tint.slang", std::ios::binary | std::ios::trunc);
+      file << "module volume_hook_tint;\npublic float3 hookTint() { return " << body << "; }\n";
+    };
+    Scene scene(wavelet);
+    scene.Shader->SetSlangModule("module test_volume_imported;\n"
+                                 "import slangkit_volume;\n"
+                                 "import volume_hook_tint;\n"
+                                 "public struct Imported : IVolumeShaderHooks {\n"
+                                 "  public override void color(inout VolumeSample s) {"
+                                 " s.color = hookTint(); } };");
+    scene.Shader->SetSlangSpecialization("IVolumeShaderHooks", "Imported");
+    scene.Shader->AddSlangSearchPath(directory.string().c_str());
+    write("float3(0.f, 1.f, 0.f)");
+    const auto green = scene.Draw();
+    check(green.CountLit(Background) > 0 && OnlyGreen(green) && !scene.Messages->GetError(),
+      "a hook calls a module that a search path finds: " + scene.Messages->GetErrorMessage());
+    write("undefinedTint");
+    scene.Shader->Modified();
+    const auto broken = scene.Draw();
+    check(scene.Messages->GetErrorMessage().find("undefinedTint") != std::string::npos &&
+        DifferingFraction(plain, broken) <= 0.001,
+      "an imported file edited into an error reports it and the default types draw the volume");
+    write("float3(0.f, 0.f, 1.f)");
+    scene.Shader->Modified();
+    const auto blue = scene.Draw();
+    check(blue.CountLit(Background) > 0 && DifferingFraction(plain, blue) > 0.01 &&
+        DifferingFraction(green, blue) > 0.01,
+      "an imported file edited again is read again");
   }
 
   // The ray caster takes IVolumeShaderHooks only.

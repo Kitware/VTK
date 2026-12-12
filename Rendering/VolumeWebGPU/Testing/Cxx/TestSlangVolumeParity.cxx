@@ -394,6 +394,28 @@ int TestSlangVolumeParity(int, char*[])
         AddVolume(r, w, property);
         vtkVolume::SafeDownCast(r->GetVolumes()->GetItemAsObject(1))->SetPosition(7, 5, 0);
       } },
+    { "overlapping volumes, one under the empty space threshold",
+      [&](vtkRenderer* r, vtkImageData* w)
+      {
+        // With adaptive sampling, empty space skipping leaves out cells whose opacity is at or
+        // under a threshold: here half of the second volume, where it is alone. Where the first
+        // keeps the ray from skipping they are sampled, and over a short unit distance their
+        // opacity shows.
+        AddVolume(r, w);
+        const double low = Range(w, 0);
+        const double high = Range(w, 1);
+        auto halves =
+          Like(w, 1, VTK_FLOAT, [low, high](int x, int, int, int) { return x < 4 ? low : high; });
+        vtkNew<vtkPiecewiseFunction> faint;
+        faint->AddPoint(low, 0.0009);
+        faint->AddPoint(high, 0.5);
+        vtkNew<vtkVolumeProperty> property;
+        property->SetColor(Ramp(low, high, blue));
+        property->SetScalarOpacity(faint);
+        property->SetScalarOpacityUnitDistance(0.05);
+        property->SetInterpolationTypeToLinear();
+        AddVolume(r, halves, property);
+      } },
     { "opaque geometry",
       [](vtkRenderer* r, vtkImageData* w)
       {

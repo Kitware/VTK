@@ -120,20 +120,22 @@ One program draws every volume of the pass, so the types of the first volume tha
 for `IVolumeShaderHooks`, with the values of that volume's shader property, apply to all of them;
 the pass warns once when two volumes select different types. A type selected for another
 interface warns and counts for nothing. A property with search paths compiles again whenever it
-is modified, since the files it imports are not watched, and the program it compiled before is
-dropped.
+is modified, since the files it imports are not watched: the program it compiled before is
+dropped and SlangKit reads the imported files again.
 `VolumeSample::volume` is the index of the volume in the pass. A module or type that does not
 compile reports an error through that volume's mapper and the default types are used. A
-SlangKit whose `slangkit_volume` is older than `kVolumeInterfaceVersion` 2 has no
-`IVolumeShaderHooks`: the ray caster then fails to compile, the error says so, and the WGSL
-shaders draw the frame. A module
+SlangKit whose `slangkit_volume` is older than `kVolumeInterfaceVersion` 3 has no
+`IVolumeShaderHooks`, or draws an isosurface across the samples that `clip()` rejects: the ray
+caster then fails to compile, the error says so, and the WGSL shaders draw the frame. A module
 that Slang compiles into WGSL that WebGPU does not take, such as one that samples a texture with
-`Sample()` where only `SampleLevel()` is allowed, is found when its shader module is created
-inside a validation error scope: the mapper reports what WebGPU said and the default types are
-used. A texture
+`Sample()` where only `SampleLevel()` is allowed, declares an integer texture, or has more
+textures than the adapter binds, is found when the bind group of its fields and its pipeline are
+created inside a validation error scope: the mapper reports what WebGPU said and the default
+types are used. A texture
 field without a texture warns, and the frame is drawn with the WGSL shaders. The cell
 classification program takes no customization, so the cells that the transfer functions empty are
-skipped before any hook runs, also where another volume of the pass keeps the ray from skipping.
+skipped before any hook runs, also where another volume of the pass keeps the ray from skipping
+(the default types still sample them there, as the WGSL ray caster does).
 For a `vtkMultiVolume` the shader property is that of the `vtkMultiVolume`, as in the OpenGL
 mapper, not those of the volumes on its ports. The program of a selected type is compiled with
 `VTK_VOLUME_HOOKS_SELECTED`, which turns off the cell skipping of the maximum and minimum
