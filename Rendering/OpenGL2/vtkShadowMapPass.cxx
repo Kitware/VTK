@@ -25,6 +25,7 @@
 #include "vtkOpenGLRenderWindow.h"
 #include "vtkOpenGLRenderer.h"
 #include "vtkPerspectiveTransform.h"
+#include "vtkProp.h"
 #include "vtkProperty.h"
 #include "vtkRenderPassCollection.h"
 #include "vtkRenderState.h"
@@ -53,7 +54,12 @@ vtkCxxSetObjectMacro(vtkShadowMapPass, ShadowMapBakerPass, vtkShadowMapBakerPass
 vtkCxxSetObjectMacro(vtkShadowMapPass, DelegatePass, vtkRenderPass);
 
 vtkInformationKeyMacro(vtkShadowMapPass, ShadowMapPass, ObjectBase);
-vtkInformationKeyMacro(vtkShadowMapPass, RECEIVER, Integer);
+
+//------------------------------------------------------------------------------
+vtkInformationIntegerKey* vtkShadowMapPass::RECEIVER()
+{
+  return vtkProp::SHADOW_RECEIVER();
+}
 
 //------------------------------------------------------------------------------
 vtkShadowMapPass::vtkShadowMapPass()

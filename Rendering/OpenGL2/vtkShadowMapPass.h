@@ -118,6 +118,7 @@ public:
    * key that can be used on actors to define if they receive shadows.
    * Value is 1 if the actor receives shadows, 0 otherwise.
    * If the key is not set, the actor will receive shadows if opaque.
+   * This is vtkProp::SHADOW_RECEIVER(), which every rendering backend reads.
    */
   static vtkInformationIntegerKey* RECEIVER();
 

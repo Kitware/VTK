@@ -145,6 +145,7 @@ public:
    * key that can be used on actors to define if they create shadows.
    * Value is 1 if the actor casts shadows, 0 otherwise.
    * If the key is not set, the actor will cast shadows if opaque.
+   * This is vtkProp::SHADOW_OCCLUDER(), which every rendering backend reads.
    */
   static vtkInformationIntegerKey* OCCLUDER();
 
@@ -152,6 +153,7 @@ public:
    * key that can be used on lights to define if they cast shadows.
    * Value is 1 if the light casts shadows, 0 otherwise.
    * If the key is not set, the light will cast shadows if not headlight.
+   * This is vtkLight::CAST_SHADOWS(), which every rendering backend reads.
    */
   static vtkInformationIntegerKey* CAST_SHADOWS();
 

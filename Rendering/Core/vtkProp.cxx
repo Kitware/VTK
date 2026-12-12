@@ -17,6 +17,8 @@ vtkCxxSetObjectMacro(vtkProp, PropertyKeys, vtkInformation);
 
 vtkInformationKeyMacro(vtkProp, GENERAL_TEXTURE_UNIT, Integer);
 vtkInformationKeyMacro(vtkProp, GENERAL_TEXTURE_TRANSFORM, DoubleVector);
+vtkInformationKeyMacro(vtkProp, SHADOW_OCCLUDER, Integer);
+vtkInformationKeyMacro(vtkProp, SHADOW_RECEIVER, Integer);
 
 //------------------------------------------------------------------------------
 // Creates an Prop with the following defaults: visibility on.

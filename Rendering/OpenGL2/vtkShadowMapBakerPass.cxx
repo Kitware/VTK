@@ -20,6 +20,7 @@
 #include "vtkOpenGLRenderWindow.h"
 #include "vtkOpenGLRenderer.h"
 #include "vtkOpenGLState.h"
+#include "vtkProp.h"
 #include "vtkRenderPassCollection.h"
 #include "vtkRenderState.h"
 #include "vtkSequencePass.h"
@@ -44,8 +45,17 @@ vtkStandardNewMacro(vtkShadowMapBakerPass);
 vtkCxxSetSmartPointerMacro(vtkShadowMapBakerPass, DelegatePass, vtkRenderPass);
 vtkCxxSetSmartPointerMacro(vtkShadowMapBakerPass, CompositeZPass, vtkRenderPass);
 
-vtkInformationKeyMacro(vtkShadowMapBakerPass, OCCLUDER, Integer);
-vtkInformationKeyMacro(vtkShadowMapBakerPass, CAST_SHADOWS, Integer);
+//------------------------------------------------------------------------------
+vtkInformationIntegerKey* vtkShadowMapBakerPass::OCCLUDER()
+{
+  return vtkProp::SHADOW_OCCLUDER();
+}
+
+//------------------------------------------------------------------------------
+vtkInformationIntegerKey* vtkShadowMapBakerPass::CAST_SHADOWS()
+{
+  return vtkLight::CAST_SHADOWS();
+}
 
 //------------------------------------------------------------------------------
 // helper function to compute the mNearest point in a given direction.

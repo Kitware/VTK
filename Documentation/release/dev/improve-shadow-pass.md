@@ -1,10 +1,12 @@
 # Improve OpenGL shadow pass
 
 `vtkShadowMapPass::ShadowPass()` information key is unused and has been deprecated.
-Three new information have been added:
-- `vtkShadowMapBakerPass::OCCLUDER()`: can be added to `vtkProp` instances in order to specify if it should be rendered during the shadow maps bake pass.
-- `vtkShadowMapBakerPass::CAST_SHADOWS()`: can be added to `vtkLight` instances in order to specify if it should generate a shadow map.
-- `vtkShadowMapPass::RECEIVER()`: can be added to `vtkProp` instances in order to specify if it should take shadow maps into account when rendered.
+Three new information have been added, in RenderingCore so that every rendering backend can read them:
+- `vtkProp::SHADOW_OCCLUDER()`: can be added to `vtkProp` instances in order to specify if it should be rendered during the shadow maps bake pass.
+- `vtkLight::CAST_SHADOWS()`: can be added to `vtkLight` instances in order to specify if it should generate a shadow map.
+- `vtkProp::SHADOW_RECEIVER()`: can be added to `vtkProp` instances in order to specify if it should take shadow maps into account when rendered.
+
+`vtkShadowMapBakerPass::OCCLUDER()`, `vtkShadowMapBakerPass::CAST_SHADOWS()` and `vtkShadowMapPass::RECEIVER()` return the same keys.
 
 Fixed an issue in `calcShadow` to return a correct value if the requested texel has not been written during the shadow map bake pass.
 Force the shadow map camera to use a 1:1 ratio to avoid shadow map distortions.
