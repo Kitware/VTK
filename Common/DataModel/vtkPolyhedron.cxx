@@ -233,13 +233,16 @@ void vtkPolyhedron::ConstructPolyData()
   // with the pointers.
   this->GenerateFaces();
 
+  // Standard setup. A dataset that loads another cell into this one, as
+  // vtkUnstructuredGrid::GetCell() does into a vtkGenericCell, overwrites the points without
+  // modifying them. Mark them modified, or the polydata keeps the bounds of the cell it was
+  // built for before and the locator built on it finds no closest point.
+  this->PolyData->Initialize();
   if (this->Faces->GetNumberOfCells() == 0)
   {
     return;
   }
-
-  // Standard setup
-  this->PolyData->Initialize();
+  this->Points->Modified();
   this->PolyData->SetPoints(this->Points);
   this->PolyData->SetPolys(this->Faces);
 
