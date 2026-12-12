@@ -97,13 +97,21 @@ if (NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
     TestSlangShaderTools.cxx,NO_DATA,NO_VALID)
 endif ()
 
-# Shared memory is imported through a Dawn extension.
-if (APPLE AND VTK_USE_DAWN_WEBGPU)
+# Shared memory is imported through a Dawn extension. The tests skip themselves
+# unless VTK was built with VTK_USE_DAWN_WEBGPU and runs on Dawn.
+set(shared_texture_test_libraries)
+if (APPLE)
   vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
     TestWebGPUSharedTextureIOSurface.cxx,NO_DATA,NO_VALID,NO_SERDES)
-elseif (WIN32 AND VTK_USE_DAWN_WEBGPU)
+  list(APPEND shared_texture_test_libraries
+    "-framework CoreFoundation"
+    "-framework IOSurface")
+elseif (WIN32)
   vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
     TestWebGPUSharedTextureDXGI.cxx,NO_DATA,NO_VALID,NO_SERDES)
+  list(APPEND shared_texture_test_libraries
+    d3d11
+    dxgi)
 endif ()
 
 vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
@@ -117,17 +125,9 @@ endif ()
 
 vtk_test_cxx_executable(vtkRenderingWebGPUCxxTests tests)
 
-if (APPLE AND VTK_USE_DAWN_WEBGPU)
-  target_link_libraries(vtkRenderingWebGPUCxxTests
-    PRIVATE
-      "-framework CoreFoundation"
-      "-framework IOSurface")
-elseif (WIN32 AND VTK_USE_DAWN_WEBGPU)
-  target_link_libraries(vtkRenderingWebGPUCxxTests
-    PRIVATE
-      d3d11
-      dxgi)
-endif ()
+target_link_libraries(vtkRenderingWebGPUCxxTests
+  PRIVATE
+    ${shared_texture_test_libraries})
 
 set_property(TEST
   VTK::RenderingWebGPUCxx-TestComputeOcclusionCullingSkyboxBlur
