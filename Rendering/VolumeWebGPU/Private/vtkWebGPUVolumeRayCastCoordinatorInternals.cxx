@@ -21,6 +21,7 @@
 #include "vtkPlaneCollection.h"
 #include "vtkRenderer.h"
 #include "vtkSlangShaderManager.h"
+#include "vtkTexture.h"
 #include "vtkVolume.h"
 #include "vtkVolumeMapper.h"
 #include "vtkVolumeProperty.h"
@@ -139,6 +140,20 @@ std::string SlangCustomization(vtkWebGPUShaderProperty* property)
     customization += std::string("\npath ") + property->GetNthSlangSearchPath(i);
   }
   return customization;
+}
+
+/// When a shader property, or a texture of the fields of its Slang types, last changed.
+vtkMTimeType SlangBindingTime(vtkWebGPUShaderProperty* property)
+{
+  vtkMTimeType time = property->GetMTime();
+  for (int i = 0; i < property->GetNumberOfSlangTextures(); ++i)
+  {
+    if (vtkTexture* texture = property->GetSlangTexture(property->GetNthSlangTextureName(i)))
+    {
+      time = std::max(time, texture->GetMTime());
+    }
+  }
+  return time;
 }
 
 /// The version of slangkit_volume that has what the ray caster uses.
@@ -2879,19 +2894,45 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateSlangRayCast(
       }
       else if (!customizationError.empty())
       {
+        // The types did not compile, so this is the program of the default ones: compiled as
+        // theirs, without the define that says a type is selected.
+        vtkSlangShaderManager::StringPairs plain;
+        if (this->RenderToImage)
+        {
+          plain.emplace_back("VTK_RENDER_TO_IMAGE", "1");
+        }
+        if (!vtkWebGPUSlangInternals::Compile(SlangRayCastSource(), nullptr, plain, program.WGSL,
+              program.Parameters, error, "VolumeRayCast"))
+        {
+          program.WGSL.clear();
+          program.Parameters = {};
+        }
         program.Error = customizationError + "; using the program's default types.";
       }
       found = this->SlangRayCastPrograms.emplace(key, std::move(program)).first;
     }
     return found;
   };
+  // A bind group that WebGPU turned down is tried again when the property or one of its
+  // textures has changed since.
+  if (!this->SlangBindingRejection.empty() &&
+    (customized == nullptr || customized != this->SlangBindingRejectedProperty ||
+      SlangBindingTime(customized) != this->SlangBindingRejectedTime))
+  {
+    this->SlangBindingRejection.clear();
+  }
   auto found = compile(customized, customization);
   std::string rejection;
-  if (customized != nullptr && !found->second.Rejection.empty())
+  if (customized != nullptr &&
+    (!found->second.Rejection.empty() || !this->SlangBindingRejection.empty()))
   {
-    // Slang took the types and WebGPU did not take the WGSL it wrote for them.
-    rejection = "WebGPU does not take the WGSL of the selected types:\n" + found->second.Rejection +
-      "; using the program's default types.";
+    // Slang took the types and WebGPU did not take the WGSL it wrote for them, or what the
+    // property binds to their fields.
+    rejection = found->second.Rejection.empty()
+      ? "WebGPU does not take what is bound to the fields of the selected types:\n" +
+        this->SlangBindingRejection
+      : "WebGPU does not take the WGSL of the selected types:\n" + found->second.Rejection;
+    rejection += "; using the program's default types.";
     customized = nullptr;
     found = compile(nullptr, std::string());
   }
@@ -2959,8 +3000,18 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateSlangRayCast(
     const std::string turnedDown = PopValidationScope(window);
     if (!turnedDown.empty())
     {
-      // The types have more fields, or other ones, than WebGPU binds: draw without them.
-      program.Rejection = turnedDown;
+      // The types have more fields than WebGPU binds, or a texture is not of the kind its field
+      // declares: draw without the types until the property or its textures change.
+      if (customized != nullptr)
+      {
+        this->SlangBindingRejection = turnedDown;
+        this->SlangBindingRejectedProperty = customized;
+        this->SlangBindingRejectedTime = SlangBindingTime(customized);
+      }
+      else
+      {
+        program.Rejection = turnedDown;
+      }
       this->ReleaseSlangHooks();
       this->UpdateSlangRayCast(window, renderer);
       return;

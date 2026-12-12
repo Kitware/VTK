@@ -131,7 +131,10 @@ that Slang compiles into WGSL that WebGPU does not take, such as one that sample
 `Sample()` where only `SampleLevel()` is allowed, declares an integer texture, or has more
 textures than the adapter binds, is found when the bind group of its fields and its pipeline are
 created inside a validation error scope: the mapper reports what WebGPU said and the default
-types are used. A texture
+types are used. A rejection of the bind group is kept with the property and tried again when
+the property or one of its textures changes; one of the pipeline is kept with the program.
+The default types that cover for a module are the program of a pass without hooks, compiled
+without `VTK_VOLUME_HOOKS_SELECTED`. A texture
 field without a texture warns, and the frame is drawn with the WGSL shaders. The cell
 classification program takes no customization, so the cells that the transfer functions empty are
 skipped before any hook runs, also where another volume of the pass keeps the ray from skipping

@@ -320,6 +320,12 @@ private:
   vtkWebGPUSlangParameterBlocks SlangHooks;
   /// The shader property whose values the fields hold. Only compared, never dereferenced.
   const void* SlangHookProperty = nullptr;
+  /// What WebGPU said of the bind group of a property's fields when it did not take it, with the
+  /// property and the time it and its textures had last changed. The types are tried again once
+  /// that time moves, since another texture may be one that WebGPU takes.
+  std::string SlangBindingRejection;
+  const void* SlangBindingRejectedProperty = nullptr;
+  vtkMTimeType SlangBindingRejectedTime = 0;
   vtkWebGPU::BindGroupLayout SlangHookBindGroupLayout;
   vtkWebGPU::BindGroup SlangHookBindGroup;
 

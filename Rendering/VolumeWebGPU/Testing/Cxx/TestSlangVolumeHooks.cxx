@@ -542,6 +542,31 @@ int TestSlangVolumeHooks(int argc, char* argv[])
       "the hooks compile and bind without a message: " + scene.Messages->GetWarningMessage() +
         scene.Messages->GetErrorMessage());
 
+    // A texture that is not of the kind its field declares is one WebGPU does not bind: the
+    // default types draw the volume, until the property has a texture that it does bind.
+    vtkNew<vtkImageData> face;
+    face->SetDimensions(2, 2, 1);
+    face->AllocateScalars(VTK_UNSIGNED_CHAR, 4);
+    face->GetPointData()->GetScalars()->Fill(255.0);
+    vtkNew<vtkTexture> cube;
+    cube->CubeMapOn();
+    for (int i = 0; i < 6; ++i)
+    {
+      cube->SetInputDataObject(i, face);
+    }
+    scene.Shader->SetSlangTexture("hooks.ramp", cube);
+    const auto unbindable = scene.Draw();
+    check(scene.Messages->GetErrorMessage().find("WebGPU does not take what is bound") !=
+          std::string::npos &&
+        DifferingFraction(plain, unbindable) <= 0.001,
+      "a texture that WebGPU does not bind to its field reports it and the default types draw "
+      "the volume: " +
+        scene.Messages->GetErrorMessage());
+    scene.Messages->Clear();
+    scene.Shader->SetSlangTexture("hooks.ramp", Flat(0, 255, 0));
+    check(DifferingFraction(ramped, scene.Draw()) <= 0.001 && !scene.Messages->GetError(),
+      "the types are used again once the texture is one WebGPU binds");
+
     // Without the texture the frame is drawn by the WGSL shaders, which a warning says.
     scene.Shader->RemoveAllSlangTextures();
     const auto unbound = scene.Draw();
@@ -1012,6 +1037,42 @@ int TestSlangVolumeHooks(int argc, char* argv[])
     check(blue.CountLit(Background) > 0 && DifferingFraction(plain, blue) > 0.01 &&
         DifferingFraction(green, blue) > 0.01,
       "an imported file edited again is read again");
+  }
+
+  // The default types that cover for a module that does not compile are the program of a pass
+  // without hooks, also where it differs from that of a pass with them: in the cells under the
+  // empty space threshold where two volumes overlap.
+  {
+    Scene scene(wavelet, true);
+    double range[2];
+    wavelet->GetScalarRange(range);
+    auto halves = vtkSmartPointer<vtkImageData>::New();
+    halves->SetOrigin(wavelet->GetOrigin());
+    halves->SetExtent(wavelet->GetExtent());
+    halves->AllocateScalars(VTK_FLOAT, 1);
+    auto* scalars = static_cast<float*>(halves->GetScalarPointer());
+    for (vtkIdType i = 0; i < halves->GetNumberOfPoints(); ++i)
+    {
+      scalars[i] = static_cast<float>(i % (2 * Half + 1) < 16 ? range[0] : range[1]);
+    }
+    vtkNew<vtkPiecewiseFunction> faint;
+    faint->AddPoint(range[0], 0.0009);
+    faint->AddPoint(range[1], 0.5);
+    scene.SecondMapper->SetInputData(halves);
+    scene.SecondVolume->GetProperty()->SetScalarOpacity(faint);
+    scene.SecondVolume->GetProperty()->SetScalarOpacityUnitDistance(0.05);
+    scene.SecondVolume->SetPosition(0.0, 0.0, 0.0);
+    scene.Shader->UseSlangOn();
+    const auto ordinary = scene.Draw();
+    scene.Shader->SetSlangModule("module broken_overlap; import slangkit_volume;\n"
+                                 "public struct Broken : IVolumeShaderHooks {\n"
+                                 "  public override void color(inout VolumeSample s) {"
+                                 " s.color = undefinedTint; } };");
+    scene.Shader->SetSlangSpecialization("IVolumeShaderHooks", "Broken");
+    const auto covered = scene.Draw();
+    check(scene.Messages->GetErrorMessage().find("undefinedTint") != std::string::npos &&
+        ordinary.CountLit(Background) > 0 && DifferingFraction(ordinary, covered) <= 0.001,
+      "a module that does not compile leaves overlapping volumes as the default types draw them");
   }
 
   // The ray caster takes IVolumeShaderHooks only.
