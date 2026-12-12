@@ -99,8 +99,9 @@ nothing, is used otherwise. Both marches call the type at the same points of a s
 
 `opacity()`, `color()` and `lit()` run where a sample is classified: when compositing, on an
 isosurface and on a slice. The intensity projections and the additive and average blend modes
-call `clip()` and `output()` only. The opacity of a label of a label map does not pass through
-`opacity()`. `VolumeSample::gradient` is the gradient of the scalar when the march computed one,
+call `clip()` and `output()` only. An isosurface is found between two samples that `clip()` both
+keeps, so none is drawn across the samples it rejects. The opacity of a label of a label map does
+not pass through `opacity()`. `VolumeSample::gradient` is the gradient of the scalar when the march computed one,
 for lighting or for gradient opacity, and zero otherwise: an isosurface or a slice that is lit by
 the gradient of the opacity (`ComputeNormalFromOpacity`) computes none.
 
@@ -125,10 +126,16 @@ dropped.
 compile reports an error through that volume's mapper and the default types are used. A
 SlangKit whose `slangkit_volume` is older than `kVolumeInterfaceVersion` 2 has no
 `IVolumeShaderHooks`: the ray caster then fails to compile, the error says so, and the WGSL
-shaders draw the frame. A texture
+shaders draw the frame. A module
+that Slang compiles into WGSL that WebGPU does not take, such as one that samples a texture with
+`Sample()` where only `SampleLevel()` is allowed, is found when its shader module is created
+inside a validation error scope: the mapper reports what WebGPU said and the default types are
+used. A texture
 field without a texture warns, and the frame is drawn with the WGSL shaders. The cell
 classification program takes no customization, so the cells that the transfer functions empty are
-skipped before any hook runs. The program of a selected type is compiled with
+skipped before any hook runs, also where another volume of the pass keeps the ray from skipping.
+For a `vtkMultiVolume` the shader property is that of the `vtkMultiVolume`, as in the OpenGL
+mapper, not those of the volumes on its ports. The program of a selected type is compiled with
 `VTK_VOLUME_HOOKS_SELECTED`, which turns off the cell skipping of the maximum and minimum
 intensity projections: their bound counts on samples that `clip()` may hide.
 

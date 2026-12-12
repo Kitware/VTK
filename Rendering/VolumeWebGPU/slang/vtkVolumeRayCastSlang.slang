@@ -1195,6 +1195,9 @@ FragmentOutput fragmentMain(float4 frag_coord : SV_Position)
                     float2 cell = cellAt(i, voxel);
                     if (skip_empty && cell.x <= globals.empty_threshold)
                     {
+                        // Not sampled either when another volume keeps the ray from skipping, or
+                        // a hook would see the cell only where volumes overlap.
+                        page_of[i].flags = 0u;
                         skip_to = min(skip_to, t + volumeBlockExit(i, origin_of[i], direction_of[i], t,
                                                                    volumes.entries[i].cell_size));
                         if (!adaptive)
@@ -1253,7 +1256,11 @@ FragmentOutput fragmentMain(float4 frag_coord : SV_Position)
                     continue;
                 VolumeSample hooked = hookSample(i, tex_coord, t, step);
                 if (!hookBlock.hooks.clip(hooked))
+                {
+                    // An isosurface is found between two samples that are both kept.
+                    iso_seen[i] = 0u;
                     continue;
+                }
                 uint   flags      = volumes.entries[i].flags;
                 uint   components = componentCount(volumes.entries[i].num_components);
                 float4 values     = sampleBrick(i, voxel_of[i], brick_of[i], page_of[i]);

@@ -50,18 +50,22 @@ public struct Probe : IVolumeShaderHooks
 {
     float3 tint;
     float  cut;
+    float  slab;
     float  opacityScale;
+    float  opacityFloor;
     int    hidden;
     int    hiddenComponent;
     int    stage;
 
     public override bool clip(VolumeSample s)
     {
-        return s.position.x < cut && int(s.volume) != hidden;
+        return s.position.x < cut && abs(s.position.z) > slab && int(s.volume) != hidden;
     }
     public override void opacity(inout VolumeSample s)
     {
         s.opacity *= int(s.component) == hiddenComponent ? 0.f : opacityScale;
+        if (s.volume == 0u)
+            s.opacity = max(s.opacity, opacityFloor);
     }
     public override void color(inout VolumeSample s)
     {
@@ -92,6 +96,19 @@ public struct Ramped : IVolumeShaderHooks
     public override void color(inout VolumeSample s)
     {
         s.color = ramp.SampleLevel(rampSampler, float2(s.normalized, 0.5f), 0.f).rgb;
+    }
+};
+
+// Slang compiles this, and WGSL does not allow it: the march calls color() in a loop and in
+// branches, where a texture cannot be sampled with derivatives.
+public struct Derived : IVolumeShaderHooks
+{
+    Texture2D    ramp;
+    SamplerState rampSampler;
+
+    public override void color(inout VolumeSample s)
+    {
+        s.color = ramp.Sample(rampSampler, float2(s.normalized, 0.5f)).rgb;
     }
 };
 )";
@@ -173,6 +190,23 @@ vtkSmartPointer<vtkTexture> Flat(unsigned char red, unsigned char green, unsigne
   return texture;
 }
 
+/// A volume of the size of the wavelet whose scalar is its z coordinate, so that the isosurface
+/// of zero is the plane through its middle.
+vtkSmartPointer<vtkImageData> Ramp()
+{
+  auto image = vtkSmartPointer<vtkImageData>::New();
+  image->SetOrigin(-Half, -Half, -Half);
+  image->SetDimensions(2 * Half + 1, 2 * Half + 1, 2 * Half + 1);
+  image->AllocateScalars(VTK_FLOAT, 1);
+  auto* scalars = static_cast<float*>(image->GetScalarPointer());
+  for (int k = 0; k <= 2 * Half; ++k)
+  {
+    std::fill_n(scalars + k * (2 * Half + 1) * (2 * Half + 1), (2 * Half + 1) * (2 * Half + 1),
+      static_cast<float>(k - Half));
+  }
+  return image;
+}
+
 double DifferingFraction(const vtkWebGPUVolumeTest::Frame& a, const vtkWebGPUVolumeTest::Frame& b)
 {
   if (a.Pixels.size() != b.Pixels.size() || a.Pixels.empty())
@@ -217,7 +251,9 @@ void SelectProbe(vtkWebGPUShaderProperty* shader)
   const float green[3] = { 0.0f, 1.0f, 0.0f };
   values->SetUniform3f("hooks.tint", green);
   values->SetUniformf("hooks.cut", 1.0e9f);
+  values->SetUniformf("hooks.slab", -1.0f);
   values->SetUniformf("hooks.opacityScale", 1.0f);
+  values->SetUniformf("hooks.opacityFloor", 0.0f);
   values->SetUniformi("hooks.hidden", -1);
   values->SetUniformi("hooks.hiddenComponent", -1);
   values->SetUniformi("hooks.stage", 0);
@@ -632,6 +668,65 @@ int TestSlangVolumeHooks(int, char*[])
       "opacity() can make every component of a sample transparent");
   }
 
+  // An isosurface is found between two samples. When clip() rejects the samples around it, the
+  // ones kept on either side do not make one: in SlangKit's march of one volume and in the ray
+  // caster's own of two.
+  for (const bool two : { false, true })
+  {
+    Scene scene(Ramp(), two);
+    scene.SelectProbe();
+    vtkNew<vtkPiecewiseFunction> opaque;
+    opaque->AddPoint(-Half, 1.0);
+    opaque->AddPoint(Half, 1.0);
+    for (vtkVolumeProperty* property : scene.Properties())
+    {
+      property->SetScalarOpacity(opaque);
+      property->GetIsoSurfaceValues()->SetValue(0, 0.0);
+    }
+    for (vtkGPUVolumeRayCastMapper* mapper : scene.Mappers())
+    {
+      mapper->SetBlendModeToIsoSurface();
+    }
+    const std::size_t whole = scene.Draw().CountLit(Background);
+    scene.Set("hooks.slab", 4.0f);
+    const std::size_t clipped = scene.Draw().CountLit(Background);
+    check(whole > 0 && clipped == 0,
+      std::string("clip() hides the isosurface of ") + (two ? "several volumes" : "a volume") +
+        " whose samples it rejects (" + std::to_string(clipped) + " of " + std::to_string(whole) +
+        " pixels)");
+  }
+
+  // The transfer functions empty the cells that empty space skipping leaves out, and no hook
+  // sees those. That holds too where another volume keeps the ray from skipping: here one that
+  // is opaque everywhere and that clip() hides.
+  {
+    auto split = vtkSmartPointer<vtkImageData>::New();
+    split->SetOrigin(-Half, -Half, -Half);
+    split->SetDimensions(2 * Half + 1, 2 * Half + 1, 2 * Half + 1);
+    split->AllocateScalars(VTK_FLOAT, 1);
+    auto* scalars = static_cast<float*>(split->GetScalarPointer());
+    for (vtkIdType i = 0; i < split->GetNumberOfPoints(); ++i)
+    {
+      scalars[i] = i % (2 * Half + 1) < 16 ? 0.0f : 200.0f;
+    }
+    Scene scene(split, true);
+    scene.SelectProbe();
+    vtkNew<vtkPiecewiseFunction> opaque;
+    opaque->AddPoint(0.0, 0.5);
+    opaque->AddPoint(200.0, 0.5);
+    scene.SecondVolume->GetProperty()->SetScalarOpacity(opaque);
+    scene.SecondVolume->SetPosition(0.0, 0.0, 0.0);
+    scene.Set("hooks.opacityFloor", 0.3f);
+    scene.Set("hooks.hidden", 1);
+    const auto overlapped = scene.Draw();
+    scene.SecondVolume->VisibilityOff();
+    const auto alone = scene.Draw();
+    check(alone.CountLit(Background) > 0 && DifferingFraction(alone, overlapped) <= 0.001,
+      "opacity() sees the cells of a volume that another one overlaps as it does without it (" +
+        std::to_string(overlapped.CountLit(Background)) + " and " +
+        std::to_string(alone.CountLit(Background)) + " pixels)");
+  }
+
   // Several volumes, which the ray caster's own march draws. The hook sees which is which.
   {
     Scene scene(wavelet, true);
@@ -783,6 +878,18 @@ int TestSlangVolumeHooks(int, char*[])
         scene.Messages->GetErrorMessage());
   }
 
+  // Every type that the ray caster does not take is named, whichever volume selects it.
+  {
+    Scene scene(wavelet, true);
+    scene.Shader->SetSlangSpecialization("IMaterial", "HostDrivenMaterial");
+    scene.SecondShader->SetSlangSpecialization("ILightingModel", "LambertLighting");
+    scene.Draw();
+    const std::string warnings = scene.Messages->GetWarningMessage();
+    check(warnings.find("IMaterial") != std::string::npos &&
+        warnings.find("ILightingModel") != std::string::npos,
+      "the types that the ray caster does not take are named for every volume: " + warnings);
+  }
+
   // Imported files are not watched, so a property with search paths compiles again when it is
   // modified. Two such properties still select the same types.
   {
@@ -818,6 +925,22 @@ int TestSlangVolumeHooks(int, char*[])
       "a module that does not compile reports the error");
     check(DifferingFraction(plain, drawn) <= 0.001,
       "a module that does not compile leaves the volume as the default types draw it");
+  }
+
+  // A module that Slang compiles into WGSL that WebGPU does not take says so, and the default
+  // types draw the volume.
+  {
+    Scene scene(wavelet);
+    scene.Shader->SetSlangModule(Hooks);
+    scene.Shader->SetSlangSpecialization("IVolumeShaderHooks", "Derived");
+    scene.Shader->SetSlangTexture("hooks.ramp", Flat(0, 255, 0));
+    const auto drawn = scene.Draw();
+    const std::string messages = scene.Messages->GetErrorMessage();
+    check(messages.find("WebGPU does not take the WGSL") != std::string::npos &&
+        messages.find("default types") != std::string::npos,
+      "a module whose WGSL WebGPU does not take reports the error: " + messages);
+    check(DifferingFraction(plain, drawn) <= 0.001,
+      "a module whose WGSL WebGPU does not take leaves the volume as the default types draw it");
   }
 
   // The ray caster takes IVolumeShaderHooks only.

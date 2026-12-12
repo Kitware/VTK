@@ -304,6 +304,9 @@ private:
     std::string WGSL;
     vtkWebGPUSlangInternals::Parameters Parameters;
     std::string Error;
+    /// What WebGPU said of the WGSL when it did not take it. Slang accepts modules whose WGSL
+    /// is not valid, such as one that samples a texture with derivatives in a branch.
+    mutable std::string Rejection;
   };
   /// Kept by what they were compiled for, since the pipelines refer to them.
   std::map<std::string, SlangRayCastProgram> SlangRayCastPrograms;

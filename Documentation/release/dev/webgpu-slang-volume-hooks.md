@@ -46,10 +46,14 @@ One program draws every volume of a pass, so the types of the first volume that 
 select different types. A hook tells the volumes apart by `VolumeSample::volume`.
 
 A module or type that does not compile reports an error and the volumes are drawn with the default
-types. A texture field without a texture warns and the pass uses its WGSL shaders. The ray caster
+types. So does a module that Slang compiles into WGSL that WebGPU does not take, such as one that
+calls `Sample()` on a texture: a hook runs inside the loop of the march, where WGSL only allows
+`SampleLevel()`. A texture field without a texture warns and the pass uses its WGSL shaders. The ray caster
 takes `IVolumeShaderHooks` only: a type selected for another interface warns and is ignored.
 Empty space skipping leaves out the cells that the transfer functions empty before any hook runs,
-so `opacity()` cannot make those visible. A maximum or minimum intensity projection with a
+so `opacity()` cannot make those visible. An isosurface is found between two samples that `clip()`
+both keeps. A `vtkMultiVolume` selects the types with its own shader property, not with those of
+the volumes on its ports. A maximum or minimum intensity projection with a
 selected type visits every cell, since `clip()` may hide the samples that its skipping counts
 on.
 
