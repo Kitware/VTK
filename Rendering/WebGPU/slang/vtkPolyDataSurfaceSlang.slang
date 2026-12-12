@@ -235,7 +235,7 @@ ConstantBuffer<InstanceProperties> instance_properties;
 #ifdef VTK_COMPOSITE_PROPERTIES_BINDING
 struct CompositeDataProperties
 {
-    uint   apply_override_colors;
+    uint   flags;
     float  opacity;
     uint   composite_id;
     uint   pickable;
@@ -249,6 +249,9 @@ struct CompositeDataProperties
 };
 [vk::binding(VTK_COMPOSITE_PROPERTIES_BINDING, 2)]
 StructuredBuffer<CompositeDataProperties> composite_properties;
+
+bool hasCompositeColorOverride(uint flags) { return (flags & 1u) != 0u; }
+bool hasCompositeOpacityOverride(uint flags) { return (flags & 2u) != 0u; }
 
 uint compositeCellIdOffset(CompositeDataProperties composite)
 {
@@ -773,7 +776,12 @@ struct VtkSurface : ISurfaceSource
         if (!f.frontFacing && hasBackfaceProperty(actor.render_options.flags_2))
             return actor.backface_color_options;
 #endif
-        return actor.color_options;
+        ActorColorOptions options = actor.color_options;
+#ifdef VTK_COMPOSITE_PROPERTIES_BINDING
+        if (hasCompositeOpacityOverride(composite_properties[0].flags))
+            options.opacity = composite_properties[0].opacity;
+#endif
+        return options;
     }
 
     void colors(inout FragmentContext f)
@@ -826,15 +834,13 @@ struct VtkSurface : ISurfaceSource
 #ifdef VTK_COMPOSITE_PROPERTIES_BINDING
         CompositeDataProperties composite = composite_properties[0];
 #if defined(VTK_HAS_VERTEX_COLORS) || defined(VTK_POINT_COLOR_UVS_BINDING)
-        if (composite.apply_override_colors == 1u) {
+        if (hasCompositeColorOverride(composite.flags)) {
             ambientColor = composite.ambient;
             diffuseColor = composite.diffuse;
-            opacity      = composite.opacity;
         }
 #elif !defined(VTK_POINTS_PIPELINE)
         ambientColor = composite.ambient;
         diffuseColor = composite.diffuse;
-        opacity      = composite.opacity;
 #endif
 #endif
         f.ambientColor  = ambientColor;

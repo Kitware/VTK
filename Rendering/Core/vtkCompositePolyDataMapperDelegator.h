@@ -83,6 +83,8 @@ public:
     std::string ArrayName;
     vtkScalarsToColors* LookupTable = nullptr;
     vtkPolyData* PolyData = nullptr;
+    // Explicit opacity from this block or an ancestor.
+    bool OverridesOpacity = false;
   };
 
   ///@{
