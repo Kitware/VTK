@@ -1074,6 +1074,7 @@ bool vtkOpenGLLowMemoryPolyDataMapper::IsShaderUpToDate(vtkRenderer* renderer, v
     {
       vtkDebugMacro(<< mod->GetClassName() << " is outdated");
       // if any mod is outdated, entire shader program must be re-compiled.
+      this->ShaderVariants.clear();
       return false;
     }
   }
