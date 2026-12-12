@@ -35,6 +35,7 @@ vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   TestSelectorPropIds.cxx,NO_DATA,NO_VALID
   TestComputeAMR3DVolume.cxx
   TestSharedCompositeMapperSelection.cxx,NO_DATA,NO_VALID
+  TestShadowMaps.cxx,NO_DATA,NO_VALID
   TestSharedMapperPipelines.cxx,NO_DATA,NO_VALID
   TestShaderCompilationMessages.cxx,NO_DATA,NO_VALID,WASM_ALLOW_ERROR_OUTPUT
   TestComputeHTG3DVolumeInterface.cxx
@@ -155,6 +156,7 @@ set_property(TEST
   VTK::RenderingWebGPUCxx-TestEdgeFlagsTriangleStrips
   VTK::RenderingWebGPUCxx-TestTriangleEdgeFlagsCoincidentPoints
   VTK::RenderingWebGPUCxx-TestEdgeFlagsTopologyCache
+  VTK::RenderingWebGPUCxx-TestShadowMaps
   VTK::RenderingWebGPUCxx-TestToneMappingSSAAPass
   VTK::RenderingWebGPUCxx-TestTriangleStrips
   VTK::RenderingWebGPUCxx-TestStereoCompositorModes

@@ -25,6 +25,12 @@ public:
   void PrintSelf(ostream& os, vtkIndent indent) override;
 
   void CacheSceneTransforms(vtkRenderer* renderer);
+
+  /**
+   * Cache the transforms of a view that is drawn into a target of the given size instead of the
+   * viewport of a renderer, as a shadow map is.
+   */
+  void CacheSceneTransforms(int width, int height);
   inline void* GetCachedSceneTransforms() { return &(this->CachedSceneTransforms); }
   static std::size_t GetCacheSizeBytes() { return sizeof(SceneTransforms); }
 
@@ -51,6 +57,7 @@ private:
   void operator=(const vtkWebGPUCamera&) = delete;
 
   std::tuple<int, int, int, int> ComputeYInvertedViewport(vtkRenderer* renderer);
+  void CacheSceneTransforms(double aspect, int originX, int originY, int width, int height);
 
   vtkTimeStamp KeyMatrixTime;
   vtkRenderer* LastRenderer = nullptr;

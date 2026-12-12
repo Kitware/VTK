@@ -50,6 +50,8 @@
 #include "vtkWebGPUTexture.h"
 
 #include "PBRFunctions.h"
+#include "Private/vtkWebGPUShadowMaps.h"
+#include "SceneShadows.h"
 #include "vtkPolyDataFSWGSL.h"
 #include "vtkPolyDataVSWGSL.h"
 
@@ -77,6 +79,7 @@ namespace
 struct PBRShaderFeatures
 {
   bool ImageBasedLighting = false;
+  bool Shadows = false;
   bool Tangents = false;
   bool LinearizeColors = false;
   bool AlbedoTexture = false;
@@ -339,6 +342,17 @@ std::string BuildPBRLightingSource(const PBRShaderFeatures& features)
           }
         }
       }
+)";
+  if (features.Shadows)
+  {
+    code << R"(
+      if (receivesShadows(actor.render_options.flags_2))
+      {
+        attenuation *= sceneShadowFactor(i, vertex.position_VC.xyz, surface.normal, L);
+      }
+)";
+  }
+  code << R"(
       Lo += pbrEvaluateLight(surface, material, L, light.color * attenuation,
         pbr_has_anisotropy, pbr_has_coat);
     }
@@ -675,6 +689,7 @@ vtkTypeUInt32 vtkWebGPUPolyDataMapper::GetShadingFeatures(vtkActor* actor, vtkRe
   if (auto* wgpuRenderer = vtkWebGPURenderer::SafeDownCast(renderer))
   {
     features |= wgpuRenderer->HasImageBasedLighting() ? 0x4u : 0u;
+    features |= wgpuRenderer->HasShadows() ? 0x10u : 0u;
     features |= static_cast<vtkTypeUInt32>(wgpuRenderer->GetPBRDebugView()) << 16;
   }
   if (property->GetInterpolation() == VTK_PBR)
@@ -3465,6 +3480,19 @@ struct IBLParameters
 
   vtkWebGPURenderPipelineCache::Substitute(
     vss, "//VTK::Renderer::Bindings", codeStream.str(), /*all=*/true);
+  if (wgpuRenderer->HasShadows())
+  {
+    // Only the fragment shader looks the shadow maps up.
+    codeStream << "@group(" << GROUP_RENDERER << ") @binding("
+               << vtkWebGPUShadowMaps::ParametersBinding
+               << ") var<storage, read> scene_shadows: SceneShadows;\n";
+    codeStream << "@group(" << GROUP_RENDERER << ") @binding(" << vtkWebGPUShadowMaps::MapsBinding
+               << ") var scene_shadow_maps: texture_depth_2d_array;\n";
+    codeStream << "@group(" << GROUP_RENDERER << ") @binding("
+               << vtkWebGPUShadowMaps::SamplerBinding
+               << ") var scene_shadow_sampler: sampler_comparison;\n";
+    codeStream << SceneShadows;
+  }
   vtkWebGPURenderPipelineCache::Substitute(
     fss, "//VTK::Renderer::Bindings", codeStream.str(), /*all=*/true);
 }
@@ -5248,6 +5276,7 @@ void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderLights(GraphicsPipelineType p
   {
     PBRShaderFeatures features;
     features.ImageBasedLighting = wgpuRenderer->HasImageBasedLighting();
+    features.Shadows = wgpuRenderer->HasShadows();
     features.DebugView = wgpuRenderer->GetPBRDebugView();
     features.Tangents =
       this->HasPointAttributes[POINT_NORMALS] && this->HasPointAttributes[POINT_TANGENTS];
@@ -5300,11 +5329,13 @@ else
   for(var i: u32 = 0u; i < scene_lights.count; i = i + 1u)
   {
     let light: SceneLight = scene_lights.values[i];
-    let light_color: vec3<f32> = light.color;
+    var light_color: vec3<f32> = light.color;
 
     // Compute diffuse and reflect direction based on light type
     var df: f32 = 0.0;
     var reflect_dir: vec3<f32>;
+    // Direction from the fragment to the light.
+    var to_light: vec3<f32> = vec3<f32>(0.0, 0.0, 1.0);
 
     if(light.light_type == VTK_LIGHT_TYPE_HEADLIGHT)
     {
@@ -5321,6 +5352,7 @@ else
       let light_dir: vec3<f32> = normalize(light.direction_vc);
       df = max(dot(normal_VC, -light_dir), 0.0);
       reflect_dir = reflect(light_dir, normal_VC);
+      to_light = -light_dir;
     }
     else if(light.cone_angle >= 90.0f)
     {
@@ -5328,6 +5360,7 @@ else
       let lvec: vec3<f32> = normalize(light.position_vc - frag_position_vc);
       df = max(dot(normal_VC, lvec), 0.0);
       reflect_dir = reflect(-lvec, normal_VC);
+      to_light = lvec;
     }
     else
     {
@@ -5343,7 +5376,9 @@ else
         df = max(dot(normal_VC, lvec), 0.0) * pow(spot_cos, light.exponent);
       }
       reflect_dir = reflect(-lvec, normal_VC);
+      to_light = lvec;
     }
+    //VTK::Shadows::Impl
 
     // Diffuse contribution
     total_diffuse += df * diffuse_color * light_color;
@@ -5359,6 +5394,14 @@ else
   );
 }
 )",
+      /*all=*/true);
+    vtkWebGPURenderPipelineCache::Substitute(fss, "//VTK::Shadows::Impl",
+      wgpuRenderer->HasShadows() ? R"(
+    if (receivesShadows(actor.render_options.flags_2))
+    {
+      light_color *= sceneShadowFactor(i, frag_position_vc, normal_VC, to_light);
+    })"
+                                 : "",
       /*all=*/true);
     vtkWebGPURenderPipelineCache::Substitute(fss, "VTK_PRIMITIVE_LIGHTING", lighting, true);
   }

@@ -98,6 +98,13 @@ fn isLightingEnabled(flags_2: u32) -> bool
   return select(false, true, result == 1u);
 }
 
+// Extracts whether the actor receives the shadows cast on it. Returns true/false
+// Be sure to use ActorRenderOptions.flags_2 here
+fn receivesShadows(flags_2: u32) -> bool
+{
+  return (flags_2 & 0x8) != 0u;
+}
+
 fn hasBackfaceProperty(flags_2: u32) -> bool
 {
   return (flags_2 & 0x2u) != 0u;

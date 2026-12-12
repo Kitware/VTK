@@ -164,6 +164,7 @@ set(cxx_tests
   TestRenderPassMissingBackend.cxx,NO_DATA,NO_VALID
   TestRenderPointsAsSpheres.cxx,NO_DATA
   TestRendererLayersClear.cxx,NO_DATA,NO_VALID
+  TestRendererShadows.cxx,NO_DATA,NO_VALID
   TestResetCameraModelTransformMatrix.cxx,NO_DATA,NO_VALID
   TestResetCameraScreenSpace.cxx
   TestResetCameraVerticalAspectRatio.cxx

@@ -97,3 +97,32 @@ and draws the geometry over it, keeping the color but clearing the depth. That r
 own depth texture, as the OpenGL pass draws the skybox without depth: the depth of the window can
 hold the geometry of the layers below, which must not hide the skybox. The skybox rebuilds its
 pipeline when the format it draws into changes, as it does when the blur is turned on or off.
+
+## Shadows
+
+With `vtkRenderer::SetUseShadows(true)`, `vtkWebGPUShadowMaps` gives each light that casts shadows
+one layer of a depth texture array. It fits a camera to the bounds of the props that cast shadows,
+along the light, and draws those props into the layer whenever a light or a prop is modified. The
+props are drawn with the pipelines of their mappers, in a render pass whose color and selector
+attachments have the formats of those of the renderer and are never read, and with a scene bind
+group that takes its transforms from the camera of the light. A prop that the camera of the
+renderer does not see is synchronized first, as it still casts its shadow on what the camera sees.
+
+| Data | Producer | GPU resource | Bound at |
+|------|----------|--------------|----------|
+| Shadow parameters, one per light | `vtkWebGPUShadowMaps::WriteParameters` | `SceneShadows` storage buffer | group 0, binding 11 |
+| Shadow maps | `vtkWebGPUShadowMaps::DrawMaps` | depth texture array | group 0, binding 12 |
+| Comparison sampler | `vtkWebGPUShadowMaps::Allocate` | `sampler_comparison`, linear, less or equal | group 0, binding 13 |
+
+The scene bind group always has these bindings, which hold a 1x1 placeholder while the renderer
+draws no shadows, so the pipelines of the props do not depend on whether shadows are drawn. Only
+the fragment shaders of the props that can receive shadows do: `sceneShadowFactor()` in
+`wgsl/SceneShadows.wgsl`, and `sceneShadowVisibility()` in the Slang surface program, scale each
+light of the Phong and physically based lighting. Both move the fragment along its normal by about
+the width of the filter before they look it up, instead of a depth bias in the pipelines that draw
+the maps, which are those of the frame. A prop tells that it receives shadows with a bit of
+`ActorRenderOptions.flags_2`.
+
+`SceneShadow.view_to_shadow` takes the view coordinates of the camera of the renderer to the
+texture coordinates and the depth of the map, so the parameters are uploaded every frame while the
+maps are kept.
