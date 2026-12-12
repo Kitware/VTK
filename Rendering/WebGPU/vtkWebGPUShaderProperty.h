@@ -128,9 +128,8 @@
  * \endcode
  *
  * One program draws every volume of a render pass, so the types of the first volume that selects
- * any, with that volume's values, are used for all of them, with a warning when two volumes select
- * different types. A hook
- * tells the volumes apart by VolumeSample::volume.
+ * one for IVolumeShaderHooks, with that volume's values, are used for all of them, with a warning
+ * when two volumes select different types. A hook tells the volumes apart by VolumeSample::volume.
  */
 
 #ifndef vtkWebGPUShaderProperty_h

@@ -741,10 +741,15 @@ float4 classify(VolumeSample s, float normalized)
         {
             int3 brick = int3(floor(voxelOf(volume_index, s.texCoord) / volumes.entries[volume_index].brick_size));
             Page page  = pageAt(volume_index, brick);
-            s.gradient = computeGradient(volume_index, s.texCoord, brick, page);
-            normal     = s.gradient;
             if (volumeHas(flags, VOLUME_FLAG_NORMAL_FROM_OPACITY))
+            {
                 normal = computeOpacityGradient(volume_index, s.texCoord, brick, page);
+            }
+            else
+            {
+                s.gradient = computeGradient(volume_index, s.texCoord, brick, page);
+                normal     = s.gradient;
+            }
         }
         hookBlock.hooks.color(s);
         if (shades)

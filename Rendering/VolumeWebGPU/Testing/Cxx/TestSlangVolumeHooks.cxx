@@ -7,9 +7,13 @@
 #include "vtkWebGPUVolumeTestHelpers.h"
 
 #include "vtkCamera.h"
+#include "vtkColorTransferFunction.h"
 #include "vtkContourValues.h"
+#include "vtkDataArray.h"
 #include "vtkGPUVolumeRayCastMapper.h"
 #include "vtkImageData.h"
+#include "vtkPiecewiseFunction.h"
+#include "vtkPlane.h"
 #include "vtkPointData.h"
 #include "vtkRTAnalyticSource.h"
 #include "vtkRenderWindow.h"
@@ -30,6 +34,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <string>
+#include <vector>
 
 namespace
 {
@@ -47,13 +52,17 @@ public struct Probe : IVolumeShaderHooks
     float  cut;
     float  opacityScale;
     int    hidden;
+    int    hiddenComponent;
     int    stage;
 
     public override bool clip(VolumeSample s)
     {
         return s.position.x < cut && int(s.volume) != hidden;
     }
-    public override void opacity(inout VolumeSample s) { s.opacity *= opacityScale; }
+    public override void opacity(inout VolumeSample s)
+    {
+        s.opacity *= int(s.component) == hiddenComponent ? 0.f : opacityScale;
+    }
     public override void color(inout VolumeSample s)
     {
         if (stage == 1)
@@ -63,6 +72,8 @@ public struct Probe : IVolumeShaderHooks
     {
         if (stage == 2)
             s.color = tint;
+        if (stage == 5)
+            s.color = dot(s.gradient, s.gradient) > 0.f ? tint : float3(1.f, 0.f, 0.f);
     }
     public override void output(inout VolumeResult r)
     {
@@ -124,6 +135,44 @@ vtkSmartPointer<vtkImageData> Step()
   return image;
 }
 
+/// The wavelet in two components, the second running from its greatest scalar to its least.
+vtkSmartPointer<vtkImageData> TwoComponents(vtkImageData* wavelet)
+{
+  double range[2];
+  wavelet->GetScalarRange(range);
+  vtkDataArray* scalars = wavelet->GetPointData()->GetScalars();
+  auto image = vtkSmartPointer<vtkImageData>::New();
+  image->SetExtent(wavelet->GetExtent());
+  image->AllocateScalars(VTK_FLOAT, 2);
+  auto* values = static_cast<float*>(image->GetScalarPointer());
+  for (vtkIdType i = 0; i < scalars->GetNumberOfTuples(); ++i)
+  {
+    const double value = scalars->GetComponent(i, 0);
+    values[2 * i] = static_cast<float>(value);
+    values[2 * i + 1] = static_cast<float>(range[0] + range[1] - value);
+  }
+  return image;
+}
+
+/// A texture of one color.
+vtkSmartPointer<vtkTexture> Flat(unsigned char red, unsigned char green, unsigned char blue)
+{
+  vtkNew<vtkImageData> image;
+  image->SetDimensions(2, 2, 1);
+  image->AllocateScalars(VTK_UNSIGNED_CHAR, 4);
+  auto* texels = static_cast<unsigned char*>(image->GetScalarPointer());
+  for (int i = 0; i < 4; ++i)
+  {
+    texels[4 * i + 0] = red;
+    texels[4 * i + 1] = green;
+    texels[4 * i + 2] = blue;
+    texels[4 * i + 3] = 255;
+  }
+  auto texture = vtkSmartPointer<vtkTexture>::New();
+  texture->SetInputData(image);
+  return texture;
+}
+
 double DifferingFraction(const vtkWebGPUVolumeTest::Frame& a, const vtkWebGPUVolumeTest::Frame& b)
 {
   if (a.Pixels.size() != b.Pixels.size() || a.Pixels.empty())
@@ -159,7 +208,43 @@ bool OnlyGreen(const vtkWebGPUVolumeTest::Frame& frame)
   return true;
 }
 
-/// A window on one wavelet, or on two side by side, whose first volume has the shader property.
+/// Select Probe with values that leave the volume as it is.
+void SelectProbe(vtkWebGPUShaderProperty* shader)
+{
+  shader->SetSlangModule(Hooks);
+  shader->SetSlangSpecialization("IVolumeShaderHooks", "Probe");
+  vtkUniforms* values = shader->GetFragmentCustomUniforms();
+  const float green[3] = { 0.0f, 1.0f, 0.0f };
+  values->SetUniform3f("hooks.tint", green);
+  values->SetUniformf("hooks.cut", 1.0e9f);
+  values->SetUniformf("hooks.opacityScale", 1.0f);
+  values->SetUniformi("hooks.hidden", -1);
+  values->SetUniformi("hooks.hiddenComponent", -1);
+  values->SetUniformi("hooks.stage", 0);
+}
+
+/// Whether the color image that a mapper rendered holds green where it holds anything, and holds
+/// something.
+bool OnlyGreenImage(vtkImageData* image)
+{
+  vtkDataArray* values = image->GetPointData()->GetScalars();
+  if (values == nullptr || values->GetNumberOfComponents() < 3)
+  {
+    return false;
+  }
+  bool any = false;
+  for (vtkIdType i = 0; i < values->GetNumberOfTuples(); ++i)
+  {
+    if (values->GetComponent(i, 0) > 2.0 || values->GetComponent(i, 2) > 2.0)
+    {
+      return false;
+    }
+    any = any || values->GetComponent(i, 1) > 12.0;
+  }
+  return any;
+}
+
+/// A window on one volume, or on two side by side, whose first volume has the shader property.
 struct Scene
 {
   vtkNew<vtkRenderWindow> Window;
@@ -167,7 +252,9 @@ struct Scene
   vtkSmartPointer<vtkVolume> Volume;
   vtkGPUVolumeRayCastMapper* Mapper = nullptr;
   vtkWebGPUShaderProperty* Shader = nullptr;
-  /// The shader property of the second volume, when there are two.
+  /// The second volume, when there are two.
+  vtkSmartPointer<vtkVolume> SecondVolume;
+  vtkGPUVolumeRayCastMapper* SecondMapper = nullptr;
   vtkWebGPUShaderProperty* SecondShader = nullptr;
   /// What the first volume's mapper warned of and reported as errors.
   vtkNew<vtkTest::ErrorObserver> Messages;
@@ -200,6 +287,8 @@ struct Scene
       }
       else
       {
+        this->SecondVolume = volume;
+        this->SecondMapper = mapper;
         this->SecondShader = vtkWebGPUShaderProperty::SafeDownCast(volume->GetShaderProperty());
       }
     }
@@ -212,17 +301,21 @@ struct Scene
     this->Renderer->ResetCameraClippingRange();
   }
 
-  /// Select Probe with values that leave the volume as it is.
-  void SelectProbe()
+  /// Select Probe for the first volume.
+  void SelectProbe() { ::SelectProbe(this->Shader); }
+
+  /// The mappers and the properties of the volumes drawn.
+  std::vector<vtkGPUVolumeRayCastMapper*> Mappers() const
   {
-    this->Shader->SetSlangModule(Hooks);
-    this->Shader->SetSlangSpecialization("IVolumeShaderHooks", "Probe");
-    const float green[3] = { 0.0f, 1.0f, 0.0f };
-    this->Set("hooks.tint", green);
-    this->Set("hooks.cut", 1.0e9f);
-    this->Set("hooks.opacityScale", 1.0f);
-    this->Set("hooks.hidden", -1);
-    this->Set("hooks.stage", 0);
+    return this->SecondMapper
+      ? std::vector<vtkGPUVolumeRayCastMapper*>{ this->Mapper, this->SecondMapper }
+      : std::vector<vtkGPUVolumeRayCastMapper*>{ this->Mapper };
+  }
+  std::vector<vtkVolumeProperty*> Properties() const
+  {
+    return this->SecondVolume ? std::vector<vtkVolumeProperty*>{ this->Volume->GetProperty(),
+      this->SecondVolume->GetProperty() }
+                              : std::vector<vtkVolumeProperty*>{ this->Volume->GetProperty() };
   }
 
   void Set(const char* name, float value)
@@ -232,10 +325,6 @@ struct Scene
   void Set(const char* name, int value)
   {
     this->Shader->GetFragmentCustomUniforms()->SetUniformi(name, value);
-  }
-  void Set(const char* name, const float value[3])
-  {
-    this->Shader->GetFragmentCustomUniforms()->SetUniform3f(name, value);
   }
 
   vtkWebGPUVolumeTest::Frame Draw()
@@ -340,7 +429,12 @@ int TestSlangVolumeHooks(int, char*[])
       "lit() replaces the color after the lighting");
     check(DifferingFraction(tintedThenLit, litThenTinted) > 0.01,
       "color() changes the color before the lighting");
+    scene.Set("hooks.stage", 5);
+    check(DifferingFraction(tinted, scene.Draw()) <= 0.001, "a lit sample carries its gradient");
     scene.Volume->GetProperty()->ShadeOff();
+    const auto flat = scene.Draw();
+    check(flat.CountLit(Background) > 0 && !OnlyGreen(flat),
+      "a sample that needed no gradient carries none");
 
     scene.Set("hooks.stage", 3);
     const auto recolored = scene.Draw();
@@ -358,27 +452,42 @@ int TestSlangVolumeHooks(int, char*[])
     const auto surface = scene.Draw();
     check(surface.CountLit(Background) > 0 && OnlyGreen(surface),
       "color() replaces the color of an isosurface");
+    // Lit by the gradient of the opacity, an isosurface computes none of the scalar.
+    scene.Volume->GetProperty()->ShadeOn();
+    scene.Mapper->SetComputeNormalFromOpacity(true);
+    scene.Set("hooks.stage", 5);
+    const auto opacityLit = scene.Draw();
+    check(opacityLit.CountLit(Background) > 0 && !OnlyGreen(opacityLit),
+      "an isosurface lit by the gradient of the opacity carries no gradient of the scalar");
+    scene.Mapper->SetComputeNormalFromOpacity(false);
+    scene.Volume->GetProperty()->ShadeOff();
+    scene.Set("hooks.stage", 1);
     scene.Mapper->SetBlendModeToComposite();
 
+    // The image that the mapper renders instead of drawing is another program of the same types.
+    scene.Mapper->RenderToImageOn();
+    scene.Draw();
+    vtkNew<vtkImageData> image;
+    scene.Mapper->GetColorImage(image);
+    check(OnlyGreenImage(image), "color() replaces the color of the image a mapper renders");
+    scene.Mapper->RenderToImageOff();
+
+    // Without a type the default ones draw the volume again.
+    scene.Shader->RemoveAllSlangSpecializations();
+    check(DifferingFraction(plain, scene.Draw()) <= 0.001,
+      "a property whose types are removed draws what the default types draw");
+
     // A field that is a texture.
-    vtkNew<vtkImageData> ramp;
-    ramp->SetDimensions(2, 2, 1);
-    ramp->AllocateScalars(VTK_UNSIGNED_CHAR, 4);
-    auto* texels = static_cast<unsigned char*>(ramp->GetScalarPointer());
-    for (int i = 0; i < 4; ++i)
-    {
-      texels[4 * i + 0] = 0;
-      texels[4 * i + 1] = 255;
-      texels[4 * i + 2] = 0;
-      texels[4 * i + 3] = 255;
-    }
-    vtkNew<vtkTexture> texture;
-    texture->SetInputData(ramp);
     scene.Shader->SetSlangSpecialization("IVolumeShaderHooks", "Ramped");
     scene.Shader->GetFragmentCustomUniforms()->RemoveAllUniforms();
-    scene.Shader->SetSlangTexture("hooks.ramp", texture);
+    scene.Shader->SetSlangTexture("hooks.ramp", Flat(0, 255, 0));
     const auto ramped = scene.Draw();
     check(DifferingFraction(tinted, ramped) <= 0.001, "a hook reads a texture field");
+    scene.Shader->SetSlangTexture("hooks.ramp", Flat(0, 0, 255));
+    const auto blue = scene.Draw();
+    check(
+      blue.CountLit(Background) > 0 && !OnlyGreen(blue) && DifferingFraction(ramped, blue) > 0.01,
+      "a hook reads the texture that replaces the one of a field");
     check(!scene.Messages->GetWarning() && !scene.Messages->GetError(),
       "the hooks compile and bind without a message: " + scene.Messages->GetWarningMessage() +
         scene.Messages->GetErrorMessage());
@@ -410,6 +519,119 @@ int TestSlangVolumeHooks(int, char*[])
         std::to_string(visiting.CountLit(Background)) + " pixels)");
   }
 
+  // A slice, a two dimensional transfer function, a label map and several components are drawn
+  // by the ray caster's own march, even of one volume.
+  {
+    Scene scene(wavelet);
+    scene.SelectProbe();
+    scene.Set("hooks.stage", 1);
+    scene.Mapper->SetBlendModeToSlice();
+    vtkNew<vtkPlane> plane;
+    plane->SetOrigin(0, 0, 0);
+    plane->SetNormal(1, 1, 0.5);
+    scene.Volume->GetProperty()->SetSliceFunction(plane);
+    const auto slice = scene.Draw();
+    const std::size_t sliceLit = slice.CountLit(Background);
+    check(sliceLit > 0 && OnlyGreen(slice), "color() replaces the color of a slice");
+    scene.Set("hooks.cut", 0.0f);
+    const std::size_t half = scene.Draw().CountLit(Background);
+    check(half > 0 && half < sliceLit,
+      "clip() keeps the part of a slice it returns true for (" + std::to_string(half) + " of " +
+        std::to_string(sliceLit) + " pixels)");
+    scene.Set("hooks.cut", 1.0e9f);
+    scene.Set("hooks.stage", 3);
+    const auto recolored = scene.Draw();
+    check(recolored.CountLit(Background) > 0 && OnlyGreen(recolored),
+      "output() changes the color of a slice");
+  }
+  {
+    Scene scene(wavelet);
+    scene.SelectProbe();
+    vtkNew<vtkImageData> table;
+    table->SetDimensions(32, 8, 1);
+    table->AllocateScalars(VTK_FLOAT, 4);
+    auto* entries = static_cast<float*>(table->GetScalarPointer());
+    for (int j = 0; j < 8; ++j)
+    {
+      for (int i = 0; i < 32; ++i)
+      {
+        const float rgba[4] = { 1.0f, 0.0f, 1.0f, 0.4f * i / 31.0f };
+        std::copy(rgba, rgba + 4, entries + 4 * (j * 32 + i));
+      }
+    }
+    scene.Volume->GetProperty()->SetTransferFunctionMode(vtkVolumeProperty::TF_2D);
+    scene.Volume->GetProperty()->SetTransferFunction2D(table);
+    const auto magenta = scene.Draw();
+    scene.Set("hooks.stage", 1);
+    const auto tinted = scene.Draw();
+    check(magenta.CountLit(Background) > 0 && !OnlyGreen(magenta) &&
+        tinted.CountLit(Background) > 0 && OnlyGreen(tinted),
+      "color() replaces the color of a two dimensional transfer function");
+    scene.Set("hooks.opacityScale", 0.0f);
+    check(scene.Draw().CountLit(Background) == 0,
+      "opacity() scales the opacity of a two dimensional transfer function");
+  }
+  {
+    Scene scene(wavelet);
+    scene.SelectProbe();
+    double range[2];
+    wavelet->GetScalarRange(range);
+    vtkNew<vtkImageData> labels;
+    labels->SetExtent(wavelet->GetExtent());
+    labels->AllocateScalars(VTK_UNSIGNED_CHAR, 1);
+    labels->GetPointData()->GetScalars()->Fill(1.0);
+    scene.Mapper->SetMaskInput(labels);
+    scene.Mapper->SetMaskTypeToLabelMap();
+    scene.Mapper->SetMaskBlendFactor(0.8f);
+    vtkNew<vtkColorTransferFunction> red;
+    red->AddRGBPoint(range[0], 0.0, 0.0, 0.0);
+    red->AddRGBPoint(range[1], 1.0, 0.0, 0.0);
+    vtkNew<vtkPiecewiseFunction> ramp;
+    ramp->AddPoint(range[0], 0.0);
+    ramp->AddPoint(range[1], 0.5);
+    scene.Volume->GetProperty()->SetLabelColor(1, red);
+    scene.Volume->GetProperty()->SetLabelScalarOpacity(1, ramp);
+    const auto labelled = scene.Draw();
+    scene.Set("hooks.stage", 1);
+    const auto tinted = scene.Draw();
+    check(labelled.CountLit(Background) > 0 && !OnlyGreen(labelled) &&
+        tinted.CountLit(Background) > 0 && OnlyGreen(tinted),
+      "color() replaces the color of a labelled sample");
+  }
+  {
+    Scene scene(TwoComponents(wavelet));
+    scene.SelectProbe();
+    double range[2];
+    wavelet->GetScalarRange(range);
+    vtkNew<vtkColorTransferFunction> red;
+    red->AddRGBPoint(range[0], 0.0, 0.0, 0.0);
+    red->AddRGBPoint(range[1], 1.0, 0.0, 0.0);
+    vtkNew<vtkPiecewiseFunction> ramp;
+    ramp->AddPoint(range[0], 0.0);
+    ramp->AddPoint(range[1], 0.5);
+    vtkVolumeProperty* property = scene.Volume->GetProperty();
+    property->IndependentComponentsOn();
+    property->SetColor(1, red);
+    property->SetScalarOpacity(1, ramp);
+    const auto both = scene.Draw();
+    scene.Set("hooks.hiddenComponent", 0);
+    const auto second = scene.Draw();
+    scene.Set("hooks.hiddenComponent", 1);
+    const auto first = scene.Draw();
+    check(first.CountLit(Background) > 0 && second.CountLit(Background) > 0 &&
+        DifferingFraction(both, first) > 0.01 && DifferingFraction(both, second) > 0.01 &&
+        DifferingFraction(first, second) > 0.01,
+      "opacity() tells the components of a volume apart");
+    scene.Set("hooks.hiddenComponent", -1);
+    scene.Set("hooks.stage", 1);
+    const auto tinted = scene.Draw();
+    check(tinted.CountLit(Background) > 0 && OnlyGreen(tinted),
+      "color() replaces the color that the components of a volume blend into");
+    scene.Set("hooks.opacityScale", 0.0f);
+    check(scene.Draw().CountLit(Background) == 0,
+      "opacity() can make every component of a sample transparent");
+  }
+
   // Several volumes, which the ray caster's own march draws. The hook sees which is which.
   {
     Scene scene(wavelet, true);
@@ -428,6 +650,81 @@ int TestSlangVolumeHooks(int, char*[])
     const auto tinted = scene.Draw();
     check(tinted.CountLit(Background) > 0 && OnlyGreen(tinted),
       "color() replaces the color of every volume of the pass");
+
+    for (vtkVolumeProperty* property : scene.Properties())
+    {
+      property->ShadeOn();
+    }
+    const auto tintedThenLit = scene.Draw();
+    scene.Set("hooks.stage", 2);
+    const auto litThenTinted = scene.Draw();
+    check(DifferingFraction(tinted, litThenTinted) <= 0.001 &&
+        DifferingFraction(tintedThenLit, litThenTinted) > 0.01,
+      "lit() replaces the color of several volumes after the lighting, and color() before it");
+    scene.Set("hooks.stage", 5);
+    check(DifferingFraction(tinted, scene.Draw()) <= 0.001,
+      "a lit sample of several volumes carries its gradient");
+    for (vtkVolumeProperty* property : scene.Properties())
+    {
+      property->ShadeOff();
+    }
+    scene.Set("hooks.stage", 3);
+    const auto recolored = scene.Draw();
+    check(LitIn(recolored, false) > 0 && LitIn(recolored, true) > 0 && OnlyGreen(recolored),
+      "output() changes the color of a ray through several volumes");
+
+    scene.Set("hooks.stage", 1);
+    for (vtkGPUVolumeRayCastMapper* mapper : scene.Mappers())
+    {
+      mapper->SetBlendModeToIsoSurface();
+    }
+    for (vtkVolumeProperty* property : scene.Properties())
+    {
+      property->GetIsoSurfaceValues()->SetValue(0, 160.0);
+    }
+    const auto surfaces = scene.Draw();
+    check(LitIn(surfaces, false) > 0 && LitIn(surfaces, true) > 0 && OnlyGreen(surfaces),
+      "color() replaces the color of the isosurfaces of several volumes");
+    for (vtkVolumeProperty* property : scene.Properties())
+    {
+      property->ShadeOn();
+    }
+    for (vtkGPUVolumeRayCastMapper* mapper : scene.Mappers())
+    {
+      mapper->SetComputeNormalFromOpacity(true);
+    }
+    scene.Set("hooks.stage", 5);
+    const auto opacityLit = scene.Draw();
+    check(opacityLit.CountLit(Background) > 0 && !OnlyGreen(opacityLit),
+      "isosurfaces of several volumes lit by the gradient of the opacity carry no gradient of "
+      "the scalar");
+    for (vtkGPUVolumeRayCastMapper* mapper : scene.Mappers())
+    {
+      mapper->SetComputeNormalFromOpacity(false);
+    }
+    for (vtkVolumeProperty* property : scene.Properties())
+    {
+      property->ShadeOff();
+    }
+    scene.Set("hooks.stage", 1);
+    vtkNew<vtkPlane> plane;
+    plane->SetOrigin(0, 0, 0);
+    plane->SetNormal(0, 0, 1);
+    for (vtkGPUVolumeRayCastMapper* mapper : scene.Mappers())
+    {
+      mapper->SetBlendModeToSlice();
+    }
+    for (vtkVolumeProperty* property : scene.Properties())
+    {
+      property->SetSliceFunction(plane);
+    }
+    const auto slices = scene.Draw();
+    check(LitIn(slices, false) > 0 && LitIn(slices, true) > 0 && OnlyGreen(slices),
+      "color() replaces the color of the slices of several volumes");
+    for (vtkGPUVolumeRayCastMapper* mapper : scene.Mappers())
+    {
+      mapper->SetBlendModeToComposite();
+    }
     scene.Set("hooks.stage", 0);
     scene.Set("hooks.opacityScale", 0.0f);
     check(scene.Draw().CountLit(Background) == 0,
@@ -456,15 +753,8 @@ int TestSlangVolumeHooks(int, char*[])
   // leaves the pass, the next one's values take their place, even if they were set long before.
   {
     Scene scene(wavelet, true);
-    scene.SecondShader->SetSlangModule(Hooks);
-    scene.SecondShader->SetSlangSpecialization("IVolumeShaderHooks", "Probe");
-    auto* secondValues = scene.SecondShader->GetFragmentCustomUniforms();
-    const float green[3] = { 0.0f, 1.0f, 0.0f };
-    secondValues->SetUniform3f("hooks.tint", green);
-    secondValues->SetUniformf("hooks.cut", 1.0e9f);
-    secondValues->SetUniformf("hooks.opacityScale", 1.0f);
-    secondValues->SetUniformi("hooks.hidden", -1);
-    secondValues->SetUniformi("hooks.stage", 1);
+    SelectProbe(scene.SecondShader);
+    scene.SecondShader->GetFragmentCustomUniforms()->SetUniformi("hooks.stage", 1);
     scene.SelectProbe();
     const auto firstValues = scene.Draw();
     check(!scene.Messages->GetWarning() && !OnlyGreen(firstValues),
@@ -473,6 +763,44 @@ int TestSlangVolumeHooks(int, char*[])
     const auto secondAlone = scene.Draw();
     check(LitIn(secondAlone, true) > 0 && OnlyGreen(secondAlone),
       "the values of the next volume are uploaded when the first leaves the pass");
+  }
+
+  // A volume that selects no type the ray caster takes selects nothing, so the types of the next
+  // volume are used.
+  {
+    Scene scene(wavelet, true);
+    scene.Shader->SetSlangSpecialization("IMaterial", "HostDrivenMaterial");
+    SelectProbe(scene.SecondShader);
+    scene.SecondShader->GetFragmentCustomUniforms()->SetUniformi("hooks.stage", 1);
+    const auto drawn = scene.Draw();
+    check(LitIn(drawn, false) > 0 && LitIn(drawn, true) > 0 && OnlyGreen(drawn),
+      "the types of a later volume are used when an earlier one selects none the ray caster takes");
+    const std::string warnings = scene.Messages->GetWarningMessage();
+    check(warnings.find("Ignoring Slang specializations") != std::string::npos &&
+        warnings.find("select different Slang types") == std::string::npos &&
+        !scene.Messages->GetError(),
+      "a volume that selects no type the ray caster takes warns of that only: " + warnings +
+        scene.Messages->GetErrorMessage());
+  }
+
+  // Imported files are not watched, so a property with search paths compiles again when it is
+  // modified. Two such properties still select the same types.
+  {
+    Scene scene(wavelet, true);
+    scene.SelectProbe();
+    SelectProbe(scene.SecondShader);
+    scene.Shader->AddSlangSearchPath(".");
+    scene.SecondShader->AddSlangSearchPath(".");
+    scene.Set("hooks.stage", 1);
+    const auto drawn = scene.Draw();
+    scene.Shader->Modified();
+    const auto again = scene.Draw();
+    check(drawn.CountLit(Background) > 0 && OnlyGreen(drawn) &&
+        DifferingFraction(drawn, again) <= 0.001,
+      "a property with search paths draws the same after it is modified");
+    check(!scene.Messages->GetWarning() && !scene.Messages->GetError(),
+      "volumes that select the same types with the same search paths draw without a message: " +
+        scene.Messages->GetWarningMessage() + scene.Messages->GetErrorMessage());
   }
 
   // A module that does not compile says why, and the default types draw the volume.

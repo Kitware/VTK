@@ -39,6 +39,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <memory>
 #include <utility>
 
@@ -111,37 +112,56 @@ const vtkWebGPUSlangInternals::Program& SlangRayCastSource()
 }
 
 /// The module, the types and the search paths that a shader property customizes the Slang ray
-/// caster with: empty when it selects none. Imported files are not watched, so a property with
-/// search paths compiles again whenever it is modified.
+/// caster with: empty unless it selects a type for an interface that the ray caster takes.
 std::string SlangCustomization(vtkWebGPUShaderProperty* property)
 {
-  std::string customization;
+  std::string types;
   if (property == nullptr)
   {
-    return customization;
-  }
-  if (const char* module = property->GetSlangModule())
-  {
-    customization += module;
+    return types;
   }
   for (int i = 0; i < property->GetNumberOfSlangSpecializations(); ++i)
   {
-    customization += std::string("\n") + property->GetNthSlangSpecializationInterface(i) + " = " +
-      property->GetNthSlangSpecializationType(i);
+    const char* name = property->GetNthSlangSpecializationInterface(i);
+    if (vtkWebGPUSlangInternals::TakesSpecialization(SlangRayCastSource(), name))
+    {
+      types += std::string("\n") + name + " = " + property->GetNthSlangSpecializationType(i);
+    }
   }
-  if (customization.empty())
+  if (types.empty())
   {
-    return customization;
+    return types;
   }
+  const char* module = property->GetSlangModule();
+  std::string customization = (module ? module : "") + types;
   for (int i = 0; i < property->GetNumberOfSlangSearchPaths(); ++i)
   {
     customization += std::string("\npath ") + property->GetNthSlangSearchPath(i);
   }
-  if (property->GetNumberOfSlangSearchPaths() > 0)
-  {
-    customization += "\nmodified " + std::to_string(property->GetMTime());
-  }
   return customization;
+}
+
+/// The version of slangkit_volume that has what the ray caster uses.
+constexpr int SlangVolumeInterfaceVersion = 2;
+
+/// Whether SlangKit's volume module is older than the ray caster needs. The ray caster then fails
+/// to compile with errors about the names that the module does not have, which do not say why.
+bool SlangVolumeModuleIsOlder()
+{
+  const std::string probe = "import slangkit_volume;\n"
+                            "[shader(\"fragment\")]\n"
+                            "float4 fragmentMain() : SV_Target\n"
+                            "{\n"
+                            "    static_assert(kVolumeInterfaceVersion >= " +
+    std::to_string(SlangVolumeInterfaceVersion) +
+    ", \"slangkit_volume is older\");\n"
+    "    return float4(0.f);\n"
+    "}\n";
+  std::string wgsl;
+  std::string error;
+  return !vtkWebGPUSlangInternals::CompileSource(
+           probe, { "fragmentMain" }, {}, wgsl, error, "VolumeInterfaceVersion") &&
+    error.find("slangkit_volume is older") != std::string::npos;
 }
 
 /// A pipeline constant, named for the WGSL shaders and by its id for the Slang ones, whose
@@ -2698,10 +2718,12 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateSlangRayCast(
   }
 
   // One program draws every volume of the pass, so the types of the first volume that selects
-  // any shade all of them. A hook tells the volumes apart by VolumeSample::volume. What goes
-  // wrong with those types is reported by that volume's mapper.
+  // one the ray caster takes shade all of them. A hook tells the volumes apart by
+  // VolumeSample::volume. What goes wrong with those types is reported by that volume's mapper.
   vtkWebGPUShaderProperty* customized = nullptr;
   vtkObject* reporter = this->Self;
+  vtkWebGPUShaderProperty* ignoring = nullptr;
+  vtkObject* ignoringReporter = this->Self;
   std::string customization;
   bool conflict = false;
   for (const auto& contribution : this->Contributions)
@@ -2709,6 +2731,12 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateSlangRayCast(
     auto* property = contribution.Volume
       ? vtkWebGPUShaderProperty::SafeDownCast(contribution.Volume->GetShaderProperty())
       : nullptr;
+    if (ignoring == nullptr &&
+      !vtkWebGPUSlangInternals::GetIgnoredSpecializations(SlangRayCastSource(), property).empty())
+    {
+      ignoring = property;
+      ignoringReporter = contribution.Mapper;
+    }
     const std::string selected = SlangCustomization(property);
     if (selected.empty())
     {
@@ -2733,12 +2761,37 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateSlangRayCast(
   }
   this->SlangConflictReported = conflict;
   vtkWebGPUSlangInternals::ReportIgnoredSpecializations(
-    reporter, SlangRayCastSource(), customized, this->SlangIgnoredSpecializations);
+    ignoringReporter, SlangRayCastSource(), ignoring, this->SlangIgnoredSpecializations);
 
-  const std::string key = (this->RenderToImage ? "image\n" : "window\n") + customization;
+  // Imported files are not watched, so a property with search paths compiles again whenever it
+  // is modified.
+  const std::string kind = this->RenderToImage ? "image\n" : "window\n";
+  const bool watched = customized != nullptr && customized->GetNumberOfSlangSearchPaths() > 0;
+  const std::string modified = "\nmodified ";
+  const std::string key =
+    kind + customization + (watched ? modified + std::to_string(customized->GetMTime()) : "");
   auto found = this->SlangRayCastPrograms.find(key);
   if (found == this->SlangRayCastPrograms.end())
   {
+    if (watched)
+    {
+      // What this customization compiled to before it was modified is not asked for again.
+      const std::string stale = kind + customization + modified;
+      for (auto it = this->SlangRayCastPrograms.begin(); it != this->SlangRayCastPrograms.end();)
+      {
+        if (it->first.compare(0, stale.size(), stale) != 0)
+        {
+          ++it;
+          continue;
+        }
+        for (auto pipeline = this->Pipelines.begin(); pipeline != this->Pipelines.end();)
+        {
+          pipeline = pipeline->first.SlangProgram == &it->second ? this->Pipelines.erase(pipeline)
+                                                                 : std::next(pipeline);
+        }
+        it = this->SlangRayCastPrograms.erase(it);
+      }
+    }
     vtkSlangShaderManager::StringPairs defines;
     if (this->RenderToImage)
     {
@@ -2756,6 +2809,11 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateSlangRayCast(
     {
       program.WGSL.clear();
       program.Parameters = {};
+      if (SlangVolumeModuleIsOlder())
+      {
+        error = "SlangKit's slangkit_volume module is older than version " +
+          std::to_string(SlangVolumeInterfaceVersion) + ", which the ray caster needs";
+      }
       program.Error = error + "; using the WGSL shaders.";
     }
     else if (!customizationError.empty())

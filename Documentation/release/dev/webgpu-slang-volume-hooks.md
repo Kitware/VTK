@@ -41,8 +41,8 @@ Fields of the type are set as fragment custom uniforms named `hooks.<field>`, an
 with `SetSlangTexture("hooks.<field>", texture)`, as for the polydata mappers. Selecting a module
 or a type turns the Slang ray caster on for the pass.
 
-One program draws every volume of a pass, so the types of the first volume that selects any, with
-that volume's values for their fields, are used for all of them. The mapper warns when two volumes
+One program draws every volume of a pass, so the types of the first volume that selects one for
+`IVolumeShaderHooks`, with that volume's values for their fields, are used for all of them. The mapper warns when two volumes
 select different types. A hook tells the volumes apart by `VolumeSample::volume`.
 
 A module or type that does not compile reports an error and the volumes are drawn with the default
@@ -53,4 +53,5 @@ so `opacity()` cannot make those visible. A maximum or minimum intensity project
 selected type visits every cell, since `clip()` may hide the samples that its skipping counts
 on.
 
-This needs a SlangKit that has `IVolumeShaderHooks` (`kVolumeInterfaceVersion` 2).
+This needs a SlangKit that has `IVolumeShaderHooks` (`kVolumeInterfaceVersion` 2). With an older
+one the Slang ray caster reports that and the pass uses its WGSL shaders.

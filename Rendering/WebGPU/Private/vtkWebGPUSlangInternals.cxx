@@ -164,6 +164,12 @@ std::string vtkWebGPUSlangInternals::GetUnsupportedCustomizations(vtkShaderPrope
 }
 
 //------------------------------------------------------------------------------
+bool vtkWebGPUSlangInternals::TakesSpecialization(const Program& program, const char* interfaceName)
+{
+  return TakesInterface(GetProgramInterfaces(program.Source), interfaceName);
+}
+
+//------------------------------------------------------------------------------
 std::string vtkWebGPUSlangInternals::GetIgnoredSpecializations(
   const Program& program, vtkShaderProperty* property)
 {

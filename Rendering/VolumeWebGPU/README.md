@@ -100,7 +100,9 @@ nothing, is used otherwise. Both marches call the type at the same points of a s
 `opacity()`, `color()` and `lit()` run where a sample is classified: when compositing, on an
 isosurface and on a slice. The intensity projections and the additive and average blend modes
 call `clip()` and `output()` only. The opacity of a label of a label map does not pass through
-`opacity()`.
+`opacity()`. `VolumeSample::gradient` is the gradient of the scalar when the march computed one,
+for lighting or for gradient opacity, and zero otherwise: an isosurface or a slice that is lit by
+the gradient of the opacity (`ComputeNormalFromOpacity`) computes none.
 
 `marchVolume` takes the type as an argument. The WGSL-shaped march calls it through
 `hookSample()`, `hookOpacity()` and `classify()`: with independent components `opacity()` runs
@@ -113,11 +115,17 @@ textures and samplers in the same group, set with `SetSlangTexture`. A type with
 second group. The pass keeps one compiled program per module, set of types and output kind, and
 the pipeline key holds the program and the layout of the group.
 
-One program draws every volume of the pass, so the types of the first volume that selects any,
-with the values of that volume's shader property, apply to all of them; the pass warns once when
-two volumes select different types.
+One program draws every volume of the pass, so the types of the first volume that selects one
+for `IVolumeShaderHooks`, with the values of that volume's shader property, apply to all of them;
+the pass warns once when two volumes select different types. A type selected for another
+interface warns and counts for nothing. A property with search paths compiles again whenever it
+is modified, since the files it imports are not watched, and the program it compiled before is
+dropped.
 `VolumeSample::volume` is the index of the volume in the pass. A module or type that does not
-compile reports an error through that volume's mapper and the default types are used. A texture
+compile reports an error through that volume's mapper and the default types are used. A
+SlangKit whose `slangkit_volume` is older than `kVolumeInterfaceVersion` 2 has no
+`IVolumeShaderHooks`: the ray caster then fails to compile, the error says so, and the WGSL
+shaders draw the frame. A texture
 field without a texture warns, and the frame is drawn with the WGSL shaders. The cell
 classification program takes no customization, so the cells that the transfer functions empty are
 skipped before any hook runs. The program of a selected type is compiled with
