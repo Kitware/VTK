@@ -7534,9 +7534,11 @@ void vtkOpenFOAMReaderPrivate::InsertCellsToGrid(
     }
 
     // OpenFOAM "prism" | vtkWedge
-    // - cell construction similar to "hex",
-    // but the OpenFOAM face0 points inwards (like hex) and VTK face0 points outwards
-    // so point ordering is reversed
+    // - cell construction similar to "hex"
+    // - both number the points the same way: triangle (0 1 2) points into the cell (OpenFOAM's
+    //   face0 is (0 2 1), pointing out; vtkWedge's base (0 2 1) points away from (3 4 5)).
+    //   The base face is collected pointing out of the cell, and each triangle is reversed
+    //   at the end.
     else if (cellType == VTK_WEDGE)
     {
       int nCellPoints = 0;
@@ -7557,9 +7559,7 @@ void vtkOpenFOAMReaderPrivate::InsertCellsToGrid(
         const bool isOwner = (cellId == GetLabelValue(this->FaceOwner, cellFacei, faceOwner64Bit));
         meshFaces->GetCellAtId(cellFacei, numFacePoints, facePoints, facePointsList);
 
-        // Add face0 to cell points - flip neighbour to point outwards
-        // - OpenFOAM face0 points inwards
-        // - VTK face0 points outwards
+        // Add the base face to cell points - flip neighbour to point outwards
         cellPoints[nCellPoints++] = facePoints[0];
         if (isOwner)
         {
@@ -7714,6 +7714,11 @@ void vtkOpenFOAMReaderPrivate::InsertCellsToGrid(
             cellPoints[nCellPoints++] = facePoints[fp];
           }
         }
+
+        // Reverse each triangle, so that (0 1 2) points into the cell, as vtkWedge expects:
+        // the wedge was inside out otherwise. Each point stays above the same base point.
+        std::swap(cellPoints[1], cellPoints[2]);
+        std::swap(cellPoints[4], cellPoints[5]);
 
         // Add WEDGE (prism) cell to the mesh
         insertCell(VTK_WEDGE, 6, cellPoints.data());
