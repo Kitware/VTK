@@ -32,7 +32,7 @@ std::unique_ptr<QVTKWebGPUSharedFrame> QVTKWebGPUSharedFrame::create(QRhi* rhi)
     case QRhi::D3D11:
       return QVTKWebGPUCreateD3D11SharedFrame();
 #endif
-#if defined(VTK_QTWEBGPU_SHARE_WITH_OPENGL)
+#if VTK_QTWEBGPU_SHARE_WITH_OPENGL
     case QRhi::OpenGLES2:
       return QVTKWebGPUCreateOpenGLSharedFrame();
 #endif

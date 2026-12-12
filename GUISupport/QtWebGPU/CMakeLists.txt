@@ -24,60 +24,64 @@ cmake_dependent_option(VTK_QTWEBGPU_USE_QRHIWIDGET
   ON
   "_vtk_qtwebgpu_qt_has_qrhiwidget" OFF)
 mark_as_advanced(VTK_QTWEBGPU_USE_QRHIWIDGET)
-# For the tests, which are configured from another directory.
-set_property(GLOBAL PROPERTY _vtk_qtwebgpu_use_qrhiwidget "${VTK_QTWEBGPU_USE_QRHIWIDGET}")
 
 set(sources)
 set(private_headers)
+set(VTK_QTWEBGPU_SHARE_WITH_OPENGL OFF)
 if (VTK_QTWEBGPU_USE_QRHIWIDGET)
   # The QRhi API (rhi/qrhi.h) that hands textures to the QRhiWidget is only
   # semi-public: it comes with Qt's private Gui module, with compatibility kept
-  # within a minor release only. Qt 6.9 split private modules into packages of
-  # their own. Qt warns about every use of a private module; this one is known.
+  # within a minor release only. Qt warns about every use of a private module;
+  # this one is known. The option requires Qt 6.7, so this is Qt 6.
   set(QT_NO_PRIVATE_MODULE_WARNING ON)
-  if (NOT TARGET "Qt${vtk_qt_major_version}::GuiPrivate")
-    vtk_module_find_package(PRIVATE_IF_SHARED
-      PACKAGE "Qt${vtk_qt_major_version}"
-      OPTIONAL_COMPONENTS GuiPrivate)
-  endif ()
   set(_vtk_qtwebgpu_has_gui_private OFF)
-  if (TARGET "Qt${vtk_qt_major_version}::GuiPrivate")
+  if (Qt6_VERSION VERSION_GREATER_EQUAL "6.9")
+    # Qt 6.9 split private modules into packages of their own.
+    vtk_module_find_package(PRIVATE_IF_SHARED
+      PACKAGE Qt6
+      OPTIONAL_COMPONENTS GuiPrivate)
+    if (Qt6GuiPrivate_FOUND)
+      set(_vtk_qtwebgpu_has_gui_private ON)
+    endif ()
+  elseif (TARGET Qt6::GuiPrivate)
+    # Before Qt 6.9 the Gui package defines the target, even when the private
+    # headers are packaged separately and not installed. CMake then reports
+    # missing include directories later, as a generic error. Qt installs the
+    # private headers in a versioned directory of the public ones; say so when
+    # they are not there.
     set(_vtk_qtwebgpu_has_gui_private ON)
-    # Before Qt 6.9 the Gui package defines the target even when the private
-    # headers are packaged separately and not installed. Its include
-    # directories are then missing, which CMake only reports later, as a
-    # generic error. Qt makes each directory conditional on the module having
-    # private headers; other generator expressions are left to CMake.
-    get_target_property(_vtk_qtwebgpu_gui_private_includes
-      "Qt${vtk_qt_major_version}::GuiPrivate" INTERFACE_INCLUDE_DIRECTORIES)
-    if (_vtk_qtwebgpu_gui_private_includes)
-      foreach (_vtk_qtwebgpu_include IN LISTS _vtk_qtwebgpu_gui_private_includes)
-        string(REGEX REPLACE "^\\$<\\$<BOOL:\\$<TARGET_PROPERTY:[^>]*>>:(.*)>$" "\\1"
-          _vtk_qtwebgpu_include "${_vtk_qtwebgpu_include}")
-        if (_vtk_qtwebgpu_include AND
-            NOT _vtk_qtwebgpu_include MATCHES "\\$<" AND
-            NOT IS_DIRECTORY "${_vtk_qtwebgpu_include}")
-          set(_vtk_qtwebgpu_has_gui_private OFF)
-        endif ()
-      endforeach ()
+    set(_vtk_qtwebgpu_has_qrhi_header OFF)
+    get_target_property(_vtk_qtwebgpu_gui_includes
+      Qt6::Gui INTERFACE_INCLUDE_DIRECTORIES)
+    foreach (_vtk_qtwebgpu_include IN LISTS _vtk_qtwebgpu_gui_includes)
+      if (EXISTS "${_vtk_qtwebgpu_include}/${Qt6_VERSION}/QtGui/rhi/qrhi.h")
+        set(_vtk_qtwebgpu_has_qrhi_header ON)
+      endif ()
+    endforeach ()
+    if (NOT _vtk_qtwebgpu_has_qrhi_header)
+      message(WARNING
+        "Qt's private Gui headers (rhi/qrhi.h) were not found next to the "
+        "public ones. If the build fails for lack of them, install them (some "
+        "distributions package them separately, for instance as "
+        "qt6-base-private-dev), or turn VTK_QTWEBGPU_USE_QRHIWIDGET off.")
     endif ()
   endif ()
   if (NOT _vtk_qtwebgpu_has_gui_private)
     message(FATAL_ERROR
-      "VTK_QTWEBGPU_USE_QRHIWIDGET needs Qt's private Gui module and its headers, "
-      "which were not found. Install them (some distributions package them "
-      "separately, for instance as qt6-base-private-dev), or turn "
-      "VTK_QTWEBGPU_USE_QRHIWIDGET off to build QVTKWebGPUWidget as a QWidget "
-      "that reads every image back to the CPU.")
+      "VTK_QTWEBGPU_USE_QRHIWIDGET needs Qt's private Gui module, which was "
+      "not found. Install it (some distributions package it separately, for "
+      "instance as qt6-base-private-dev), or turn VTK_QTWEBGPU_USE_QRHIWIDGET "
+      "off to build QVTKWebGPUWidget as a QWidget that reads every image back "
+      "to the CPU.")
   endif ()
 
-  # Each image is shared with Qt's default graphics API on the GPU where the
-  # platform allows it; see QVTKWebGPUSharedFrame.
+  # Each image is shared on the GPU with the graphics API that Qt draws with by
+  # default on the platform, where there is a way to; see QVTKWebGPUSharedFrame.
+  # Each way needs its platform's headers, so a build has at most one.
   list(APPEND sources
     QVTKWebGPUSharedFrame.cxx)
   list(APPEND private_headers
-    QVTKWebGPUSharedFrame.h)
-  set(_vtk_qtwebgpu_share_with_opengl OFF)
+    "${CMAKE_CURRENT_BINARY_DIR}/QVTKWebGPUSharedFrame.h")
   if (APPLE)
     # Metal: an IOSurface.
     list(APPEND sources
@@ -93,14 +97,20 @@ if (VTK_QTWEBGPU_USE_QRHIWIDGET)
     list(APPEND sources
       QVTKWebGPUSharedFrameD3D11.cxx)
   elseif (UNIX AND NOT ANDROID AND NOT EMSCRIPTEN)
-    # OpenGL: memory that Vulkan, loaded at run time, allocates and exports.
+    # OpenGL: memory that Vulkan, loaded at run time, allocates and exports as
+    # a file descriptor.
     list(APPEND sources
       QVTKWebGPUSharedFrameOpenGL.cxx)
     list(APPEND private_headers
       QVTKWebGPUVulkan.h
       QVTKWebGPUVulkanAllocator.h)
-    set(_vtk_qtwebgpu_share_with_opengl ON)
+    set(VTK_QTWEBGPU_SHARE_WITH_OPENGL ON)
   endif ()
+
+  # Only the sources that include this header depend on the setting.
+  configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/QVTKWebGPUSharedFrame.h.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/QVTKWebGPUSharedFrame.h")
 endif ()
 
 # Configure the module specific settings into a module configured header.
@@ -121,19 +131,16 @@ foreach(_qt_comp IN LISTS qt_components)
 endforeach()
 
 vtk_module_definitions(VTK::GUISupportQtWebGPU PRIVATE QT_NO_KEYWORDS)
-if (VTK_QTWEBGPU_USE_QRHIWIDGET AND _vtk_qtwebgpu_share_with_opengl)
-  vtk_module_definitions(VTK::GUISupportQtWebGPU PRIVATE VTK_QTWEBGPU_SHARE_WITH_OPENGL)
-endif ()
 vtk_module_link(VTK::GUISupportQtWebGPU PUBLIC ${qt_modules})
 if (VTK_QTWEBGPU_USE_QRHIWIDGET)
-  vtk_module_link(VTK::GUISupportQtWebGPU PRIVATE "Qt${vtk_qt_major_version}::GuiPrivate")
+  vtk_module_link(VTK::GUISupportQtWebGPU PRIVATE Qt6::GuiPrivate)
   if (APPLE)
     vtk_module_link(VTK::GUISupportQtWebGPU
       PRIVATE
         "-framework CoreFoundation"
         "-framework IOSurface"
         "-framework Metal")
-  elseif (_vtk_qtwebgpu_share_with_opengl)
+  elseif (VTK_QTWEBGPU_SHARE_WITH_OPENGL)
     vtk_module_link(VTK::GUISupportQtWebGPU PRIVATE ${CMAKE_DL_LIBS})
   endif ()
 endif ()

@@ -8,8 +8,14 @@
 // Qt shows is the last one rendered, even when the render window was resized or
 // finalized since, or the widget was hidden, and not the one of a render for a
 // selection. The widget is opaque.
+//
+// Skipped when the widget is a QRhiWidget.
 
 #include "QVTKWebGPUWidget.h"
+
+#include "vtkTesting.h"
+
+#if !VTK_QTWEBGPU_USE_QRHIWIDGET
 
 #include "vtkActor.h"
 #include "vtkDataObject.h"
@@ -397,3 +403,15 @@ int TestQVTKWebGPUWidgetCompositedFallback(int argc, char* argv[])
 
   return EXIT_SUCCESS;
 }
+
+#else
+
+#include <iostream>
+
+int TestQVTKWebGPUWidgetCompositedFallback(int, char*[])
+{
+  std::cout << "QVTKWebGPUWidget is a QRhiWidget in this build.\n";
+  return VTK_SKIP_RETURN_CODE;
+}
+
+#endif

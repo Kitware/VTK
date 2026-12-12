@@ -26,6 +26,10 @@
 
 #include "vtkABINamespace.h"
 
+// 1 when frames can be shared with Qt's OpenGL through Vulkan memory, as on
+// Linux; 0 otherwise.
+#cmakedefine01 VTK_QTWEBGPU_SHARE_WITH_OPENGL
+
 #include <QSize>
 
 #include <memory> // for std::unique_ptr
@@ -112,7 +116,7 @@ std::unique_ptr<QVTKWebGPUSharedFrame> QVTKWebGPUCreateMetalSharedFrame();
 #if defined(_WIN32)
 std::unique_ptr<QVTKWebGPUSharedFrame> QVTKWebGPUCreateD3D11SharedFrame();
 #endif
-#if defined(VTK_QTWEBGPU_SHARE_WITH_OPENGL)
+#if VTK_QTWEBGPU_SHARE_WITH_OPENGL
 std::unique_ptr<QVTKWebGPUSharedFrame> QVTKWebGPUCreateOpenGLSharedFrame();
 #endif
 

@@ -14,8 +14,15 @@
 // and Direct3D 11 whenever vtkWebGPUSharedTexture supports the device, and may
 // be with OpenGL on Linux, which also depends on the OpenGL driver; set the
 // environment variable VTK_QTWEBGPU_EXPECT_ZERO_COPY to require it there too.
+//
+// Skipped when the widget is a QWidget, or without the header of Qt's private
+// Gui module that the test reads the composited texture with.
 
 #include "QVTKWebGPUWidget.h"
+
+#include "vtkTesting.h"
+
+#if VTK_QTWEBGPU_USE_QRHIWIDGET && __has_include(<rhi/qrhi.h>)
 
 #include "vtkActor.h"
 #include "vtkDataObject.h"
@@ -692,3 +699,16 @@ int TestQVTKWebGPUWidgetComposited(int argc, char* argv[])
 
   return EXIT_SUCCESS;
 }
+
+#else
+
+#include <iostream>
+
+int TestQVTKWebGPUWidgetComposited(int, char*[])
+{
+  std::cout << "QVTKWebGPUWidget is not a QRhiWidget in this build, or Qt's private Gui headers "
+               "are missing.\n";
+  return VTK_SKIP_RETURN_CODE;
+}
+
+#endif

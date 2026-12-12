@@ -17,7 +17,8 @@
  * any other widget.
  *
  * The widget's base class depends on how VTK was built, which
- * `VTK_QTWEBGPU_USE_QRHIWIDGET` in vtkGUISupportQtWebGPUConfigure.h records:
+ * `VTK_QTWEBGPU_USE_QRHIWIDGET` in vtkGUISupportQtWebGPUConfigure.h records as
+ * 1 or 0:
  *
  * - With Qt 6.7 or newer, by default, it is a QRhiWidget (QVTKWebGPUWidgetBase
  *   is QRhiWidget), on every platform. Like every QRhiWidget, it makes Qt draw
@@ -37,7 +38,7 @@
  *   image back to the CPU and paints it.
  *
  * Both have the API below. An application that calls QRhiWidget's own methods
- * must check `VTK_QTWEBGPU_USE_QRHIWIDGET` first. `isZeroCopy()` tells whether
+ * must check `#if VTK_QTWEBGPU_USE_QRHIWIDGET` first. `isZeroCopy()` tells whether
  * the last frame reached Qt without going through the CPU.
  *
  * As with QVTKOpenGLNativeWidget, the widget renders the render window itself
@@ -70,7 +71,7 @@
 
 #include "vtkGUISupportQtWebGPUConfigure.h" // for VTK_QTWEBGPU_USE_QRHIWIDGET
 
-#ifdef VTK_QTWEBGPU_USE_QRHIWIDGET
+#if VTK_QTWEBGPU_USE_QRHIWIDGET
 #include <QRhiWidget>
 #else
 #include <QWidget>
@@ -91,7 +92,7 @@ class vtkWebGPURenderWindow;
  * The base class of QVTKWebGPUWidget: QRhiWidget when VTK is built with
  * `VTK_QTWEBGPU_USE_QRHIWIDGET`, QWidget otherwise.
  */
-#ifdef VTK_QTWEBGPU_USE_QRHIWIDGET
+#if VTK_QTWEBGPU_USE_QRHIWIDGET
 using QVTKWebGPUWidgetBase = QRhiWidget;
 #else
 using QVTKWebGPUWidgetBase = QWidget;
@@ -170,7 +171,7 @@ public:
   bool isZeroCopy() const;
 
 protected:
-#ifdef VTK_QTWEBGPU_USE_QRHIWIDGET
+#if VTK_QTWEBGPU_USE_QRHIWIDGET
   void initialize(QRhiCommandBuffer* cb) override;
   void render(QRhiCommandBuffer* cb) override;
   void releaseResources() override;

@@ -7,7 +7,7 @@
 #include <QResizeEvent>
 #include <QScopedValueRollback>
 
-#ifdef VTK_QTWEBGPU_USE_QRHIWIDGET
+#if VTK_QTWEBGPU_USE_QRHIWIDGET
 #include <QtDebug>
 #include <rhi/qrhi.h>
 
@@ -28,7 +28,7 @@
 #include "vtkRendererCollection.h"
 #include "vtkWebGPUConfiguration.h"
 #include "vtkWebGPURenderWindow.h"
-#ifdef VTK_QTWEBGPU_USE_QRHIWIDGET
+#if VTK_QTWEBGPU_USE_QRHIWIDGET
 #include "vtkWebGPUSharedTexture.h"
 #endif
 
@@ -73,7 +73,7 @@ void EnsureWebGPUObjectFactoryPreference()
 }
 }
 
-#ifdef VTK_QTWEBGPU_USE_QRHIWIDGET
+#if VTK_QTWEBGPU_USE_QRHIWIDGET
 //------------------------------------------------------------------------------
 // The widget keeps the last image the render window rendered, its frame, from
 // the end of that render until the next one. What Qt shows then depends neither
@@ -424,7 +424,7 @@ QVTKWebGPUWidget::QVTKWebGPUWidget(QWidget* parentWdg, Qt::WindowFlags f)
 {
   EnsureWebGPUObjectFactoryPreference();
 
-#ifndef VTK_QTWEBGPU_USE_QRHIWIDGET
+#if !VTK_QTWEBGPU_USE_QRHIWIDGET
   // paintEvent() covers the whole widget with the rendered image.
   this->setAttribute(Qt::WA_OpaquePaintEvent);
 #endif
@@ -439,7 +439,7 @@ QVTKWebGPUWidget::QVTKWebGPUWidget(QWidget* parentWdg, Qt::WindowFlags f)
   this->RenderWindow = vtkSmartPointer<vtkWebGPURenderWindow>::New();
   this->RenderWindow->SetShowWindow(false);
   this->RenderWindow->SetUseOffScreenBuffers(true);
-#ifdef VTK_QTWEBGPU_USE_QRHIWIDGET
+#if VTK_QTWEBGPU_USE_QRHIWIDGET
   // Lets the device share textures with Qt where the platform allows it.
   vtkWebGPUSharedTexture::RequestFeatures(this->RenderWindow->GetWGPUConfiguration());
 #endif
@@ -473,7 +473,7 @@ QVTKWebGPUWidget::~QVTKWebGPUWidget()
   // Qt sends a ChildRemoved event which could otherwise try to use the adapter.
   this->InteractorAdapter.reset();
 
-#ifdef VTK_QTWEBGPU_USE_QRHIWIDGET
+#if VTK_QTWEBGPU_USE_QRHIWIDGET
   // The shared texture lives on the render window's device.
   this->Internals->releaseGPUCopy();
 #endif
@@ -539,7 +539,7 @@ void QVTKWebGPUWidget::setDefaultCursor(const QCursor& cursor)
 //------------------------------------------------------------------------------
 bool QVTKWebGPUWidget::isZeroCopy() const
 {
-#ifdef VTK_QTWEBGPU_USE_QRHIWIDGET
+#if VTK_QTWEBGPU_USE_QRHIWIDGET
   return this->Internals->ZeroCopy;
 #else
   return false;
@@ -674,7 +674,7 @@ void QVTKWebGPUWidget::renderForPaint()
   this->DoRenderInPaint = false;
 }
 
-#ifdef VTK_QTWEBGPU_USE_QRHIWIDGET
+#if VTK_QTWEBGPU_USE_QRHIWIDGET
 //------------------------------------------------------------------------------
 bool QVTKWebGPUWidget::keepFrame()
 {
