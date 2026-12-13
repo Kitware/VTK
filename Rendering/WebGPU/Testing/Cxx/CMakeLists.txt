@@ -1,9 +1,12 @@
 if (CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
   set(_vtk_test_cxx_wasm_enabled_in_browser ON)
 endif ()
+list(APPEND VTK::RenderingWebGPU_ARGS
+  --vtk-factory-prefer RenderingBackend=WebGPU)
 # (vtk/vtk#19322): Add baselines for these unit tests
 vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   TestClippingPlaneRemoval.cxx,NO_DATA,NO_VALID
+  TestFXAA.cxx,NO_DATA,NO_VALID
   TestComputeDoublePipelineRenderBuffer.cxx,NO_DATA
   TestDeepFramebufferCapacity.cxx,NO_DATA,NO_SERDES
   TestDeepFramebufferTraversalLimit.cxx,NO_DATA,NO_VALID
@@ -82,6 +85,11 @@ vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   --verify
   TestComputeTriangulationVerifyPointIds,TestComputeTriangulation.cxx,NO_DATA,NO_VALID)
 
+if (NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten" AND TARGET VTK::RenderingOpenGL2)
+  vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
+    TestFXAAParity.cxx,NO_DATA,NO_VALID)
+endif ()
+
 vtk_test_cxx_executable(vtkRenderingWebGPUCxxTests tests)
 
 set_property(TEST
@@ -98,6 +106,10 @@ set_property(TEST
 # The test compiles a broken shader on purpose and checks the error it logs.
 set_tests_properties(VTK::RenderingWebGPUCxx-TestShaderCompilationMessages
   PROPERTIES FAIL_REGULAR_EXPRESSION "")
+
+if (NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten" AND TARGET VTK::RenderingOpenGL2)
+  target_link_libraries(vtkRenderingWebGPUCxxTests PRIVATE VTK::RenderingOpenGL2)
+endif ()
 
 # The tests call wgpu* directly, so they take the same redirect as the module.
 if (NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")

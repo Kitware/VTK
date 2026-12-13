@@ -481,6 +481,14 @@ is going to need.
 And that's it. You do not need to call the `Update()` method for the compute pipeline to be executed.
 This is done automatically by the rendering pipeline on each frame.
 
+By default, post-render compute pipelines run after all renderers have drawn.
+When automatic FXAA applies, a renderer dispatches these pipelines after its
+opaque and translucent geometry, before its post-rasterization actors and FXAA.
+Its volumes and overlays, and any later renderers, draw afterward. The depth
+texture therefore excludes those later draws, and compute-written color is
+filtered by FXAA before they can cover it. In stereo, these pipelines run once
+per eye when FXAA applies.
+
 `vtkWebGPURenderWindow` also exposes methods to access render textures used by the rendering pipeline such as the depth buffer
 (only texture exposed for now). These textures are accessible through `vtkWebGPUComputeRenderTexture`s (analogous to `vtkWebGPUComputeRenderBuffer`s).
 They can be acquired with methods such as `AcquireDepthBufferRenderTexture()`. Here again, you will need to call `vtkRenderWindow::Initialize()` before

@@ -73,6 +73,7 @@ set(private_headers
   "Private/vtkWebGPUComputePassBufferStorageInternals.h"
   "Private/vtkWebGPUConfigurationInternals.h"
   "Private/vtkWebGPUEnvironmentMap.h"
+  "Private/vtkWebGPUFXAAFilter.h"
   "Private/vtkWebGPUHandle.h"
   "Private/vtkWebGPUImageProcessingStage.h"
   "Private/vtkWebGPUMipmapGenerator.h"
@@ -106,6 +107,7 @@ set(private_sources
   "Private/vtkWebGPUConfigurationInternals.cxx"
   "Private/vtkWebGPUMipmapGenerator.cxx"
   "Private/vtkWebGPUEnvironmentMap.cxx"
+  "Private/vtkWebGPUFXAAFilter.cxx"
   "Private/vtkWebGPUImageProcessingStage.cxx"
   "Private/vtkWebGPUPipelineLayoutInternals.cxx"
   "Private/vtkWebGPUPointCloudMapperInternals.cxx"
@@ -170,6 +172,7 @@ set(private_shader_files
   wgsl/ContextDevice2D.wgsl
   wgsl/CopyDepthTextureToBuffer.wgsl
   wgsl/FrustumCullingShader.wgsl
+  wgsl/FXAA.wgsl
   wgsl/IBLBRDFLookupTable.wgsl
   wgsl/IBLCommon.wgsl
   wgsl/IBLEnvironmentCube.wgsl

@@ -25,6 +25,7 @@ VTK_ABI_NAMESPACE_BEGIN
 
 class vtkHexagonalBokehBlurPass;
 class vtkWebGPUComputeOcclusionCuller;
+class vtkWebGPUFXAAFilter;
 class vtkWebGPUDeepFramebuffer;
 class vtkWebGPUEnvironmentMap;
 class vtkWebGPUImageProcessingStage;
@@ -458,6 +459,11 @@ private:
    */
   void PostRasterizationRender();
 
+  bool GetFXAAViewport(int origin[2], int size[2]);
+  bool ShouldApplyFXAA();
+  void ApplyFXAA();
+  void RenderDeferredProps();
+
   /**
    * Whether a renderer of the window is drawn after this one in a frame: on a higher layer, or
    * later on the same layer.
@@ -497,6 +503,11 @@ private:
    * after the rasterization pass.
    */
   std::vector<vtkProp3D*> PostRasterizationProps;
+
+  std::vector<vtkSmartPointer<vtkProp>> DeferredProps;
+  bool DeferPropsForFXAA = false;
+  bool DeferredPropsIncludeVolumes = false;
+  std::unique_ptr<vtkWebGPUFXAAFilter> FXAAFilter;
 
   /**
    * Encodes a render command for rendering the given props
