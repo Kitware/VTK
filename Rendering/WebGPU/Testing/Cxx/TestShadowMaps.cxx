@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Checks the shadow maps of the WebGPU renderer where they meet the rest of the backend: physically
 // based shading, occluders that the camera does not see, render bundles, the resolution of the
-// maps, several lights, a render pass, hardware selection and a resized window.
+// maps, several lights, a render pass, hardware selection, a resized window, assemblies, volumes,
+// compute point clouds and compute pipelines.
 
+#include "vtkAbstractVolumeMapper.h"
 #include "vtkActor.h"
 #include "vtkAssembly.h"
 #include "vtkCamera.h"
@@ -19,6 +21,7 @@
 #include "vtkMatrix4x4.h"
 #include "vtkMultiBlockDataSet.h"
 #include "vtkNew.h"
+#include "vtkObjectFactory.h"
 #include "vtkOpaquePass.h"
 #include "vtkPlane.h"
 #include "vtkPlaneSource.h"
@@ -39,8 +42,15 @@
 #include "vtkToneMappingPass.h"
 #include "vtkTransform.h"
 #include "vtkUnsignedCharArray.h"
+#include "vtkVolume.h"
+#include "vtkWebGPUComputePass.h"
+#include "vtkWebGPUComputePipeline.h"
+#include "vtkWebGPUComputePointCloudMapper.h"
+#include "vtkWebGPUComputeRenderBuffer.h"
+#include "vtkWebGPUPolyDataMapper.h"
 #include "vtkWebGPURenderer.h"
 
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -62,6 +72,55 @@ double Probe(vtkRenderWindow* window, vtkRenderer* renderer, double x, double y,
   window->GetRGBACharPixelData(column, row, column, row, 0, pixel);
   return (pixel->GetValue(0) + pixel->GetValue(1) + pixel->GetValue(2)) / 3.0;
 }
+
+// A volume mapper that draws nothing, far away. A volume has the opaque geometry of a vtkProp, but
+// it draws no depth with it.
+class FarVolumeMapper : public vtkAbstractVolumeMapper
+{
+public:
+  static FarVolumeMapper* New();
+  vtkTypeMacro(FarVolumeMapper, vtkAbstractVolumeMapper);
+  void Render(vtkRenderer*, vtkVolume*) override {}
+  using vtkAbstractVolumeMapper::GetBounds;
+  double* GetBounds() override { return this->FarBounds.data(); }
+
+protected:
+  int FillInputPortInformation(int port, vtkInformation* info) override
+  {
+    this->Superclass::FillInputPortInformation(port, info);
+    info->Set(vtkAlgorithm::INPUT_IS_OPTIONAL(), 1);
+    return 1;
+  }
+
+private:
+  std::array<double, 6> FarBounds = { 1199.5, 1200.5, -0.5, 0.5, 0.5, 1.5 };
+};
+vtkStandardNewMacro(FarVolumeMapper);
+
+// Moves the points of the cube by 1.2 along y, once: a point that has moved is not moved again.
+const char* MoveCubeShader = R"(
+struct RenderBufferInfos
+{
+  floatCountOffset: u32,
+  elementCount: u32
+};
+@group(0) @binding(0) var<storage, read_write> positions: array<f32>;
+@group(0) @binding(1) var<uniform> infos: RenderBufferInfos;
+
+@compute @workgroup_size(32, 1, 1)
+fn moveCube(@builtin(global_invocation_id) id: vec3<u32>)
+{
+  if (id.x >= infos.elementCount)
+  {
+    return;
+  }
+  let y = infos.floatCountOffset + id.x * 3u + 1u;
+  if (positions[y] < 0.6)
+  {
+    positions[y] = positions[y] + 1.2;
+  }
+}
+)";
 }
 
 int TestShadowMaps(int, char*[])
@@ -125,6 +184,27 @@ int TestShadowMaps(int, char*[])
                 << " outside of it, for " << lit << " without shadows." << std::endl;
       success = false;
     }
+  };
+
+  // Whether the renderer draws shadows, as its baker in a chain of render passes reports it.
+  auto bakerReportsShadows = [&]()
+  {
+    vtkNew<vtkShadowMapBakerPass> baker;
+    vtkNew<vtkShadowMapPass> shadowPass;
+    shadowPass->SetShadowMapBakerPass(baker);
+    vtkNew<vtkRenderPassCollection> chain;
+    chain->AddItem(baker);
+    chain->AddItem(shadowPass);
+    vtkNew<vtkSequencePass> chainSequence;
+    chainSequence->SetPasses(chain);
+    vtkNew<vtkCameraPass> chainCamera;
+    chainCamera->SetDelegatePass(chainSequence);
+    renderer->SetPass(chainCamera);
+    window->Render();
+    const bool hasShadows = baker->GetHasShadows();
+    renderer->SetPass(nullptr);
+    chainCamera->ReleaseGraphicsResources(window);
+    return hasShadows;
   };
 
   const double lit = unshadowed();
@@ -638,23 +718,73 @@ int TestShadowMaps(int, char*[])
                 << shadowed() << " for " << lit << "." << std::endl;
       success = false;
     }
-    // The translucent part does not stretch the maps of the assembly either.
+    // The translucent part does not stretch the maps of the assembly either, nor when the keys of
+    // the assembly, which it gives its parts, ask it to cast shadows.
+    vtkNew<vtkInformation> castKeys;
+    castKeys->Set(vtkProp::SHADOW_OCCLUDER(), 1);
     glass->SetPosition(1200.0, 0.0, 0.0);
-    for (int frame = 0; frame < 2; ++frame)
+    auto checkFarGlass = [&](vtkProp* assembly, const std::string& name)
     {
-      if (shadowed() > 0.25 * lit)
+      for (vtkInformation* keys : { static_cast<vtkInformation*>(nullptr), castKeys.Get() })
       {
-        std::cerr << "A far translucent part of the assembly erases the shadow of its opaque part: "
-                  << shadowed() << " for " << lit << "." << std::endl;
-        success = false;
+        assembly->SetPropertyKeys(keys);
+        for (int frame = 0; frame < 2; ++frame)
+        {
+          if (shadowed() > 0.25 * lit)
+          {
+            std::cerr << "A far translucent part of the " << name
+                      << " erases the shadow of its opaque part" << (keys ? " with a key of 1" : "")
+                      << " in frame " << frame << ": " << shadowed() << " for " << lit << "."
+                      << std::endl;
+            success = false;
+          }
+        }
       }
-    }
-    glass->SetPosition(0.0, 0.0, 0.0);
+      assembly->SetPropertyKeys(nullptr);
+    };
+    checkFarGlass(group, "vtkAssembly");
+
+    // The keys of an assembly decide from the first frame after they change, before the assembly
+    // gives them to its parts as it draws them. The plane casts no shadow: the cube in the
+    // assembly is the only prop that can.
+    vtkNew<vtkInformation> noShadows;
+    noShadows->Set(vtkProp::SHADOW_OCCLUDER(), 0);
+    auto checkKeyChanges = [&](vtkProp* assembly, const std::string& name)
+    {
+      ground->SetPropertyKeys(noShadows);
+      assembly->SetPropertyKeys(noShadows);
+      shadowed();
+      struct Step
+      {
+        vtkInformation* Keys;
+        bool Casts;
+        const char* Change;
+      };
+      const std::array<Step, 3> steps = { { { nullptr, true, "are removed" },
+        { noShadows.Get(), false, "turn shadows off" },
+        { castKeys.Get(), true, "ask for them" } } };
+      for (const auto& step : steps)
+      {
+        assembly->SetPropertyKeys(step.Keys);
+        const double value = shadowed();
+        if (step.Casts ? value > 0.25 * lit : std::abs(value - lit) > 3.0)
+        {
+          std::cerr << "The " << name << " " << (step.Casts ? "casts no" : "casts a")
+                    << " shadow in the first frame after its keys " << step.Change << ": " << value
+                    << " for " << lit << "." << std::endl;
+          success = false;
+        }
+      }
+      assembly->SetPropertyKeys(nullptr);
+      ground->SetPropertyKeys(nullptr);
+    };
+    checkKeyChanges(group, "vtkAssembly");
     renderer->RemoveActor(group);
 
-    // The parts of a vtkPropAssembly cast their shadows too.
+    // The parts of a vtkPropAssembly cast their shadows too, under the same rules.
     vtkNew<vtkPropAssembly> props;
     props->AddPart(cube);
+    props->AddPart(glass);
     renderer->AddActor(props);
     if (shadowed() > 0.25 * lit)
     {
@@ -662,22 +792,39 @@ int TestShadowMaps(int, char*[])
                 << "." << std::endl;
       success = false;
     }
+    checkFarGlass(props, "vtkPropAssembly");
+    checkKeyChanges(props, "vtkPropAssembly");
     renderer->RemoveActor(props);
+    glass->SetPosition(0.0, 0.0, 0.0);
 
-    // An assembly of translucent parts casts nothing.
+    // An assembly of translucent parts casts nothing, even when its keys ask it to: the renderer
+    // draws no shadows when it is the only prop that could.
     vtkNew<vtkAssembly> glassOnly;
     glassOnly->AddPart(glass);
     renderer->AddActor(glassOnly);
     renderer->AddActor(cube);
-    vtkNew<vtkInformation> noCube;
-    noCube->Set(vtkProp::SHADOW_OCCLUDER(), 0);
-    cube->SetPropertyKeys(noCube);
+    cube->SetPropertyKeys(noShadows);
     if (std::abs(shadowed() - lit) > 3.0)
     {
       std::cerr << "An assembly of translucent parts casts a shadow." << std::endl;
       success = false;
     }
+    ground->SetPropertyKeys(noShadows);
+    glassOnly->SetPropertyKeys(castKeys);
+    if (bakerReportsShadows())
+    {
+      std::cerr << "An assembly of translucent parts whose keys ask it to cast shadows makes the "
+                   "renderer draw them."
+                << std::endl;
+      success = false;
+    }
     cube->SetPropertyKeys(nullptr);
+    if (!bakerReportsShadows())
+    {
+      std::cerr << "The renderer draws no shadows for a cube that casts them." << std::endl;
+      success = false;
+    }
+    ground->SetPropertyKeys(nullptr);
     renderer->RemoveActor(glassOnly);
     check("Without the assembly", lit);
   }
@@ -981,6 +1128,80 @@ int TestShadowMaps(int, char*[])
     success = false;
   }
   shadowPass->ReleaseGraphicsResources(window);
+
+  // A volume and a compute point cloud draw no depth with the opaque geometry: far away, they do
+  // not stretch the maps, and alone, they cast no shadows.
+  renderer->UseShadowsOn();
+  {
+    vtkNew<FarVolumeMapper> volumeMapper;
+    vtkNew<vtkVolume> volume;
+    volume->SetMapper(volumeMapper);
+
+    vtkNew<vtkPoints> cloudPoints;
+    cloudPoints->InsertNextPoint(1199.5, -0.5, 0.5);
+    cloudPoints->InsertNextPoint(1200.5, 0.5, 1.5);
+    vtkNew<vtkPolyData> cloud;
+    cloud->SetPoints(cloudPoints);
+    vtkNew<vtkWebGPUComputePointCloudMapper> cloudMapper;
+    cloudMapper->SetInputData(cloud);
+    vtkNew<vtkActor> cloudActor;
+    cloudActor->SetMapper(cloudMapper);
+
+    vtkNew<vtkInformation> noShadows;
+    noShadows->Set(vtkProp::SHADOW_OCCLUDER(), 0);
+    for (auto* far : std::array<vtkProp*, 2>{ volume, cloudActor })
+    {
+      const std::string name = far == volume ? "volume" : "compute point cloud";
+      renderer->AddViewProp(far);
+      for (int frame = 0; frame < 2; ++frame)
+      {
+        if (shadowed() > 0.25 * lit)
+        {
+          std::cerr << "A far " << name << " erases the shadow of the cube in frame " << frame
+                    << ": " << shadowed() << " for " << lit << "." << std::endl;
+          success = false;
+        }
+      }
+      ground->SetPropertyKeys(noShadows);
+      cube->SetPropertyKeys(noShadows);
+      if (bakerReportsShadows())
+      {
+        std::cerr << "The renderer draws shadows for a " << name << " alone." << std::endl;
+        success = false;
+      }
+      ground->SetPropertyKeys(nullptr);
+      cube->SetPropertyKeys(nullptr);
+      renderer->RemoveViewProp(far);
+    }
+    check("Without the volume and the compute point cloud", lit);
+  }
+
+  // A compute pipeline that moves the cube on the device moves its shadow from the frame it is
+  // added in, before the renderer sets it up.
+  {
+    shadowed();
+    shadowed();
+    auto* wgpuCubeMapper = vtkWebGPUPolyDataMapper::SafeDownCast(cubeMapper);
+    vtkSmartPointer<vtkWebGPUComputeRenderBuffer> positions =
+      wgpuCubeMapper->AcquirePointAttributeComputeRenderBuffer(
+        vtkWebGPUPolyDataMapper::PointDataAttributes::POINT_POSITIONS, 0, 0, 0, 1);
+    vtkNew<vtkWebGPUComputePipeline> movePipeline;
+    vtkSmartPointer<vtkWebGPUComputePass> movePass = movePipeline->CreateComputePass();
+    movePass->SetShaderSource(::MoveCubeShader);
+    movePass->SetShaderEntryPoint("moveCube");
+    movePass->AddRenderBuffer(positions);
+    movePass->SetWorkgroups(1, 1, 1);
+    wgpuRenderer->AddPreRenderComputePipeline(movePipeline);
+    const double left = shadowed();
+    const double moved = ::Probe(window, renderer, -0.9, 1.2, 0.0);
+    if (std::abs(left - lit) > 3.0 || moved > 0.25 * lit)
+    {
+      std::cerr << "In the frame a compute pipeline moves the cube, the plane is " << left
+                << " where the cube left and " << moved << " under the cube, for " << lit
+                << " without shadows." << std::endl;
+      success = false;
+    }
+  }
 
   return success ? EXIT_SUCCESS : EXIT_FAILURE;
 }

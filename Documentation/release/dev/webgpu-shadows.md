@@ -18,14 +18,29 @@ wide. `vtkLight::SetShadowAttenuation()` tells how much of the light a shadow re
   the camera, as in the OpenGL backend, not along the view direction of its shadow map.
 - `vtkProp::SHADOW_OCCLUDER()` and `vtkProp::SHADOW_RECEIVER()` tell whether a prop casts and
   receives shadows. By default, a prop with opaque geometry casts shadows, and a lit prop receives
-  them; an unlit prop never does. Translucent props cast no shadows. While the renderer composites
-  translucent geometry with its deep framebuffer, neither does an actor with some translucent
-  geometry, such as one with a composite mapper and a translucent block, even where it is opaque.
-  The opaque parts of an assembly still cast their shadows.
+  them; an unlit prop never does. An assembly gives its keys to its parts. A key of 0 keeps a prop
+  from casting shadows, but a key of 1 cannot make a prop cast that draws no depth with the opaque
+  geometry: translucent props, volumes and the point clouds of `vtkWebGPUComputePointCloudMapper`
+  cast no shadows. While the renderer composites translucent geometry with its deep framebuffer,
+  neither does an actor with some translucent geometry, such as one with a composite mapper and a
+  translucent block, even where it is opaque. The opaque parts of an assembly still cast their
+  shadows.
 - `vtkWebGPURenderer::SetShadowMapResolution()` sets the size of the maps, 1024 texels by default.
   A map covers every prop that casts shadows, so a larger scene needs larger maps for shadows that
   are as sharp.
 - Image based lighting is not shadowed.
+
+These cases are not supported yet:
+
+- A model transform of the camera, `vtkCamera::SetModelTransformMatrix()`, that scales. The offset
+  that keeps a surface from shadowing itself is sized in the units of the scene, so a transform
+  that shrinks the scene a lot can make shadows disappear. A spot light seen through a transform
+  that scales one axis much more than the others can also light places that its shadow map does
+  not cover, which are then unshadowed.
+- Geometry that a compute pipeline moves out of the bounds of its prop. The maps cover the bounds
+  that the props report, so the geometry casts no shadow where it leaves them. A prop that casts
+  shadows and covers the motion, such as the surface it moves over, which casts shadows by
+  default, keeps it in the maps.
 
 `vtkShadowMapPass` and `vtkShadowMapBakerPass` draw the same shadows in a chain of render passes,
 see `shadow-map-passes-core.md`.
@@ -58,4 +73,4 @@ A renderer that draws no shadows binds no more resources than before: the shadow
 parameters are only bound while shadows are drawn. The maps are drawn again when the Slang shaders,
 the custom uniforms, the Slang textures or the information keys of a prop that casts shadows
 change, as they can clip or move it. While the renderer has compute pipelines, which can move
-geometry on the device, the maps are drawn in every frame.
+geometry on the device, the maps are drawn in every frame, from the frame a pipeline is added in.

@@ -36,7 +36,9 @@
 #include "vtkTexture.h"
 #include "vtkTransform.h"
 #include "vtkUniforms.h"
+#include "vtkVolume.h"
 #include "vtkWebGPUCamera.h"
+#include "vtkWebGPUComputePointCloudMapper.h"
 #include "vtkWebGPUConfiguration.h"
 #include "vtkWebGPURenderWindow.h"
 #include "vtkWebGPURenderer.h"
@@ -120,20 +122,33 @@ void ForEachPart(vtkProp* assembly, Function fn)
   }
 }
 
-// Whether a prop that is not an assembly draws depth into the maps. With ignoreKey, the
-// SHADOW_OCCLUDER key of the prop has already been read.
-bool IsPartOccluder(vtkWebGPURenderer* renderer, vtkProp* prop, bool ignoreKey = false)
+// Whether a prop draws depth with the opaque geometry of the scene. A volume is drawn with the
+// volumetric geometry, and a compute point cloud by a compute pass after the props, but both have
+// the opaque geometry of a vtkProp.
+bool DrawsOpaqueDepth(vtkProp* prop)
 {
-  // A prop of the overlay has no place in the scene, and a skybox is its background.
-  if (prop == nullptr || !prop->GetVisibility() || !vtkProp3D::SafeDownCast(prop) ||
-    vtkSkybox::SafeDownCast(prop))
+  if (vtkVolume::SafeDownCast(prop))
   {
     return false;
   }
-  vtkInformation* keys = prop->GetPropertyKeys();
-  if (!ignoreKey && keys && keys->Has(vtkProp::SHADOW_OCCLUDER()))
+  auto* actor = vtkActor::SafeDownCast(prop);
+  return !actor || !vtkWebGPUComputePointCloudMapper::SafeDownCast(actor->GetMapper());
+}
+
+// Whether a prop that is not an assembly draws depth into the maps, drawn with keys: its own, or
+// those of the assembly that draws it, which the assembly gives it as it draws it.
+bool IsPartOccluder(vtkWebGPURenderer* renderer, vtkProp* prop, vtkInformation* keys)
+{
+  // A prop of the overlay has no place in the scene, and a skybox is its background.
+  if (prop == nullptr || !prop->GetVisibility() || !vtkProp3D::SafeDownCast(prop) ||
+    vtkSkybox::SafeDownCast(prop) || !::DrawsOpaqueDepth(prop))
   {
-    return keys->Get(vtkProp::SHADOW_OCCLUDER()) != 0;
+    return false;
+  }
+  // The key keeps a prop from casting shadows. It cannot make one cast that draws no depth.
+  if (keys && keys->Has(vtkProp::SHADOW_OCCLUDER()) && keys->Get(vtkProp::SHADOW_OCCLUDER()) == 0)
+  {
+    return false;
   }
   // An actor with translucent geometry is drawn into the deep framebuffer, without depth, even
   // where it is opaque: it would cast nothing, and only stretch the maps.
@@ -143,6 +158,35 @@ bool IsPartOccluder(vtkWebGPURenderer* renderer, vtkProp* prop, bool ignoreKey =
     return false;
   }
   return prop->HasOpaqueGeometry();
+}
+
+// Call fn with each part of an assembly that draws depth into the maps, placed and given the keys
+// as the assembly places it and gives them when it draws it. The part keeps them after fn.
+template <typename Function>
+void ForEachOccluderPart(vtkWebGPURenderer* renderer, vtkProp* assembly, Function fn)
+{
+  vtkInformation* keys = assembly->GetPropertyKeys();
+  ::ForEachPart(assembly,
+    [&](vtkProp* part, vtkMatrix4x4* matrix)
+    {
+      if (!::IsPartOccluder(renderer, part, keys))
+      {
+        return;
+      }
+      if (part->GetPropertyKeys() != keys)
+      {
+        part->SetPropertyKeys(keys);
+      }
+      if (matrix)
+      {
+        part->PokeMatrix(matrix);
+      }
+      fn(part);
+      if (matrix)
+      {
+        part->PokeMatrix(nullptr);
+      }
+    });
 }
 
 // The bounds of what an occluder draws into the maps: for an assembly, those of the parts that
@@ -162,24 +206,7 @@ void AddOccluderBounds(vtkWebGPURenderer* renderer, vtkProp* prop, vtkBoundingBo
     add(prop);
     return;
   }
-  ::ForEachPart(prop,
-    [&](vtkProp* part, vtkMatrix4x4* matrix)
-    {
-      if (!::IsPartOccluder(renderer, part))
-      {
-        return;
-      }
-      auto* part3D = vtkProp3D::SafeDownCast(part);
-      if (part3D && matrix)
-      {
-        part3D->PokeMatrix(matrix);
-      }
-      add(part);
-      if (part3D && matrix)
-      {
-        part3D->PokeMatrix(nullptr);
-      }
-    });
+  ::ForEachOccluderPart(renderer, prop, add);
 }
 
 // When what a prop draws was last modified. The redraw time of an actor covers the first input of
@@ -192,6 +219,11 @@ vtkMTimeType GetOccluderMTime(vtkProp* prop)
   {
     ::ForEachPart(
       prop, [&](vtkProp* part, vtkMatrix4x4*) { time = std::max(time, ::GetOccluderMTime(part)); });
+    // The assembly gives its keys to its parts as it draws them, which can be modified in place.
+    if (vtkInformation* keys = prop->GetPropertyKeys())
+    {
+      time = std::max(time, keys->GetMTime());
+    }
     return std::max(time, prop->GetMTime());
   }
   auto* actor = vtkActor::SafeDownCast(prop);
@@ -496,24 +528,20 @@ bool vtkWebGPUShadowMaps::IsOccluder(vtkWebGPURenderer* renderer, vtkProp* prop)
     return false;
   }
   vtkInformation* keys = prop->GetPropertyKeys();
-  const bool hasKey = keys && keys->Has(vtkProp::SHADOW_OCCLUDER());
   if (::IsAssembly(prop))
   {
-    // An assembly draws each of its parts on its own: it casts shadows when one of them does.
-    if (hasKey && keys->Get(vtkProp::SHADOW_OCCLUDER()) == 0)
+    // An assembly draws each of its parts on its own, with the keys of the assembly: it casts
+    // shadows when one of them does.
+    if (keys && keys->Has(vtkProp::SHADOW_OCCLUDER()) && keys->Get(vtkProp::SHADOW_OCCLUDER()) == 0)
     {
       return false;
     }
     bool casts = false;
-    ::ForEachPart(prop,
-      [&](vtkProp* part, vtkMatrix4x4*) { casts = casts || ::IsPartOccluder(renderer, part); });
+    ::ForEachPart(prop, [&](vtkProp* part, vtkMatrix4x4*)
+      { casts = casts || ::IsPartOccluder(renderer, part, keys); });
     return casts;
   }
-  if (hasKey)
-  {
-    return keys->Get(vtkProp::SHADOW_OCCLUDER()) != 0 && ::IsPartOccluder(renderer, prop, true);
-  }
-  return ::IsPartOccluder(renderer, prop);
+  return ::IsPartOccluder(renderer, prop, keys);
 }
 
 //------------------------------------------------------------------------------
@@ -745,9 +773,12 @@ bool vtkWebGPUShadowMaps::NeedsDrawing(vtkWebGPURenderer* renderer) const
     return true;
   }
   // A compute pipeline can change the geometry of the occluders on the device, which no time
-  // stamp tells: draw the maps in every frame while the renderer has one.
+  // stamp tells: draw the maps in every frame while the renderer has one, from the frame it is
+  // added in, before it is set up.
   if (!renderer->GetSetupPreRenderComputePipelines().empty() ||
-    !renderer->GetSetupPostRenderComputePipelines().empty())
+    !renderer->GetSetupPostRenderComputePipelines().empty() ||
+    !renderer->NotSetupPreRenderComputePipelines.empty() ||
+    !renderer->NotSetupPostRenderComputePipelines.empty())
   {
     return true;
   }
@@ -915,7 +946,17 @@ void vtkWebGPUShadowMaps::DrawMaps(vtkWebGPURenderer* renderer)
       renderer->WGPURenderEncoder, 0, 0, this->Resolution, this->Resolution);
     for (auto* occluder : this->Occluders)
     {
-      occluder->RenderOpaqueGeometry(renderer);
+      // The parts of an assembly that draw no depth into the maps are left out of their bounds,
+      // so they are not drawn either.
+      if (::IsAssembly(occluder))
+      {
+        ::ForEachOccluderPart(
+          renderer, occluder, [&](vtkProp* part) { part->RenderOpaqueGeometry(renderer); });
+      }
+      else
+      {
+        occluder->RenderOpaqueGeometry(renderer);
+      }
     }
     wgpuRenderPassEncoderEnd(renderer->WGPURenderEncoder);
     vtkWebGPU::ReleaseAndNull(renderer->WGPURenderEncoder, wgpuRenderPassEncoderRelease);

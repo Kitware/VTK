@@ -107,6 +107,16 @@ props are drawn with the pipelines of their mappers, in a render pass whose colo
 attachments have the formats of those of the renderer and are never read, and with a scene bind
 group that takes its transforms from the camera of the light. A prop that the camera of the
 renderer does not see is synchronized first, as it still casts its shadow on what the camera sees.
+`vtkWebGPUShadowMaps::IsOccluder()` decides which props cast shadows. An assembly is drawn part by
+part, with its keys and its matrices, so its parts that draw no depth are neither drawn nor
+fitted.
+
+Three limits remain. The camera of a light is fitted in world coordinates, but the props are lit in
+view coordinates, through the model transform of the camera: a transform that scales one axis much
+more than the others can widen the cone of a spot light beyond what a map in world coordinates
+covers. The fragment offset described below is sized in world units too, so it does not follow a
+transform that scales. And the fit uses the bounds that the props report on the host, which
+geometry moved by a compute pipeline can leave.
 
 | Data | Producer | GPU resource | Bound at |
 |------|----------|--------------|----------|
