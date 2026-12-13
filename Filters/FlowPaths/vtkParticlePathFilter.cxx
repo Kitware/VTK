@@ -11,6 +11,7 @@
 #include "vtkObjectFactory.h"
 #include "vtkPointData.h"
 #include "vtkPolyData.h"
+#include "vtkSmartPointer.h"
 
 VTK_ABI_NAMESPACE_BEGIN
 vtkObjectFactoryNewMacro(vtkParticlePathFilter);
@@ -164,10 +165,16 @@ int vtkParticlePathFilter::Execute(
       }
     }
 
+    // Let's construct, for every other rank, a poly data with all the data needed to reconstruct
+    // the paths it requested. They are all built before receiving anything, since the received
+    // points go to the slots of the points we send.
+    std::vector<vtkSmartPointer<vtkPolyData>> sent(this->Controller->GetNumberOfProcesses());
     for (rank = 0; rank < this->Controller->GetNumberOfProcesses(); ++rank)
     {
-      // Let's construct a poly data to send with all the data needed to reconstruct the requested
-      // paths.
+      if (rank == myRank)
+      {
+        continue;
+      }
       const auto& sendList = sendLists[rank];
 
       vtkNew<vtkPolyData> ps;
@@ -179,17 +186,36 @@ int vtkParticlePathFilter::Execute(
       pd->CopyAllocate(this->Points->GetPointData(), sendList->GetNumberOfIds());
       pd->CopyData(this->Points->GetPointData(), sendList);
       ps->SetPoints(points);
-
-      this->Controller->Send(ps, rank, TAG);
+      sent[rank] = ps;
     }
 
     // We send points to other processes and receive new ones. The received points reuse the
     // slots of the points we sent, in UnusedIndices, before going at the end of Points.
+    //
+    // Sends are blocking, so we exchange with one rank at a time, in increasing rank order, the
+    // lower rank of each pair sending first. Every rank then goes through the pairs in the same
+    // order, so the exchange cannot deadlock. We never send to ourselves: we never ask ourselves
+    // for points, and some MPI implementations abort on a blocking send to oneself.
     for (rank = 0; rank < this->Controller->GetNumberOfProcesses(); ++rank)
     {
+      if (rank == myRank)
+      {
+        continue;
+      }
+
       // Receiving the polydata containing the paths we requested.
       vtkNew<vtkPolyData> ps;
-      this->Controller->Receive(ps, rank, TAG);
+      if (myRank < rank)
+      {
+        this->Controller->Send(sent[rank], rank, TAG);
+        this->Controller->Receive(ps, rank, TAG);
+      }
+      else
+      {
+        this->Controller->Receive(ps, rank, TAG);
+        this->Controller->Send(sent[rank], rank, TAG);
+      }
+      sent[rank] = nullptr;
 
       if (!ps->GetNumberOfPoints())
       {
