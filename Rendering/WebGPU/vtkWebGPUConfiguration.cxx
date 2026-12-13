@@ -691,6 +691,11 @@ void vtkWebGPUConfiguration::DeferBufferRelease(WGPUBuffer buffer)
 //------------------------------------------------------------------------------
 void vtkWebGPUConfiguration::ProcessEvents()
 {
+  if (!vtkWebGPUConfigurationInternals::Instance)
+  {
+    // Without an instance (WebGPU could not be loaded) there are no events.
+    return;
+  }
 #if defined(__EMSCRIPTEN__)
   wgpuInstanceProcessEvents(vtkWebGPUConfigurationInternals::Instance);
   if (emscripten_has_asyncify())

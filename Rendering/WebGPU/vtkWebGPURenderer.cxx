@@ -773,6 +773,12 @@ void vtkWebGPURenderer::ClearBackground(vtkWebGPUTexture* texture)
 void vtkWebGPURenderer::DeviceRender()
 {
   vtkDebugMacro(<< __func__);
+  auto* webgpuWindow = vtkWebGPURenderWindow::SafeDownCast(this->RenderWindow);
+  if (webgpuWindow == nullptr || webgpuWindow->GetDevice() == nullptr)
+  {
+    // The window has reported why it has no device; there is nothing to render with.
+    return;
+  }
 
   // Rendering preparation (camera update, light update, ...) may already have been done by an
   // occlusion culling compute pass (or something else) when pre-rendering some props to fill the z
