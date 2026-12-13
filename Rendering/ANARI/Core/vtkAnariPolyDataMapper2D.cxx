@@ -382,11 +382,11 @@ void vtkAnariPolyDataMapper2D::RenderOverlay(vtkViewport* viewport, vtkActor2D* 
   // odd width along integer coordinates, the common case) fills the pixels
   // below and left of it, as OpenGL does: nudge it that way off the tie.
   const float halfWidth = 0.5f * std::max(1.f, property->GetLineWidth());
-  constexpr float nudge = 1.f / 256.f;
   cellId = ForEachCell(input->GetLines(), cellId,
     [canvas, &verts, halfWidth, &pointOrCellColor](
       vtkIdType cell, vtkIdType n, const vtkIdType* ids)
     {
+      constexpr float nudge = 1.f / 256.f;
       for (vtkIdType i = 0; i + 1 < n; ++i)
       {
         const Vertex p{ verts[ids[i]].X - nudge, verts[ids[i]].Y - nudge };
