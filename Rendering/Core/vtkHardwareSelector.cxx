@@ -343,6 +343,11 @@ bool vtkHardwareSelector::CaptureBuffers()
   }
 
   vtkRenderWindow* rwin = this->Renderer->GetRenderWindow();
+  if (rwin->GetNeverRendered())
+  {
+    // The graphics context and the window's buffers are created by its first render.
+    rwin->Render();
+  }
   rwin->MakeCurrent();
 
   int rgba[4];

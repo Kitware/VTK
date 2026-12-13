@@ -63,6 +63,11 @@ bool vtkWebGPUHardwareSelector::CaptureBuffers()
   if (auto* wgpuRenderWindow =
         vtkWebGPURenderWindow::SafeDownCast(this->Renderer->GetRenderWindow()))
   {
+    if (wgpuRenderWindow->GetNeverRendered())
+    {
+      // The device and the window's textures are created by its first render.
+      wgpuRenderWindow->Render();
+    }
     this->BeginSelection();
     if (this->FieldAssociation == vtkDataObject::FIELD_ASSOCIATION_POINTS)
     {
