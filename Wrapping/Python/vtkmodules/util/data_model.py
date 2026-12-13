@@ -5,6 +5,8 @@ to VTK datasets. See examples at bottom.
 import sys
 from contextlib import suppress
 from vtkmodules.vtkCommonCore import (
+    VTK_TYPE_INT32,
+    VTK_TYPE_INT64,
     vtkPoints,
     vtkAbstractArray,
     vtkDataArray,
@@ -881,12 +883,61 @@ class ImageData(DataSet, vtkImageData):
         vtkImageData.__init__(self, **kwargs)
 
 
+def _polydata_cells(name, min_size):
+    native = getattr(vtkPolyData, name)
+
+    def set_cells(mesh, value):
+        if value is not None and not isinstance(value, vtkCellArray):
+            value = _regular_cell_array(value, min_size, name)
+        native.__set__(mesh, value)
+
+    return property(native.__get__, set_cells,
+                    doc=f"Get the vtkCellArray or assign {name} as a rectangular integer table.")
+
+
+def _regular_cell_array(value, min_size, name):
+    if not NUMPY_AVAILABLE:
+        raise TypeError(f"{name}: array input requires NumPy or an explicit vtkCellArray")
+    try:
+        table = numpy.asarray(value)
+    except ValueError as error:
+        raise ValueError(f"{name}: use a vtkCellArray for mixed-size cells") from error
+    if table.ndim != 2 or table.shape[1] < min_size:
+        raise ValueError(f"{name}: expected a 2-D table with at least {min_size} point IDs per row")
+    if table.dtype.kind not in "iu":
+        raise TypeError(f"{name}: point IDs must be integers")
+    if table.size and table.dtype.kind == "i" and table.min() < 0:
+        raise ValueError(f"{name}: point IDs must be nonnegative")
+
+    # Both point IDs and the final implicit offset must fit the storage type.
+    dtype = numpy_support.get_numpy_array_type(numpy_support.VTK_ID_TYPE)
+    limit = numpy.iinfo(dtype).max
+    if table.size > limit or (table.size and not numpy.can_cast(table.dtype, dtype)
+                              and int(table.max()) > limit):
+        raise OverflowError(f"{name}: connectivity exceeds the vtkIdType range")
+    if numpy.can_cast(table.dtype, numpy.int32) and table.size <= numpy.iinfo(numpy.int32).max:
+        dtype = numpy.int32
+    ids = numpy.ascontiguousarray(table, dtype=dtype).reshape(-1)
+    cells = vtkCellArray()
+    vtk_type = VTK_TYPE_INT32 if ids.dtype.itemsize == 4 else VTK_TYPE_INT64
+    if not cells.SetData(table.shape[1], numpy_support.numpy_to_vtk(ids, array_type=vtk_type)):
+        raise ValueError(f"{name}: VTK could not store the connectivity")
+    return cells
+
+
 @vtkPolyData.override
 class PolyData(PointSet, vtkPolyData):
     """Python-friendly ``vtkPolyData`` with numpy access.
 
-    Adds ``point_data``, ``cell_data``, and ``points`` properties.
+    Each row of a rectangular integer table defines one cell, for example
+    ``vtkPolyData(points=points, polys=[[0, 1, 2], [1, 3, 2]])``.
+    Use a vtkCellArray with explicit offsets for mixed-size cells.
     """
+    verts = _polydata_cells("verts", 1)
+    lines = _polydata_cells("lines", 2)
+    polys = _polydata_cells("polys", 3)
+    strips = _polydata_cells("strips", 3)
+
     def __init__(self, *args, **kwargs) -> None:
         PointSet.__init__(self, *args, **kwargs)
         vtkPolyData.__init__(self, **kwargs)

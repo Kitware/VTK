@@ -62,6 +62,45 @@ class TestCellArrayConstructor(Testing.vtkTest):
         self.assertEqual(repr(ca), "vtkCellArray(3 cells)")
 
 
+class TestPolyDataConnectivity(Testing.vtkTest):
+    def test_constructor_and_assignment(self):
+        for name, width in (("verts", 1), ("lines", 2), ("polys", 3), ("polys", 4), ("strips", 5)):
+            with self.subTest(name=name, width=width):
+                ids = np.arange(2 * width, dtype=np.int32).reshape(2, width)
+                mesh = vtkPolyData(points=np.zeros((ids.size, 3)), **{name: ids})
+                cells = getattr(mesh, name)
+                self.assertIsInstance(cells, vtkCellArray)
+                self.assertTrue(cells.IsStorageFixedSize32Bit())
+                self.assertEqual([cells.GetOffset(i) for i in range(3)], [0, width, 2 * width])
+                self.assertTrue(np.shares_memory(np.asarray(cells.GetConnectivityArray()), ids))
+                setattr(mesh, name, ids[::-1].tolist())
+                np.testing.assert_array_equal(getattr(mesh, name).GetConnectivityArray(), ids[::-1].ravel())
+                setattr(mesh, name, None)
+                self.assertEqual(mesh.GetNumberOfCells(), 0)
+
+    def test_conversions_and_mixed_cells(self):
+        for ids in (np.arange(12, dtype=np.int64).reshape(4, 3)[::2],
+                    np.arange(6, dtype=">u4").reshape(2, 3),
+                    np.empty((0, 3), dtype=np.int32)):
+            cells = vtkPolyData(polys=ids).GetPolys()
+            self.assertTrue(cells.IsStorageFixedSize())
+            np.testing.assert_array_equal(cells.GetConnectivityArray(), ids.ravel())
+        mixed = vtkCellArray(offsets=[0, 3, 7], connectivity=[0, 1, 2, 1, 2, 3, 4])
+        self.assertIs(vtkPolyData(polys=mixed).polys, mixed)
+
+    def test_invalid_assignment_preserves_cells(self):
+        mesh = vtkPolyData(polys=[[0, 1, 2]])
+        saved = mesh.polys
+        for ids, error in (([0, 1, 2], ValueError), ([[0, 1]], ValueError),
+                           ([[0, 1, 2], [0, 1, 2, 3]], ValueError),
+                           ([[0.0, 1.0, 2.0]], TypeError), ([[True] * 3], TypeError),
+                           ([[0, -1, 2]], ValueError),
+                           (np.array([[0, 1, 2**63]], dtype=np.uint64), OverflowError)):
+            with self.subTest(ids=ids), self.assertRaises(error):
+                mesh.polys = ids
+            self.assertIs(mesh.polys, saved)
+
+
 class TestPointsConstructor(Testing.vtkTest):
     def test_empty_constructor(self):
         pts = vtkPoints()
@@ -179,4 +218,5 @@ class TestDataSetPointsSetter(Testing.vtkTest):
 if __name__ == "__main__":
     Testing.main([(TestCellArrayConstructor, "test"),
                    (TestPointsConstructor, "test"),
+                   (TestPolyDataConnectivity, "test"),
                    (TestDataSetPointsSetter, "test")])
