@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
 // SPDX-License-Identifier: BSD-3-Clause
 
-// The rendering backends implement vtkCameraPass, vtkClearRGBPass and vtkToneMappingPass. Checks
+// The rendering backends implement vtkCameraPass, vtkClearRGBPass, vtkToneMappingPass,
+// vtkShadowMapPass and vtkShadowMapBakerPass. Checks
 // that the passes created through the object factory render without warning, and that a subclass
 // deriving from a core class directly warns once that it renders nothing.
 
@@ -18,6 +19,8 @@
 #include "vtkRenderWindow.h"
 #include "vtkRenderer.h"
 #include "vtkSequencePass.h"
+#include "vtkShadowMapBakerPass.h"
+#include "vtkShadowMapPass.h"
 #include "vtkSphereSource.h"
 #include "vtkTestErrorObserver.h"
 #include "vtkToneMappingPass.h"
@@ -43,6 +46,22 @@ public:
   vtkTypeMacro(DirectClearRGBPass, vtkClearRGBPass);
 };
 vtkStandardNewMacro(DirectClearRGBPass);
+
+class DirectShadowMapBakerPass : public vtkShadowMapBakerPass
+{
+public:
+  static DirectShadowMapBakerPass* New();
+  vtkTypeMacro(DirectShadowMapBakerPass, vtkShadowMapBakerPass);
+};
+vtkStandardNewMacro(DirectShadowMapBakerPass);
+
+class DirectShadowMapPass : public vtkShadowMapPass
+{
+public:
+  static DirectShadowMapPass* New();
+  vtkTypeMacro(DirectShadowMapPass, vtkShadowMapPass);
+};
+vtkStandardNewMacro(DirectShadowMapPass);
 
 class DirectToneMappingPass : public vtkToneMappingPass
 {
@@ -141,7 +160,28 @@ int TestRenderPassMissingBackend(int, char*[])
   toneMapping->AddObserver(vtkCommand::WarningEvent, toneMappingObserver);
   renderWindow->Render();
 
+  // A shadow map pass and its baker render without warning too.
+  vtkNew<vtkShadowMapPass> shadows;
+  vtkNew<vtkTest::ErrorObserver> shadowsObserver;
+  vtkNew<vtkTest::ErrorObserver> bakerObserver;
+  shadows->AddObserver(vtkCommand::WarningEvent, shadowsObserver);
+  shadows->GetShadowMapBakerPass()->AddObserver(vtkCommand::WarningEvent, bakerObserver);
+  vtkNew<vtkRenderPassCollection> shadowPasses;
+  shadowPasses->AddItem(shadows->GetShadowMapBakerPass());
+  shadowPasses->AddItem(shadows);
+  vtkNew<vtkSequencePass> shadowSequence;
+  shadowSequence->SetPasses(shadowPasses);
+  vtkNew<vtkCameraPass> shadowCamera;
+  shadowCamera->SetDelegatePass(shadowSequence);
+  renderer->SetPass(shadowCamera);
+  renderWindow->Render();
+  renderer->SetPass(toneMapping);
+
   bool success = IsBackendImplementation(clear, "vtkClearRGBPass");
+  success &= IsBackendImplementation(shadows, "vtkShadowMapPass");
+  success &= IsBackendImplementation(shadows->GetShadowMapBakerPass(), "vtkShadowMapBakerPass");
+  success &= HasNoWarning(shadowsObserver, "vtkShadowMapPass");
+  success &= HasNoWarning(bakerObserver, "vtkShadowMapBakerPass");
   success &= IsBackendImplementation(camera, "vtkCameraPass");
   success &= IsBackendImplementation(toneMapping, "vtkToneMappingPass");
   success &= HasNoWarning(clearObserver, "vtkClearRGBPass");
@@ -153,6 +193,9 @@ int TestRenderPassMissingBackend(int, char*[])
   success &= WarnsOnce<DirectClearRGBPass>(renderer, "vtkClearRGBPass", "vtkOpenGLClearRGBPass");
   success &=
     WarnsOnce<DirectToneMappingPass>(renderer, "vtkToneMappingPass", "vtkOpenGLToneMappingPass");
+  success &= WarnsOnce<DirectShadowMapBakerPass>(
+    renderer, "vtkShadowMapBakerPass", "vtkOpenGLShadowMapBakerPass");
+  success &= WarnsOnce<DirectShadowMapPass>(renderer, "vtkShadowMapPass", "vtkOpenGLShadowMapPass");
 
   return success ? EXIT_SUCCESS : EXIT_FAILURE;
 }

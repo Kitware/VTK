@@ -14,5 +14,5 @@ Force the shadow map camera to use a 1:1 ratio to avoid shadow map distortions.
 `OpaqueSequence` protected member have been removed.
 `ShadowMaps`, `LightCameras`, `CompositeZPass` and `FrameBufferObject` in `vtkShadowMapBakerPass` protected members are now private.
 `vtkShadowMapBakerPass::GetNeedUpdate()` and `vtkShadowMapBakerPass::SetUpToDate()` functions are now private.
-`vtkShadowMapBakerPass::GetShadowMaps()` and `vtkShadowMapBakerPass::GetLightCameras()` return a reference instead of a pointer now and are documented as public API.
+`GetShadowMaps()` and `GetLightCameras()` return a reference instead of a pointer now and are documented as public API. They moved to `vtkOpenGLShadowMapBakerPass`, see `shadow-map-passes-core.md`.
 `vtkShadowMapBakerPass::LightCreatesShadow()` is now static and public.

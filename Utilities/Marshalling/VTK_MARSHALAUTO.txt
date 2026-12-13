@@ -769,6 +769,8 @@ Rendering/Core/vtkResizingWindowToImageFilter.h
 Rendering/Core/vtkScenePicker.h
 Rendering/Core/vtkSelectVisiblePoints.h
 Rendering/Core/vtkSequencePass.h
+Rendering/Core/vtkShadowMapBakerPass.h
+Rendering/Core/vtkShadowMapPass.h
 Rendering/Core/vtkSkybox.h
 Rendering/Core/vtkSSAAPass.h
 Rendering/Core/vtkStereoCompositor.h
@@ -855,6 +857,8 @@ Rendering/OpenGL2/vtkOpenGLRenderer.h
 Rendering/OpenGL2/vtkOpenGLRenderPass.h
 Rendering/OpenGL2/vtkOpenGLRenderWindow.h
 Rendering/OpenGL2/vtkOpenGLShaderProperty.h
+Rendering/OpenGL2/vtkOpenGLShadowMapBakerPass.h
+Rendering/OpenGL2/vtkOpenGLShadowMapPass.h
 Rendering/OpenGL2/vtkOpenGLSkybox.h
 Rendering/OpenGL2/vtkOpenGLSphereMapper.h
 Rendering/OpenGL2/vtkOpenGLSSAAPass.h
@@ -875,8 +879,6 @@ Rendering/OpenGL2/vtkPBRIrradianceTexture.h
 Rendering/OpenGL2/vtkPBRLUTTexture.h
 Rendering/OpenGL2/vtkPBRPrefilterTexture.h
 Rendering/OpenGL2/vtkPointFillPass.h
-Rendering/OpenGL2/vtkShadowMapBakerPass.h
-Rendering/OpenGL2/vtkShadowMapPass.h
 Rendering/OpenGL2/vtkSimpleMotionBlurPass.h
 Rendering/OpenGL2/vtkSobelGradientMagnitudePass.h
 Rendering/OpenGL2/vtkSSAOPass.h
@@ -937,6 +939,8 @@ Rendering/WebGPU/vtkWebGPURenderTextureDeviceResource.h
 Rendering/WebGPU/vtkWebGPURenderWindow.h
 Rendering/WebGPU/vtkWebGPUShaderDatabase.h
 Rendering/WebGPU/vtkWebGPUShaderProperty.h
+Rendering/WebGPU/vtkWebGPUShadowMapBakerPass.h
+Rendering/WebGPU/vtkWebGPUShadowMapPass.h
 Rendering/WebGPU/vtkWebGPUSkybox.h
 Rendering/WebGPU/vtkWebGPUSSAAPass.h
 Rendering/WebGPU/vtkWebGPUSurfaceLIC.h

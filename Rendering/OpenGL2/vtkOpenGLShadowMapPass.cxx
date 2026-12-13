@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include "vtkShadowMapPass.h"
+#include "vtkOpenGLShadowMapPass.h"
+#include "Private/vtkOpenGLShaderHooksForwarder.h"
 #include "vtkObjectFactory.h"
 
 #include "vtkAbstractTransform.h" // for helper classes stack and concatenation
@@ -10,28 +11,24 @@
 #include "vtkImplicitSum.h"
 #include "vtkInformation.h"
 #include "vtkInformationIntegerKey.h"
-#include "vtkInformationObjectBaseKey.h"
 #include "vtkLight.h"
 #include "vtkLightCollection.h"
-#include "vtkLightsPass.h"
 #include "vtkMath.h"
 #include "vtkMatrixToLinearTransform.h"
 #include "vtkNew.h"
-#include "vtkOpaquePass.h"
 #include "vtkOpenGLCamera.h"
 #include "vtkOpenGLError.h"
 #include "vtkOpenGLFramebufferObject.h"
 #include "vtkOpenGLPolyDataMapper.h"
 #include "vtkOpenGLRenderWindow.h"
 #include "vtkOpenGLRenderer.h"
+#include "vtkOpenGLShadowMapBakerPass.h"
+#include "vtkOverrideAttribute.h"
 #include "vtkPerspectiveTransform.h"
 #include "vtkProp.h"
 #include "vtkProperty.h"
-#include "vtkRenderPassCollection.h"
 #include "vtkRenderState.h"
-#include "vtkSequencePass.h"
 #include "vtkShaderProgram.h"
-#include "vtkShadowMapBakerPass.h"
 #include "vtkTextureObject.h"
 #include "vtkTextureUnitManager.h"
 #include "vtkTransform.h"
@@ -49,90 +46,109 @@
 // #define DONT_DUPLICATE_LIGHTS
 
 VTK_ABI_NAMESPACE_BEGIN
-vtkStandardNewMacro(vtkShadowMapPass);
-vtkCxxSetObjectMacro(vtkShadowMapPass, ShadowMapBakerPass, vtkShadowMapBakerPass);
-vtkCxxSetObjectMacro(vtkShadowMapPass, DelegatePass, vtkRenderPass);
-
-vtkInformationKeyMacro(vtkShadowMapPass, ShadowMapPass, ObjectBase);
+vtkStandardNewMacro(vtkOpenGLShadowMapPass);
 
 //------------------------------------------------------------------------------
-vtkInformationIntegerKey* vtkShadowMapPass::RECEIVER()
+vtkOverrideAttribute* vtkOpenGLShadowMapPass::CreateOverrideAttributes()
 {
-  return vtkProp::SHADOW_RECEIVER();
+  auto* renderingBackendAttribute =
+    vtkOverrideAttribute::CreateAttributeChain("RenderingBackend", "OpenGL", nullptr);
+  return renderingBackendAttribute;
 }
 
 //------------------------------------------------------------------------------
-vtkShadowMapPass::vtkShadowMapPass()
+vtkOpenGLShadowMapPass::vtkOpenGLShadowMapPass()
+  : ShaderHooks(vtkSmartPointer<vtkOpenGLShaderHooksForwarder>::New())
 {
-  this->ShadowMapBakerPass = nullptr;
-
-  vtkNew<vtkSequencePass> seqP;
-  vtkNew<vtkLightsPass> lightP;
-  vtkNew<vtkOpaquePass> opaqueP;
-  vtkNew<vtkRenderPassCollection> rpc;
-  rpc->AddItem(lightP);
-  rpc->AddItem(opaqueP);
-  seqP->SetPasses(rpc);
-
-  this->DelegatePass = nullptr;
-  this->SetDelegatePass(seqP);
-
-  vtkNew<vtkShadowMapBakerPass> bp;
-  this->ShadowMapBakerPass = nullptr;
-  this->SetShadowMapBakerPass(bp);
-}
-
-//------------------------------------------------------------------------------
-vtkShadowMapPass::~vtkShadowMapPass()
-{
-  if (this->ShadowMapBakerPass != nullptr)
+  // The baker of this backend, whatever the object factory prefers.
+  vtkNew<vtkOpenGLShadowMapBakerPass> baker;
+  this->SetShadowMapBakerPass(baker);
+  this->ShaderHooks->PreReplace = [this](std::string& vertexShader, std::string& geometryShader,
+                                    std::string& fragmentShader, vtkAbstractMapper* mapper,
+                                    vtkProp* prop)
   {
-    this->ShadowMapBakerPass->Delete();
-  }
-  if (this->DelegatePass != nullptr)
+    return this->PreReplaceShaderValues(vertexShader, geometryShader, fragmentShader, mapper, prop);
+  };
+  this->ShaderHooks->PostReplace = [this](std::string& vertexShader, std::string& geometryShader,
+                                     std::string& fragmentShader, vtkAbstractMapper* mapper,
+                                     vtkProp* prop)
   {
-    this->DelegatePass->Delete();
+    return this->PostReplaceShaderValues(
+      vertexShader, geometryShader, fragmentShader, mapper, prop);
+  };
+  this->ShaderHooks->Parameters = [this](vtkShaderProgram* program, vtkAbstractMapper* mapper,
+                                    vtkProp* prop, vtkOpenGLVertexArrayObject* vao)
+  { return this->SetShaderParameters(program, mapper, prop, vao); };
+  this->ShaderHooks->StageTime = [this]() { return this->GetShaderStageMTime(); };
+}
+
+//------------------------------------------------------------------------------
+vtkMTimeType vtkOpenGLShadowMapPass::GetShaderStageMTime()
+{
+  return 0;
+}
+
+//------------------------------------------------------------------------------
+void vtkOpenGLShadowMapPass::SetActiveDrawBuffers(unsigned int count)
+{
+  // As vtkSetMacro did when this class was a vtkOpenGLRenderPass.
+  if (this->ShaderHooks->GetActiveDrawBuffers() != count)
+  {
+    this->ShaderHooks->SetActiveDrawBuffers(count);
+    this->Modified();
   }
 }
 
 //------------------------------------------------------------------------------
-void vtkShadowMapPass::PrintSelf(ostream& os, vtkIndent indent)
+unsigned int vtkOpenGLShadowMapPass::GetActiveDrawBuffers()
+{
+  return this->ShaderHooks->GetActiveDrawBuffers();
+}
+
+//------------------------------------------------------------------------------
+vtkOpenGLShadowMapPass::~vtkOpenGLShadowMapPass()
+{
+  // The props may still hold the helper.
+  this->ShaderHooks->Clear();
+}
+
+//------------------------------------------------------------------------------
+void vtkOpenGLShadowMapPass::PrintSelf(ostream& os, vtkIndent indent)
 {
   this->Superclass::PrintSelf(os, indent);
-
-  os << indent << "ShadowMapBakerPass: ";
-  if (this->ShadowMapBakerPass != nullptr)
-  {
-    this->ShadowMapBakerPass->PrintSelf(os, indent);
-  }
-  else
-  {
-    os << "(none)" << endl;
-  }
-  os << indent << "DelegatePass: ";
-  if (this->DelegatePass != nullptr)
-  {
-    this->DelegatePass->PrintSelf(os, indent);
-  }
-  else
-  {
-    os << "(none)" << endl;
-  }
 }
 
 //------------------------------------------------------------------------------
 // Description:
 // Perform rendering according to a render state \p s.
 // \pre s_exists: s!=0
-void vtkShadowMapPass::Render(const vtkRenderState* s)
+void vtkOpenGLShadowMapPass::Render(const vtkRenderState* s)
 {
   assert("pre: s_exists" && s != nullptr);
 
-  vtkOpenGLClearErrorMacro();
-
   this->NumberOfRenderedProps = 0;
 
-  vtkOpenGLRenderer* r = static_cast<vtkOpenGLRenderer*>(s->GetRenderer());
+  // Before any OpenGL call: without a vtkOpenGLRenderer, there may be no OpenGL context.
+  vtkOpenGLRenderer* r = vtkOpenGLRenderer::SafeDownCast(s->GetRenderer());
+  auto* baker = vtkOpenGLShadowMapBakerPass::SafeDownCast(this->ShadowMapBakerPass);
+  if ((r == nullptr || (this->ShadowMapBakerPass != nullptr && baker == nullptr)) &&
+    !this->WarnedAboutRenderer)
+  {
+    vtkWarningMacro(<< "No shadows are drawn: vtkOpenGLShadowMapPass needs a vtkOpenGLRenderer "
+                       "and a vtkOpenGLShadowMapBakerPass. Create the passes with "
+                       "vtkShadowMapPass::New() to get those of the rendering backend in use.");
+    this->WarnedAboutRenderer = true;
+  }
+  if (r == nullptr)
+  {
+    if (this->DelegatePass != nullptr)
+    {
+      this->DelegatePass->Render(s);
+      this->NumberOfRenderedProps += this->DelegatePass->GetNumberOfRenderedProps();
+    }
+    return;
+  }
+  vtkOpenGLClearErrorMacro();
   vtkOpenGLCamera* cam = static_cast<vtkOpenGLCamera*>(r->GetActiveCamera());
 
   if (this->ShadowMapBakerPass != nullptr && this->DelegatePass != nullptr)
@@ -141,7 +157,7 @@ void vtkShadowMapPass::Render(const vtkRenderState* s)
     this->ShadowAttenuation.clear();
     this->ShadowParallel.clear();
 
-    if (!this->ShadowMapBakerPass->GetHasShadows())
+    if (baker == nullptr || !baker->GetHasShadows())
     {
       this->DelegatePass->Render(s);
       this->NumberOfRenderedProps += this->DelegatePass->GetNumberOfRenderedProps();
@@ -163,8 +179,7 @@ void vtkShadowMapPass::Render(const vtkRenderState* s)
       this->ShadowTextureUnits[lightIndex] = -1;
       if (vtkShadowMapBakerPass::LightCreatesShadow(light))
       {
-        vtkTextureObject* map =
-          this->ShadowMapBakerPass->GetShadowMaps()[static_cast<size_t>(shadowingLightIndex)];
+        vtkTextureObject* map = baker->GetShadowMaps()[static_cast<size_t>(shadowingLightIndex)];
         // activate the texture map
         map->Activate();
         this->ShadowTextureUnits[lightIndex] = map->GetTextureUnit();
@@ -202,8 +217,7 @@ void vtkShadowMapPass::Render(const vtkRenderState* s)
     {
       if (this->ShadowTextureUnits[lightIndex] >= 0)
       {
-        vtkCamera* lightCamera =
-          this->ShadowMapBakerPass->GetLightCameras()[static_cast<size_t>(shadowingLightIndex)];
+        vtkCamera* lightCamera = baker->GetLightCameras()[static_cast<size_t>(shadowingLightIndex)];
         transform->Push();
         transform->Concatenate(lightCamera->GetProjectionTransformObject(1, -1, 1));
         transform->Concatenate(lightCamera->GetViewTransformObject());
@@ -226,7 +240,7 @@ void vtkShadowMapPass::Render(const vtkRenderState* s)
     this->BuildShaderCode();
 
     // Setup property keys for actors:
-    this->PreRender(s);
+    this->ShaderHooks->Register(s);
 
     // render with shadows
     // note this time we use the list of props after culling.
@@ -240,15 +254,14 @@ void vtkShadowMapPass::Render(const vtkRenderState* s)
     {
       if (vtkShadowMapBakerPass::LightCreatesShadow(light))
       {
-        vtkTextureObject* map =
-          this->ShadowMapBakerPass->GetShadowMaps()[static_cast<size_t>(shadowingLightIndex)];
+        vtkTextureObject* map = baker->GetShadowMaps()[static_cast<size_t>(shadowingLightIndex)];
         // activate the texture map
         map->Deactivate();
         shadowingLightIndex++;
       }
     }
 
-    this->PostRender(s);
+    this->ShaderHooks->Unregister(s);
   }
   else
   {
@@ -259,10 +272,11 @@ void vtkShadowMapPass::Render(const vtkRenderState* s)
 }
 
 //------------------------------------------------------------------------------
-bool vtkShadowMapPass::SetShaderParameters(vtkShaderProgram* program, vtkAbstractMapper* mapper,
-  vtkProp* prop, vtkOpenGLVertexArrayObject* vtkNotUsed(VAO))
+bool vtkOpenGLShadowMapPass::SetShaderParameters(vtkShaderProgram* program,
+  vtkAbstractMapper* mapper, vtkProp* prop, vtkOpenGLVertexArrayObject* vtkNotUsed(VAO))
 {
-  if (!vtkShadowMapPass::IsReceiver(mapper, prop))
+  auto* baker = vtkOpenGLShadowMapBakerPass::SafeDownCast(this->ShadowMapBakerPass);
+  if (baker == nullptr || !vtkOpenGLShadowMapPass::IsReceiver(mapper, prop))
   {
     return true;
   }
@@ -275,7 +289,7 @@ bool vtkShadowMapPass::SetShaderParameters(vtkShaderProgram* program, vtkAbstrac
   std::ostringstream toString;
 
   // We have to use the same exponential constant that was used when baking.
-  program->SetUniformf("depthC", this->ShadowMapBakerPass->GetExponentialConstant());
+  program->SetUniformf("depthC", baker->GetExponentialConstant());
   for (size_t i = 0; i < numLights; i++)
   {
     if (this->ShadowTextureUnits[i] >= 0)
@@ -297,8 +311,7 @@ bool vtkShadowMapPass::SetShaderParameters(vtkShaderProgram* program, vtkAbstrac
       program->SetUniformi(
         std::string("shadowParallel" + toString.str()).c_str(), this->ShadowParallel[i]);
 
-      vtkCamera* lightCamera =
-        this->ShadowMapBakerPass->GetLightCameras()[static_cast<size_t>(numSMT)];
+      vtkCamera* lightCamera = baker->GetLightCameras()[static_cast<size_t>(numSMT)];
       double* crange = lightCamera->GetClippingRange();
       program->SetUniformf(std::string("shadowNearZ" + toString.str()).c_str(), crange[0]);
       program->SetUniformf(std::string("shadowFarZ" + toString.str()).c_str(), crange[1]);
@@ -311,10 +324,10 @@ bool vtkShadowMapPass::SetShaderParameters(vtkShaderProgram* program, vtkAbstrac
 }
 
 //------------------------------------------------------------------------------
-bool vtkShadowMapPass::PreReplaceShaderValues(
+bool vtkOpenGLShadowMapPass::PreReplaceShaderValues(
   std::string&, std::string&, std::string& fragmentShader, vtkAbstractMapper* mapper, vtkProp* prop)
 {
-  if (!vtkShadowMapPass::IsReceiver(mapper, prop))
+  if (!vtkOpenGLShadowMapPass::IsReceiver(mapper, prop))
   {
     return true;
   }
@@ -331,10 +344,10 @@ bool vtkShadowMapPass::PreReplaceShaderValues(
 }
 
 //------------------------------------------------------------------------------
-bool vtkShadowMapPass::PostReplaceShaderValues(
+bool vtkOpenGLShadowMapPass::PostReplaceShaderValues(
   std::string&, std::string&, std::string& fragmentShader, vtkAbstractMapper* mapper, vtkProp* prop)
 {
-  if (!vtkShadowMapPass::IsReceiver(mapper, prop))
+  if (!vtkOpenGLShadowMapPass::IsReceiver(mapper, prop))
   {
     return true;
   }
@@ -381,7 +394,7 @@ bool vtkShadowMapPass::PostReplaceShaderValues(
 }
 
 //------------------------------------------------------------------------------
-void vtkShadowMapPass::BuildShaderCode()
+void vtkOpenGLShadowMapPass::BuildShaderCode()
 {
   size_t numLights = this->ShadowTextureUnits.size();
 
@@ -495,21 +508,7 @@ void vtkShadowMapPass::BuildShaderCode()
 }
 
 //------------------------------------------------------------------------------
-// Description:
-// Release graphics resources and ask components to release their own
-// resources.
-// \pre w_exists: w!=0
-void vtkShadowMapPass::ReleaseGraphicsResources(vtkWindow* w)
-{
-  assert("pre: w_exists" && w != nullptr);
-  if (this->ShadowMapBakerPass != nullptr)
-  {
-    this->ShadowMapBakerPass->ReleaseGraphicsResources(w);
-  }
-}
-
-//------------------------------------------------------------------------------
-bool vtkShadowMapPass::IsReceiver(vtkAbstractMapper* mapper, vtkProp* prop)
+bool vtkOpenGLShadowMapPass::IsReceiver(vtkAbstractMapper* mapper, vtkProp* prop)
 {
   if (!prop->GetVisibility())
   {

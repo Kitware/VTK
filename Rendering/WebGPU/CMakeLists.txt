@@ -83,6 +83,8 @@ set(classes
   vtkWebGPUTexture
   vtkWebGPUTextureDeviceResource
   vtkWebGPUTextureView
+  vtkWebGPUShadowMapBakerPass
+  vtkWebGPUShadowMapPass
   vtkWebGPUToneMappingPass
   vtkWebGPUUniforms
   vtkWebGPUContextDevice2D
@@ -193,6 +195,8 @@ set(webgpu_overrides
   # NI: TextActor3D
   # NI: TextMapper
   Texture
+  ShadowMapBakerPass
+  ShadowMapPass
   ToneMappingPass)
 
 unset(wgsl_shader_sources)

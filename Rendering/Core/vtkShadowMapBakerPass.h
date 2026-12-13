@@ -4,17 +4,22 @@
  * @class   vtkShadowMapBakerPass
  * @brief   Implement a builder of shadow map pass.
  *
- * Bake a list of shadow maps, once per spot light.
- * It work in conjunction with the vtkShadowMapPass, which uses the
+ * Bake a list of shadow maps, once per light that casts shadows.
+ * It works in conjunction with the vtkShadowMapPass, which uses the
  * shadow maps for rendering the opaque geometry (a technique to render hard
  * shadows in hardware).
+ *
+ * The rendering backends implement this pass: vtkShadowMapBakerPass::New() returns
+ * vtkOpenGLShadowMapBakerPass or vtkWebGPUShadowMapBakerPass, depending on the backend in use.
+ * They differ in how they store and filter the maps: OpenGL bakes exponential shadow maps,
+ * which ExponentialConstant tunes, and WebGPU depth maps, which it filters with a percentage
+ * closer filter. The WebGPU renderer draws its maps itself, with the props that cast shadows, so
+ * vtkWebGPUShadowMapBakerPass does not use its DelegatePass, nor a CompositeZPass.
  *
  * This pass expects an initialized depth buffer and color buffer.
  * Initialized buffers means they have been cleared with farthest z-value and
  * background color/gradient/transparent color.
  * An opaque pass may have been performed right after the initialization.
- *
- *
  *
  * Its delegate is usually set to a vtkOpaquePass.
  *
@@ -23,35 +28,39 @@
  * (depth map from the light point of view) by rendering the opaque objects
  *
  * @sa
- * vtkRenderPass, vtkOpaquePass, vtkShadowMapPass
+ * vtkRenderPass, vtkOpaquePass, vtkShadowMapPass, vtkRenderer::SetUseShadows()
  */
 
 #ifndef vtkShadowMapBakerPass_h
 #define vtkShadowMapBakerPass_h
 
-#include "vtkOpenGLRenderPass.h"
-#include "vtkRenderingOpenGL2Module.h" // For export macro
-#include "vtkSmartPointer.h"           // for ivars
-#include "vtkWrappingHints.h"          // For VTK_MARSHALAUTO
-#include <vector>                      // STL Header
+#include "vtkDeprecation.h" // For VTK_DEPRECATED_IN_9_8_0
+#include "vtkRenderPass.h"
+#include "vtkRenderingCoreModule.h" // For export macro
+#include "vtkSmartPointer.h"        // for ivars
+#include "vtkWrappingHints.h"       // For VTK_MARSHALAUTO
+
+#include <string> // For std::string
 
 VTK_ABI_NAMESPACE_BEGIN
-class vtkOpenGLRenderWindow;
+class vtkAbstractMapper;
+class vtkOpenGLVertexArrayObject;
+class vtkProp;
+class vtkShaderProgram;
 class vtkInformationIntegerKey;
-class vtkCamera;
+class vtkInformationObjectBaseVectorKey;
 class vtkLight;
-class vtkOpenGLFramebufferObject;
-class vtkTextureObject;
 
-class VTKRENDERINGOPENGL2_EXPORT VTK_MARSHALAUTO vtkShadowMapBakerPass : public vtkOpenGLRenderPass
+class VTKRENDERINGCORE_EXPORT VTK_MARSHALAUTO vtkShadowMapBakerPass : public vtkRenderPass
 {
 public:
   static vtkShadowMapBakerPass* New();
-  vtkTypeMacro(vtkShadowMapBakerPass, vtkOpenGLRenderPass);
+  vtkTypeMacro(vtkShadowMapBakerPass, vtkRenderPass);
   void PrintSelf(ostream& os, vtkIndent indent) override;
 
   /**
    * Perform rendering according to a render state \p s.
+   * The rendering backends implement it. This one draws nothing, and warns once.
    * \pre s_exists: s!=0
    */
   void Render(const vtkRenderState* s) override;
@@ -66,7 +75,6 @@ public:
   ///@{
   VTK_DEPRECATED_IN_9_8_0("Useless GetDelegatePass() instead.")
   virtual vtkRenderPass* GetOpaqueSequence() { return this->GetDelegatePass(); }
-
   VTK_DEPRECATED_IN_9_8_0("Useless SetDelegatePass() instead.")
   virtual void SetOpaqueSequence(vtkRenderPass* opaqueSequence)
   {
@@ -90,7 +98,7 @@ public:
    * Delegate for compositing of the shadow maps across processors.
    * If it is NULL, there is no z compositing.
    * It is usually set to a vtkCompositeZPass (Parallel package).
-   * Initial value is a NULL pointer.
+   * Initial value is a NULL pointer. The WebGPU backend does not composite its shadow maps.
    */
   vtkGetObjectMacro(CompositeZPass, vtkRenderPass);
   virtual void SetCompositeZPass(vtkRenderPass* compositeZPass);
@@ -99,7 +107,7 @@ public:
   ///@{
   /**
    * Set/Get the number of pixels in each dimension of the shadow maps
-   * (shadow maps are square). Initial value is 256. The greater the better.
+   * (shadow maps are square). Initial value is 1024. The greater the better.
    * Resolution does not have to be a power-of-two value.
    */
   vtkSetMacro(Resolution, unsigned int);
@@ -118,6 +126,8 @@ public:
    * small will lead to "light leaking" (where shadows get attenuated away from
    * the light source). Larger values will cause shadows near the light to
    * disappear.
+   *
+   * Only the OpenGL backend bakes exponential shadow maps. The WebGPU backend ignores it.
    */
   vtkSetMacro(ExponentialConstant, float);
   vtkGetMacro(ExponentialConstant, float);
@@ -126,7 +136,6 @@ public:
   /**
    * INTERNAL USE ONLY.
    * Internally used by vtkShadowMapBakerPass and vtkShadowMapPass.
-
    * Tell if there is at least one shadow.
    * Initial value is false.
    */
@@ -157,20 +166,43 @@ public:
    */
   static vtkInformationIntegerKey* CAST_SHADOWS();
 
+  ///@{
   /**
-   * Give access to the baked shadow maps.
-   * Textures contain exponential depth values.
+   * Shader hooks and draw buffers of vtkOpenGLRenderPass, from which this class derived before it
+   * moved to RenderingCore. The OpenGL implementation implements them; this class does nothing.
    */
-  std::vector<vtkSmartPointer<vtkTextureObject>>& GetShadowMaps();
+  VTK_DEPRECATED_IN_9_8_0("Use the hooks of the OpenGL implementation of the pass instead.")
+  VTK_WRAPEXCLUDE virtual bool PreReplaceShaderValues(std::string& vertexShader,
+    std::string& geometryShader, std::string& fragmentShader, vtkAbstractMapper* mapper,
+    vtkProp* prop);
+  VTK_DEPRECATED_IN_9_8_0("Use the hooks of the OpenGL implementation of the pass instead.")
+  VTK_WRAPEXCLUDE virtual bool PostReplaceShaderValues(std::string& vertexShader,
+    std::string& geometryShader, std::string& fragmentShader, vtkAbstractMapper* mapper,
+    vtkProp* prop);
+  VTK_DEPRECATED_IN_9_8_0("Use the hooks of the OpenGL implementation of the pass instead.")
+  VTK_WRAPEXCLUDE virtual bool SetShaderParameters(vtkShaderProgram* program,
+    vtkAbstractMapper* mapper, vtkProp* prop, vtkOpenGLVertexArrayObject* VAO = nullptr);
+  VTK_DEPRECATED_IN_9_8_0("Use the hooks of the OpenGL implementation of the pass instead.")
+  VTK_WRAPEXCLUDE virtual vtkMTimeType GetShaderStageMTime();
+  VTK_DEPRECATED_IN_9_8_0("Use the OpenGL implementation of the pass instead.")
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_IS_INTERNAL)
+  virtual void SetActiveDrawBuffers(unsigned int count);
+  VTK_DEPRECATED_IN_9_8_0("Use the OpenGL implementation of the pass instead.")
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_IS_INTERNAL)
+  virtual unsigned int GetActiveDrawBuffers();
+  ///@}
 
   /**
-   * Give access to the cameras built from the lights.
+   * The vtkOpenGLRenderPass::RenderPasses() key, which this class had as a vtkOpenGLRenderPass.
+   * Null when RenderingOpenGL2 is not loaded.
    */
-  std::vector<vtkSmartPointer<vtkCamera>>& GetLightCameras();
+  VTK_DEPRECATED_IN_9_8_0("Use vtkOpenGLRenderPass::RenderPasses() instead.")
+  static vtkInformationObjectBaseVectorKey* RenderPasses();
 
 protected:
   /**
-   * Default constructor. DelegatetPass is set to NULL.
+   * Default constructor. The delegate renders the lights and the opaque geometry through a
+   * camera pass.
    */
   vtkShadowMapBakerPass();
 
@@ -179,66 +211,18 @@ protected:
    */
   ~vtkShadowMapBakerPass() override;
 
-  // vtkOpenGLRenderPass virtuals:
-  bool PreReplaceShaderValues(std::string& vertexShader, std::string& geometryShader,
-    std::string& fragmentShader, vtkAbstractMapper* mapper, vtkProp* prop) override;
-  bool SetShaderParameters(vtkShaderProgram* program, vtkAbstractMapper* mapper, vtkProp* prop,
-    vtkOpenGLVertexArrayObject* VAO = nullptr) override;
-
-  /**
-   * Helper method to compute the mNearest point in a given direction.
-   * To be called several times, with initialized = false the first time.
-   * v: point
-   * pt: origin of the direction
-   * dir: direction
-   */
-  void PointNearFar(
-    double* v, double* pt, double* dir, double& mNear, double& mFar, bool initialized);
-
-  /**
-   * Compute the min/max of the projection of a box in a given direction.
-   * bb: bounding box
-   * pt: origin of the direction
-   * dir: direction
-   */
-  void BoxNearFar(double* bb, double* pt, double* dir, double& mNear, double& mFar);
-
-  /**
-   * Build a camera from spot light parameters.
-   * \pre light_exists: light!=0
-   * \pre lcamera_exists: lcamera!=0
-   */
-  void BuildCameraLight(vtkLight* light, double* boundingBox, vtkCamera* lcamera);
-
-  /**
-   * Check if shadow mapping is supported by the current OpenGL context.
-   * \pre w_exists: w!=0
-   */
-  void CheckSupport(vtkOpenGLRenderWindow* w);
-
-  unsigned int Resolution;
+  vtkSmartPointer<vtkRenderPass> DelegatePass;
+  vtkSmartPointer<vtkRenderPass> CompositeZPass;
+  unsigned int Resolution = 1024;
   float ExponentialConstant{ 11.0f };
-
-  bool HasShadows;
-
-  vtkTimeStamp LastRenderTime;
-  bool NeedUpdate;
-  size_t CurrentLightIndex;
+  bool HasShadows = false;
 
 private:
   vtkShadowMapBakerPass(const vtkShadowMapBakerPass&) = delete;
   void operator=(const vtkShadowMapBakerPass&) = delete;
 
-  static bool IsOccluder(vtkProp* prop);
-
-  bool GetNeedUpdate();
-  void SetUpToDate();
-
-  vtkSmartPointer<vtkRenderPass> DelegatePass;
-  vtkSmartPointer<vtkRenderPass> CompositeZPass;
-  vtkSmartPointer<vtkOpenGLFramebufferObject> FrameBufferObject;
-  std::vector<vtkSmartPointer<vtkTextureObject>> ShadowMaps;
-  std::vector<vtkSmartPointer<vtkCamera>> LightCameras;
+  // VTK_DEPRECATED_IN_9_8_0 Remove with the warning in Render().
+  bool WarnedAboutMissingImplementation = false; // Warn once, not on every frame
 };
 
 VTK_ABI_NAMESPACE_END

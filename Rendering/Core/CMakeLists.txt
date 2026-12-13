@@ -111,6 +111,8 @@ set(classes
   vtkSelectVisiblePoints
   vtkSequencePass
   vtkShaderProperty
+  vtkShadowMapBakerPass
+  vtkShadowMapPass
   vtkSkybox
   vtkSSAAPass
   vtkStereoCompositor

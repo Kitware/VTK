@@ -21,6 +21,9 @@ wide. `vtkLight::SetShadowAttenuation()` tells how much of the light a shadow re
   are as sharp.
 - Image based lighting is not shadowed.
 
+`vtkShadowMapPass` and `vtkShadowMapBakerPass` draw the same shadows in a chain of render passes,
+see `shadow-map-passes-core.md`.
+
 The shadows differ from those of the OpenGL backend, whose `vtkShadowMapPass` filters exponential
 shadow maps: those let light through where a prop is close to the surface it shadows.
 

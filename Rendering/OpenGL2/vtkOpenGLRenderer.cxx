@@ -29,6 +29,7 @@
 #include "vtkOpenGLRenderUtilities.h"
 #include "vtkOpenGLRenderWindow.h"
 #include "vtkOpenGLShaderCache.h"
+#include "vtkOpenGLShadowMapPass.h"
 #include "vtkOpenGLSkybox.h"
 #include "vtkOpenGLState.h"
 #include "vtkOrderIndependentTranslucentPass.h"
@@ -47,7 +48,6 @@
 #include "vtkShaderProgram.h"
 #include "vtkShaderProperty.h"
 #include "vtkShadowMapBakerPass.h"
-#include "vtkShadowMapPass.h"
 #include "vtkSphericalHarmonics.h"
 #include "vtkTable.h"
 #include "vtkTexture.h"
@@ -506,7 +506,7 @@ int vtkOpenGLRenderer::UpdateGeometry(vtkFrameBufferObjectBase* fbo)
 
     if (!this->ShadowMapPass)
     {
-      this->ShadowMapPass = vtkShadowMapPass::New();
+      this->ShadowMapPass = vtkOpenGLShadowMapPass::New();
     }
     vtkRenderState s(this);
     s.SetPropArrayAndCount(this->PropArray.data(), static_cast<int>(this->PropArray.size()));

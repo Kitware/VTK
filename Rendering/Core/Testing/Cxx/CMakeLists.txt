@@ -174,6 +174,7 @@ set(cxx_tests
   TestSSAAPass.cxx
   TestScalarModeToggle.cxx,NO_DATA
   TestSelectVisiblePoints.cxx,NO_VALID
+  TestShadowMapPassChain.cxx,NO_DATA,NO_VALID
   TestSkyboxBlur.cxx
   TestSkyboxBlurLayers.cxx,NO_DATA,NO_VALID
   TestSkyboxBlurToggle.cxx,NO_VALID

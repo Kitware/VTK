@@ -1246,6 +1246,7 @@ void vtkWebGPURenderer::ResolveImageProcessingStages(
 //------------------------------------------------------------------------------
 void vtkWebGPURenderer::ConfigurePasses()
 {
+  this->RequestedShadowMapResolution = 0;
   this->ImageProcessingStages.clear();
   this->BackgroundImageProcessingStages.clear();
   this->DeepFramebufferSize[0] = 0;

@@ -512,13 +512,13 @@ bool vtkGLSLModLight::ReplaceShaderValues(vtkOpenGLRenderer* renderer, std::stri
         {
           oss << "    df = max(0.0, dot(normalizedNormalVCVSOutput, -lightDirectionVC" << i
               << "));\n"
-                 // if you change the next line also change vtkShadowMapPass
+                 // if you change the next line also change vtkOpenGLShadowMapPass
                  "  diffuse += (df * lightColor"
               << i << ");\n"
               << "  sf = sign(df)*pow(max(1e-5, dot( reflect(lightDirectionVC" << i
               << ", normalizedNormalVCVSOutput), normalize(-vertexVC.xyz))), "
                  "power_specular);\n"
-                 // if you change the next line also change vtkShadowMapPass
+                 // if you change the next line also change vtkOpenGLShadowMapPass
                  "  specular += (sf * lightColor"
               << i << ");\n";
         }
@@ -672,13 +672,13 @@ bool vtkGLSLModLight::ReplaceShaderValues(vtkOpenGLRenderer* renderer, std::stri
                  "      }\n"
               << "    df = max(0.0,attenuation*dot(normalizedNormalVCVSOutput, "
                  "-vertLightDirectionVC));\n"
-                 // if you change the next line also change vtkShadowMapPass
+                 // if you change the next line also change vtkOpenGLShadowMapPass
                  "    diffuse += (df * lightColor"
               << i
               << ");\n"
                  "    sf = sign(df)*attenuation*pow( max(1e-5, dot( reflect(vertLightDirectionVC, "
                  "normalizedNormalVCVSOutput), normalize(-vertexVC.xyz))), power_specular);\n"
-                 // if you change the next line also change vtkShadowMapPass
+                 // if you change the next line also change vtkOpenGLShadowMapPass
                  "      specular += (sf * lightColor"
               << i << ");\n";
         }

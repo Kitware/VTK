@@ -281,7 +281,7 @@ bool vtkWebGPUShadowMaps::Configure(vtkWebGPURenderer* renderer)
 {
   const bool wasActive = this->Active;
   this->Active = false;
-  if (renderer->GetUseShadows())
+  if (renderer->GetUseShadows() || renderer->RequestedShadowMapResolution > 0)
   {
     bool castsShadows = false;
     for (auto* light : vtk::Range(renderer->GetLights()))
@@ -389,8 +389,11 @@ bool vtkWebGPUShadowMaps::Allocate(vtkWebGPURenderer* renderer)
 
   if (layers > 0)
   {
-    const auto resolution =
-      static_cast<std::uint32_t>(std::max(1, renderer->GetShadowMapResolution()));
+    // A render pass that asks for shadow maps sets their resolution.
+    const int requested = renderer->RequestedShadowMapResolution > 0
+      ? renderer->RequestedShadowMapResolution
+      : renderer->GetShadowMapResolution();
+    const auto resolution = static_cast<std::uint32_t>(std::clamp(requested, 1, 8192));
     const bool resized = this->Resolution != resolution;
     if (!this->Maps || resized || this->Layers != layers || this->DepthFormat != depthFormat)
     {

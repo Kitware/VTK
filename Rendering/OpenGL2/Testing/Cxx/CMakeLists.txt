@@ -63,6 +63,8 @@ vtk_add_test_cxx(vtkRenderingOpenGL2CxxTests tests
   TestNormalMappingWithEdges.cxx
   TestOffscreenRenderingResize.cxx
   TestOpenGLFXAAFilter.cxx,NO_DATA,NO_VALID,NO_OUTPUT,NO_SERDES
+  TestOpenGLShadowMapPassOtherRenderer.cxx,NO_DATA,NO_VALID,NO_SERDES
+  TestOpenGLShadowMapPassSubclass.cxx,NO_DATA,NO_VALID,NO_SERDES
   TestOutlineGlowPass.cxx
   TestOrderIndependentTranslucentPass.cxx
   TestPanoramicProjectionPass.cxx,NO_DATA

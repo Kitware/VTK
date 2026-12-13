@@ -29,6 +29,8 @@
 #include "vtkRenderer.h"
 #include "vtkSelection.h"
 #include "vtkSequencePass.h"
+#include "vtkShadowMapBakerPass.h"
+#include "vtkShadowMapPass.h"
 #include "vtkSmartPointer.h"
 #include "vtkToneMappingPass.h"
 #include "vtkUnsignedCharArray.h"
@@ -357,6 +359,24 @@ int TestShadowMaps(int, char*[])
   toneMapping->ReleaseGraphicsResources(window);
   renderer->SetPass(nullptr);
   check("Without the tone mapping pass", lit);
+
+  // A shadow map pass asks for shadows itself, without UseShadows and without its baker in the
+  // chain, which the WebGPU renderer does not need.
+  renderer->UseShadowsOff();
+  vtkNew<vtkShadowMapPass> shadowPass;
+  vtkNew<vtkCameraPass> shadowCamera;
+  shadowCamera->SetDelegatePass(shadowPass);
+  renderer->SetPass(shadowCamera);
+  check("Shadow map pass alone", lit);
+  shadowPass->GetShadowMapBakerPass()->SetResolution(128);
+  check("Shadow map pass alone, 128 texels", lit);
+  renderer->SetPass(nullptr);
+  if (std::abs(shadowed() - lit) > 3.0)
+  {
+    std::cerr << "The shadows remain without the shadow map pass." << std::endl;
+    success = false;
+  }
+  shadowPass->ReleaseGraphicsResources(window);
 
   return success ? EXIT_SUCCESS : EXIT_FAILURE;
 }

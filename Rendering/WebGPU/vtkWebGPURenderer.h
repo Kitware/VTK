@@ -13,6 +13,7 @@
 #include "vtkWrappingHints.h"         // For VTK_MARSHALAUTO
 #include "vtk_wgpu.h"                 // for webgpu C API
 
+#include <algorithm>     // for std::max
 #include <memory>        // for std::unique_ptr
 #include <string>        // for the Slang errors already reported
 #include <unordered_set> // for the set of actors rendered last frame
@@ -454,6 +455,9 @@ private:
   friend class vtkWebGPUPolyDataMapper;
   // Draws the shadow maps with the props and the scene bind group of the renderer.
   friend class vtkWebGPUShadowMaps;
+  // Request the shadow maps while the passes are configured.
+  friend class vtkWebGPUShadowMapBakerPass;
+  friend class vtkWebGPUShadowMapPass;
 
   /**
    * Returns true when the image based lighting textures are ready to be bound.
@@ -474,6 +478,15 @@ private:
    * shadows and a prop occludes it.
    */
   bool HasShadows() const;
+
+  /**
+   * Draw shadow maps of the given resolution in this frame, as UseShadows does. A render pass
+   * calls it while the passes are configured; the largest resolution requested wins.
+   */
+  void RequestShadowMaps(int resolution)
+  {
+    this->RequestedShadowMapResolution = std::max(this->RequestedShadowMapResolution, resolution);
+  }
 
   vtkWebGPURenderer(const vtkWebGPURenderer&) = delete;
   void operator=(const vtkWebGPURenderer&) = delete;
@@ -634,6 +647,8 @@ private:
   std::unique_ptr<vtkWebGPUShadowMaps> ShadowMaps;
   bool LastHasShadows = false;
   int ShadowMapResolution = 1024;
+  // Requested by the render passes of this frame, 0 when none did.
+  int RequestedShadowMapResolution = 0;
   std::vector<vtkWebGPUImageProcessingStage*> ImageProcessingStages;
   // Blurs the background prop, which is only set when SkyboxBlurEnabled is true.
   vtkSmartPointer<vtkHexagonalBokehBlurPass> BackgroundPass;

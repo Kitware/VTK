@@ -69,6 +69,8 @@ set(classes
   vtkOpenGLSSAAPass
   vtkOpenGLShaderCache
   vtkOpenGLShaderProperty
+  vtkOpenGLShadowMapBakerPass
+  vtkOpenGLShadowMapPass
   vtkOpenGLSkybox
   vtkOpenGLSphereMapper
   vtkOpenGLState
@@ -99,8 +101,6 @@ set(classes
   vtkSSAOPass
   vtkShader
   vtkShaderProgram
-  vtkShadowMapBakerPass
-  vtkShadowMapPass
   vtkSimpleMotionBlurPass
   vtkSobelGradientMagnitudePass
   vtkStencilMaskPass
@@ -131,7 +131,8 @@ endif ()
 
 set(sources)
 set(private_headers
-  "Private/vtkOpenGLBatchedLabeledDataMapperInternals.h")
+  "Private/vtkOpenGLBatchedLabeledDataMapperInternals.h"
+  "Private/vtkOpenGLShaderHooksForwarder.h")
 set(private_sources
   "Private/vtkOpenGLBatchedLabeledDataMapperInternals.cxx")
 
@@ -253,6 +254,8 @@ set(opengl_overrides
   Property
   SSAAPass
   ShaderProperty
+  ShadowMapBakerPass
+  ShadowMapPass
   Uniforms
   Renderer
   RenderTimerLog
