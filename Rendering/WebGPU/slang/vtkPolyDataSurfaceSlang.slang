@@ -157,7 +157,7 @@ struct ClippingPlanes
 [vk::binding(0, 0)] ConstantBuffer<SceneTransform> scene_transform;
 [vk::binding(1, 0)] ByteAddressBuffer              scene_lights;
 #ifdef VTK_SHADOWS
-// One entry per light of scene_lights. See wgsl/SceneShadows.wgsl.
+// See wgsl/SceneShadows.wgsl.
 struct SceneShadow
 {
     float4x4 view_to_shadow;
@@ -169,7 +169,12 @@ struct SceneShadow
     uint     perspective;
     float2   padding;
 };
-[vk::binding(11, 0)] StructuredBuffer<SceneShadow> scene_shadows;
+// One entry per light of scene_lights, for the first 64 lights (vtkWebGPUShadowMaps).
+struct SceneShadows
+{
+    SceneShadow values[64];
+};
+[vk::binding(11, 0)] ConstantBuffer<SceneShadows> scene_shadows;
 [vk::binding(12, 0)] DepthTexture2DArray           scene_shadow_maps;
 [vk::binding(13, 0)] SamplerComparisonState        scene_shadow_sampler;
 
@@ -186,11 +191,9 @@ bool sceneShadowVisibility(uint light_id, float3 position_vc, float3 normal_vc,
 {
     shadow_coord = float3(0.f);
     visibility   = 1.f;
-    uint count, stride;
-    scene_shadows.GetDimensions(count, stride);
-    if (light_id >= count)
+    if (light_id >= 64u)
         return false;
-    SceneShadow shadow = scene_shadows[light_id];
+    SceneShadow shadow = scene_shadows.values[light_id];
     if (shadow.layer < 0)
         return false;
     float distance = mul(shadow.view_to_shadow, float4(position_vc, 1.f)).w;

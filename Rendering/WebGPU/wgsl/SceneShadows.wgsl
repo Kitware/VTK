@@ -26,9 +26,9 @@ struct SceneShadow {
 }
 
 //-------------------------------------------------------------------
-// One entry per light of SceneLights.
+// One entry per light of SceneLights, for the first 64 lights (vtkWebGPUShadowMaps).
 struct SceneShadows {
-  values: array<SceneShadow>
+  values: array<SceneShadow, 64>
 }
 
 //-------------------------------------------------------------------
@@ -45,7 +45,7 @@ fn sceneShadowCompare(base_uv: vec2<f32>, u: f32, v: f32, shadow: SceneShadow, d
 fn sceneShadowVisibility(light_id: u32, position_vc: vec3<f32>, normal_vc: vec3<f32>,
   light_direction_vc: vec3<f32>) -> f32
 {
-  if (light_id >= arrayLength(&scene_shadows.values))
+  if (light_id >= 64u)
   {
     return 1.0;
   }
@@ -117,7 +117,7 @@ fn sceneShadowVisibility(light_id: u32, position_vc: vec3<f32>, normal_vc: vec3<
 fn sceneShadowFactor(light_id: u32, position_vc: vec3<f32>, normal_vc: vec3<f32>,
   light_direction_vc: vec3<f32>) -> f32
 {
-  if (light_id >= arrayLength(&scene_shadows.values))
+  if (light_id >= 64u)
   {
     return 1.0;
   }

@@ -93,6 +93,16 @@ struct PBRShaderFeatures
   int DebugView = vtkWebGPURenderer::PBR_DEBUG_VIEW_NONE;
 };
 
+// Whether the shaders of a prop look the shadow maps of its renderer up. A prop that does not
+// receive shadows keeps the shaders it has without them.
+bool ReceivesShadows(bool rendererHasShadows, vtkProp* prop)
+{
+  // An unlit prop has no light to shadow.
+  auto* actor = vtkActor::SafeDownCast(prop);
+  return rendererHasShadows && vtkWebGPUShadowMaps::IsReceiver(prop) &&
+    (actor == nullptr || actor->GetProperty()->GetLighting());
+}
+
 std::string BuildPBRLightingSource(const PBRShaderFeatures& features)
 {
   std::ostringstream code;
@@ -346,7 +356,13 @@ std::string BuildPBRLightingSource(const PBRShaderFeatures& features)
   if (features.Shadows)
   {
     code << R"(
-      if (receivesShadows(actor.render_options.flags_2))
+      // A lone headlight lights every point from the position of the camera, as in the OpenGL
+      // backend, and not along the view direction that its shadow map is drawn along. Nothing
+      // hides that position from a point that a perspective camera sees; with a parallel
+      // projection, it casts no shadows either.
+      let lights_from_camera = scene_lights.count == 1u &&
+        light.light_type == VTK_LIGHT_TYPE_HEADLIGHT;
+      if (receivesShadows(actor.render_options.flags_2) && !lights_from_camera)
       {
         attenuation *= sceneShadowFactor(i, vertex.position_VC.xyz, surface.normal, L);
       }
@@ -689,7 +705,15 @@ vtkTypeUInt32 vtkWebGPUPolyDataMapper::GetShadingFeatures(vtkActor* actor, vtkRe
   if (auto* wgpuRenderer = vtkWebGPURenderer::SafeDownCast(renderer))
   {
     features |= wgpuRenderer->HasImageBasedLighting() ? 0x4u : 0u;
+    // The layout of every pipeline changes with the shadows, the shaders of the receivers too.
     features |= wgpuRenderer->HasShadows() ? 0x10u : 0u;
+    if (::ReceivesShadows(wgpuRenderer->HasShadows(), actor))
+    {
+      // LightsPrimitives() reads the sphere and tube flags when the shaders are built.
+      features |= 1u << 28;
+      features |= property->GetRenderPointsAsSpheres() ? (1u << 29) : 0u;
+      features |= property->GetRenderLinesAsTubes() ? (1u << 30) : 0u;
+    }
     features |= static_cast<vtkTypeUInt32>(wgpuRenderer->GetPBRDebugView()) << 16;
   }
   if (property->GetInterpolation() == VTK_PBR)
@@ -3085,8 +3109,6 @@ bool vtkWebGPUPolyDataMapper::PrepareSlangShaders(vtkWebGPUActor* wgpuActor, vtk
   vtkWebGPUSlangInternals::Parameters parameters;
   bool enabled = false;
   std::string error, customizationError;
-  auto* wgpuRenderer = vtkWebGPURenderer::SafeDownCast(renderer);
-  const bool hasShadows = wgpuRenderer && wgpuRenderer->HasShadows();
   if (vtkWebGPUSlangInternals::IsRequested(shaderProperty) &&
     wgpuActor->GetProperty()->GetInterpolation() == VTK_PBR)
   {
@@ -3097,28 +3119,15 @@ bool vtkWebGPUPolyDataMapper::PrepareSlangShaders(vtkWebGPUActor* wgpuActor, vtk
       vtkWarningMacro(<< "Slang shading: " << error << "; using the WGSL shaders.");
     }
   }
-  else if (vtkWebGPUSlangInternals::IsRequested(shaderProperty) && hasShadows &&
-    !vtkWebGPUSlangInternals::HasShadowHook())
-  {
-    error = "this SlangKit library has no shadow() hook, which the shadows of the renderer need";
-    if (error != this->SlangCompileError)
-    {
-      vtkWarningMacro(<< "Slang shading: " << error << "; using the WGSL shaders.");
-    }
-  }
   else if (vtkWebGPUSlangInternals::IsRequested(shaderProperty))
   {
     const auto program = SlangProgram(this->GetSlangProgramSource());
     vtkWebGPUSlangInternals::ReportIgnoredSpecializations(
       this, program, shaderProperty, this->SlangIgnoredSpecializations);
     std::string wgsl;
-    auto defines = this->GetSlangDefines(wgpuActor, GFX_PIPELINE_TRIANGLES);
-    if (hasShadows)
-    {
-      defines.emplace_back("VTK_SHADOWS", "1");
-    }
-    enabled = vtkWebGPUSlangInternals::Compile(program, shaderProperty, defines, wgsl, parameters,
-      error, std::string(), &customizationError);
+    enabled = vtkWebGPUSlangInternals::Compile(program, shaderProperty,
+      this->GetSlangDefines(wgpuActor, GFX_PIPELINE_TRIANGLES), wgsl, parameters, error,
+      std::string(), &customizationError);
     if (!enabled)
     {
       if (error != this->SlangCompileError)
@@ -3159,8 +3168,22 @@ bool vtkWebGPUPolyDataMapper::BuildSlangShaders(vtkWebGPURenderer* wgpuRenderer,
   {
     defines.emplace_back("VTK_POINT_SELECTION_DEPTH_PASS", "1");
   }
-  if (wgpuRenderer->HasShadows())
+  // Only the pipelines that light their primitives look the shadow maps up. The others, such as
+  // thin lines without normals, keep the Slang program whatever the SlangKit library.
+  if (::ReceivesShadows(wgpuRenderer->HasShadows(), wgpuActor) &&
+    this->LightsPrimitives(pipelineType, wgpuActor->GetProperty()))
   {
+    if (!vtkWebGPUSlangInternals::HasShadowHook())
+    {
+      if (!this->WarnedAboutShadowHook)
+      {
+        vtkWarningMacro(<< "Slang shading: this SlangKit library has no shadow() hook, which the "
+                           "shadows of the renderer need; using the WGSL shaders for the lit "
+                           "primitives.");
+        this->WarnedAboutShadowHook = true;
+      }
+      return false;
+    }
     defines.emplace_back("VTK_SHADOWS", "1");
   }
   auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(wgpuRenderer->GetRenderWindow());
@@ -3201,6 +3224,11 @@ bool vtkWebGPUPolyDataMapper::BuildSlangShaders(vtkWebGPURenderer* wgpuRenderer,
   {
     // The scene bind group layout gains the image based lighting entries; key the pipeline on it.
     wgsl += "\n// SceneBindGroupLayout with image based lighting\n";
+  }
+  if (wgpuRenderer->HasShadows())
+  {
+    // The scene bind group layout gains the shadow entries, whether this prop receives shadows.
+    wgsl += "\n// SceneBindGroupLayout with shadows\n";
   }
   return true;
 }
@@ -3504,7 +3532,7 @@ struct IBLParameters
     // Only the fragment shader looks the shadow maps up.
     codeStream << "@group(" << GROUP_RENDERER << ") @binding("
                << vtkWebGPUShadowMaps::ParametersBinding
-               << ") var<storage, read> scene_shadows: SceneShadows;\n";
+               << ") var<uniform> scene_shadows: SceneShadows;\n";
     codeStream << "@group(" << GROUP_RENDERER << ") @binding(" << vtkWebGPUShadowMaps::MapsBinding
                << ") var scene_shadow_maps: texture_depth_2d_array;\n";
     codeStream << "@group(" << GROUP_RENDERER << ") @binding("
@@ -5287,6 +5315,24 @@ const char* vtkWebGPUPolyDataMapper::GetPrimitiveLightingCondition(
 }
 
 //------------------------------------------------------------------------------
+bool vtkWebGPUPolyDataMapper::LightsPrimitives(
+  GraphicsPipelineType pipelineType, vtkProperty* property) const
+{
+  // The WGSL shaders read the sphere and tube flags at run time; the shading features of the
+  // shadows rebuild the pipelines when they change.
+  const std::string condition = this->GetPrimitiveLightingCondition(pipelineType, property);
+  if (condition == "true" || condition == "false")
+  {
+    return condition == "true";
+  }
+  if (condition.find("getRenderPointsAsSpheres") != std::string::npos)
+  {
+    return property->GetRenderPointsAsSpheres();
+  }
+  return property->GetRenderLinesAsTubes();
+}
+
+//------------------------------------------------------------------------------
 void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderLights(GraphicsPipelineType pipelineType,
   vtkWebGPURenderer* wgpuRenderer, vtkWebGPUActor* wgpuActor, std::string& fss)
 {
@@ -5295,7 +5341,7 @@ void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderLights(GraphicsPipelineType p
   {
     PBRShaderFeatures features;
     features.ImageBasedLighting = wgpuRenderer->HasImageBasedLighting();
-    features.Shadows = wgpuRenderer->HasShadows();
+    features.Shadows = ::ReceivesShadows(wgpuRenderer && wgpuRenderer->HasShadows(), wgpuActor);
     features.DebugView = wgpuRenderer->GetPBRDebugView();
     features.Tangents =
       this->HasPointAttributes[POINT_NORMALS] && this->HasPointAttributes[POINT_TANGENTS];
@@ -5415,12 +5461,12 @@ else
 )",
       /*all=*/true);
     vtkWebGPURenderPipelineCache::Substitute(fss, "//VTK::Shadows::Impl",
-      wgpuRenderer->HasShadows() ? R"(
+      ::ReceivesShadows(wgpuRenderer && wgpuRenderer->HasShadows(), wgpuActor) ? R"(
     if (receivesShadows(actor.render_options.flags_2))
     {
       light_color *= sceneShadowFactor(i, frag_position_vc, normal_VC, to_light);
     })"
-                                 : "",
+                                                                               : "",
       /*all=*/true);
     vtkWebGPURenderPipelineCache::Substitute(fss, "VTK_PRIMITIVE_LIGHTING", lighting, true);
   }

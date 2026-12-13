@@ -8,7 +8,11 @@
 #include "vtkActor.h"
 #include "vtkAlgorithm.h"
 #include "vtkAlgorithmOutput.h"
+#include "vtkAssembly.h"
+#include "vtkAssemblyNode.h"
+#include "vtkAssemblyPath.h"
 #include "vtkBoundingBox.h"
+#include "vtkCamera.h"
 #include "vtkCollectionRange.h"
 #include "vtkCompositeDataIterator.h"
 #include "vtkCompositeDataSet.h"
@@ -25,14 +29,21 @@
 #include "vtkPlaneCollection.h"
 #include "vtkProp.h"
 #include "vtkProp3D.h"
+#include "vtkPropAssembly.h"
 #include "vtkPropCollection.h"
+#include "vtkShaderProperty.h"
 #include "vtkSkybox.h"
+#include "vtkTexture.h"
+#include "vtkTransform.h"
+#include "vtkUniforms.h"
 #include "vtkWebGPUCamera.h"
 #include "vtkWebGPUConfiguration.h"
 #include "vtkWebGPURenderWindow.h"
 #include "vtkWebGPURenderer.h"
+#include "vtkWebGPUShaderProperty.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <unordered_set>
 
@@ -87,13 +98,139 @@ std::vector<vtkProp*> GetProps(vtkWebGPURenderer* renderer)
   return props;
 }
 
+bool IsAssembly(vtkProp* prop)
+{
+  return vtkAssembly::SafeDownCast(prop) != nullptr ||
+    vtkPropAssembly::SafeDownCast(prop) != nullptr;
+}
+
+// Call fn with each part that an assembly draws, and the matrix it places the part with.
+template <typename Function>
+void ForEachPart(vtkProp* assembly, Function fn)
+{
+  assembly->InitPathTraversal();
+  while (vtkAssemblyPath* path = assembly->GetNextPath())
+  {
+    vtkAssemblyNode* node = path->GetLastNode();
+    vtkProp* part = node ? node->GetViewProp() : nullptr;
+    if (part != nullptr && part != assembly)
+    {
+      fn(part, node->GetMatrix());
+    }
+  }
+}
+
+// Whether a prop that is not an assembly draws depth into the maps. With ignoreKey, the
+// SHADOW_OCCLUDER key of the prop has already been read.
+bool IsPartOccluder(vtkWebGPURenderer* renderer, vtkProp* prop, bool ignoreKey = false)
+{
+  // A prop of the overlay has no place in the scene, and a skybox is its background.
+  if (prop == nullptr || !prop->GetVisibility() || !vtkProp3D::SafeDownCast(prop) ||
+    vtkSkybox::SafeDownCast(prop))
+  {
+    return false;
+  }
+  vtkInformation* keys = prop->GetPropertyKeys();
+  if (!ignoreKey && keys && keys->Has(vtkProp::SHADOW_OCCLUDER()))
+  {
+    return keys->Get(vtkProp::SHADOW_OCCLUDER()) != 0;
+  }
+  // An actor with translucent geometry is drawn into the deep framebuffer, without depth, even
+  // where it is opaque: it would cast nothing, and only stretch the maps.
+  if (renderer != nullptr && renderer->GetUseDeepFramebufferTransparency() &&
+    vtkActor::SafeDownCast(prop) && prop->HasTranslucentPolygonalGeometry())
+  {
+    return false;
+  }
+  return prop->HasOpaqueGeometry();
+}
+
+// The bounds of what an occluder draws into the maps: for an assembly, those of the parts that
+// cast shadows, where the assembly places them.
+void AddOccluderBounds(vtkWebGPURenderer* renderer, vtkProp* prop, vtkBoundingBox& box)
+{
+  auto add = [&](vtkProp* part)
+  {
+    const double* bounds = part->GetBounds();
+    if (bounds && vtkMath::AreBoundsInitialized(bounds))
+    {
+      box.AddBounds(bounds);
+    }
+  };
+  if (!::IsAssembly(prop))
+  {
+    add(prop);
+    return;
+  }
+  ::ForEachPart(prop,
+    [&](vtkProp* part, vtkMatrix4x4* matrix)
+    {
+      if (!::IsPartOccluder(renderer, part))
+      {
+        return;
+      }
+      auto* part3D = vtkProp3D::SafeDownCast(part);
+      if (part3D && matrix)
+      {
+        part3D->PokeMatrix(matrix);
+      }
+      add(part);
+      if (part3D && matrix)
+      {
+        part3D->PokeMatrix(nullptr);
+      }
+    });
+}
+
 // When what a prop draws was last modified. The redraw time of an actor covers the first input of
 // its mapper, but neither its other inputs, like the source of a glyph mapper, nor its clipping
 // planes.
 vtkMTimeType GetOccluderMTime(vtkProp* prop)
 {
   vtkMTimeType time = prop->GetRedrawMTime();
+  if (::IsAssembly(prop))
+  {
+    ::ForEachPart(
+      prop, [&](vtkProp* part, vtkMatrix4x4*) { time = std::max(time, ::GetOccluderMTime(part)); });
+    return std::max(time, prop->GetMTime());
+  }
   auto* actor = vtkActor::SafeDownCast(prop);
+  // The keys of the prop select its shaders, and they can be modified in place.
+  if (vtkInformation* keys = prop->GetPropertyKeys())
+  {
+    time = std::max(time, keys->GetMTime());
+  }
+  // The shaders of the prop can move, clip or discard what it draws, with their textures too.
+  if (auto* wgpuProperty =
+        vtkWebGPUShaderProperty::SafeDownCast(actor ? actor->GetShaderProperty() : nullptr))
+  {
+    for (int i = 0; i < wgpuProperty->GetNumberOfSlangTextures(); ++i)
+    {
+      vtkTexture* texture = wgpuProperty->GetSlangTexture(wgpuProperty->GetNthSlangTextureName(i));
+      if (texture == nullptr)
+      {
+        continue;
+      }
+      time = std::max(time, texture->GetMTime());
+      if (vtkAlgorithm* producer = texture->GetInputAlgorithm())
+      {
+        producer->Update();
+      }
+      if (vtkDataObject* image = texture->GetInputDataObject(0, 0))
+      {
+        time = std::max(time, image->GetMTime());
+      }
+    }
+  }
+  if (vtkShaderProperty* shaderProperty = actor ? actor->GetShaderProperty() : nullptr)
+  {
+    time = std::max({ time, shaderProperty->GetMTime(), shaderProperty->GetShaderMTime() });
+    for (vtkUniforms* uniforms : { shaderProperty->GetFragmentCustomUniforms(),
+           shaderProperty->GetVertexCustomUniforms(), shaderProperty->GetGeometryCustomUniforms() })
+    {
+      time = std::max(time, uniforms ? uniforms->GetMTime() : 0);
+    }
+  }
   vtkAbstractMapper* mapper = actor ? actor->GetMapper() : nullptr;
   for (int port = 0; mapper && port < mapper->GetNumberOfInputPorts(); ++port)
   {
@@ -151,68 +288,174 @@ void ProjectBounds(const double bounds[6], const double origin[3], const double 
 }
 
 // Point the camera along the light, with a frustum that holds the bounds of the occluders.
-void FitLightCamera(
-  vtkLight* light, const double bounds[6], std::uint32_t resolution, vtkWebGPUCamera* camera)
+// The position and the direction of a light in world coordinates, as vtkWebGPULight lights the
+// scene with them: it applies the user light transform of the renderer to the lights that are
+// neither scene lights nor headlights, in view coordinates, to the position as a point and to the
+// direction as a normal.
+void GetLightGeometry(vtkRenderer* renderer, vtkLight* light, double position[3],
+  double direction[3], double& coneAngle)
 {
-  double position[3];
-  double focalPoint[3];
+  coneAngle = light->GetConeAngle();
+  double focal[3];
+  if (light->LightTypeIsHeadlight())
+  {
+    // vtkWebGPULight lights along the -z axis of the view coordinates, whatever the position and
+    // the focal point of the light, which do not follow the camera when LightFollowCamera is off.
+    // The model transform of the camera is part of those coordinates.
+    vtkNew<vtkMatrix4x4> viewToWorld;
+    vtkMatrix4x4::Invert(renderer->GetActiveCamera()->GetModelViewTransformMatrix(), viewToWorld);
+    const double origin[4] = { 0.0, 0.0, 0.0, 1.0 };
+    const double axis[4] = { 0.0, 0.0, -1.0, 0.0 };
+    double point[4];
+    double vector[4];
+    viewToWorld->MultiplyPoint(origin, point);
+    viewToWorld->MultiplyPoint(axis, vector);
+    for (int i = 0; i < 3; ++i)
+    {
+      position[i] = point[i] / point[3];
+      direction[i] = vector[i];
+    }
+    if (vtkMath::Normalize(direction) == 0.0)
+    {
+      direction[2] = -1.0;
+    }
+    return;
+  }
   light->GetTransformedPosition(position);
-  light->GetTransformedFocalPoint(focalPoint);
-  double direction[3] = { focalPoint[0] - position[0], focalPoint[1] - position[1],
-    focalPoint[2] - position[2] };
+  light->GetTransformedFocalPoint(focal);
+  vtkMath::Subtract(focal, position, direction);
+  if (vtkMath::Normalize(direction) == 0.0)
+  {
+    direction[0] = 0.0;
+    direction[1] = 0.0;
+    direction[2] = -1.0;
+  }
+  // vtkWebGPULight takes the position to view coordinates as a point and the direction as a
+  // normal, through the model view transform of the camera, which a model transform can scale.
+  // The shadow map is drawn in world coordinates: take them back there, the direction as the
+  // vector it is in view coordinates.
+  vtkTransform* user = light->LightTypeIsSceneLight() ? nullptr : renderer->GetUserLightTransform();
+  vtkTransform* view = renderer->GetActiveCamera()->GetModelViewTransformObject();
+  vtkNew<vtkTransform> viewToWorld;
+  viewToWorld->SetMatrix(view->GetMatrix());
+  viewToWorld->Inverse();
+  double viewPoint[3];
+  view->TransformPoint(position, viewPoint);
+  double viewDirection[3];
+  view->TransformNormal(direction, viewDirection);
+  if (user != nullptr)
+  {
+    user->TransformPoint(viewPoint, viewPoint);
+    user->TransformNormal(viewDirection, viewDirection);
+  }
+  viewToWorld->TransformPoint(viewPoint, position);
+  viewToWorld->TransformVector(viewDirection, direction);
+  if (light->GetPositional() && coneAngle < 90.0 && vtkMath::Normalize(viewDirection) > 0.0 &&
+    vtkMath::Normalize(direction) > 0.0)
+  {
+    // vtkWebGPULight tests the cone in view coordinates. A model transform that does not keep
+    // angles makes it an elliptic cone in world coordinates: the map takes the widest angle of its
+    // edge to the axis.
+    double u[3];
+    double v[3];
+    vtkMath::Perpendiculars(viewDirection, u, v, 0.0);
+    const double theta = vtkMath::RadiansFromDegrees(coneAngle);
+    double widest = 0.0;
+    for (int k = 0; k < 32; ++k)
+    {
+      const double phi = 2.0 * vtkMath::Pi() * k / 32.0;
+      double edge[3];
+      for (int i = 0; i < 3; ++i)
+      {
+        edge[i] = std::cos(theta) * viewDirection[i] +
+          std::sin(theta) * (std::cos(phi) * u[i] + std::sin(phi) * v[i]);
+      }
+      double worldEdge[3];
+      viewToWorld->TransformVector(edge, worldEdge);
+      if (vtkMath::Normalize(worldEdge) > 0.0)
+      {
+        widest =
+          std::max(widest, std::acos(std::clamp(vtkMath::Dot(worldEdge, direction), -1.0, 1.0)));
+      }
+    }
+    coneAngle = std::min(vtkMath::DegreesFromRadians(widest), 89.0);
+  }
   if (vtkMath::Normalize(direction) == 0.0)
   {
     direction[2] = -1.0;
   }
+}
+
+void FitLightCamera(const double position[3], const double lightDirection[3], double coneAngle,
+  vtkLight* light, const double bounds[6], std::uint32_t resolution, vtkWebGPUCamera* camera)
+{
+  // Lengths below this one cannot separate the planes and the position of the camera, as when
+  // the occluders are a plate across the light.
+  const double extent = std::sqrt(
+    vtkMath::Distance2BetweenPoints(std::array<double, 3>{ bounds[0], bounds[2], bounds[4] }.data(),
+      std::array<double, 3>{ bounds[1], bounds[3], bounds[5] }.data()));
+  const double minimum = std::max(1e-3 * extent, 1e-12);
+  double direction[3] = { lightDirection[0], lightDirection[1], lightDirection[2] };
   double right[3];
   double up[3];
   vtkMath::Perpendiculars(direction, right, up, 0.0);
   camera->SetViewUp(up);
 
-  if (light->GetPositional())
+  // A headlight shines along the view direction, as a directional light, positional or not.
+  if (light->GetPositional() && !light->LightTypeIsHeadlight())
   {
     double nearest = 0.0;
     double farthest = 0.0;
     ::ProjectBounds(bounds, position, direction, nearest, farthest);
     // The planes stay clear of the occluders, which they would clip. Depth precision is lost when
     // the near plane comes too close to the light.
-    const double margin = std::max(0.01 * (farthest - nearest), 1e-30);
-    nearest = std::max(nearest - margin, margin);
+    const double margin = std::max(0.01 * (farthest - nearest), minimum);
+    if (nearest > 0.0)
+    {
+      // Halfway at most to the nearest occluder, which can be small and close to the light.
+      nearest -= std::min(margin, 0.5 * nearest);
+    }
+    else
+    {
+      // The occluders surround the light: keep as much depth precision as the scene allows.
+      nearest = std::max(1e-4 * std::max(farthest, minimum), 1e-12);
+    }
     farthest = std::max(farthest + margin, 2.0 * nearest);
     camera->ParallelProjectionOff();
     camera->SetPosition(position);
     camera->SetFocalPoint(position[0] + direction[0] * nearest,
       position[1] + direction[1] * nearest, position[2] + direction[2] * nearest);
     // The cone angle goes from the axis of the cone to its edge.
-    camera->SetViewAngle(2.0 * light->GetConeAngle());
+    camera->SetViewAngle(2.0 * coneAngle);
     camera->SetClippingRange(nearest, farthest);
   }
   else
   {
     const double origin[3] = { 0.0, 0.0, 0.0 };
-    double minimum[3];
-    double maximum[3];
-    ::ProjectBounds(bounds, origin, right, minimum[0], maximum[0]);
-    ::ProjectBounds(bounds, origin, up, minimum[1], maximum[1]);
-    ::ProjectBounds(bounds, origin, direction, minimum[2], maximum[2]);
-    const double depth = std::max(maximum[2] - minimum[2], 1e-30);
+    double low[3];
+    double high[3];
+    ::ProjectBounds(bounds, origin, right, low[0], high[0]);
+    ::ProjectBounds(bounds, origin, up, low[1], high[1]);
+    ::ProjectBounds(bounds, origin, direction, low[2], high[2]);
+    const double depth = std::max(high[2] - low[2], minimum);
     // The camera looks at the bounds from just before them.
-    const double margin = 0.01 * depth;
-    const double center[2] = { 0.5 * (minimum[0] + maximum[0]), 0.5 * (minimum[1] + maximum[1]) };
+    const double margin = std::max(0.01 * depth, minimum);
+    const double center[2] = { 0.5 * (low[0] + high[0]), 0.5 * (low[1] + high[1]) };
     double eye[3];
     for (int i = 0; i < 3; ++i)
     {
-      eye[i] = center[0] * right[i] + center[1] * up[i] + (minimum[2] - margin) * direction[i];
+      eye[i] = center[0] * right[i] + center[1] * up[i] + (low[2] - margin) * direction[i];
     }
     // The filter reads a few texels around a position, which have to be in the map too.
     const double border = 1.0 + 8.0 / resolution;
-    const double size = std::max({ maximum[0] - minimum[0], maximum[1] - minimum[1], 1e-30 });
+    const double size = std::max({ high[0] - low[0], high[1] - low[1], minimum });
     camera->ParallelProjectionOn();
     camera->SetPosition(eye);
     camera->SetFocalPoint(
       eye[0] + direction[0] * depth, eye[1] + direction[1] * depth, eye[2] + direction[2] * depth);
     camera->SetParallelScale(0.5 * size * border);
-    camera->SetClippingRange(margin, 2.0 * margin + depth);
+    // The nearest occluder is margin away from the camera: the planes leave room on both sides.
+    camera->SetClippingRange(0.5 * margin, 2.0 * margin + depth);
   }
   camera->CacheSceneTransforms(static_cast<int>(resolution), static_cast<int>(resolution));
 }
@@ -232,7 +475,8 @@ bool vtkWebGPUShadowMaps::LightCastsShadows(vtkLight* light)
     return false;
   }
   // A map covers a cone. A light that shines all around would need six.
-  if (light->GetPositional() && light->GetConeAngle() >= 90.0)
+  // vtkWebGPULight lights along the view direction from a headlight, positional or not.
+  if (light->GetPositional() && !light->LightTypeIsHeadlight() && light->GetConeAngle() >= 90.0)
   {
     return false;
   }
@@ -245,20 +489,31 @@ bool vtkWebGPUShadowMaps::LightCastsShadows(vtkLight* light)
 }
 
 //------------------------------------------------------------------------------
-bool vtkWebGPUShadowMaps::IsOccluder(vtkProp* prop)
+bool vtkWebGPUShadowMaps::IsOccluder(vtkWebGPURenderer* renderer, vtkProp* prop)
 {
-  // A prop of the overlay has no place in the scene, and a skybox is its background.
-  if (prop == nullptr || !prop->GetVisibility() || !vtkProp3D::SafeDownCast(prop) ||
-    vtkSkybox::SafeDownCast(prop))
+  if (prop == nullptr || !prop->GetVisibility())
   {
     return false;
   }
   vtkInformation* keys = prop->GetPropertyKeys();
-  if (keys && keys->Has(vtkProp::SHADOW_OCCLUDER()))
+  const bool hasKey = keys && keys->Has(vtkProp::SHADOW_OCCLUDER());
+  if (::IsAssembly(prop))
   {
-    return keys->Get(vtkProp::SHADOW_OCCLUDER()) != 0;
+    // An assembly draws each of its parts on its own: it casts shadows when one of them does.
+    if (hasKey && keys->Get(vtkProp::SHADOW_OCCLUDER()) == 0)
+    {
+      return false;
+    }
+    bool casts = false;
+    ::ForEachPart(prop,
+      [&](vtkProp* part, vtkMatrix4x4*) { casts = casts || ::IsPartOccluder(renderer, part); });
+    return casts;
   }
-  return prop->HasOpaqueGeometry();
+  if (hasKey)
+  {
+    return keys->Get(vtkProp::SHADOW_OCCLUDER()) != 0 && ::IsPartOccluder(renderer, prop, true);
+  }
+  return ::IsPartOccluder(renderer, prop);
 }
 
 //------------------------------------------------------------------------------
@@ -283,9 +538,20 @@ bool vtkWebGPUShadowMaps::Configure(vtkWebGPURenderer* renderer)
   this->Active = false;
   if (renderer->GetUseShadows() || renderer->RequestedShadowMapResolution > 0)
   {
+    // As Allocate() gives a map to the lights of the light buffer of the renderer: the lights that
+    // are on, in order, up to MaximumNumberOfLights of them.
     bool castsShadows = false;
+    std::size_t index = 0;
     for (auto* light : vtk::Range(renderer->GetLights()))
     {
+      if (!light->GetSwitch())
+      {
+        continue;
+      }
+      if (index++ >= vtkWebGPUShadowMaps::MaximumNumberOfLights)
+      {
+        break;
+      }
       if (vtkWebGPUShadowMaps::LightCastsShadows(light))
       {
         castsShadows = true;
@@ -296,7 +562,7 @@ bool vtkWebGPUShadowMaps::Configure(vtkWebGPURenderer* renderer)
     {
       for (auto* prop : ::GetProps(renderer))
       {
-        if (vtkWebGPUShadowMaps::IsOccluder(prop))
+        if (vtkWebGPUShadowMaps::IsOccluder(renderer, prop))
         {
           this->Active = true;
           break;
@@ -318,6 +584,12 @@ bool vtkWebGPUShadowMaps::Allocate(vtkWebGPURenderer* renderer)
   auto* configuration = window ? window->GetWGPUConfiguration() : nullptr;
   if (configuration == nullptr)
   {
+    return false;
+  }
+  // A renderer that draws no shadows needs no resources; the ones it has are kept for later.
+  if (!this->Active)
+  {
+    this->Lights.clear();
     return false;
   }
   bool changed = false;
@@ -359,7 +631,8 @@ bool vtkWebGPUShadowMaps::Allocate(vtkWebGPURenderer* renderer)
       ShadowLight shadowLight;
       shadowLight.Light =
         vtkLight::SafeDownCast(renderer->GetLights()->GetItemAsObject(static_cast<int>(lightId)));
-      if (vtkWebGPUShadowMaps::LightCastsShadows(shadowLight.Light))
+      if (lights.size() < vtkWebGPUShadowMaps::MaximumNumberOfLights &&
+        vtkWebGPUShadowMaps::LightCastsShadows(shadowLight.Light))
       {
         shadowLight.Layer = static_cast<int>(layers++);
       }
@@ -375,15 +648,23 @@ bool vtkWebGPUShadowMaps::Allocate(vtkWebGPURenderer* renderer)
   {
     this->Outdated = true;
   }
-  this->Lights = std::move(lights);
-  const std::size_t capacity = std::max<std::size_t>(1, renderer->LightIDs.size());
-  if (!this->Parameters || this->ParametersCapacity < capacity)
+  else
   {
-    this->Parameters =
-      vtkWebGPU::Buffer::Acquire(configuration->CreateBuffer(capacity * sizeof(ShadowBlock),
-        static_cast<WGPUBufferUsage>(WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst), false,
+    // Keep the light geometry that the maps were drawn with.
+    for (std::size_t i = 0; i < lights.size(); ++i)
+    {
+      lights[i].Position = this->Lights[i].Position;
+      lights[i].Direction = this->Lights[i].Direction;
+      lights[i].ConeAngle = this->Lights[i].ConeAngle;
+    }
+  }
+  this->Lights = std::move(lights);
+  if (!this->Parameters)
+  {
+    this->Parameters = vtkWebGPU::Buffer::Acquire(
+      configuration->CreateBuffer(vtkWebGPUShadowMaps::MaximumNumberOfLights * sizeof(ShadowBlock),
+        static_cast<WGPUBufferUsage>(WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst), false,
         "ShadowMapParameters"));
-    this->ParametersCapacity = capacity;
     changed = true;
   }
 
@@ -463,6 +744,13 @@ bool vtkWebGPUShadowMaps::NeedsDrawing(vtkWebGPURenderer* renderer) const
   {
     return true;
   }
+  // A compute pipeline can change the geometry of the occluders on the device, which no time
+  // stamp tells: draw the maps in every frame while the renderer has one.
+  if (!renderer->GetSetupPreRenderComputePipelines().empty() ||
+    !renderer->GetSetupPostRenderComputePipelines().empty())
+  {
+    return true;
+  }
   const vtkMTimeType drawTime = this->DrawTime.GetMTime();
   if (renderer->GetLights()->GetMTime() > drawTime ||
     renderer->GetViewProps()->GetMTime() > drawTime)
@@ -481,11 +769,33 @@ bool vtkWebGPUShadowMaps::NeedsDrawing(vtkWebGPURenderer* renderer) const
     {
       return true;
     }
+    // The user light transform moves the lights that are neither scene lights nor headlights,
+    // and setting another transform, or none, modifies neither the light nor the transform.
+    std::array<double, 3> position;
+    std::array<double, 3> direction;
+    double coneAngle = 0.0;
+    ::GetLightGeometry(renderer, shadowLight.Light, position.data(), direction.data(), coneAngle);
+    // The round trip through the view coordinates moves a static light by a few ulps when the
+    // camera moves.
+    auto differs = [](double a, double b)
+    { return std::abs(a - b) > 1e-9 * std::max(1.0, std::abs(a)); };
+    if (differs(coneAngle, shadowLight.ConeAngle))
+    {
+      return true;
+    }
+    for (int i = 0; i < 3; ++i)
+    {
+      if (differs(position[i], shadowLight.Position[i]) ||
+        differs(direction[i], shadowLight.Direction[i]))
+      {
+        return true;
+      }
+    }
   }
   std::size_t occluder = 0;
   for (auto* prop : ::GetProps(renderer))
   {
-    if (!vtkWebGPUShadowMaps::IsOccluder(prop))
+    if (!vtkWebGPUShadowMaps::IsOccluder(renderer, prop))
     {
       continue;
     }
@@ -506,20 +816,16 @@ void vtkWebGPUShadowMaps::FitLightCameras(vtkWebGPURenderer* renderer)
   vtkBoundingBox box;
   for (auto* prop : ::GetProps(renderer))
   {
-    if (!vtkWebGPUShadowMaps::IsOccluder(prop))
+    if (!vtkWebGPUShadowMaps::IsOccluder(renderer, prop))
     {
       continue;
     }
     this->Occluders.push_back(prop);
-    const double* bounds = prop->GetBounds();
-    if (bounds && vtkMath::AreBoundsInitialized(bounds))
-    {
-      box.AddBounds(bounds);
-    }
+    ::AddOccluderBounds(renderer, prop, box);
   }
   double bounds[6];
   box.GetBounds(bounds);
-  for (const auto& shadowLight : this->Lights)
+  for (auto& shadowLight : this->Lights)
   {
     if (shadowLight.Layer < 0)
     {
@@ -536,7 +842,10 @@ void vtkWebGPUShadowMaps::FitLightCameras(vtkWebGPURenderer* renderer)
     {
       camera = vtkSmartPointer<vtkWebGPUCamera>::New();
     }
-    ::FitLightCamera(shadowLight.Light, bounds, this->Resolution, camera);
+    ::GetLightGeometry(renderer, shadowLight.Light, shadowLight.Position.data(),
+      shadowLight.Direction.data(), shadowLight.ConeAngle);
+    ::FitLightCamera(shadowLight.Position.data(), shadowLight.Direction.data(),
+      shadowLight.ConeAngle, shadowLight.Light, bounds, this->Resolution, camera);
   }
 }
 
@@ -626,7 +935,7 @@ void vtkWebGPUShadowMaps::WriteParameters(vtkWebGPURenderer* renderer)
   {
     return;
   }
-  std::vector<ShadowBlock> blocks(std::max<std::size_t>(1, this->Lights.size()));
+  std::vector<ShadowBlock> blocks(vtkWebGPUShadowMaps::MaximumNumberOfLights);
 
   vtkNew<vtkMatrix4x4> viewToWorld;
   vtkMatrix4x4::Invert(renderer->GetActiveCamera()->GetModelViewTransformMatrix(), viewToWorld);
@@ -638,7 +947,7 @@ void vtkWebGPUShadowMaps::WriteParameters(vtkWebGPURenderer* renderer)
   clipToTexture->SetElement(1, 3, 0.5);
   vtkNew<vtkMatrix4x4> viewToShadow;
 
-  for (std::size_t i = 0; i < this->Lights.size(); ++i)
+  for (std::size_t i = 0; i < std::min(this->Lights.size(), blocks.size()); ++i)
   {
     const auto& shadowLight = this->Lights[i];
     if (shadowLight.Layer < 0 || !this->LightCameras[shadowLight.Layer])
@@ -692,7 +1001,7 @@ void vtkWebGPUShadowMaps::AddLayoutEntries(std::vector<WGPUBindGroupLayoutEntry>
 {
   using LayoutEntry = vtkWebGPUBindGroupLayoutInternals::LayoutEntryInitializationHelper;
   entries.emplace_back(LayoutEntry{ vtkWebGPUShadowMaps::ParametersBinding,
-    WGPUShaderStage_Fragment, WGPUBufferBindingType_ReadOnlyStorage });
+    WGPUShaderStage_Fragment, WGPUBufferBindingType_Uniform });
   entries.emplace_back(LayoutEntry{ vtkWebGPUShadowMaps::MapsBinding, WGPUShaderStage_Fragment,
     WGPUTextureSampleType_Depth, WGPUTextureViewDimension_2DArray });
   entries.emplace_back(LayoutEntry{ vtkWebGPUShadowMaps::SamplerBinding, WGPUShaderStage_Fragment,
@@ -706,7 +1015,7 @@ void vtkWebGPUShadowMaps::AddBindGroupEntries(
   using Binding = vtkWebGPUBindGroupInternals::BindingInitializationHelper;
   const bool bindMaps = this->Active && this->MapsView && !drawingMaps;
   entries.emplace_back(Binding{ vtkWebGPUShadowMaps::ParametersBinding, this->Parameters, 0,
-    this->ParametersCapacity * sizeof(ShadowBlock) }
+    vtkWebGPUShadowMaps::MaximumNumberOfLights * sizeof(ShadowBlock) }
                          .GetAsBinding());
   entries.emplace_back(Binding{ vtkWebGPUShadowMaps::MapsBinding,
     bindMaps ? this->MapsView.Get() : this->PlaceholderView.Get() }
@@ -725,7 +1034,6 @@ void vtkWebGPUShadowMaps::ReleaseGraphicsResources()
   this->PlaceholderView = nullptr;
   this->Sampler = nullptr;
   this->Parameters = nullptr;
-  this->ParametersCapacity = 0;
   this->Color = nullptr;
   this->ColorView = nullptr;
   this->Ids = nullptr;

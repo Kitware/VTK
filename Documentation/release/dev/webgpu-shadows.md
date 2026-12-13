@@ -12,10 +12,16 @@ wide. `vtkLight::SetShadowAttenuation()` tells how much of the light a shadow re
 
 - Directional lights and spot lights with a cone angle below 90 degrees cast shadows. A headlight
   does not, unless `vtkLight::CAST_SHADOWS()` asks for it. A positional light that shines all
-  around never does.
+  around never does. The shadows of a camera light follow `vtkRenderer::SetUserLightTransform()`,
+  as its light does. Only the first 64 lights of a renderer cast shadows. When a headlight is the
+  only light, physically based actors take no shadow from it: they are lit from the position of
+  the camera, as in the OpenGL backend, not along the view direction of its shadow map.
 - `vtkProp::SHADOW_OCCLUDER()` and `vtkProp::SHADOW_RECEIVER()` tell whether a prop casts and
   receives shadows. By default, a prop with opaque geometry casts shadows, and a lit prop receives
-  them. Translucent props cast no shadows, nor does a composite prop with a translucent block.
+  them; an unlit prop never does. Translucent props cast no shadows. While the renderer composites
+  translucent geometry with its deep framebuffer, neither does an actor with some translucent
+  geometry, such as one with a composite mapper and a translucent block, even where it is opaque.
+  The opaque parts of an assembly still cast their shadows.
 - `vtkWebGPURenderer::SetShadowMapResolution()` sets the size of the maps, 1024 texels by default.
   A map covers every prop that casts shadows, so a larger scene needs larger maps for shadows that
   are as sharp.
@@ -45,4 +51,11 @@ public struct SoftShadows : IShaderHooks {
 ```
 
 The hook needs a SlangKit library that has it. With an older one, a prop that receives shadows is
-drawn by the WGSL shaders, with a warning.
+drawn by the WGSL shaders, with a warning, for its lit primitives only: a prop that receives no
+shadows, and primitives that are not lit, such as thin lines, keep their Slang shading.
+
+A renderer that draws no shadows binds no more resources than before: the shadow maps and their
+parameters are only bound while shadows are drawn. The maps are drawn again when the Slang shaders,
+the custom uniforms, the Slang textures or the information keys of a prop that casts shadows
+change, as they can clip or move it. While the renderer has compute pipelines, which can move
+geometry on the device, the maps are drawn in every frame.

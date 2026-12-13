@@ -110,13 +110,19 @@ renderer does not see is synchronized first, as it still casts its shadow on wha
 
 | Data | Producer | GPU resource | Bound at |
 |------|----------|--------------|----------|
-| Shadow parameters, one per light | `vtkWebGPUShadowMaps::WriteParameters` | `SceneShadows` storage buffer | group 0, binding 11 |
+| Shadow parameters, one per light, for 64 lights | `vtkWebGPUShadowMaps::WriteParameters` | `SceneShadows` uniform buffer | group 0, binding 11 |
 | Shadow maps | `vtkWebGPUShadowMaps::DrawMaps` | depth texture array | group 0, binding 12 |
 | Comparison sampler | `vtkWebGPUShadowMaps::Allocate` | `sampler_comparison`, linear, less or equal | group 0, binding 13 |
 
-The scene bind group always has these bindings, which hold a 1x1 placeholder while the renderer
-draws no shadows, so the pipelines of the props do not depend on whether shadows are drawn. Only
-the fragment shaders of the props that can receive shadows do: `sceneShadowFactor()` in
+The scene bind group layout only has these bindings while the renderer draws shadows, as with image
+based lighting, so a renderer without shadows binds what it did before. The parameters are a
+uniform buffer of 64 entries, not a storage buffer: the fragment stage of a clipped composite
+mapper with image based lighting already uses the eight storage buffers that some devices allow.
+Lights after the first 64 cast no shadows. The pipelines
+of every prop are keyed on it (shading feature `0x10`, and a comment in the Slang programs and the
+deep framebuffer resolve). While the maps are drawn, a 1x1 placeholder takes their place in the
+bind group. The fragment shaders of the lit props that receive shadows (feature bit 28) also look
+the maps up: `sceneShadowFactor()` in
 `wgsl/SceneShadows.wgsl`, and `sceneShadowVisibility()` in the Slang surface program, scale each
 light of the Phong and physically based lighting. Both move the fragment along its normal by about
 the width of the filter before they look it up, instead of a depth bias in the pipelines that draw

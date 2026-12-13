@@ -1978,10 +1978,8 @@ bool vtkWebGPURenderer::PrepareDeepFramebuffer()
   if (generation != this->DeepFramebuffer->GetAllocationGeneration())
   {
     this->InvalidateBundle();
-    if (this->SceneTransformBuffer != nullptr && this->SceneLightsBuffer != nullptr)
-    {
-      this->SetupSceneBindGroup();
-    }
+    // CreateBuffers() creates it again, once the shadow maps it binds are allocated too.
+    vtkWebGPU::ReleaseAndNull(this->SceneBindGroup, wgpuBindGroupRelease);
   }
   return true;
 }
@@ -2160,9 +2158,14 @@ void vtkWebGPURenderer::SetupBindGroupLayouts()
   auto wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(this->GetRenderWindow());
   WGPUDevice device = wgpuRenderWindow->GetDevice();
   const bool useIBL = this->ImageBasedLightingReady;
-  if (this->SceneBindGroupLayout == nullptr || useIBL != this->LastUseIBL)
+  // The shadow entries add a storage buffer, which a device may not have room for: they are only
+  // in the layout while the renderer draws shadows.
+  const bool useShadows = this->HasShadows();
+  if (this->SceneBindGroupLayout == nullptr || useIBL != this->LastUseIBL ||
+    useShadows != this->LastShadowLayout)
   {
     this->LastUseIBL = useIBL;
+    this->LastShadowLayout = useShadows;
     vtkWebGPU::ReleaseAndNull(this->SceneBindGroupLayout, wgpuBindGroupLayoutRelease);
     vtkWebGPU::ReleaseAndNull(this->SceneBindGroup, wgpuBindGroupRelease);
     using LayoutEntry = vtkWebGPUBindGroupLayoutInternals::LayoutEntryInitializationHelper;
@@ -2195,7 +2198,10 @@ void vtkWebGPURenderer::SetupBindGroupLayouts()
         LayoutEntry{ 10, WGPUShaderStage_Fragment, WGPUBufferBindingType_ReadOnlyStorage });
     }
     // Shadow parameters, shadow maps and their sampler
-    vtkWebGPUShadowMaps::AddLayoutEntries(entries);
+    if (useShadows)
+    {
+      vtkWebGPUShadowMaps::AddLayoutEntries(entries);
+    }
 
     this->SceneBindGroupLayout = vtkWebGPUBindGroupLayoutInternals::MakeBindGroupLayout(
       device, entries, "SceneBindGroupLayout");
@@ -2236,7 +2242,8 @@ WGPUBindGroup vtkWebGPURenderer::CreateSceneBindGroup(
   entry1.binding = 1;
   entry1.buffer = this->SceneLightsBuffer;
   entry1.offset = 0;
-  entry1.size = lightSizePadded;
+  // The whole buffer: the bind group can outlive a light count that the buffer still has room for.
+  entry1.size = std::max<std::uint64_t>(lightSizePadded, this->AllocatedLightsBufferSize);
   entries.push_back(entry1);
 
   for (int placeholder = 0; placeholder < 3; ++placeholder)
@@ -2291,7 +2298,10 @@ WGPUBindGroup vtkWebGPURenderer::CreateSceneBindGroup(
       Binding{ 10, map.GetHarmonicsBuffer(), 0, vtkWebGPUEnvironmentMap::GetHarmonicsBufferSize() }
         .GetAsBinding());
   }
-  this->ShadowMaps->AddBindGroupEntries(entries, drawingShadowMaps);
+  if (this->LastShadowLayout)
+  {
+    this->ShadowMaps->AddBindGroupEntries(entries, drawingShadowMaps);
+  }
 
   WGPUBindGroupDescriptor descriptor = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
   descriptor.label = WGPUStringView{ "SceneBindGroup", WGPU_STRLEN };
@@ -2388,6 +2398,10 @@ void vtkWebGPURenderer::ResolveDeepFramebuffer(
   if (this->LastUseIBL)
   {
     shaderSource += "\n// SceneBindGroupLayout with image based lighting\n";
+  }
+  if (this->LastShadowLayout)
+  {
+    shaderSource += "\n// SceneBindGroupLayout with shadows\n";
   }
   const auto key = pipelineCache->GetPipelineKey(&pipelineDesc, shaderSource.c_str());
   if (this->DeepFramebufferResolveKey != key)

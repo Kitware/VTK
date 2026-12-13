@@ -10,9 +10,9 @@
  * light or a prop is modified.
  *
  * The occluders are drawn with the pipelines of their mappers, into attachments that have the
- * formats of the attachments of the renderer. The scene bind group always has the three bindings
- * of the shadow maps, which hold placeholders while the renderer draws no shadows, so that the
- * pipelines of the props do not depend on whether shadows are drawn.
+ * formats of the attachments of the renderer. The scene bind group layout has the three bindings of
+ * the shadow maps while the renderer draws shadows, and a placeholder takes the place of the maps
+ * while they are drawn.
  */
 
 #ifndef vtkWebGPUShadowMaps_h
@@ -22,6 +22,7 @@
 #include "vtkSmartPointer.h"         // for vtkSmartPointer
 #include "vtkTimeStamp.h"            // for vtkTimeStamp
 
+#include <array>   // for std::array
 #include <cstdint> // for std::uint32_t
 #include <vector>  // for std::vector
 
@@ -44,6 +45,16 @@ public:
    * light, the depth texture array and its comparison sampler.
    */
   static constexpr std::uint32_t ParametersBinding = 11;
+  ///@}
+
+  /**
+   * The parameters of the shadows are in a uniform buffer, which counts against no limit of
+   * storage buffers, so it holds a fixed number of lights: lights after these cast no shadows.
+   * The WGSL and Slang shaders declare the same number.
+   */
+  static constexpr std::size_t MaximumNumberOfLights = 64;
+
+  ///@{
   static constexpr std::uint32_t MapsBinding = 12;
   static constexpr std::uint32_t SamplerBinding = 13;
   ///@}
@@ -57,10 +68,11 @@ public:
 
   /**
    * Whether a prop is drawn in the shadow maps. Only a visible vtkProp3D other than a skybox can
-   * be. vtkProp::SHADOW_OCCLUDER() decides when the prop has it. Otherwise, a prop is an occluder
-   * when it has opaque geometry.
+   * be, and not one with translucent geometry while the renderer uses its deep framebuffer, which
+   * draws it without depth. vtkProp::SHADOW_OCCLUDER() decides when the prop has it. Otherwise, a
+   * prop is an occluder when it has opaque geometry.
    */
-  static bool IsOccluder(vtkProp* prop);
+  static bool IsOccluder(vtkWebGPURenderer* renderer, vtkProp* prop);
 
   /**
    * Whether a prop receives shadows. vtkProp::SHADOW_RECEIVER() decides when the prop has it.
@@ -90,8 +102,8 @@ public:
   static void AddLayoutEntries(std::vector<WGPUBindGroupLayoutEntry>& entries);
 
   /**
-   * Add the entries of the scene bind group. While the maps are drawn, they cannot be bound, and
-   * the placeholder takes their place.
+   * Add the entries of the scene bind group, when its layout has the shadow entries. While the maps
+   * are drawn, they cannot be bound, and the placeholder takes their place.
    */
   void AddBindGroupEntries(std::vector<WGPUBindGroupEntry>& entries, bool drawingMaps) const;
 
@@ -103,6 +115,12 @@ private:
     vtkLight* Light = nullptr;
     // Layer of the depth texture array, or -1 when the light casts no shadow.
     int Layer = -1;
+    // The position and the direction of the light that its map was drawn with, in world
+    // coordinates.
+    std::array<double, 3> Position = {};
+    std::array<double, 3> Direction = {};
+    // The half angle of the cone of a spot light, in degrees.
+    double ConeAngle = 0.0;
   };
 
   bool NeedsDrawing(vtkWebGPURenderer* renderer) const;
@@ -133,7 +151,6 @@ private:
   vtkWebGPU::TextureView PlaceholderView;
   vtkWebGPU::Sampler Sampler;
   vtkWebGPU::Buffer Parameters;
-  std::size_t ParametersCapacity = 0;
   // The color and selector attachments that the pipelines of the props write while the depth of
   // a map is drawn. Nothing reads them.
   vtkWebGPU::Texture Color;

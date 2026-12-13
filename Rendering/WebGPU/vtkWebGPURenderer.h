@@ -646,6 +646,8 @@ private:
   std::unique_ptr<vtkWebGPUEnvironmentMap> EnvironmentMap;
   std::unique_ptr<vtkWebGPUShadowMaps> ShadowMaps;
   bool LastHasShadows = false;
+  // Whether the scene bind group layout has the shadow entries.
+  bool LastShadowLayout = false;
   int ShadowMapResolution = 1024;
   // Requested by the render passes of this frame, 0 when none did.
   int RequestedShadowMapResolution = 0;

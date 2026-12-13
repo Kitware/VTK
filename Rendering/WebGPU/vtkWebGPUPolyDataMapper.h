@@ -404,6 +404,8 @@ protected:
   std::string SlangUnsupportedCustomizations;
   std::string SlangIgnoredSpecializations;
   std::string SlangCompileError;
+  // Warn once that the SlangKit library cannot shadow the lit primitives.
+  bool WarnedAboutShadowHook = false;
 
   virtual void ReplaceShaderConstantsDef(GraphicsPipelineType pipelineType,
     vtkWebGPURenderer* renderer, vtkWebGPUActor* actor, std::string& vss, std::string& fss);
@@ -714,6 +716,11 @@ private:
   // For the batched mapper to synchronize the pipelines of every actor that shares it
   friend class vtkWebGPUBatchedPolyDataMapper;
 
+  /**
+   * Whether the pipeline lights its primitives with the current property: the lighting condition
+   * of GetPrimitiveLightingCondition(), with the sphere and tube flags of the property.
+   */
+  bool LightsPrimitives(GraphicsPipelineType pipelineType, vtkProperty* property) const;
   /** Shader expression enabling lighting for primitives with supplied or generated normals. */
   const char* GetPrimitiveLightingCondition(
     GraphicsPipelineType pipelineType, vtkProperty* property) const;

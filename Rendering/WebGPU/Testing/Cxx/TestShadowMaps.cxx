@@ -5,6 +5,7 @@
 // maps, several lights, a render pass, hardware selection and a resized window.
 
 #include "vtkActor.h"
+#include "vtkAssembly.h"
 #include "vtkCamera.h"
 #include "vtkCameraPass.h"
 #include "vtkCompositeDataDisplayAttributes.h"
@@ -15,6 +16,7 @@
 #include "vtkInformation.h"
 #include "vtkLight.h"
 #include "vtkLightsPass.h"
+#include "vtkMatrix4x4.h"
 #include "vtkMultiBlockDataSet.h"
 #include "vtkNew.h"
 #include "vtkOpaquePass.h"
@@ -23,6 +25,8 @@
 #include "vtkPoints.h"
 #include "vtkPolyData.h"
 #include "vtkPolyDataMapper.h"
+#include "vtkProp.h"
+#include "vtkPropAssembly.h"
 #include "vtkProperty.h"
 #include "vtkRenderPassCollection.h"
 #include "vtkRenderWindow.h"
@@ -33,6 +37,7 @@
 #include "vtkShadowMapPass.h"
 #include "vtkSmartPointer.h"
 #include "vtkToneMappingPass.h"
+#include "vtkTransform.h"
 #include "vtkUnsignedCharArray.h"
 #include "vtkWebGPURenderer.h"
 
@@ -123,7 +128,13 @@ int TestShadowMaps(int, char*[])
   };
 
   const double lit = unshadowed();
+  // Shadows and a deep framebuffer appear in the same frame: the scene bind group must wait for
+  // the shadow maps it binds (the test fails on a validation error).
   renderer->UseShadowsOn();
+  cube->GetProperty()->SetOpacity(0.5);
+  window->Render();
+  cube->GetProperty()->SetOpacity(1.0);
+  window->Render();
   check("Shadows", lit);
 
   // The maps are drawn again with another resolution.
@@ -273,6 +284,599 @@ int TestShadowMaps(int, char*[])
   renderer->RemoveActor(glyph);
   cube->VisibilityOn();
   check("Without the glyph", lit);
+
+  // A flat occluder across a directional light, over a plane that casts no shadow: the bounds of
+  // the occluders have no depth along the light.
+  {
+    vtkNew<vtkPlaneSource> plateSource;
+    vtkNew<vtkPolyDataMapper> plateMapper;
+    plateMapper->SetInputConnection(plateSource->GetOutputPort());
+    vtkNew<vtkActor> plate;
+    plate->SetMapper(plateMapper);
+    vtkNew<vtkInformation> groundKeys;
+    groundKeys->Set(vtkProp::SHADOW_OCCLUDER(), 0);
+    ground->SetPropertyKeys(groundKeys);
+    cube->VisibilityOff();
+    renderer->AddActor(plate);
+    light->SetPosition(0.0, 0.0, 2.0);
+    light->SetFocalPoint(0.0, 0.0, 0.0);
+    // The camera looks at the plane from below the plate's edge.
+    camera->SetPosition(0.0, -10.0, 1.0);
+    camera->SetFocalPoint(0.0, 0.0, 0.0);
+    camera->SetViewUp(0.0, 0.0, 1.0);
+    camera->SetClippingRange(1.0, 30.0);
+    // The nearest occluder must not fall on the near plane of the light, whatever its height.
+    for (double height : { 0.6, 0.8, 1.0, 1.6 })
+    {
+      plateSource->SetOrigin(-0.5, -0.5, height);
+      plateSource->SetPoint1(0.5, -0.5, height);
+      plateSource->SetPoint2(-0.5, 0.5, height);
+      const double under = ::Probe(window, renderer, 0.0, -0.3, 0.0);
+      const double beside = ::Probe(window, renderer, 1.5, -0.3, 0.0);
+      if (under > 0.25 * beside)
+      {
+        std::cerr << "A flat occluder across the light at z = " << height
+                  << " casts no shadow: " << under << " under it, " << beside << " beside it."
+                  << std::endl;
+        success = false;
+      }
+    }
+    renderer->RemoveActor(plate);
+    cube->VisibilityOn();
+    ground->SetPropertyKeys(nullptr);
+    light->SetPosition(1.0, 0.0, 2.0);
+    light->SetFocalPoint(0.0, 0.0, 0.0);
+    camera->SetPosition(0.0, 0.0, 10.0);
+    camera->SetFocalPoint(0.0, 0.0, 0.0);
+    camera->SetViewUp(0.0, 1.0, 0.0);
+    camera->SetClippingRange(1.0, 20.0);
+    check("After the flat occluder", lit);
+  }
+
+  // A camera light with a user light transform: the shadow follows the light that the props are
+  // lit with. In camera light coordinates, the camera is at (0, 0, 1) and its focal point at the
+  // origin, 10 units away: this camera light is the scene light above.
+  {
+    renderer->RemoveLight(light);
+    vtkNew<vtkLight> cameraLight;
+    cameraLight->SetLightTypeToCameraLight();
+    cameraLight->SetPosition(0.1, 0.0, 0.2);
+    cameraLight->SetFocalPoint(0.0, 0.0, 0.0);
+    renderer->AddLight(cameraLight);
+    check("Camera light", lit);
+    // Half a turn about the view direction: the light comes from -x.
+    vtkNew<vtkTransform> userTransform;
+    userTransform->RotateZ(180.0);
+    renderer->SetUserLightTransform(userTransform);
+    const double left = ::Probe(window, renderer, -0.9, 0.0, 0.0);
+    const double right = ::Probe(window, renderer, 0.9, 0.0, 0.0);
+    if (std::abs(left - lit) > 3.0 || right > 0.25 * lit)
+    {
+      std::cerr << "The shadow does not follow the user light transform: " << left
+                << " at x = -0.9, " << right << " at x = 0.9." << std::endl;
+      success = false;
+    }
+    // Removing the transform, or setting another one, modifies neither the light nor a
+    // transform.
+    renderer->SetUserLightTransform(nullptr);
+    check("Camera light without the user light transform", lit);
+    vtkNew<vtkTransform> otherTransform;
+    otherTransform->RotateZ(180.0);
+    renderer->SetUserLightTransform(userTransform);
+    ::Probe(window, renderer, 0.0, 0.0, 0.0);
+    renderer->SetUserLightTransform(nullptr);
+    ::Probe(window, renderer, 0.0, 0.0, 0.0);
+    renderer->SetUserLightTransform(otherTransform);
+    if (std::abs(::Probe(window, renderer, -0.9, 0.0, 0.0) - lit) > 3.0 ||
+      ::Probe(window, renderer, 0.9, 0.0, 0.0) > 0.25 * lit)
+    {
+      std::cerr << "The shadow does not follow another user light transform." << std::endl;
+      success = false;
+    }
+    // vtkWebGPULight transforms the direction of a light as a normal: a scale along x makes the
+    // light steeper, not flatter. The shadow then covers x from -0.75 to 0.42.
+    vtkNew<vtkTransform> scale;
+    scale->Scale(3.0, 1.0, 1.0);
+    renderer->SetUserLightTransform(scale);
+    renderer->UseShadowsOff();
+    const double litScaled = ::Probe(window, renderer, -0.9, 0.0, 0.0);
+    renderer->UseShadowsOn();
+    if (std::abs(::Probe(window, renderer, -0.9, 0.0, 0.0) - litScaled) > 3.0 ||
+      ::Probe(window, renderer, -0.65, 0.0, 0.0) > 0.25 * litScaled)
+    {
+      std::cerr << "The shadow of a scaled camera light is not where the light comes from: "
+                << ::Probe(window, renderer, -0.9, 0.0, 0.0) << " at x = -0.9, "
+                << ::Probe(window, renderer, -0.65, 0.0, 0.0) << " at x = -0.65." << std::endl;
+      success = false;
+    }
+    renderer->SetUserLightTransform(nullptr);
+    renderer->RemoveLight(cameraLight);
+
+    // A headlight keeps the direction of the camera, whatever the user light transform: its
+    // shadow stays under the cube, which hides it from above.
+    vtkNew<vtkLight> headlight;
+    headlight->SetLightTypeToHeadlight();
+    vtkNew<vtkInformation> headlightKeys;
+    headlightKeys->Set(vtkLight::CAST_SHADOWS(), 1);
+    headlight->SetInformation(headlightKeys);
+    renderer->AddLight(headlight);
+    vtkNew<vtkTransform> tilt;
+    tilt->RotateY(30.0);
+    renderer->SetUserLightTransform(tilt);
+    renderer->UseShadowsOff();
+    const double headlit = ::Probe(window, renderer, -0.9, 0.0, 0.0);
+    renderer->UseShadowsOn();
+    for (double x : { -0.9, 0.9 })
+    {
+      if (std::abs(::Probe(window, renderer, x, 0.0, 0.0) - headlit) > 3.0)
+      {
+        std::cerr << "The shadow of a headlight moved with the user light transform: "
+                  << ::Probe(window, renderer, x, 0.0, 0.0) << " at x = " << x << " for " << headlit
+                  << " without shadows." << std::endl;
+        success = false;
+      }
+    }
+    renderer->SetUserLightTransform(nullptr);
+    // Without LightFollowCamera, the position of a headlight stays where the camera was, yet it
+    // still lights along the view direction of the camera.
+    camera->SetPosition(5.0, 0.0, 10.0);
+    ::Probe(window, renderer, 0.0, 0.0, 0.0);
+    renderer->LightFollowCameraOff();
+    camera->SetPosition(0.0, 0.0, 10.0);
+    for (double x : { -0.9, 0.9 })
+    {
+      if (std::abs(::Probe(window, renderer, x, 0.0, 0.0) - headlit) > 3.0)
+      {
+        std::cerr << "The shadow of a headlight that does not follow the camera is not along the "
+                     "view: "
+                  << ::Probe(window, renderer, x, 0.0, 0.0) << " at x = " << x << " for " << headlit
+                  << " without shadows." << std::endl;
+        success = false;
+      }
+    }
+    renderer->LightFollowCameraOn();
+    // vtkWebGPULight ignores Positional for a headlight, and so do its shadows. Seen from the
+    // camera, a point light would shadow the plane up to x = 0.59.
+    headlight->PositionalOn();
+    if (std::abs(::Probe(window, renderer, 0.55, 0.0, 0.0) - headlit) > 3.0)
+    {
+      std::cerr << "A positional headlight casts its shadow from the camera: "
+                << ::Probe(window, renderer, 0.55, 0.0, 0.0) << " at x = 0.55 for " << headlit
+                << " without shadows." << std::endl;
+      success = false;
+    }
+    headlight->PositionalOff();
+
+    // With physically based shading, a lone headlight lights a point along its ray to the camera,
+    // which nothing hides from a point that a perspective camera sees.
+    renderer->RemoveLight(light);
+    ground->GetProperty()->SetInterpolationToPBR();
+    // From z = 3, the ray from x = 0.81 on the plane to the camera passes beside the cube, which
+    // covers that point along the view direction.
+    camera->ParallelProjectionOff();
+    camera->SetViewAngle(80.0);
+    camera->SetPosition(0.0, 0.0, 3.0);
+    camera->SetClippingRange(0.1, 10.0);
+    cube->SetPosition(1.25, 0.0, 0.0);
+    renderer->UseShadowsOff();
+    const double pbrHeadlit = ::Probe(window, renderer, 0.81, 0.0, 0.0);
+    renderer->UseShadowsOn();
+    if (pbrHeadlit < 50.0 || std::abs(::Probe(window, renderer, 0.81, 0.0, 0.0) - pbrHeadlit) > 3.0)
+    {
+      std::cerr << "A lone headlight shadows a point that the camera sees with physically based "
+                   "shading: "
+                << ::Probe(window, renderer, 0.81, 0.0, 0.0) << " for " << pbrHeadlit
+                << " without shadows." << std::endl;
+      success = false;
+    }
+    // With a parallel projection too, the lone headlight lights from the position of the camera,
+    // which its shadow map does not see from. (Along a parallel view, the map along the view
+    // direction cannot shadow a visible point anyway: this only checks the image.)
+    cube->SetPosition(0.0, 0.0, 0.0);
+    camera->ParallelProjectionOn();
+    renderer->UseShadowsOff();
+    const double parallelHeadlit = ::Probe(window, renderer, 0.75, 0.0, 0.0);
+    renderer->UseShadowsOn();
+    if (std::abs(::Probe(window, renderer, 0.75, 0.0, 0.0) - parallelHeadlit) > 3.0)
+    {
+      std::cerr << "A lone headlight shadows a physically based plane with a parallel camera: "
+                << ::Probe(window, renderer, 0.75, 0.0, 0.0) << " for " << parallelHeadlit
+                << " without shadows." << std::endl;
+      success = false;
+    }
+    camera->SetPosition(0.0, 0.0, 10.0);
+    camera->SetClippingRange(1.0, 20.0);
+    ground->GetProperty()->SetInterpolationToGouraud();
+
+    // The model transform of the camera turns the view direction, and the headlight with it: the
+    // frame must be the one of a camera moved to the same model view matrix.
+    auto captureFrame = [&]()
+    {
+      window->Render();
+      vtkNew<vtkUnsignedCharArray> pixels;
+      window->GetRGBACharPixelData(0, 0, 299, 299, 0, pixels);
+      return std::vector<unsigned char>(
+        pixels->GetPointer(0), pixels->GetPointer(0) + pixels->GetNumberOfValues());
+    };
+    vtkNew<vtkTransform> modelTransform;
+    modelTransform->RotateY(45.0);
+    camera->SetModelTransformMatrix(modelTransform->GetMatrix());
+    camera->SetClippingRange(1.0, 30.0);
+    const std::vector<unsigned char> turned = captureFrame();
+    vtkNew<vtkMatrix4x4> identity;
+    camera->SetModelTransformMatrix(identity);
+    camera->SetPosition(-std::sqrt(50.0), 0.0, std::sqrt(50.0));
+    camera->SetFocalPoint(0.0, 0.0, 0.0);
+    camera->SetViewUp(0.0, 1.0, 0.0);
+    camera->SetClippingRange(1.0, 30.0);
+    const std::vector<unsigned char> moved = captureFrame();
+    int difference = 0;
+    for (std::size_t i = 0; i < turned.size(); ++i)
+    {
+      difference = std::max(difference, std::abs(int(turned[i]) - int(moved[i])));
+    }
+    if (difference > 3)
+    {
+      std::cerr << "The shadow of a headlight ignores the model transform of the camera: the frame "
+                   "differs by "
+                << difference << " levels from the one of the moved camera." << std::endl;
+      success = false;
+    }
+    camera->SetPosition(0.0, 0.0, 10.0);
+    camera->SetFocalPoint(0.0, 0.0, 0.0);
+    camera->SetViewUp(0.0, 1.0, 0.0);
+    camera->SetClippingRange(1.0, 20.0);
+    renderer->RemoveLight(headlight);
+    renderer->AddLight(light);
+    check("Scene light again", lit);
+  }
+
+  // A small occluder close to a spot light: the near plane of the light must not clip it. Its
+  // shadow covers the plane around x = 1.
+  {
+    vtkNew<vtkCubeSource> chipSource;
+    chipSource->SetCenter(0.006, 0.0, 5.96);
+    chipSource->SetXLength(0.01);
+    chipSource->SetYLength(0.01);
+    chipSource->SetZLength(0.01);
+    vtkNew<vtkPolyDataMapper> chipMapper;
+    chipMapper->SetInputConnection(chipSource->GetOutputPort());
+    vtkNew<vtkActor> chip;
+    chip->SetMapper(chipMapper);
+    cube->VisibilityOff();
+    renderer->AddActor(chip);
+    light->SetPositional(true);
+    light->SetPosition(0.0, 0.0, 6.0);
+    light->SetFocalPoint(0.0, 0.0, 0.0);
+    light->SetConeAngle(30.0);
+    camera->SetClippingRange(1.0, 20.0);
+    renderer->UseShadowsOff();
+    const double chipLit = ::Probe(window, renderer, 0.9, 0.0, 0.0);
+    renderer->UseShadowsOn();
+    if (::Probe(window, renderer, 0.9, 0.0, 0.0) > 0.25 * chipLit)
+    {
+      std::cerr << "A small occluder next to a spot light casts no shadow: "
+                << ::Probe(window, renderer, 0.9, 0.0, 0.0) << " for " << chipLit
+                << " without shadows." << std::endl;
+      success = false;
+    }
+    renderer->RemoveActor(chip);
+    cube->VisibilityOn();
+    light->SetPositional(false);
+    light->SetPosition(1.0, 0.0, 2.0);
+    light->SetFocalPoint(0.0, 0.0, 0.0);
+    check("After the small occluder", lit);
+  }
+
+  // A composite prop with a translucent block casts no shadow, so it must not stretch the maps
+  // either: far away, it would leave the cube a fraction of a texel.
+  {
+    vtkNew<vtkCubeSource> farBlock;
+    farBlock->SetCenter(1200.0, 0.0, 1.0);
+    farBlock->Update();
+    vtkNew<vtkCubeSource> nearBlock;
+    nearBlock->SetCenter(3.0, 3.0, 1.0);
+    nearBlock->Update();
+    vtkNew<vtkMultiBlockDataSet> farBlocks;
+    farBlocks->SetBlock(0, nearBlock->GetOutput());
+    farBlocks->SetBlock(1, farBlock->GetOutput());
+    vtkNew<vtkCompositeDataDisplayAttributes> farAttributes;
+    farAttributes->SetBlockOpacity(farBlock->GetOutput(), 0.5);
+    vtkNew<vtkCompositePolyDataMapper> farMapper;
+    farMapper->SetInputDataObject(farBlocks);
+    farMapper->SetCompositeDataDisplayAttributes(farAttributes);
+    vtkNew<vtkActor> farComposite;
+    farComposite->SetMapper(farMapper);
+    renderer->AddActor(farComposite);
+    check("With a composite prop with a translucent block far away", lit);
+    renderer->RemoveActor(farComposite);
+    check("Without the far composite prop", lit);
+  }
+
+  // A visible cube that is also a part of a hidden assembly keeps its keys: the assembly is not
+  // asked about its geometry, which would give its parts its own keys.
+  {
+    vtkNew<vtkAssembly> hidden;
+    hidden->AddPart(cube);
+    hidden->VisibilityOff();
+    renderer->AddActor(hidden);
+    vtkNew<vtkInformation> cubeKeys;
+    cubeKeys->Set(vtkProp::SHADOW_OCCLUDER(), 0);
+    cube->SetPropertyKeys(cubeKeys);
+    for (int frame = 0; frame < 2; ++frame)
+    {
+      if (std::abs(shadowed() - lit) > 3.0)
+      {
+        std::cerr << "A cube that casts no shadows, in a hidden assembly, shadows the plane in "
+                     "frame "
+                  << frame << ": " << shadowed() << " for " << lit << "." << std::endl;
+        success = false;
+      }
+    }
+    cube->SetPropertyKeys(nullptr);
+    renderer->RemoveActor(hidden);
+    check("Without the hidden assembly", lit);
+  }
+
+  // The opaque part of an assembly with a translucent part still casts its shadow.
+  {
+    vtkNew<vtkCubeSource> glassSource;
+    glassSource->SetCenter(1.5, 1.5, 0.5);
+    vtkNew<vtkPolyDataMapper> glassMapper;
+    glassMapper->SetInputConnection(glassSource->GetOutputPort());
+    vtkNew<vtkActor> glass;
+    glass->SetMapper(glassMapper);
+    glass->GetProperty()->SetOpacity(0.5);
+    vtkNew<vtkAssembly> group;
+    group->AddPart(cube);
+    group->AddPart(glass);
+    renderer->RemoveActor(cube);
+    renderer->AddActor(group);
+    if (shadowed() > 0.25 * lit)
+    {
+      std::cerr << "The opaque part of an assembly with a translucent part casts no shadow: "
+                << shadowed() << " for " << lit << "." << std::endl;
+      success = false;
+    }
+    // The translucent part does not stretch the maps of the assembly either.
+    glass->SetPosition(1200.0, 0.0, 0.0);
+    for (int frame = 0; frame < 2; ++frame)
+    {
+      if (shadowed() > 0.25 * lit)
+      {
+        std::cerr << "A far translucent part of the assembly erases the shadow of its opaque part: "
+                  << shadowed() << " for " << lit << "." << std::endl;
+        success = false;
+      }
+    }
+    glass->SetPosition(0.0, 0.0, 0.0);
+    renderer->RemoveActor(group);
+
+    // The parts of a vtkPropAssembly cast their shadows too.
+    vtkNew<vtkPropAssembly> props;
+    props->AddPart(cube);
+    renderer->AddActor(props);
+    if (shadowed() > 0.25 * lit)
+    {
+      std::cerr << "The cube in a vtkPropAssembly casts no shadow: " << shadowed() << " for " << lit
+                << "." << std::endl;
+      success = false;
+    }
+    renderer->RemoveActor(props);
+
+    // An assembly of translucent parts casts nothing.
+    vtkNew<vtkAssembly> glassOnly;
+    glassOnly->AddPart(glass);
+    renderer->AddActor(glassOnly);
+    renderer->AddActor(cube);
+    vtkNew<vtkInformation> noCube;
+    noCube->Set(vtkProp::SHADOW_OCCLUDER(), 0);
+    cube->SetPropertyKeys(noCube);
+    if (std::abs(shadowed() - lit) > 3.0)
+    {
+      std::cerr << "An assembly of translucent parts casts a shadow." << std::endl;
+      success = false;
+    }
+    cube->SetPropertyKeys(nullptr);
+    renderer->RemoveActor(glassOnly);
+    check("Without the assembly", lit);
+  }
+
+  // A model transform of the camera that scales x: the lights shine through it as normals, so
+  // the frame is the one of the props scaled instead, with the light where it then shines from.
+  {
+    auto captureFrame = [&]()
+    {
+      window->Render();
+      vtkNew<vtkUnsignedCharArray> pixels;
+      window->GetRGBACharPixelData(0, 0, 299, 299, 0, pixels);
+      return std::vector<unsigned char>(
+        pixels->GetPointer(0), pixels->GetPointer(0) + pixels->GetNumberOfValues());
+    };
+    vtkNew<vtkTransform> stretch;
+    stretch->Scale(2.0, 1.0, 1.0);
+    camera->SetModelTransformMatrix(stretch->GetMatrix());
+    const std::vector<unsigned char> stretchedView = captureFrame();
+    vtkNew<vtkMatrix4x4> identityMatrix;
+    camera->SetModelTransformMatrix(identityMatrix);
+    ground->SetScale(2.0, 1.0, 1.0);
+    cube->SetScale(2.0, 1.0, 1.0);
+    light->SetPosition(0.5, 0.0, 2.0);
+    const std::vector<unsigned char> stretchedProps = captureFrame();
+    // The two frames rasterize the edges of the cube a little differently: compare the shadowed
+    // area, the pixels that are nearly black.
+    auto darkPixels = [](const std::vector<unsigned char>& frame)
+    {
+      int count = 0;
+      for (std::size_t i = 0; i + 2 < frame.size(); i += 4)
+      {
+        count += (frame[i] < 40 && frame[i + 1] < 40 && frame[i + 2] < 40) ? 1 : 0;
+      }
+      return count;
+    };
+    const int viewDark = darkPixels(stretchedView);
+    const int propsDark = darkPixels(stretchedProps);
+    if (propsDark < 500 || std::abs(viewDark - propsDark) > propsDark / 50)
+    {
+      std::cerr << "The shadow of a scaling model transform of the camera covers " << viewDark
+                << " pixels, and " << propsDark << " with the props scaled instead." << std::endl;
+      success = false;
+    }
+    ground->SetScale(1.0, 1.0, 1.0);
+    cube->SetScale(1.0, 1.0, 1.0);
+    light->SetPosition(1.0, 0.0, 2.0);
+    check("Without the scale", lit);
+  }
+
+  // A spot light seen through a model transform of the camera that scales x: the light tests its
+  // cone in view coordinates, where the narrow cone still reaches the small cube. The frame must
+  // match the one of the props scaled instead.
+  {
+    // The pixels that the spot light lights, and its shadow darkens.
+    auto darkPixels = [&]()
+    {
+      auto capture = [&]()
+      {
+        window->Render();
+        vtkNew<vtkUnsignedCharArray> pixels;
+        window->GetRGBACharPixelData(0, 0, 299, 299, 0, pixels);
+        return std::vector<unsigned char>(
+          pixels->GetPointer(0), pixels->GetPointer(0) + pixels->GetNumberOfValues());
+      };
+      renderer->UseShadowsOff();
+      const std::vector<unsigned char> unshadowedFrame = capture();
+      renderer->UseShadowsOn();
+      const std::vector<unsigned char> shadowedFrame = capture();
+      int count = 0;
+      for (std::size_t i = 0; i + 2 < shadowedFrame.size(); i += 4)
+      {
+        count += (unshadowedFrame[i] > 100 && shadowedFrame[i] < 40) ? 1 : 0;
+      }
+      return count;
+    };
+    // One unit below the light, the cone of 24 degrees is 0.45 wide: the small cube at x = 0.8 is
+    // outside of it in world coordinates, and inside in view coordinates, at x = 0.32. Its shadow
+    // falls around x = 1.3 in view coordinates, on a plane wider than the test plane.
+    vtkNew<vtkCubeSource> smallSource;
+    smallSource->SetCenter(0.8, 0.0, 3.0);
+    smallSource->SetXLength(0.2);
+    smallSource->SetYLength(0.2);
+    smallSource->SetZLength(0.2);
+    vtkNew<vtkPolyDataMapper> smallMapper;
+    smallMapper->SetInputConnection(smallSource->GetOutputPort());
+    vtkNew<vtkActor> small;
+    small->SetMapper(smallMapper);
+    vtkNew<vtkPlaneSource> wideSource;
+    wideSource->SetOrigin(-6.0, -2.0, 0.0);
+    wideSource->SetPoint1(6.0, -2.0, 0.0);
+    wideSource->SetPoint2(-6.0, 2.0, 0.0);
+    vtkNew<vtkPolyDataMapper> wideMapper;
+    wideMapper->SetInputConnection(wideSource->GetOutputPort());
+    vtkNew<vtkActor> wide;
+    wide->SetMapper(wideMapper);
+    cube->VisibilityOff();
+    ground->VisibilityOff();
+    renderer->AddActor(small);
+    renderer->AddActor(wide);
+    light->SetPositional(true);
+    light->SetPosition(0.0, 0.0, 4.0);
+    light->SetFocalPoint(0.0, 0.0, 0.0);
+    light->SetConeAngle(24.0);
+    vtkNew<vtkTransform> squeeze;
+    squeeze->Scale(0.4, 1.0, 1.0);
+    camera->SetModelTransformMatrix(squeeze->GetMatrix());
+    const int viewDark = darkPixels();
+    vtkNew<vtkMatrix4x4> unit;
+    camera->SetModelTransformMatrix(unit);
+    for (vtkProp3D* prop : { static_cast<vtkProp3D*>(wide), static_cast<vtkProp3D*>(small) })
+    {
+      prop->SetScale(0.4, 1.0, 1.0);
+    }
+    const int propsDark = darkPixels();
+    if (propsDark < 50 || std::abs(viewDark - propsDark) > propsDark / 10 + 5)
+    {
+      std::cerr << "The shadow of a spot light through a scaling model transform covers "
+                << viewDark << " pixels, and " << propsDark << " with the props scaled instead."
+                << std::endl;
+      success = false;
+    }
+    renderer->RemoveActor(small);
+    renderer->RemoveActor(wide);
+    ground->VisibilityOn();
+    cube->VisibilityOn();
+    light->SetPositional(false);
+    light->SetPosition(1.0, 0.0, 2.0);
+    light->SetFocalPoint(0.0, 0.0, 0.0);
+    check("After the scaled spot light", lit);
+  }
+
+  // Two lights, one, then two again while shadows are turned off and on: the scene bind group
+  // must bind every light of the light buffer.
+  {
+    vtkNew<vtkLight> fill;
+    fill->SetLightTypeToHeadlight();
+    fill->SetIntensity(0.5);
+    light->SetIntensity(0.2);
+    // The diffuse lighting of the plane adds up: with one light, the bound range of the light
+    // buffer cannot miss a light.
+    const double byLight = unshadowed();
+    renderer->RemoveLight(light);
+    renderer->AddLight(fill);
+    const double byFill = unshadowed();
+    renderer->AddLight(light);
+    const double both = byLight + byFill;
+    if (std::abs(unshadowed() - both) > 4.0)
+    {
+      std::cerr << "Two lights do not light the plane as the sum of each: " << unshadowed()
+                << " for " << both << "." << std::endl;
+      success = false;
+    }
+    // In one frame, one light less and no shadows, which creates the scene bind group again.
+    renderer->RemoveLight(fill);
+    renderer->UseShadowsOff();
+    window->Render();
+    renderer->AddLight(fill);
+    for (int frame = 0; frame < 2; ++frame)
+    {
+      if (std::abs(unshadowed() - both) > 4.0)
+      {
+        std::cerr << "A light added back after the shadows were turned off does not light: "
+                  << unshadowed() << " for " << both << "." << std::endl;
+        success = false;
+      }
+    }
+    renderer->RemoveLight(fill);
+    light->SetIntensity(1.0);
+    renderer->UseShadowsOn();
+    check("After the light count changes", lit);
+  }
+
+  // Only the first 64 lights that are on cast shadows: a light after them casts none, and the
+  // renderer then draws no shadows at all.
+  {
+    renderer->RemoveLight(light);
+    std::vector<vtkSmartPointer<vtkLight>> unlit;
+    for (int i = 0; i < 64; ++i)
+    {
+      auto extra = vtkSmartPointer<vtkLight>::New();
+      extra->SetLightTypeToHeadlight();
+      extra->SetIntensity(0.0);
+      renderer->AddLight(extra);
+      unlit.push_back(extra);
+    }
+    renderer->AddLight(light);
+    if (std::abs(shadowed() - lit) > 3.0)
+    {
+      std::cerr << "The 65th light casts a shadow: " << shadowed() << " for " << lit << "."
+                << std::endl;
+      success = false;
+    }
+    for (auto& extra : unlit)
+    {
+      renderer->RemoveLight(extra);
+    }
+    check("Without the 64 lights before", lit);
+  }
 
   // A composite prop with a translucent block is drawn into the transparency buffers, which the
   // shadow maps must leave alone: the frame is the same when nothing changes.

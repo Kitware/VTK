@@ -6,16 +6,26 @@
 #include "vtkActor.h"
 #include "vtkCamera.h"
 #include "vtkCommand.h"
+#include "vtkCompositeDataDisplayAttributes.h"
+#include "vtkCompositePolyDataMapper.h"
 #include "vtkCubeSource.h"
+#include "vtkImageData.h"
+#include "vtkInformation.h"
 #include "vtkLight.h"
+#include "vtkLineSource.h"
+#include "vtkMultiBlockDataSet.h"
 #include "vtkNew.h"
 #include "vtkPlaneSource.h"
 #include "vtkPolyDataMapper.h"
+#include "vtkProp.h"
+#include "vtkProperty.h"
 #include "vtkRenderWindow.h"
 #include "vtkRenderer.h"
 #include "vtkSlangShaderManager.h"
+#include "vtkSmartPointer.h"
 #include "vtkTestErrorObserver.h"
 #include "vtkTesting.h"
+#include "vtkTexture.h"
 #include "vtkUniforms.h"
 #include "vtkUnsignedCharArray.h"
 #include "vtkWebGPURenderWindow.h"
@@ -46,6 +56,41 @@ public struct Facing : IShaderHooks {
   public override void shadow(inout ShadowContext s) {
     if (s.mapped && s.lightIndex == 0u && dot(s.normalVC, s.lightDirection) > 0.8f)
       s.visibility = 1.f;
+  }
+};
+)";
+
+const char* VanishHooks = R"(
+module vanish_hooks;
+import slangkit_hooks;
+public struct Vanish : IShaderHooks {
+  float cut;
+  public override bool clip(inout FragmentContext f) { return cut < 0.5f; }
+};
+)";
+
+const char* MaskHooks = R"(
+module mask_hooks;
+import slangkit_hooks;
+public struct Mask : IShaderHooks {
+  Texture2D mask;
+  SamplerState maskSampler;
+  public override bool clip(inout FragmentContext f) {
+    return mask.SampleLevel(maskSampler, float2(0.5f), 0.f).r > 0.5f;
+  }
+};
+)";
+
+const char* PaintHooks = R"(
+module paint_hooks;
+import slangkit_hooks;
+public struct RedOutput : IShaderHooks {
+  public override void output(inout FragmentContext f) { f.color = float4(1.f, 0.f, 0.f, 1.f); }
+};
+public struct Red : IShaderHooks {
+  public override void color(inout FragmentContext f) {
+    f.diffuseColor = float3(1.f, 0.f, 0.f);
+    f.ambientColor = float3(0.f);
   }
 };
 )";
@@ -179,6 +224,143 @@ int TestSlangShadows(int, char*[])
       std::cerr << "No warning about the SlangKit library that has no shadow() hook.\n";
       success = false;
     }
+    // A prop that receives no shadows does not need the hook, and keeps its Slang shading.
+    vtkNew<vtkInformation> groundKeys;
+    groundKeys->Set(vtkProp::SHADOW_RECEIVER(), 0);
+    ground->SetPropertyKeys(groundKeys);
+    groundProperty->SetSlangModule(PaintHooks);
+    groundProperty->SetSlangSpecialization("IShaderHooks", "Red");
+    const std::vector<unsigned char> painted = ::Capture(window);
+    renderer->SetWorldPoint(1.5, 0.0, 0.0, 1.0);
+    renderer->WorldToDisplay();
+    const double* display = renderer->GetDisplayPoint();
+    const std::size_t i = 4 *
+      (static_cast<std::size_t>(std::lround(display[1])) * 300 +
+        static_cast<std::size_t>(std::lround(display[0])));
+    if (painted[i] < 3 * painted[i + 1] || painted[i] < 3 * painted[i + 2])
+    {
+      std::cerr << "A prop that receives no shadows lost its Slang shading: (" << int(painted[i])
+                << ", " << int(painted[i + 1]) << ", " << int(painted[i + 2]) << ").\n";
+      success = false;
+    }
+    // Nor does an unlit prop, which has no light to shadow.
+    ground->SetPropertyKeys(nullptr);
+    ground->GetProperty()->LightingOff();
+    const std::vector<unsigned char> unlit = ::Capture(window);
+    if (unlit[i] < 3 * unlit[i + 1] || unlit[i] < 3 * unlit[i + 2])
+    {
+      std::cerr << "An unlit prop lost its Slang shading: (" << int(unlit[i]) << ", "
+                << int(unlit[i + 1]) << ", " << int(unlit[i + 2]) << ").\n";
+      success = false;
+    }
+    ground->GetProperty()->LightingOn();
+    groundProperty->RemoveAllSlangSpecializations();
+
+    // Nor do thin lines without normals, which are not lit.
+    vtkNew<vtkLineSource> lineSource;
+    lineSource->SetPoint1(-1.8, 1.5, 0.01);
+    lineSource->SetPoint2(1.8, 1.5, 0.01);
+    vtkNew<vtkPolyDataMapper> lineMapper;
+    lineMapper->SetInputConnection(lineSource->GetOutputPort());
+    vtkNew<vtkActor> line;
+    line->SetMapper(lineMapper);
+    line->GetProperty()->SetLineWidth(4.0);
+    renderer->AddActor(line);
+    auto* lineProperty = vtkWebGPUShaderProperty::SafeDownCast(line->GetShaderProperty());
+    lineProperty->UseSlangOn();
+    lineProperty->SetSlangModule(PaintHooks);
+    lineProperty->SetSlangSpecialization("IShaderHooks", "RedOutput");
+    vtkNew<vtkTest::ErrorObserver> lineObserver;
+    lineMapper->AddObserver(vtkCommand::WarningEvent, lineObserver);
+    const std::vector<unsigned char> lines = ::Capture(window);
+    renderer->SetWorldPoint(0.0, 1.5, 0.01, 1.0);
+    renderer->WorldToDisplay();
+    const double* onLine = renderer->GetDisplayPoint();
+    const std::size_t j = 4 *
+      (static_cast<std::size_t>(std::lround(onLine[1])) * 300 +
+        static_cast<std::size_t>(std::lround(onLine[0])));
+    if (lines[j] < 3 * lines[j + 1] || lines[j] < 3 * lines[j + 2] || lineObserver->GetWarning())
+    {
+      std::cerr << "Thin lines lost their Slang shading: (" << int(lines[j]) << ", "
+                << int(lines[j + 1]) << ", " << int(lines[j + 2]) << ").\n";
+      success = false;
+    }
+    renderer->RemoveActor(line);
+
+    // A light after the first 64 casts no shadows, so the renderer draws none, and the props keep
+    // their Slang programs.
+    renderer->RemoveLight(light);
+    std::vector<vtkSmartPointer<vtkLight>> dark;
+    for (int k = 0; k < 64; ++k)
+    {
+      auto extra = vtkSmartPointer<vtkLight>::New();
+      extra->SetLightTypeToHeadlight();
+      extra->SetIntensity(0.0);
+      renderer->AddLight(extra);
+      dark.push_back(extra);
+    }
+    renderer->AddLight(light);
+    vtkNew<vtkTest::ErrorObserver> manyObserver;
+    vtkNew<vtkPlaneSource> otherPlane;
+    otherPlane->SetOrigin(-2.0, -2.0, -0.5);
+    otherPlane->SetPoint1(2.0, -2.0, -0.5);
+    otherPlane->SetPoint2(-2.0, 2.0, -0.5);
+    vtkNew<vtkPolyDataMapper> otherMapper;
+    otherMapper->SetInputConnection(otherPlane->GetOutputPort());
+    otherMapper->AddObserver(vtkCommand::WarningEvent, manyObserver);
+    vtkNew<vtkActor> other;
+    other->SetMapper(otherMapper);
+    vtkWebGPUShaderProperty::SafeDownCast(other->GetShaderProperty())->UseSlangOn();
+    renderer->AddActor(other);
+    ::Capture(window);
+    if (manyObserver->GetWarning())
+    {
+      std::cerr << "A light after the first 64 made a Slang prop fall back: "
+                << manyObserver->GetWarningMessage() << "\n";
+      success = false;
+    }
+    for (auto& extra : dark)
+    {
+      renderer->RemoveLight(extra);
+    }
+
+    // A composite prop with a translucent block casts no shadow, so it alone draws none.
+    vtkNew<vtkCubeSource> opaqueBlock;
+    opaqueBlock->SetCenter(0.0, 0.0, 1.0);
+    opaqueBlock->Update();
+    vtkNew<vtkCubeSource> translucentBlock;
+    translucentBlock->SetCenter(1.0, 1.0, 1.0);
+    translucentBlock->Update();
+    vtkNew<vtkMultiBlockDataSet> blocks;
+    blocks->SetBlock(0, opaqueBlock->GetOutput());
+    blocks->SetBlock(1, translucentBlock->GetOutput());
+    vtkNew<vtkCompositeDataDisplayAttributes> attributes;
+    attributes->SetBlockOpacity(translucentBlock->GetOutput(), 0.5);
+    vtkNew<vtkCompositePolyDataMapper> compositeMapper;
+    compositeMapper->SetInputDataObject(blocks);
+    compositeMapper->SetCompositeDataDisplayAttributes(attributes);
+    vtkNew<vtkActor> composite;
+    composite->SetMapper(compositeMapper);
+    cube->VisibilityOff();
+    vtkNew<vtkInformation> groundOccluder;
+    groundOccluder->Set(vtkProp::SHADOW_OCCLUDER(), 0);
+    ground->SetPropertyKeys(groundOccluder);
+    other->SetPropertyKeys(groundOccluder);
+    renderer->AddActor(composite);
+    vtkNew<vtkTest::ErrorObserver> compositeObserver;
+    otherMapper->AddObserver(vtkCommand::WarningEvent, compositeObserver);
+    ::Capture(window);
+    if (compositeObserver->GetWarning())
+    {
+      std::cerr << "A composite prop with a translucent block alone made a Slang prop fall back: "
+                << compositeObserver->GetWarningMessage() << "\n";
+      success = false;
+    }
+    renderer->RemoveActor(composite);
+    ground->SetPropertyKeys(nullptr);
+    other->SetPropertyKeys(nullptr);
+    cube->VisibilityOn();
+    renderer->RemoveActor(other);
     std::cout << "This SlangKit library has no shadow() hook; skipping the hook checks.\n";
     return success ? EXIT_SUCCESS : EXIT_FAILURE;
   }
@@ -186,6 +368,23 @@ int TestSlangShadows(int, char*[])
   {
     std::cerr << "The Slang programs with shadows reported: " << observer->GetWarningMessage()
               << observer->GetErrorMessage() << "\n";
+    success = false;
+  }
+
+  // A prop that receives no shadows keeps its Slang shading and gets no shadow, whatever the
+  // SlangKit library: its shaders do not look the shadow maps up.
+  vtkNew<vtkInformation> groundKeys;
+  groundKeys->Set(vtkProp::SHADOW_RECEIVER(), 0);
+  ground->SetPropertyKeys(groundKeys);
+  if (std::abs(::Probe(window, renderer, -0.9, 0.0, 0.0) - lit) > 3.0)
+  {
+    std::cerr << "A plane that receives no shadows is shadowed by the Slang program.\n";
+    success = false;
+  }
+  ground->SetPropertyKeys(nullptr);
+  if (::Probe(window, renderer, -0.9, 0.0, 0.0) > 0.25 * lit)
+  {
+    std::cerr << "The plane does not receive shadows again.\n";
     success = false;
   }
 
@@ -223,6 +422,64 @@ int TestSlangShadows(int, char*[])
   if (observer->GetError())
   {
     std::cerr << "The shadow() hooks reported: " << observer->GetErrorMessage() << "\n";
+    success = false;
+  }
+
+  // The shadow maps are drawn with the Slang programs of the occluders: a uniform that clips the
+  // cube away removes its shadow too.
+  groundProperty->RemoveAllSlangSpecializations();
+  cubeProperty->SetSlangModule(VanishHooks);
+  cubeProperty->SetSlangSpecialization("IShaderHooks", "Vanish");
+  cubeProperty->GetFragmentCustomUniforms()->SetUniformf("hooks.cut", 0.0f);
+  if (::Probe(window, renderer, -0.9, 0.0, 0.0) > 0.25 * lit)
+  {
+    std::cerr << "The cube with a clip() hook that keeps it casts no shadow.\n";
+    success = false;
+  }
+  cubeProperty->GetFragmentCustomUniforms()->SetUniformf("hooks.cut", 1.0f);
+  ::Capture(window);
+  if (std::abs(::Probe(window, renderer, -0.9, 0.0, 0.0) - lit) > 3.0)
+  {
+    std::cerr << "A cube that its clip() hook removes still casts its shadow: "
+              << ::Probe(window, renderer, -0.9, 0.0, 0.0) << " of " << lit << ".\n";
+    success = false;
+  }
+
+  // So does a texture of the hook: its texel decides whether the cube is drawn.
+  vtkNew<vtkImageData> mask;
+  mask->SetDimensions(2, 2, 1);
+  mask->AllocateScalars(VTK_UNSIGNED_CHAR, 1);
+  auto* texel = static_cast<unsigned char*>(mask->GetScalarPointer());
+  auto fill = [&](unsigned char value)
+  {
+    std::fill(texel, texel + 4, value);
+    mask->Modified();
+  };
+  fill(255);
+  vtkNew<vtkTexture> maskTexture;
+  maskTexture->SetInputData(mask);
+  cubeProperty->SetSlangModule(MaskHooks);
+  cubeProperty->SetSlangSpecialization("IShaderHooks", "Mask");
+  cubeProperty->GetFragmentCustomUniforms()->RemoveAllUniforms();
+  cubeProperty->SetSlangTexture("hooks.mask", maskTexture);
+  if (::Probe(window, renderer, -0.9, 0.0, 0.0) > 0.25 * lit)
+  {
+    std::cerr << "The cube with a white mask casts no shadow.\n";
+    success = false;
+  }
+  fill(0);
+  ::Capture(window);
+  if (std::abs(::Probe(window, renderer, -0.9, 0.0, 0.0) - lit) > 3.0)
+  {
+    std::cerr << "A cube that its black mask removes still casts its shadow: "
+              << ::Probe(window, renderer, -0.9, 0.0, 0.0) << " of " << lit << ".\n";
+    success = false;
+  }
+  fill(255);
+  ::Capture(window);
+  if (::Probe(window, renderer, -0.9, 0.0, 0.0) > 0.25 * lit)
+  {
+    std::cerr << "The cube with a white mask again casts no shadow.\n";
     success = false;
   }
   return success ? EXIT_SUCCESS : EXIT_FAILURE;
