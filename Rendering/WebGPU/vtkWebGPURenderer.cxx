@@ -1284,6 +1284,16 @@ void vtkWebGPURenderer::UpdateBuffers()
     this->RebuildRenderBundle = true;
   }
   this->UpdateGeometry(); // mappers prepare geometry SSBO and pipeline layout.
+  if (!this->DeepFramebufferPopulated)
+  {
+    // Some props know whether they are translucent only once they have updated
+    // (a text actor makes its texture then), so ask again.
+    this->DeepFramebufferPopulated = this->PrepareDeepFramebuffer();
+    if (this->DeepFramebufferPopulated)
+    {
+      this->DeepFramebuffer->Clear();
+    }
+  }
 
   this->CreateBuffers();
   this->WriteSceneTransformsBuffer();
@@ -2107,9 +2117,12 @@ void vtkWebGPURenderer::SetupSceneBindGroup()
     if (auto* config = wgpuRenderWindow->GetWGPUConfiguration())
     {
       const std::string label = "DeepFramebufferPlaceholder" + std::to_string(placeholder);
-      this->DeepFramebufferPlaceholders[placeholder] = config->CreateBuffer(4,
-        static_cast<WGPUBufferUsage>(WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst), false,
-        label.c_str());
+      // As big as the shaders require of the buffer it stands in for, or a frame with
+      // translucent geometry drawn before the deep framebuffer exists is rejected.
+      this->DeepFramebufferPlaceholders[placeholder] =
+        config->CreateBuffer(vtkWebGPUDeepFramebuffer::GetMinimumBindingSize(placeholder),
+          static_cast<WGPUBufferUsage>(WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst), false,
+          label.c_str());
     }
     if (this->DeepFramebufferPlaceholders[placeholder] == nullptr)
     {

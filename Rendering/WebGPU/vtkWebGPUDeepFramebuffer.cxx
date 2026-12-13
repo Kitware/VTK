@@ -429,4 +429,18 @@ void vtkWebGPUDeepFramebuffer::PrintSelf(ostream& os, vtkIndent indent)
   os << indent << "FragmentNodesBuffer: " << this->FragmentNodesBuffer << '\n';
   os << indent << "FragmentCounterBuffer: " << this->FragmentCounterBuffer << '\n';
 }
+//------------------------------------------------------------------------------
+vtkTypeUInt32 vtkWebGPUDeepFramebuffer::GetMinimumBindingSize(int buffer)
+{
+  switch (buffer)
+  {
+    case 0:
+      return sizeof(std::uint32_t);
+    case 1:
+      return FragmentNodeSize;
+    default:
+      return 2 * sizeof(std::uint32_t);
+  }
+}
+
 VTK_ABI_NAMESPACE_END

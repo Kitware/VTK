@@ -133,6 +133,13 @@ public:
   WGPUBuffer GetFragmentCounterBuffer() { return this->FragmentCounterBuffer; }
 
   /**
+   * The smallest size, in bytes, that the shaders accept for the buffer bound in
+   * place of the head pointers (0), the fragment nodes (1) or the fragment counter
+   * (2). A placeholder bound before these buffers exist must be at least this big.
+   */
+  static vtkTypeUInt32 GetMinimumBindingSize(int buffer);
+
+  /**
    * Geometry of the current allocation.
    */
   vtkGetMacro(Width, int);
