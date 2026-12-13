@@ -625,6 +625,12 @@ private:
    */
   bool RendersOffScreenOnly();
 
+  /**
+   * Whether frames are presented to the surface: not while the window is not shown,
+   * unless the surface belongs to something outside VTK.
+   */
+  bool PresentsToSurface();
+
   ///@{
   /**
    * Create/Destroy the color attachment and its view for the offscreen render target. The color

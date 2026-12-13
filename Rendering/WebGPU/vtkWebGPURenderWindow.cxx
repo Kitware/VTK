@@ -288,6 +288,19 @@ WGPUSurface vtkWebGPURenderWindow::CreateSurfaceFromHardwareWindow(WGPUInstance 
 }
 
 //------------------------------------------------------------------------------
+bool vtkWebGPURenderWindow::PresentsToSurface()
+{
+#if defined(__EMSCRIPTEN__)
+  return true;
+#else
+  // A window that is not shown has nothing to present, and presenting would wait for
+  // the display's next refresh. An external presentation target is presented to anyway.
+  return this->ShowWindow || this->CustomSurfaceDescriptor != nullptr ||
+    (this->HardwareWindow != nullptr && this->HardwareWindow->IsExternallyOwned());
+#endif
+}
+
+//------------------------------------------------------------------------------
 bool vtkWebGPURenderWindow::RendersOffScreenOnly()
 {
   // An external presentation target exists whether or not we render into it, so
@@ -1679,14 +1692,15 @@ void vtkWebGPURenderWindow::Frame()
 
   // The full-screen-quad pass copies the offscreen attachment to the surface. Without a surface
   // the attachment is already the final image, and GetPixelData() reads it from there.
-  if (this->Surface != nullptr)
+  const bool present = this->Surface != nullptr && this->PresentsToSurface();
+  if (present)
   {
     this->RenderOffscreenTexture();
   }
 
   this->SubmitCommandEncoder();
 
-  if (this->Surface != nullptr)
+  if (present)
   {
     // On web, html5 `requestAnimateFrame` takes care of presentation.
 #ifndef __EMSCRIPTEN__
