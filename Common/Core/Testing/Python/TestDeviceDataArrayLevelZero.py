@@ -7,9 +7,15 @@ where there is no Level Zero GPU.
 """
 
 import ctypes
+import faulthandler
 import gc
 import sys
 import unittest
+
+# Since CI moved to CPython 3.14.10, this test crashes on the Windows runners
+# with a Level Zero GPU without printing anything; show the Python stack of a
+# crash. Enabled before VTK is imported, in case the crash is there.
+faulthandler.enable()
 
 from vtkmodules.vtkCommonCore import (
     VTK_FLOAT,
