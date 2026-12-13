@@ -67,12 +67,13 @@ public:
   static bool LightCastsShadows(vtkLight* light);
 
   /**
-   * Whether a prop is drawn in the shadow maps: a visible vtkProp3D with opaque geometry that it
-   * draws with depth. A skybox, a volume and an actor of a compute point cloud mapper are not,
-   * nor is an actor with translucent geometry while the renderer uses its deep framebuffer, which
-   * draws it without depth. A vtkProp::SHADOW_OCCLUDER() of 0 leaves the prop out; a key of 1
-   * changes nothing. An assembly is an occluder when one of its parts is, with the keys of the
-   * assembly, which it gives its parts as it draws them.
+   * Whether a prop is drawn in the shadow maps: a visible vtkProp3D with bounds and opaque
+   * geometry that it draws with depth. A skybox, a volume, an actor without a mapper or with a
+   * compute point cloud mapper, and a prop other than an actor with translucent geometry, such as a
+   * translucent image, are not, nor is an actor with translucent geometry while the renderer uses
+   * its deep framebuffer, which draws it without depth. A vtkProp::SHADOW_OCCLUDER() of 0 leaves
+   * the prop out; a key of 1 changes nothing. An assembly is an occluder when one of its parts is,
+   * with the keys of the assembly, which it gives its parts as it draws them.
    */
   static bool IsOccluder(vtkWebGPURenderer* renderer, vtkProp* prop);
 

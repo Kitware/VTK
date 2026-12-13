@@ -124,7 +124,8 @@ void ForEachPart(vtkProp* assembly, Function fn)
 
 // Whether a prop draws depth with the opaque geometry of the scene. A volume is drawn with the
 // volumetric geometry, and a compute point cloud by a compute pass after the props, but both have
-// the opaque geometry of a vtkProp.
+// the opaque geometry of a vtkProp. An actor without a mapper draws nothing, but keeps the bounds
+// it had.
 bool DrawsOpaqueDepth(vtkProp* prop)
 {
   if (vtkVolume::SafeDownCast(prop))
@@ -132,7 +133,9 @@ bool DrawsOpaqueDepth(vtkProp* prop)
     return false;
   }
   auto* actor = vtkActor::SafeDownCast(prop);
-  return !actor || !vtkWebGPUComputePointCloudMapper::SafeDownCast(actor->GetMapper());
+  return !actor ||
+    (actor->GetMapper() != nullptr &&
+      !vtkWebGPUComputePointCloudMapper::SafeDownCast(actor->GetMapper()));
 }
 
 // Whether a prop that is not an assembly draws depth into the maps, drawn with keys: its own, or
@@ -152,12 +155,21 @@ bool IsPartOccluder(vtkWebGPURenderer* renderer, vtkProp* prop, vtkInformation* 
   }
   // An actor with translucent geometry is drawn into the deep framebuffer, without depth, even
   // where it is opaque: it would cast nothing, and only stretch the maps.
-  if (renderer != nullptr && renderer->GetUseDeepFramebufferTransparency() &&
-    vtkActor::SafeDownCast(prop) && prop->HasTranslucentPolygonalGeometry())
+  const bool isActor = vtkActor::SafeDownCast(prop) != nullptr;
+  if (renderer != nullptr && renderer->GetUseDeepFramebufferTransparency() && isActor &&
+    prop->HasTranslucentPolygonalGeometry())
   {
     return false;
   }
-  return prop->HasOpaqueGeometry();
+  // A vtkProp has opaque geometry unless it says otherwise, which only an actor does. Another prop,
+  // such as an image, draws its opaque geometry only when it has no translucent geometry.
+  if (!prop->HasOpaqueGeometry() || (!isActor && prop->HasTranslucentPolygonalGeometry()))
+  {
+    return false;
+  }
+  // A prop with nothing to draw would activate the maps without a place in them.
+  const double* bounds = prop->GetBounds();
+  return bounds != nullptr && vtkMath::AreBoundsInitialized(bounds);
 }
 
 // Call fn with each part of an assembly that draws depth into the maps, placed and given the keys

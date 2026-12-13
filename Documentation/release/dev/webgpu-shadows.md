@@ -20,8 +20,9 @@ wide. `vtkLight::SetShadowAttenuation()` tells how much of the light a shadow re
   receives shadows. By default, a prop with opaque geometry casts shadows, and a lit prop receives
   them; an unlit prop never does. An assembly gives its keys to its parts. A key of 0 keeps a prop
   from casting shadows, but a key of 1 cannot make a prop cast that draws no depth with the opaque
-  geometry: translucent props, volumes and the point clouds of `vtkWebGPUComputePointCloudMapper`
-  cast no shadows. While the renderer composites translucent geometry with its deep framebuffer,
+  geometry: translucent props, translucent images among them, volumes, the point clouds of
+  `vtkWebGPUComputePointCloudMapper`, and actors without a mapper or without geometry cast no
+  shadows. While the renderer composites translucent geometry with its deep framebuffer,
   neither does an actor with some translucent geometry, such as one with a composite mapper and a
   translucent block, even where it is opaque. The opaque parts of an assembly still cast their
   shadows.

@@ -15,6 +15,9 @@
 #include "vtkCubeSource.h"
 #include "vtkGlyph3DMapper.h"
 #include "vtkHardwareSelector.h"
+#include "vtkImageActor.h"
+#include "vtkImageData.h"
+#include "vtkImageProperty.h"
 #include "vtkInformation.h"
 #include "vtkLight.h"
 #include "vtkLightsPass.h"
@@ -50,6 +53,7 @@
 #include "vtkWebGPUPolyDataMapper.h"
 #include "vtkWebGPURenderer.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdlib>
@@ -59,10 +63,15 @@
 
 namespace
 {
-// Mean of the color channels, from 0 to 255, of the pixel that shows a position of the scene.
-double Probe(vtkRenderWindow* window, vtkRenderer* renderer, double x, double y, double z)
+// Mean of the color channels, from 0 to 255, of the pixel that shows a position of the scene, in a
+// new frame, or in the last one.
+double Probe(
+  vtkRenderWindow* window, vtkRenderer* renderer, double x, double y, double z, bool render = true)
 {
-  window->Render();
+  if (render)
+  {
+    window->Render();
+  }
   renderer->SetWorldPoint(x, y, z, 1.0);
   renderer->WorldToDisplay();
   const double* display = renderer->GetDisplayPoint();
@@ -96,6 +105,20 @@ private:
   std::array<double, 6> FarBounds = { 1199.5, 1200.5, -0.5, 0.5, 0.5, 1.5 };
 };
 vtkStandardNewMacro(FarVolumeMapper);
+
+// A translucent 2x2 image, far away along x.
+vtkSmartPointer<vtkImageActor> MakeFarImage()
+{
+  vtkNew<vtkImageData> data;
+  data->SetDimensions(2, 2, 1);
+  data->SetOrigin(1199.5, -0.5, 1.0);
+  data->AllocateScalars(VTK_UNSIGNED_CHAR, 1);
+  std::fill_n(static_cast<unsigned char*>(data->GetScalarPointer()), 4, 200);
+  auto image = vtkSmartPointer<vtkImageActor>::New();
+  image->SetInputData(data);
+  image->GetProperty()->SetOpacity(0.5);
+  return image;
+}
 
 // Moves the points of the cube by 1.2 along y, once: a point that has moved is not moved again.
 const char* MoveCubeShader = R"(
@@ -723,8 +746,18 @@ int TestShadowMaps(int, char*[])
     vtkNew<vtkInformation> castKeys;
     castKeys->Set(vtkProp::SHADOW_OCCLUDER(), 1);
     glass->SetPosition(1200.0, 0.0, 0.0);
+    // A translucent image is a part that casts no shadow either.
+    vtkSmartPointer<vtkImageActor> farImage = ::MakeFarImage();
     auto checkFarGlass = [&](vtkProp* assembly, const std::string& name)
     {
+      if (auto* asAssembly = vtkAssembly::SafeDownCast(assembly))
+      {
+        asAssembly->AddPart(farImage);
+      }
+      else
+      {
+        vtkPropAssembly::SafeDownCast(assembly)->AddPart(farImage);
+      }
       for (vtkInformation* keys : { static_cast<vtkInformation*>(nullptr), castKeys.Get() })
       {
         assembly->SetPropertyKeys(keys);
@@ -741,6 +774,14 @@ int TestShadowMaps(int, char*[])
         }
       }
       assembly->SetPropertyKeys(nullptr);
+      if (auto* asAssembly = vtkAssembly::SafeDownCast(assembly))
+      {
+        asAssembly->RemovePart(farImage);
+      }
+      else
+      {
+        vtkPropAssembly::SafeDownCast(assembly)->RemovePart(farImage);
+      }
     };
     checkFarGlass(group, "vtkAssembly");
 
@@ -1129,8 +1170,9 @@ int TestShadowMaps(int, char*[])
   }
   shadowPass->ReleaseGraphicsResources(window);
 
-  // A volume and a compute point cloud draw no depth with the opaque geometry: far away, they do
-  // not stretch the maps, and alone, they cast no shadows.
+  // Props that draw no depth with the opaque geometry, or nothing at all: far away, they do not
+  // stretch the maps, and alone, they cast no shadows. A volume, a compute point cloud, a
+  // translucent image, an actor that lost its mapper and keeps its bounds, and an empty actor.
   renderer->UseShadowsOn();
   {
     vtkNew<FarVolumeMapper> volumeMapper;
@@ -1147,17 +1189,40 @@ int TestShadowMaps(int, char*[])
     vtkNew<vtkActor> cloudActor;
     cloudActor->SetMapper(cloudMapper);
 
+    vtkSmartPointer<vtkImageActor> farImage = ::MakeFarImage();
+
+    vtkNew<vtkCubeSource> farCubeSource;
+    farCubeSource->SetCenter(1200.0, 0.0, 1.0);
+    vtkNew<vtkPolyDataMapper> farCubeMapper;
+    farCubeMapper->SetInputConnection(farCubeSource->GetOutputPort());
+    vtkNew<vtkActor> mapperless;
+    mapperless->SetMapper(farCubeMapper);
+
+    vtkNew<vtkPolyData> nothing;
+    vtkNew<vtkPolyDataMapper> emptyMapper;
+    emptyMapper->SetInputData(nothing);
+    vtkNew<vtkActor> empty;
+    empty->SetMapper(emptyMapper);
+
     vtkNew<vtkInformation> noShadows;
     noShadows->Set(vtkProp::SHADOW_OCCLUDER(), 0);
-    for (auto* far : std::array<vtkProp*, 2>{ volume, cloudActor })
+    const std::array<std::pair<vtkProp*, std::string>, 5> farProps = { { { volume, "volume" },
+      { cloudActor, "compute point cloud" }, { farImage, "translucent image" },
+      { mapperless, "actor without a mapper" }, { empty, "empty actor" } } };
+    for (const auto& far : farProps)
     {
-      const std::string name = far == volume ? "volume" : "compute point cloud";
-      renderer->AddViewProp(far);
+      renderer->AddViewProp(far.first);
+      if (far.first == mapperless)
+      {
+        // The actor draws the far cube once, then loses its mapper.
+        window->Render();
+        mapperless->SetMapper(nullptr);
+      }
       for (int frame = 0; frame < 2; ++frame)
       {
         if (shadowed() > 0.25 * lit)
         {
-          std::cerr << "A far " << name << " erases the shadow of the cube in frame " << frame
+          std::cerr << "A far " << far.second << " erases the shadow of the cube in frame " << frame
                     << ": " << shadowed() << " for " << lit << "." << std::endl;
           success = false;
         }
@@ -1166,14 +1231,15 @@ int TestShadowMaps(int, char*[])
       cube->SetPropertyKeys(noShadows);
       if (bakerReportsShadows())
       {
-        std::cerr << "The renderer draws shadows for a " << name << " alone." << std::endl;
+        std::cerr << "The renderer draws shadows for the far " << far.second << " alone."
+                  << std::endl;
         success = false;
       }
       ground->SetPropertyKeys(nullptr);
       cube->SetPropertyKeys(nullptr);
-      renderer->RemoveViewProp(far);
+      renderer->RemoveViewProp(far.first);
     }
-    check("Without the volume and the compute point cloud", lit);
+    check("Without the props that draw no depth", lit);
   }
 
   // A compute pipeline that moves the cube on the device moves its shadow from the frame it is
@@ -1192,8 +1258,9 @@ int TestShadowMaps(int, char*[])
     movePass->AddRenderBuffer(positions);
     movePass->SetWorkgroups(1, 1, 1);
     wgpuRenderer->AddPreRenderComputePipeline(movePipeline);
+    // Both in the frame the pipeline is added in.
     const double left = shadowed();
-    const double moved = ::Probe(window, renderer, -0.9, 1.2, 0.0);
+    const double moved = ::Probe(window, renderer, -0.9, 1.2, 0.0, /*render=*/false);
     if (std::abs(left - lit) > 3.0 || moved > 0.25 * lit)
     {
       std::cerr << "In the frame a compute pipeline moves the cube, the plane is " << left
