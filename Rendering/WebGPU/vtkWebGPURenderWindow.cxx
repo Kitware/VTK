@@ -48,9 +48,11 @@
 #include "CopyDepthTextureToBuffer.h"
 #include "StereoCompositor.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <future> // for std::async
 #include <sstream>
+#include <type_traits>
 
 #if defined(__EMSCRIPTEN__)
 #include "emscripten/version.h"
@@ -1246,16 +1248,50 @@ TOutput* vtkWebGPURenderWindow::GetTextureDataInternal(WGPUTexture texture,
     TOutput* dst = callbackDataPtr->OutputValues;
     const TInput* src = reinterpret_cast<const TInput*>(mappedValues);
     const vtkIdType stridePixels = bytesPerRow / (formatMapping.InComponents * sizeof(TInput));
-    for (std::uint32_t y = 0; y < callbackDataPtr->Height; ++y)
+    const std::uint32_t width = callbackDataPtr->Width;
+    const int inComponents = formatMapping.InComponents;
+    const int outComponents = formatMapping.OutComponents;
+    if (!callbackDataPtr->Converter)
     {
-      const auto yFlipped = callbackDataPtr->Height - y - 1;
-      for (std::uint32_t x = 0; x < callbackDataPtr->Width; ++x)
+      // Values are copied unchanged: whole rows when the texture's component order is
+      // already the output's, a tight swizzle otherwise.
+      bool sameLayout = std::is_same<TInput, TOutput>::value && inComponents == outComponents;
+      for (int c = 0; c < outComponents; ++c)
       {
-        const vtkIdType pixelId = x + yFlipped * stridePixels;
-        for (int c = 0; c < formatMapping.OutComponents; ++c)
+        sameLayout = sameLayout && formatMapping.Map[c] == c;
+      }
+      for (std::uint32_t y = 0; y < callbackDataPtr->Height; ++y)
+      {
+        const TInput* row = src + (callbackDataPtr->Height - y - 1) * stridePixels * inComponents;
+        TOutput* out = dst + static_cast<vtkIdType>(y) * width * outComponents;
+        if (sameLayout)
         {
-          const auto value = src[pixelId * formatMapping.InComponents + formatMapping.Map[c]];
-          (*dst++) = callbackDataPtr->Converter(value);
+          std::copy(row, row + static_cast<vtkIdType>(width) * inComponents, out);
+          continue;
+        }
+        for (std::uint32_t x = 0; x < width; ++x)
+        {
+          for (int c = 0; c < outComponents; ++c)
+          {
+            out[x * outComponents + c] =
+              static_cast<TOutput>(row[x * inComponents + formatMapping.Map[c]]);
+          }
+        }
+      }
+    }
+    else
+    {
+      for (std::uint32_t y = 0; y < callbackDataPtr->Height; ++y)
+      {
+        const auto yFlipped = callbackDataPtr->Height - y - 1;
+        for (std::uint32_t x = 0; x < width; ++x)
+        {
+          const vtkIdType pixelId = x + yFlipped * stridePixels;
+          for (int c = 0; c < outComponents; ++c)
+          {
+            const auto value = src[pixelId * inComponents + formatMapping.Map[c]];
+            (*dst++) = callbackDataPtr->Converter(value);
+          }
         }
       }
     }
@@ -2025,7 +2061,8 @@ unsigned char* vtkWebGPURenderWindow::GetPixelData(
   const auto componentMapping = this->GetComponentMapping(this->ColorAttachment.Format, 3);
   using TInput = unsigned char;
   using TOutput = unsigned char;
-  auto converter = [](TInput val) -> TOutput { return val; };
+  // Copied unchanged: the fast path.
+  std::function<TOutput(TInput)> converter;
   return this->GetTextureDataInternal<TOutput, TInput>(this->ColorAttachment.Texture,
     this->ColorAttachment.Format, x1, y1, x2, y2, componentMapping, converter);
 }
@@ -2043,10 +2080,10 @@ int vtkWebGPURenderWindow::GetPixelData(
 
   const int numberOfComponents = 3;
   data->SetNumberOfComponents(numberOfComponents);
-  data->SetNumberOfTuples(width * height);
   unsigned char* pixels = this->GetPixelData(xMin, yMin, xMax, yMax, front, right);
   // take ownership of pixels
-  data->SetArray(pixels, width * height * numberOfComponents, 0);
+  data->SetArray(
+    pixels, width * height * numberOfComponents, 0, vtkAbstractArray::VTK_DATA_ARRAY_DELETE);
   return data->GetNumberOfValues();
 }
 
@@ -2169,10 +2206,10 @@ int vtkWebGPURenderWindow::GetRGBAPixelData(
   int height = yMax - yMin + 1;
   const int numberOfComponents = 4;
   data->SetNumberOfComponents(numberOfComponents);
-  data->SetNumberOfTuples(width * height);
   float* pixels = this->GetRGBAPixelData(xMin, yMin, xMax, yMax, front, right);
   // take ownership of pixels
-  data->SetArray(pixels, width * height * numberOfComponents, 0);
+  data->SetArray(
+    pixels, width * height * numberOfComponents, 0, vtkAbstractArray::VTK_DATA_ARRAY_DELETE);
   return data->GetNumberOfValues();
 }
 
@@ -2289,7 +2326,8 @@ unsigned char* vtkWebGPURenderWindow::GetRGBACharPixelData(
   const auto componentMapping = this->GetComponentMapping(this->ColorAttachment.Format, 4);
   using TInput = unsigned char;
   using TOutput = unsigned char;
-  auto converter = [](TInput val) -> TOutput { return val; };
+  // Copied unchanged: the fast path.
+  std::function<TOutput(TInput)> converter;
   return this->GetTextureDataInternal<TOutput, TInput>(this->ColorAttachment.Texture,
     this->ColorAttachment.Format, x1, y1, x2, y2, componentMapping, converter);
 }
@@ -2306,10 +2344,10 @@ int vtkWebGPURenderWindow::GetRGBACharPixelData(
   int height = yMax - yMin + 1;
   const int numberOfComponents = 4;
   data->SetNumberOfComponents(numberOfComponents);
-  data->SetNumberOfTuples(width * height);
   unsigned char* pixels = this->GetRGBACharPixelData(xMin, yMin, xMax, yMax, front, right);
   // take ownership of pixels
-  data->SetArray(pixels, width * height * numberOfComponents, 0);
+  data->SetArray(
+    pixels, width * height * numberOfComponents, 0, vtkAbstractArray::VTK_DATA_ARRAY_DELETE);
   return data->GetNumberOfValues();
 }
 
@@ -2583,7 +2621,8 @@ vtkTypeUInt32* vtkWebGPURenderWindow::GetIdsData(int x1, int y1, int x2, int y2)
   const auto componentMapping = this->GetComponentMapping(this->IdsAttachment.Format, 4);
   using TInput = uint32_t;
   using TOutput = vtkTypeUInt32;
-  auto converter = [](TInput val) -> TOutput { return static_cast<TOutput>(val); };
+  // Copied unchanged: the fast path.
+  std::function<TOutput(TInput)> converter;
   return this->GetTextureDataInternal<TOutput, TInput>(this->IdsAttachment.Texture,
     this->IdsAttachment.Format, xMin, yMin, xMax, yMax, componentMapping, converter);
 }
