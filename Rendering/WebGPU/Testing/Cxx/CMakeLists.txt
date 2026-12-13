@@ -71,6 +71,7 @@ if (NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
     TestWebGPUImpostorRendering.cxx,NO_DATA,NO_VALID
     TestWebGPUContextDevice2DImages.cxx
     TestWebGPUOffScreenRendering.cxx,NO_DATA,NO_VALID
+    TestMirroredFaceNormals.cxx,NO_DATA,NO_VALID
     TestSlangGlobalSwitch.cxx,NO_DATA,NO_VALID
     TestSlangSurfaceShading.cxx,NO_DATA,NO_VALID
     TestSlangSurfaceShadingCustomization.cxx,NO_DATA,NO_VALID

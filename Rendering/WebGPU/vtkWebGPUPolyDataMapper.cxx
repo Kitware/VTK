@@ -4669,21 +4669,37 @@ void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderNormals(GraphicsPipelineType 
 
     case GFX_PIPELINE_TRIANGLES:
     case GFX_PIPELINE_TRIANGLES_HOMOGENEOUS_CELL_SIZE:
-      vtkWebGPURenderPipelineCache::Substitute(fss, "//VTK::Normals::Impl",
-        R"(var normal_VC: vec3<f32> = normalize(vertex.normal_VC);
+      if (this->HasPointAttributes[POINT_NORMALS] || this->HasCellAttributes[CELL_NORMALS])
+      {
+        // A back face's normal points the other way, as in vtkOpenGLPolyDataMapper.
+        vtkWebGPURenderPipelineCache::Substitute(fss, "//VTK::Normals::Impl",
+          R"(var normal_VC: vec3<f32> = normalize(vertex.normal_VC);
   if !is_front_facing
   {
-    if (normal_VC.z < 0.0)
+    normal_VC = -normal_VC;
+  })",
+          /*all=*/true);
+      }
+      else
+      {
+        // A normal computed from the triangle's points faces the eye, as in
+        // vtkOpenGLPolyDataMapper. Whether the triangle is a front face says nothing
+        // about it: a transform that mirrors turns the front faces into back faces.
+        vtkWebGPURenderPipelineCache::Substitute(fss, "//VTK::Normals::Impl",
+          R"(var normal_VC: vec3<f32> = normalize(vertex.normal_VC);
+  if getUseParallelProjection(scene_transform.flags)
+  {
+    if normal_VC.z < 0.0
     {
-      normal_VC = -vertex.normal_VC;
-      normal_VC = normalize(normal_VC);
+      normal_VC = -normal_VC;
     }
   }
-  else if normal_VC.z < 0.0
+  else if dot(normal_VC, vertex.position_VC.xyz) > 0.0
   {
-    normal_VC.z = -normal_VC.z;
+    normal_VC = -normal_VC;
   })",
-        /*all=*/true);
+          /*all=*/true);
+      }
       break;
     case GFX_PIPELINE_NB_TYPES:
       break;
