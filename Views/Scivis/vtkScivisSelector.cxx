@@ -8,6 +8,7 @@
 #include "vtkDoubleArray.h"
 #include "vtkHardwareSelector.h"
 #include "vtkObjectFactory.h"
+#include "vtkRenderWindow.h"
 #include "vtkRenderer.h"
 #include "vtkScivisDataRepresentation.h"
 #include "vtkScivisView.h"
@@ -79,6 +80,12 @@ void vtkScivisSelector::SelectRegion(int x0, int y0, int x1, int y1, bool extend
   if (!this->View)
   {
     return;
+  }
+
+  // Select from what the view shows: before its first render nothing is shown.
+  if (this->View->GetRenderWindow()->GetNeverRendered())
+  {
+    this->View->Render();
   }
 
   // Normalize and clamp in signed arithmetic.  The interactor reports positions
