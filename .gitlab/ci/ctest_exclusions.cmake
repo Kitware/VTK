@@ -917,13 +917,6 @@ if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "webgpu")
     "^VTK::RenderingVolumeCxx-WebGPU-TestMultiBlockMapperRectilinearGrid$")
 endif ()
 
-if ("$ENV{CMAKE_CONFIGURATION}" STREQUAL "macos_arm64_webgpu")
-  list(APPEND test_exclusions
-    # Captured images are 800x650 instead of the requested 800x800.
-    "^VTK::RenderingCoreCxx-WebGPU-TestRenderLinesAsTubes$"
-    "^VTK::RenderingCoreCxx-WebGPU-TestRenderLinesAsTubesOrthoCamera$")
-endif ()
-
 # Kept separate from the shared webgpu list above on purpose: this one is a
 # driver bug rather than a gap in VTK's WebGPU backend, and it only reproduces
 # with the mesa vulkan driver used on the fedora runners. Excluding it

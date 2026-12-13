@@ -48,7 +48,7 @@ vtkSmartPointer<vtkRenderer> CreateScene(
   textActor->SetInput(displayedText.c_str());
   textActor->GetTextProperty()->SetJustificationToCentered();
   textActor->GetTextProperty()->SetColor(1.0, 1.0, 1.0);
-  textActor->GetTextProperty()->SetFontSize(20);
+  textActor->GetTextProperty()->SetFontSize(10);
   textActor->GetPositionCoordinate()->SetCoordinateSystemToNormalizedViewport();
   textActor->GetPositionCoordinate()->SetValue(0.5, 0.01);
 
@@ -97,7 +97,10 @@ int TestRenderLinesAsTubes(int argc, char* argv[])
   renWin->AddRenderer(renderer2);
   renWin->AddRenderer(renderer3);
   renWin->AddRenderer(renderer4);
-  renWin->SetSize(800, 800);
+  // Keep the window small enough to fit the displays of CI machines. A window larger than the
+  // display gets clamped, and the captured image no longer matches the baseline size. The odd
+  // width also exercises a non-power-of-two framebuffer.
+  renWin->SetSize(401, 400);
 
   vtkNew<vtkRenderWindowInteractor> iren;
   iren->SetRenderWindow(renWin);
