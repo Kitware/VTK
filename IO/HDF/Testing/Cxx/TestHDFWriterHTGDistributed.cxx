@@ -71,8 +71,6 @@ bool TestHDFWriterHTGTDistributedTemporalPDC(
   writer->SetWriteAllTimeSteps(true);
   writer->Write();
 
-  controller->Barrier();
-
   vtkNew<vtkHDFReader> reader;
   reader->SetFileName(filePath.c_str());
   reader->UpdatePiece(myRank, nbRanks, 0);
@@ -143,8 +141,6 @@ bool TestDistributedSimpleHTG(vtkMPIController* controller, const std::string& t
   writer->SetChunkSize(100);
   writer->Write();
 
-  controller->Barrier();
-
   vtkNew<vtkHDFReader> readerHDF;
   readerHDF->SetFileName(writtenFile.c_str());
   readerHDF->UpdatePiece(myRank, nbRanks, 0);
@@ -182,8 +178,6 @@ bool TestDistributedPartitionedHTG(vtkMPIController* controller, const std::stri
   writer->SetChunkSize(100);
   writer->Write();
 
-  controller->Barrier();
-
   vtkNew<vtkHDFReader> readerHDF;
   readerHDF->SetFileName(writtenFile.c_str());
   readerHDF->UpdatePiece(myRank, nbRanks, 0);
@@ -198,8 +192,6 @@ bool TestDistributedPartitionedHTG(vtkMPIController* controller, const std::stri
     return false;
   }
 
-  controller->Barrier();
-
   // Write to disk again the partitioned HTG that was just read
   const std::string writtenFile2 = tempDir + "/distributed_randomhtg2.vtkhdf";
   vtkNew<vtkHDFWriter> writer2;
@@ -207,8 +199,6 @@ bool TestDistributedPartitionedHTG(vtkMPIController* controller, const std::stri
   writer2->SetFileName(writtenFile2.c_str());
   writer2->SetChunkSize(100);
   writer2->Write();
-
-  controller->Barrier();
 
   readerHDF->SetFileName(writtenFile2.c_str());
   readerHDF->UpdatePiece(myRank, nbRanks, 0);
@@ -249,8 +239,6 @@ bool TestHDFWriterDistributedMissingBlocksMB(
   writer->SetInputDataObject(mb);
   writer->SetChunkSize(100);
   writer->Write();
-
-  controller->Barrier();
 
   vtkNew<vtkHDFReader> readerHDF;
   readerHDF->SetFileName(writtenFile.c_str());

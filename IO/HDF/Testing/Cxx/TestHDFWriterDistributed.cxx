@@ -1179,6 +1179,7 @@ int TestHDFWriterDistributed(int argc, char* argv[])
   std::string dataRoot = testHelper->GetDataRoot();
 
   bool res = true;
+  res &= ::TestDistributedMetadata(controller, tempDir);
   for (auto external : { ExternalDistributed::Disabled, ExternalDistributed::Enabled })
   {
     res &= ::TestDistributedArrayNames(controller, tempDir, external);

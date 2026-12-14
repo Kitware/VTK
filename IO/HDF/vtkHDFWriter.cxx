@@ -361,6 +361,13 @@ int vtkHDFWriter::RequestData(vtkInformation* request,
     this->Impl->CloseFile();
   }
 
+  if (this->CurrentTimeIndex == 0 && this->NbPieces > 1)
+  {
+    // In distributed, synchronize all ranks before exiting,
+    // so that all files in all ranks are closed before the next operation
+    this->Controller->Barrier();
+  }
+
   return ret ? 1 : 0;
 }
 
