@@ -103,7 +103,8 @@ public:
    * backend; useful on machines without a GPU and for testing. The request fails when the
    * selected backend offers no fallback adapter.
    * The default value is false. The environment variable `VTK_WEBGPU_FORCE_FALLBACK_ADAPTER`
-   * set to `1`, `on`, `true` or `yes` makes the default true.
+   * set to `1`, `on`, `true` or `yes` makes the default true, and `0`, `off`, `false` or `no`
+   * keeps it false. Any other value warns and keeps the default.
    */
   vtkSetMacro(ForceFallbackAdapter, bool);
   vtkGetMacro(ForceFallbackAdapter, bool);

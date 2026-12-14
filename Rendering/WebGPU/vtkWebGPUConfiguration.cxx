@@ -374,11 +374,21 @@ bool BackendFromName(const std::string& name, vtkWebGPUConfiguration::BackendTyp
   return false;
 }
 
-// Whether an environment variable's value turns a setting on.
-bool IsOn(const char* value)
+// Reads an environment variable's value as a switch; false if it is neither on nor off.
+bool SwitchFromValue(const char* value, bool& on)
 {
   const std::string lower = vtksys::SystemTools::LowerCase(value);
-  return lower == "1" || lower == "on" || lower == "true" || lower == "yes";
+  if (lower == "1" || lower == "on" || lower == "true" || lower == "yes")
+  {
+    on = true;
+    return true;
+  }
+  if (lower == "0" || lower == "off" || lower == "false" || lower == "no")
+  {
+    on = false;
+    return true;
+  }
+  return false;
 }
 
 } // end anon namespace
@@ -416,7 +426,12 @@ vtkWebGPUConfiguration::vtkWebGPUConfiguration()
   }
   if (const char* fallback = vtksys::SystemTools::GetEnv("VTK_WEBGPU_FORCE_FALLBACK_ADAPTER"))
   {
-    this->ForceFallbackAdapter = ::IsOn(fallback);
+    if (!::SwitchFromValue(fallback, this->ForceFallbackAdapter))
+    {
+      vtkWarningMacro(<< "VTK_WEBGPU_FORCE_FALLBACK_ADAPTER=" << fallback
+                      << " is neither on nor off; expected 1, on, true or yes, or 0, off, false "
+                         "or no.");
+    }
   }
   this->Timeout = vtkWebGPUConfigurationInternals::DefaultTimeout;
 }
