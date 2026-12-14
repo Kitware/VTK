@@ -76,6 +76,14 @@ public:
   ///@}
 
   /**
+   * Set the world-space position, focal point and view-up direction together.
+   * View-up is normalized as in SetViewUp(). A changed pose sends one
+   * ModifiedEvent after the camera transforms have been recomputed.
+   * Projection, parallel scale and clipping range are independent of the pose.
+   */
+  void SetPose(const double position[3], const double focalPoint[3], const double viewUp[3]);
+
+  /**
    * Recompute the ViewUp vector to force it to be perpendicular to
    * camera->focalpoint vector.  Unless you are going to use
    * Yaw or Azimuth on the camera, there is no need to do this.

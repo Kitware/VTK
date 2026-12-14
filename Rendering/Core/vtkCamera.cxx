@@ -224,24 +224,8 @@ void vtkCamera::GetScissorRect(vtkRecti& scissorRect)
 //------------------------------------------------------------------------------
 void vtkCamera::SetPosition(double x, double y, double z)
 {
-  if (x == this->Position[0] && y == this->Position[1] && z == this->Position[2])
-  {
-    return;
-  }
-
-  this->Position[0] = x;
-  this->Position[1] = y;
-  this->Position[2] = z;
-
-  vtkDebugMacro(<< " Position set to ( " << this->Position[0] << ", " << this->Position[1] << ", "
-                << this->Position[2] << ")");
-
-  this->ComputeViewTransform();
-  // recompute the focal distance
-  this->ComputeDistance();
-  this->ComputeCameraLightTransform();
-
-  this->Modified();
+  const double position[3] = { x, y, z };
+  this->SetPose(position, this->FocalPoint, this->ViewUp);
 }
 
 //------------------------------------------------------------------------------
@@ -298,58 +282,56 @@ void vtkCamera::SetUserViewTransform(vtkHomogeneousTransform* transform)
 //------------------------------------------------------------------------------
 void vtkCamera::SetFocalPoint(double x, double y, double z)
 {
-  if (x == this->FocalPoint[0] && y == this->FocalPoint[1] && z == this->FocalPoint[2])
-  {
-    return;
-  }
-
-  this->FocalPoint[0] = x;
-  this->FocalPoint[1] = y;
-  this->FocalPoint[2] = z;
-
-  vtkDebugMacro(<< " FocalPoint set to ( " << this->FocalPoint[0] << ", " << this->FocalPoint[1]
-                << ", " << this->FocalPoint[2] << ")");
-
-  this->ComputeViewTransform();
-  // recompute the focal distance
-  this->ComputeDistance();
-  this->ComputeCameraLightTransform();
-
-  this->Modified();
+  const double focalPoint[3] = { x, y, z };
+  this->SetPose(this->Position, focalPoint, this->ViewUp);
 }
 
 //------------------------------------------------------------------------------
 void vtkCamera::SetViewUp(double x, double y, double z)
 {
-  // normalize ViewUp, but do _not_ orthogonalize it by default
-  double norm = sqrt(x * x + y * y + z * z);
+  const double viewUp[3] = { x, y, z };
+  this->SetPose(this->Position, this->FocalPoint, viewUp);
+}
 
-  if (norm != 0)
+//------------------------------------------------------------------------------
+void vtkCamera::SetPose(
+  const double position[3], const double focalPoint[3], const double viewUp[3])
+{
+  const bool moved = !std::equal(position, position + 3, this->Position) ||
+    !std::equal(focalPoint, focalPoint + 3, this->FocalPoint);
+  double up[3] = { viewUp[0], viewUp[1], viewUp[2] };
+  // Keep a read-back direction exactly as stored. Renormalizing a unit vector
+  // can change it by one ulp, making an otherwise identical pose look modified.
+  if (!std::equal(up, up + 3, this->ViewUp) && vtkMath::Normalize(up) == 0.0)
   {
-    x /= norm;
-    y /= norm;
-    z /= norm;
+    up[0] = 0.0;
+    up[1] = 1.0;
+    up[2] = 0.0;
   }
-  else
-  {
-    x = 0;
-    y = 1;
-    z = 0;
-  }
-
-  if (x == this->ViewUp[0] && y == this->ViewUp[1] && z == this->ViewUp[2])
+  if (!moved && std::equal(up, up + 3, this->ViewUp))
   {
     return;
   }
+  // Inputs can point into this camera, e.g. when swapping eye and target.
+  const double eye[3] = { position[0], position[1], position[2] };
+  const double target[3] = { focalPoint[0], focalPoint[1], focalPoint[2] };
+  std::copy_n(eye, 3, this->Position);
+  std::copy_n(target, 3, this->FocalPoint);
+  std::copy_n(up, 3, this->ViewUp);
 
-  this->ViewUp[0] = x;
-  this->ViewUp[1] = y;
-  this->ViewUp[2] = z;
-
-  vtkDebugMacro(<< " ViewUp set to ( " << this->ViewUp[0] << ", " << this->ViewUp[1] << ", "
-                << this->ViewUp[2] << ")");
+  vtkDebugMacro(<< "Pose set to position (" << eye[0] << ", " << eye[1] << ", " << eye[2]
+                << "), focal point (" << target[0] << ", " << target[1] << ", " << target[2]
+                << "), view-up (" << up[0] << ", " << up[1] << ", " << up[2] << ")");
 
   this->ComputeViewTransform();
+  if (moved)
+  {
+    this->ComputeDistance();
+  }
+  else
+  {
+    this->ComputeViewPlaneNormal();
+  }
   this->ComputeCameraLightTransform();
   this->Modified();
 }
