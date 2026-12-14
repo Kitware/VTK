@@ -252,7 +252,18 @@ void vtkWebGPUBatchedPolyDataMapper::RenderPiece(vtkRenderer* renderer, vtkActor
         break;
       }
       this->MeshAttributeDynamicOffsets.resize(1);
+      // The opaque blocks cast their shadows through the opaque maps, and the translucent ones
+      // through the maps of the translucent props, as the opaque and translucent passes of the
+      // OpenGL batched mapper draw them.
       const bool opaqueShadowMap = vtkWebGPUPolyDataMapper::IsDrawingOpaqueShadowMap(renderer);
+      const bool translucentShadowMap =
+        vtkWebGPUPolyDataMapper::IsDrawingTranslucentShadowMap(renderer);
+      auto skipsShadowMap = [&](const BatchElement& element)
+      {
+        const bool opaque =
+          (element.IsOpaque || actor->GetForceOpaque()) && !actor->GetForceTranslucent();
+        return (opaqueShadowMap && !opaque) || (translucentShadowMap && opaque);
+      };
       auto drawBatch = [&](auto encoder)
       {
         this->CurrentDrawMeshId = 0;
@@ -264,7 +275,7 @@ void vtkWebGPUBatchedPolyDataMapper::RenderPiece(vtkRenderer* renderer, vtkActor
           }
           // Skipped blocks still occupy slots in the visible mesh buffers.
           if ((!wgpuRenderer->GetSelector() || iter.second->Pickability) &&
-            !(opaqueShadowMap && iter.second->Opacity < 1.0))
+            !skipsShadowMap(*iter.second))
           {
             this->MeshAttributeDynamicOffsets[0] =
               static_cast<std::uint32_t>(this->CurrentDrawMeshId) *

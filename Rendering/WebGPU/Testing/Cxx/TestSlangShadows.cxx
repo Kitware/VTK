@@ -334,7 +334,10 @@ int TestSlangShadows(int, char*[])
       renderer->RemoveLight(extra);
     }
 
-    // A composite prop with a translucent block casts no shadow, so it alone draws none.
+    // A composite prop with a translucent block casts the shadow of its opaque block and the
+    // translucent shadow of the other, which a Slang receiver needs the hook for. With a key of 0,
+    // it casts none, so it alone draws no shadows and the Slang prop keeps its shading. The mapper
+    // warns once, so this is checked first.
     vtkNew<vtkCubeSource> opaqueBlock;
     opaqueBlock->SetCenter(0.0, 0.0, 1.0);
     opaqueBlock->Update();
@@ -356,14 +359,26 @@ int TestSlangShadows(int, char*[])
     groundOccluder->Set(vtkProp::SHADOW_OCCLUDER(), 0);
     ground->SetPropertyKeys(groundOccluder);
     other->SetPropertyKeys(groundOccluder);
+    vtkNew<vtkInformation> compositeKeys;
+    compositeKeys->Set(vtkProp::SHADOW_OCCLUDER(), 0);
+    composite->SetPropertyKeys(compositeKeys);
     renderer->AddActor(composite);
     vtkNew<vtkTest::ErrorObserver> compositeObserver;
     otherMapper->AddObserver(vtkCommand::WarningEvent, compositeObserver);
     ::Capture(window);
     if (compositeObserver->GetWarning())
     {
-      std::cerr << "A composite prop with a translucent block alone made a Slang prop fall back: "
+      std::cerr << "A composite prop that casts no shadows made a Slang prop fall back: "
                 << compositeObserver->GetWarningMessage() << "\n";
+      success = false;
+    }
+    composite->SetPropertyKeys(nullptr);
+    ::Capture(window);
+    if (!compositeObserver->GetWarning() ||
+      compositeObserver->GetWarningMessage().find("shadow() hook") == std::string::npos)
+    {
+      std::cerr << "A composite prop with a translucent block casts shadows, but the Slang prop "
+                   "did not fall back to the WGSL shaders.\n";
       success = false;
     }
     renderer->RemoveActor(composite);

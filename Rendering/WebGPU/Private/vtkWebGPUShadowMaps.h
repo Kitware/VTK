@@ -18,8 +18,9 @@
  * pass that has the map alone, and fragment shaders that keep only what discards or moves a
  * fragment, or none. The other occluders, which other mappers draw, are drawn after them with the
  * pipelines of their mappers, into color and selector attachments that have the formats of those of
- * the renderer. The scene bind group layout has the three bindings of the shadow maps while the
- * renderer draws shadows, and a placeholder takes the place of the maps while they are drawn.
+ * the renderer. The scene bind group layout has the six bindings of the shadow maps while the
+ * renderer draws shadows, and placeholders take the place of the maps while they are drawn, and of
+ * the maps of the translucent props while none cast shadows.
  */
 
 #ifndef vtkWebGPUShadowMaps_h
@@ -87,9 +88,11 @@ public:
    * Whether a prop is drawn in the opaque shadow maps: a visible vtkProp3D with bounds and opaque
    * geometry that it draws with depth. A skybox, a volume, an actor without a mapper or with a
    * compute point cloud mapper, and a prop other than an actor with translucent geometry, such as a
-   * translucent image, are not, nor is an actor with translucent geometry while the renderer uses
-   * its deep framebuffer, which draws it without depth: IsTranslucentOccluder() tells whether
-   * those actors cast shadows. A vtkProp::SHADOW_OCCLUDER() of 0 leaves the prop out; a key of 1
+   * translucent image, are not, nor is an actor of another mapper than the polydata mappers with
+   * translucent geometry while the renderer uses its deep framebuffer, which draws it without
+   * depth. The polydata mappers draw the opaque blocks of a composite dataset in the opaque maps,
+   * and IsTranslucentOccluder() tells whether translucent geometry casts shadows through the maps
+   * of the translucent props. A vtkProp::SHADOW_OCCLUDER() of 0 leaves the prop out; a key of 1
    * changes nothing. An assembly is an occluder when one of its parts is, with the keys of the
    * assembly, which it gives its parts as it draws them.
    */

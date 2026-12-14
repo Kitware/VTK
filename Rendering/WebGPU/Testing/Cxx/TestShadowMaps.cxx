@@ -31,6 +31,7 @@
 #include "vtkOpaquePass.h"
 #include "vtkPlane.h"
 #include "vtkPlaneSource.h"
+#include "vtkPointData.h"
 #include "vtkPoints.h"
 #include "vtkPolyData.h"
 #include "vtkPolyDataMapper.h"
@@ -45,6 +46,7 @@
 #include "vtkShadowMapBakerPass.h"
 #include "vtkShadowMapPass.h"
 #include "vtkSmartPointer.h"
+#include "vtkTexture.h"
 #include "vtkToneMappingPass.h"
 #include "vtkTransform.h"
 #include "vtkUnsignedCharArray.h"
@@ -820,11 +822,134 @@ int TestShadowMaps(int, char*[])
       check("Opaque block of a composite prop with a translucent block" + mode, lit);
       checkColor("Translucent block of a composite prop" + mode,
         ::ProbeColor(window, renderer, -0.9, 1.5, 0.0), { 0.25, 0.25, 0.25 });
+      // A shadow that removes half of the light shows that the opaque block is drawn into the
+      // opaque maps alone: drawn into the maps of the translucent props too, it would remove half
+      // of what is left.
+      light->SetShadowAttenuation(0.5);
+      window->Render();
+      checkColor("Opaque block of a composite prop, with an attenuation of 0.5" + mode,
+        ::ProbeColor(window, renderer, -0.9, 0.0, 0.0), { 0.5, 0.5, 0.5 });
+      checkColor("Translucent block of a composite prop, with an attenuation of 0.5" + mode,
+        ::ProbeColor(window, renderer, -0.9, 1.5, 0.0), { 0.625, 0.625, 0.625 });
+      light->SetShadowAttenuation(1.0);
     }
     wgpuRenderer->SetUseDeepFramebufferTransparency(true);
+    // An actor forced to be opaque draws all of its blocks with the opaque geometry, which cast
+    // whole shadows.
+    mixed->ForceOpaqueOn();
+    window->Render();
+    checkColor("Translucent block of a composite prop forced to be opaque",
+      ::ProbeColor(window, renderer, -0.9, 1.5, 0.0), { 0.0, 0.0, 0.0 });
+    mixed->ForceOpaqueOff();
     renderer->RemoveActor(mixed);
+
+    // A block whose scalars are translucent is a translucent block, whatever its opacity: red, of
+    // alpha 128, it tints the shadow as the red cube of opacity 0.5 does.
+    vtkNew<vtkPolyData> scalarBlock;
+    scalarBlock->ShallowCopy(opaqueBlock->GetOutput());
+    vtkNew<vtkUnsignedCharArray> scalarColors;
+    scalarColors->SetNumberOfComponents(4);
+    scalarColors->SetNumberOfTuples(scalarBlock->GetNumberOfPoints());
+    for (vtkIdType point = 0; point < scalarBlock->GetNumberOfPoints(); ++point)
+    {
+      const unsigned char red[4] = { 255, 0, 0, 128 };
+      scalarColors->SetTypedTuple(point, red);
+    }
+    scalarBlock->GetPointData()->SetScalars(scalarColors);
+    vtkNew<vtkMultiBlockDataSet> scalarBlocks;
+    scalarBlocks->SetBlock(0, scalarBlock);
+    vtkNew<vtkCompositePolyDataMapper> scalarMapper;
+    scalarMapper->SetInputDataObject(scalarBlocks);
+    scalarMapper->SetColorModeToDirectScalars();
+    vtkNew<vtkActor> scalarActor;
+    scalarActor->SetMapper(scalarMapper);
+    renderer->AddActor(scalarActor);
+    for (const bool deepFramebuffer : { true, false })
+    {
+      wgpuRenderer->SetUseDeepFramebufferTransparency(deepFramebuffer);
+      const std::string mode =
+        deepFramebuffer ? " with the deep framebuffer" : " without the deep framebuffer";
+      window->Render();
+      checkColor("Shadow of a block with translucent red scalars" + mode,
+        ::ProbeColor(window, renderer, -0.9, 0.0, 0.0), { 0.25, 0.0625, 0.0625 });
+    }
+    wgpuRenderer->SetUseDeepFramebufferTransparency(true);
+    renderer->RemoveActor(scalarActor);
     cube->VisibilityOn();
     check("Without the composite prop", lit);
+
+    // The maps of the translucent props are drawn again when the image of the texture of a
+    // translucent cube changes in place, which modifies neither the texture nor the actor.
+    // An image of one texel would be a 1D texture.
+    auto fill = [](vtkImageData* image, std::array<unsigned char, 4> color)
+    {
+      auto* texels = static_cast<unsigned char*>(image->GetScalarPointer());
+      const int components = image->GetNumberOfScalarComponents();
+      for (vtkIdType texel = 0; texel < image->GetNumberOfPoints(); ++texel)
+      {
+        std::copy_n(color.begin(), components, texels + texel * components);
+      }
+      image->Modified();
+    };
+    vtkNew<vtkImageData> textureImage;
+    textureImage->SetDimensions(2, 2, 1);
+    textureImage->AllocateScalars(VTK_UNSIGNED_CHAR, 3);
+    fill(textureImage, { 255, 0, 0, 255 });
+    vtkNew<vtkTexture> texture;
+    texture->SetInputData(textureImage);
+    texture->InterpolateOff();
+    cube->SetTexture(texture);
+    cube->GetProperty()->SetOpacity(0.5);
+    window->Render();
+    checkColor("Shadow of a translucent cube with a red texture",
+      ::ProbeColor(window, renderer, -0.9, 0.0, 0.0), { 0.25, 0.0625, 0.0625 });
+    fill(textureImage, { 0, 0, 255, 255 });
+    window->Render();
+    checkColor("Shadow of a translucent cube whose texture turned blue",
+      ::ProbeColor(window, renderer, -0.9, 0.0, 0.0), { 0.0625, 0.0625, 0.25 });
+    cube->SetTexture(nullptr);
+
+    // A physically based cube tints its shadow with its base color texture, whose alpha gives its
+    // opacity, as in the frame.
+    vtkNew<vtkImageData> baseColorImage;
+    baseColorImage->SetDimensions(2, 2, 1);
+    baseColorImage->AllocateScalars(VTK_UNSIGNED_CHAR, 4);
+    fill(baseColorImage, { 0, 0, 255, 255 });
+    vtkNew<vtkTexture> baseColor;
+    baseColor->SetInputData(baseColorImage);
+    baseColor->InterpolateOff();
+    baseColor->UseSRGBColorSpaceOn();
+    cube->GetProperty()->SetInterpolationToPBR();
+    cube->GetProperty()->SetBaseColorTexture(baseColor);
+    window->Render();
+    checkColor("Shadow of a physically based cube with a blue base color texture",
+      ::ProbeColor(window, renderer, -0.9, 0.0, 0.0), { 0.0625, 0.0625, 0.25 });
+    fill(baseColorImage, { 0, 0, 255, 0 });
+    window->Render();
+    checkColor("Shadow of a physically based cube whose base color texture is transparent",
+      ::ProbeColor(window, renderer, -0.9, 0.0, 0.0), { 1.0, 1.0, 1.0 });
+    cube->GetProperty()->RemoveTexture("albedoTex");
+    cube->GetProperty()->SetInterpolationToGouraud();
+    cube->GetProperty()->SetOpacity(1.0);
+    check("After the textured cubes", lit);
+
+    // Hiding the last translucent prop fits the maps to the opaque props again: far away, it
+    // stretched the maps of 256 texels so much that the cube cast no shadow.
+    wgpuRenderer->SetShadowMapResolution(256);
+    vtkNew<vtkCubeSource> farSource;
+    farSource->SetCenter(1200.0, 0.0, 1.0);
+    vtkNew<vtkPolyDataMapper> farMapper;
+    farMapper->SetInputConnection(farSource->GetOutputPort());
+    vtkNew<vtkActor> farCube;
+    farCube->SetMapper(farMapper);
+    farCube->GetProperty()->SetOpacity(0.5);
+    renderer->AddActor(farCube);
+    window->Render();
+    farCube->VisibilityOff();
+    check("After hiding a far translucent cube", lit);
+    check("After hiding a far translucent cube, in the next frame", lit);
+    renderer->RemoveActor(farCube);
+    wgpuRenderer->SetShadowMapResolution(1024);
   }
 
   // A visible cube that is also a part of a hidden assembly keeps its keys: the assembly is not

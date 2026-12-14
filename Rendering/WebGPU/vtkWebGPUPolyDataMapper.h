@@ -479,6 +479,12 @@ protected:
   static bool IsDrawingOpaqueShadowMap(vtkRenderer* renderer);
 
   /**
+   * Whether the renderer draws the maps of the translucent occluders, the depth of the nearest one
+   * or the light that they let through, which leave out what is opaque.
+   */
+  static bool IsDrawingTranslucentShadowMap(vtkRenderer* renderer);
+
+  /**
    * Whether draw commands should be recorded in the pass being recorded now.
    * Deep framebuffer geometry is recorded only in the translucent pass, because
    * a mapper asked to render in both would otherwise append every fragment

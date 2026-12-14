@@ -20,8 +20,10 @@ wide. `vtkLight::SetShadowAttenuation()` tells how much of the light a shadow re
   receives shadows. By default, a prop with opaque geometry casts shadows, and a lit prop receives
   them; an unlit prop never does. An assembly gives its keys to its parts. A key of 0 keeps a prop
   from casting shadows, but a key of 1 cannot make a prop cast that draws nothing it could cast
-  with: translucent images, volumes, the point clouds of `vtkWebGPUComputePointCloudMapper`, and
-  actors without a mapper or without geometry cast no shadows.
+  with: translucent image actors, volumes, the point clouds of `vtkWebGPUComputePointCloudMapper`,
+  and actors without a mapper or without geometry cast no shadows. A `vtkImageSlice` is drawn with
+  the opaque geometry unless `ForceTranslucent` is on, so it casts a full shadow even when its
+  property's opacity is below 1.
 - Translucent actors cast partial, colored shadows. A translucent surface lets 1 - opacity of the
   light through, tinted by its color in proportion to its opacity: a red surface of opacity 0.5
   lets 0.5 × (1, 0.5, 0.5) of the light through, and the light that crosses both faces of a closed

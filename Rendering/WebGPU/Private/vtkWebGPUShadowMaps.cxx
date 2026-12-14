@@ -33,6 +33,7 @@
 #include "vtkProp3D.h"
 #include "vtkPropAssembly.h"
 #include "vtkPropCollection.h"
+#include "vtkProperty.h"
 #include "vtkShaderProperty.h"
 #include "vtkSkybox.h"
 #include "vtkTexture.h"
@@ -113,6 +114,8 @@ bool IsAssembly(vtkProp* prop)
     vtkPropAssembly::SafeDownCast(prop) != nullptr;
 }
 
+bool DrawsDepthOnly(vtkProp* prop);
+
 // Call fn with each part that an assembly draws, and the matrix it places the part with.
 template <typename Function>
 void ForEachPart(vtkProp* assembly, Function fn)
@@ -161,10 +164,11 @@ bool IsPartOccluder(vtkWebGPURenderer* renderer, vtkProp* prop, vtkInformation* 
     return false;
   }
   // An actor with translucent geometry is drawn into the deep framebuffer, without depth, even
-  // where it is opaque: it would cast nothing, and only stretch the maps.
+  // where it is opaque. The polydata mappers draw the maps with pipelines of their own, which
+  // write the depth of its opaque blocks; the pipelines of other mappers would draw nothing.
   const bool isActor = vtkActor::SafeDownCast(prop) != nullptr;
   if (renderer != nullptr && renderer->GetUseDeepFramebufferTransparency() && isActor &&
-    prop->HasTranslucentPolygonalGeometry())
+    prop->HasTranslucentPolygonalGeometry() && !::DrawsDepthOnly(prop))
   {
     return false;
   }
@@ -288,16 +292,37 @@ void AddOccluderBounds(
   ::ForEachCasterPart(renderer, prop, translucent, add);
 }
 
+// When the image of a texture was last modified, which can change in place without modifying the
+// texture.
+vtkMTimeType GetTextureMTime(vtkTexture* texture)
+{
+  if (texture == nullptr)
+  {
+    return 0;
+  }
+  vtkMTimeType time = texture->GetMTime();
+  if (vtkAlgorithm* producer = texture->GetInputAlgorithm())
+  {
+    producer->Update();
+  }
+  if (vtkDataObject* image = texture->GetInputDataObject(0, 0))
+  {
+    time = std::max(time, image->GetMTime());
+  }
+  return time;
+}
+
 // When what a prop draws was last modified. The redraw time of an actor covers the first input of
 // its mapper, but neither its other inputs, like the source of a glyph mapper, nor its clipping
-// planes.
-vtkMTimeType GetOccluderMTime(vtkProp* prop)
+// planes. The maps of the translucent props also hold the colors of the occluders, which their
+// textures change.
+vtkMTimeType GetOccluderMTime(vtkProp* prop, bool translucent)
 {
   vtkMTimeType time = prop->GetRedrawMTime();
   if (::IsAssembly(prop))
   {
-    ::ForEachPart(
-      prop, [&](vtkProp* part, vtkMatrix4x4*) { time = std::max(time, ::GetOccluderMTime(part)); });
+    ::ForEachPart(prop, [&](vtkProp* part, vtkMatrix4x4*)
+      { time = std::max(time, ::GetOccluderMTime(part, translucent)); });
     // The assembly gives its keys to its parts as it draws them, which can be modified in place.
     if (vtkInformation* keys = prop->GetPropertyKeys())
     {
@@ -317,20 +342,16 @@ vtkMTimeType GetOccluderMTime(vtkProp* prop)
   {
     for (int i = 0; i < wgpuProperty->GetNumberOfSlangTextures(); ++i)
     {
-      vtkTexture* texture = wgpuProperty->GetSlangTexture(wgpuProperty->GetNthSlangTextureName(i));
-      if (texture == nullptr)
-      {
-        continue;
-      }
-      time = std::max(time, texture->GetMTime());
-      if (vtkAlgorithm* producer = texture->GetInputAlgorithm())
-      {
-        producer->Update();
-      }
-      if (vtkDataObject* image = texture->GetInputDataObject(0, 0))
-      {
-        time = std::max(time, image->GetMTime());
-      }
+      time = std::max(time,
+        ::GetTextureMTime(wgpuProperty->GetSlangTexture(wgpuProperty->GetNthSlangTextureName(i))));
+    }
+  }
+  if (translucent && actor != nullptr)
+  {
+    time = std::max(time, ::GetTextureMTime(actor->GetTexture()));
+    for (const auto& texture : actor->GetProperty()->GetAllTextures())
+    {
+      time = std::max(time, ::GetTextureMTime(texture.second));
     }
   }
   if (vtkShaderProperty* shaderProperty = actor ? actor->GetShaderProperty() : nullptr)
@@ -893,6 +914,7 @@ bool vtkWebGPUShadowMaps::Allocate(vtkWebGPURenderer* renderer)
   if (!this->HasTranslucentOccluders && this->TranslucentMaps)
   {
     this->ReleaseTranslucentMaps();
+    this->Outdated = true;
     changed = true;
   }
   this->DepthFormat = depthFormat;
@@ -986,7 +1008,8 @@ bool vtkWebGPUShadowMaps::NeedsDrawing(vtkWebGPURenderer* renderer) const
       {
         continue;
       }
-      if (index >= casters.size() || casters[index] != prop || ::GetOccluderMTime(prop) > drawTime)
+      if (index >= casters.size() || casters[index] != prop ||
+        ::GetOccluderMTime(prop, translucent) > drawTime)
       {
         return false;
       }
@@ -994,8 +1017,11 @@ bool vtkWebGPUShadowMaps::NeedsDrawing(vtkWebGPURenderer* renderer) const
     }
     return index == casters.size();
   };
+  // The bounds of the translucent occluders that the maps were fitted to count until the maps are
+  // drawn without them.
   return !sameCasters(this->Occluders, false) ||
-    (this->HasTranslucentOccluders && !sameCasters(this->TranslucentOccluders, true));
+    (this->HasTranslucentOccluders ? !sameCasters(this->TranslucentOccluders, true)
+                                   : !this->TranslucentOccluders.empty());
 }
 
 //------------------------------------------------------------------------------
@@ -1155,8 +1181,7 @@ void vtkWebGPUShadowMaps::DrawMaps(vtkWebGPURenderer* renderer)
   const bool useRenderBundles = renderer->UseRenderBundles;
   const auto renderStage = renderer->RenderStage;
   renderer->UseRenderBundles = false;
-  // A prop with translucent geometry is drawn into the deep framebuffer, without depth, even
-  // where it is opaque: it is left out of the opaque maps, which the opaque pass alone draws.
+  // The opaque maps hold the opaque geometry, which the opaque pass draws.
   renderer->RecordingTranslucentPass = false;
   const auto size = static_cast<float>(this->Resolution);
   for (const auto& shadowLight : this->Lights)

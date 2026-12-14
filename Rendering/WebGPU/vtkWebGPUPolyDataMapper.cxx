@@ -1160,6 +1160,14 @@ bool vtkWebGPUPolyDataMapper::IsDrawingOpaqueShadowMap(vtkRenderer* renderer)
 }
 
 //------------------------------------------------------------------------------
+bool vtkWebGPUPolyDataMapper::IsDrawingTranslucentShadowMap(vtkRenderer* renderer)
+{
+  auto* wgpuRenderer = vtkWebGPURenderer::SafeDownCast(renderer);
+  return wgpuRenderer && wgpuRenderer->DrawingShadowMap != vtkWebGPURenderer::ShadowMapPass::None &&
+    !vtkWebGPUPolyDataMapper::IsDrawingOpaqueShadowMap(renderer);
+}
+
+//------------------------------------------------------------------------------
 vtkWebGPUPolyDataMapper::PipelineVariant vtkWebGPUPolyDataMapper::GetRecordedPipelineVariant(
   vtkRenderer* renderer)
 {
@@ -3441,13 +3449,31 @@ void vtkWebGPUPolyDataMapper::ApplyShaderReplacements(GraphicsPipelineType pipel
     if (this->BuildingShadowMapShaders == ShadowMapShaders::Transmittance)
     {
       // A translucent fragment lets 1 - opacity of the light through, tinted by its color in
-      // proportion to its opacity.
+      // proportion to its opacity. The opacity is that of the frame, and so is the base color
+      // texture of a physically based actor, which tints the color and, when lit, gives the
+      // opacity.
       this->ReplaceFragmentShaderColors(pipelineType, wgpuRenderer, wgpuActor, fss);
-      vtkWebGPURenderPipelineCache::Substitute(fss, "//VTK::Lights::Impl",
-        R"(let transmittance_alpha = clamp(color_options.opacity * opacity, 0.0, 1.0);
+      std::string transmittance = "var transmittance_color = diffuse_color;\n";
+      if (wgpuActor->GetProperty()->GetInterpolation() == VTK_PBR &&
+        this->HasPointAttributes[POINT_UVS] &&
+        vtkWebGPUActorInternals::GetPBRTextures(wgpuActor)[vtkWebGPUActorInternals::PBR_ALBEDO] !=
+          nullptr)
+      {
+        transmittance +=
+          R"(  let pbr_albedo_sample = textureSample(pbr_albedo_texture, pbr_albedo_sampler, vertex.uv);
+  transmittance_color = transmittance_color * pbr_albedo_sample.rgb;
+  if (isLightingEnabled(actor.render_options.flags_2))
+  {
+    opacity = pbr_albedo_sample.a;
+  }
+)";
+      }
+      transmittance +=
+        R"(  let transmittance_alpha = clamp(color_options.opacity * opacity, 0.0, 1.0);
   output.color = vec4<f32>((1.0 - transmittance_alpha) *
-    mix(vec3<f32>(1.0), diffuse_color, transmittance_alpha), 1.0);)",
-        /*all=*/true);
+    mix(vec3<f32>(1.0), transmittance_color, transmittance_alpha), 1.0);)";
+      vtkWebGPURenderPipelineCache::Substitute(
+        fss, "//VTK::Lights::Impl", transmittance, /*all=*/true);
     }
   }
   else
@@ -4953,7 +4979,10 @@ bool vtkWebGPUPolyDataMapper::ShouldRecordDrawCommands(
   {
     return false;
   }
-  if (!vtkWebGPUPolyDataMapper::UsesDeepFramebuffer(wgpuRenderer, wgpuActor))
+  // The pipelines of the shadow maps write depth even for an actor that the frame draws into the
+  // deep framebuffer, whose opaque blocks are drawn into the opaque maps.
+  if (!vtkWebGPUPolyDataMapper::UsesDeepFramebuffer(wgpuRenderer, wgpuActor) ||
+    wgpuRenderer->DrawingShadowMap != vtkWebGPURenderer::ShadowMapPass::None)
   {
     return true;
   }

@@ -115,7 +115,7 @@ shape of round points and spheres and the coincident topology offset, with no co
 ids. A pipeline that needs none of these, such as one that draws the triangles of a mesh without
 clipping planes, has no fragment stage at all. A Slang program is kept whole, as its hooks can
 discard or move fragments; only its attachments are dropped. The renderer flag
-`DrawingShadowMapDepth` makes `RecordDrawCommands()` bind those pipelines. The actors of the
+`DrawingShadowMap` makes `RecordDrawCommands()` bind those pipelines. The actors of the
 composite, glyph and image slice mappers are drawn by polydata mappers too. The props of any other
 mapper, which binds pipelines with color targets, are drawn in a second render pass on the same
 layer, which keeps its depth, with color and selector attachments that have the formats of those of
@@ -132,11 +132,18 @@ the pipelines of the shadow maps, which write depth for these actors too, whethe
 not. The second one clears the transmittance layer to white and draws them again, against the
 depth of the opaque map, without writing it, with a fourth set of pipelines: one color target in
 the transmittance format, blended by multiplication, and a fragment shader that writes
-`(1 - a) * mix(1, diffuse_color, a)`, where `a` is the opacity of the fragment. The Slang programs
+`(1 - a) * mix(1, diffuse_color, a)`, where `a` is the opacity of the fragment, as the frame
+computes it, with the base color texture of a physically based actor. The Slang programs
 write the same with `VTK_SHADOW_TRANSMITTANCE`, from the diffuse color of the fragment and the
 alpha of its shaded color, once its hooks have run. Neither writes to the deep framebuffer. The
-renderer tells the mappers which pass they draw with `DrawingShadowMap`. The batched mapper leaves
-its translucent blocks out of the opaque maps, which it otherwise draws with all of its blocks.
+renderer tells the mappers which pass they draw with `DrawingShadowMap`. The batched mapper draws
+its opaque blocks into the opaque maps and its translucent ones into the maps of the translucent
+props, as the opaque and translucent passes of `vtkOpenGLBatchedPolyDataMapper` draw them: a block
+is opaque when `BatchElement::IsOpaque` (its opacity, texture and scalars) or the actor's
+`ForceOpaque` says so, unless the actor's `ForceTranslucent` is on. An actor that the frame draws
+into the deep framebuffer still draws its opaque blocks into the opaque maps, with the pipelines of
+the shadow maps, which write depth. The maps of the translucent props depend on the colors of their
+occluders, so the textures of those occluders, and the images of the textures, redraw them.
 
 A receiver multiplies the opaque factor of each light by
 `1 - attenuation + attenuation * mix(transmittance, 1, in_front)`, where `in_front` is the
@@ -176,7 +183,7 @@ Lights after the first 64 cast no shadows. The pipelines
 of every prop are keyed on it (shading feature `0x10`, and a comment in the Slang programs and the
 deep framebuffer resolve). While the maps are drawn, a 1x1 placeholder takes their place in the
 bind group. The fragment shaders of the lit props that receive shadows (feature bit 28) also look
-the maps up: `sceneShadowFactor()` in
+the maps up: `sceneShadowColor()` in
 `wgsl/SceneShadows.wgsl`, and `sceneShadowVisibility()` in the Slang surface program, scale each
 light of the Phong and physically based lighting. Both move the fragment along its normal by about
 the width of the filter before they look it up, instead of a depth bias in the pipelines that draw
