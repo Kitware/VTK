@@ -34,6 +34,7 @@
 #include "vtkPropAssembly.h"
 #include "vtkPropCollection.h"
 #include "vtkProperty.h"
+#include "vtkScalarsToColors.h"
 #include "vtkShaderProperty.h"
 #include "vtkSkybox.h"
 #include "vtkTexture.h"
@@ -53,6 +54,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <typeinfo>
 #include <unordered_set>
 
 VTK_ABI_NAMESPACE_BEGIN
@@ -188,18 +190,21 @@ bool IsPartOccluder(vtkWebGPURenderer* renderer, vtkProp* prop, vtkInformation* 
 // their pipelines expect, after the depth of the first ones.
 bool DrawsDepthOnly(vtkProp* prop)
 {
+  // Only the mappers of VTK itself: a subclass can add shader code, such as a discard, that the
+  // pipelines of the maps would leave out.
+  auto is = [](vtkObject* object, const std::type_info& type)
+  { return object != nullptr && typeid(*object) == type; };
   if (auto* actor = vtkActor::SafeDownCast(prop))
   {
     vtkMapper* mapper = actor->GetMapper();
     // A composite mapper draws with batched polydata mappers, and a glyph mapper with polydata
     // mappers that draw instances.
-    return vtkWebGPUPolyDataMapper::SafeDownCast(mapper) != nullptr ||
-      vtkCompositePolyDataMapper::SafeDownCast(mapper) != nullptr ||
-      vtkWebGPUGlyph3DMapper::SafeDownCast(mapper) != nullptr;
+    return is(mapper, typeid(vtkWebGPUPolyDataMapper)) ||
+      is(mapper, typeid(vtkCompositePolyDataMapper)) || is(mapper, typeid(vtkWebGPUGlyph3DMapper));
   }
   // An image slice draws a textured quad with a polydata mapper.
   auto* image = vtkImageSlice::SafeDownCast(prop);
-  return image != nullptr && vtkWebGPUImageSliceMapper::SafeDownCast(image->GetMapper()) != nullptr;
+  return image != nullptr && is(image->GetMapper(), typeid(vtkWebGPUImageSliceMapper));
 }
 
 // Whether a prop that is not an assembly casts a shadow through the maps of the translucent props,
@@ -218,6 +223,20 @@ bool IsPartTranslucentOccluder(vtkProp* prop, vtkInformation* keys)
     return false;
   }
   if (!actor->HasTranslucentPolygonalGeometry())
+  {
+    return false;
+  }
+  // An actor of opacity 0 lets all of the light through, unless something else gives its
+  // fragments an opacity: the blocks of a composite dataset or of glyphs, a back face property,
+  // or shader code of its own.
+  vtkMapper* mapper = actor->GetMapper();
+  vtkShaderProperty* shaderProperty = actor->GetShaderProperty();
+  auto* wgpuShaderProperty = vtkWebGPUShaderProperty::SafeDownCast(shaderProperty);
+  if (actor->GetProperty()->GetOpacity() <= 0.0 && actor->GetBackfaceProperty() == nullptr &&
+    typeid(*mapper) == typeid(vtkWebGPUPolyDataMapper) && !shaderProperty->HasVertexShaderCode() &&
+    !shaderProperty->HasFragmentShaderCode() &&
+    shaderProperty->GetNumberOfShaderReplacements() == 0 &&
+    !(wgpuShaderProperty && wgpuShaderProperty->GetUseSlang()))
   {
     return false;
   }
@@ -292,8 +311,8 @@ void AddOccluderBounds(
   ::ForEachCasterPart(renderer, prop, translucent, add);
 }
 
-// When the image of a texture was last modified, which can change in place without modifying the
-// texture.
+// When the image or the lookup table of a texture was last modified, which can change in place
+// without modifying the texture.
 vtkMTimeType GetTextureMTime(vtkTexture* texture)
 {
   if (texture == nullptr)
@@ -301,6 +320,11 @@ vtkMTimeType GetTextureMTime(vtkTexture* texture)
     return 0;
   }
   vtkMTimeType time = texture->GetMTime();
+  // A texture that maps its scalars has a lookup table of its own.
+  if (vtkScalarsToColors* lookupTable = texture->GetLookupTable())
+  {
+    time = std::max(time, lookupTable->GetMTime());
+  }
   if (vtkAlgorithm* producer = texture->GetInputAlgorithm())
   {
     producer->Update();

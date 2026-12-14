@@ -23,6 +23,7 @@
 #include "vtkInformation.h"
 #include "vtkLight.h"
 #include "vtkLightsPass.h"
+#include "vtkLookupTable.h"
 #include "vtkMapper.h"
 #include "vtkMatrix4x4.h"
 #include "vtkMultiBlockDataSet.h"
@@ -56,6 +57,7 @@
 #include "vtkWebGPUComputePointCloudMapper.h"
 #include "vtkWebGPUComputeRenderBuffer.h"
 #include "vtkWebGPUPolyDataMapper.h"
+#include "vtkWebGPURenderPipelineCache.h"
 #include "vtkWebGPURenderer.h"
 
 #include <algorithm>
@@ -154,6 +156,24 @@ protected:
   }
 };
 vtkStandardNewMacro(DelegatingMapper);
+
+// A subclass of the polydata mapper whose shaders discard every fragment: its prop casts no
+// shadow, as it draws nothing.
+class DiscardingMapper : public vtkWebGPUPolyDataMapper
+{
+public:
+  static DiscardingMapper* New();
+  vtkTypeMacro(DiscardingMapper, vtkWebGPUPolyDataMapper);
+
+protected:
+  void ReplaceFragmentShaderClippingPlanes(GraphicsPipelineType pipelineType,
+    vtkWebGPURenderer* renderer, vtkWebGPUActor* actor, std::string& fss) override
+  {
+    this->Superclass::ReplaceFragmentShaderClippingPlanes(pipelineType, renderer, actor, fss);
+    vtkWebGPURenderPipelineCache::Substitute(fss, "//VTK::ClippingPlanes::Impl", "discard;", true);
+  }
+};
+vtkStandardNewMacro(DiscardingMapper);
 
 // A translucent 2x2 image, far away along x.
 vtkSmartPointer<vtkImageActor> MakeFarImage()
@@ -840,11 +860,21 @@ int TestShadowMaps(int, char*[])
     window->Render();
     checkColor("Translucent block of a composite prop forced to be opaque",
       ::ProbeColor(window, renderer, -0.9, 1.5, 0.0), { 0.0, 0.0, 0.0 });
+    // Forced to be both, it is opaque, as vtkWebGPUActor tells.
+    mixed->ForceTranslucentOn();
+    window->Render();
+    checkColor("Opaque block of a composite prop forced to be opaque and translucent",
+      ::ProbeColor(window, renderer, -0.9, 0.0, 0.0), { 0.0, 0.0, 0.0 });
+    checkColor("Translucent block of a composite prop forced to be opaque and translucent",
+      ::ProbeColor(window, renderer, -0.9, 1.5, 0.0), { 0.0, 0.0, 0.0 });
+    mixed->ForceTranslucentOff();
     mixed->ForceOpaqueOff();
     renderer->RemoveActor(mixed);
 
     // A block whose scalars are translucent is a translucent block, whatever its opacity: red, of
-    // alpha 128, it tints the shadow as the red cube of opacity 0.5 does.
+    // alpha 128, it tints the shadow as the red cube of opacity 0.5 does. Opaque at first, it casts
+    // a whole shadow; its scalars are then made translucent in place, and the composite dataset is
+    // modified, which tells the mapper to look at its blocks again.
     vtkNew<vtkPolyData> scalarBlock;
     scalarBlock->ShallowCopy(opaqueBlock->GetOutput());
     vtkNew<vtkUnsignedCharArray> scalarColors;
@@ -852,7 +882,7 @@ int TestShadowMaps(int, char*[])
     scalarColors->SetNumberOfTuples(scalarBlock->GetNumberOfPoints());
     for (vtkIdType point = 0; point < scalarBlock->GetNumberOfPoints(); ++point)
     {
-      const unsigned char red[4] = { 255, 0, 0, 128 };
+      const unsigned char red[4] = { 255, 0, 0, 255 };
       scalarColors->SetTypedTuple(point, red);
     }
     scalarBlock->GetPointData()->SetScalars(scalarColors);
@@ -864,6 +894,15 @@ int TestShadowMaps(int, char*[])
     vtkNew<vtkActor> scalarActor;
     scalarActor->SetMapper(scalarMapper);
     renderer->AddActor(scalarActor);
+    window->Render();
+    checkColor("Shadow of a block with opaque red scalars",
+      ::ProbeColor(window, renderer, -0.9, 0.0, 0.0), { 0.0, 0.0, 0.0 });
+    for (vtkIdType point = 0; point < scalarBlock->GetNumberOfPoints(); ++point)
+    {
+      scalarColors->SetComponent(point, 3, 128);
+    }
+    scalarColors->Modified();
+    scalarBlocks->Modified();
     for (const bool deepFramebuffer : { true, false })
     {
       wgpuRenderer->SetUseDeepFramebufferTransparency(deepFramebuffer);
@@ -907,6 +946,29 @@ int TestShadowMaps(int, char*[])
     window->Render();
     checkColor("Shadow of a translucent cube whose texture turned blue",
       ::ProbeColor(window, renderer, -0.9, 0.0, 0.0), { 0.0625, 0.0625, 0.25 });
+    // So are they when the lookup table of a texture that maps its scalars changes.
+    vtkNew<vtkImageData> scalarImage;
+    scalarImage->SetDimensions(2, 2, 1);
+    scalarImage->AllocateScalars(VTK_UNSIGNED_CHAR, 1);
+    fill(scalarImage, { 0, 0, 0, 0 });
+    vtkNew<vtkLookupTable> textureColors;
+    textureColors->SetNumberOfTableValues(1);
+    textureColors->SetTableRange(0.0, 1.0);
+    textureColors->Build();
+    textureColors->SetTableValue(0, 1.0, 0.0, 0.0, 1.0);
+    vtkNew<vtkTexture> mappedTexture;
+    mappedTexture->SetInputData(scalarImage);
+    mappedTexture->SetColorModeToMapScalars();
+    mappedTexture->SetLookupTable(textureColors);
+    mappedTexture->InterpolateOff();
+    cube->SetTexture(mappedTexture);
+    window->Render();
+    checkColor("Shadow of a translucent cube with a texture that maps its scalars to red",
+      ::ProbeColor(window, renderer, -0.9, 0.0, 0.0), { 0.25, 0.0625, 0.0625 });
+    textureColors->SetTableValue(0, 0.0, 0.0, 1.0, 1.0);
+    window->Render();
+    checkColor("Shadow of a translucent cube whose texture maps its scalars to blue",
+      ::ProbeColor(window, renderer, -0.9, 0.0, 0.0), { 0.0625, 0.0625, 0.25 });
     cube->SetTexture(nullptr);
 
     // A physically based cube tints its shadow with its base color texture, whose alpha gives its
@@ -948,6 +1010,17 @@ int TestShadowMaps(int, char*[])
     farCube->VisibilityOff();
     check("After hiding a far translucent cube", lit);
     check("After hiding a far translucent cube, in the next frame", lit);
+    // Of opacity 0, it lets all of the light through, and does not stretch the maps either.
+    farCube->GetProperty()->SetOpacity(0.0);
+    farCube->VisibilityOn();
+    for (const bool deepFramebuffer : { true, false })
+    {
+      wgpuRenderer->SetUseDeepFramebufferTransparency(deepFramebuffer);
+      check(std::string("With a far cube of opacity 0") +
+          (deepFramebuffer ? " with the deep framebuffer" : " without the deep framebuffer"),
+        lit);
+    }
+    wgpuRenderer->SetUseDeepFramebufferTransparency(true);
     renderer->RemoveActor(farCube);
     wgpuRenderer->SetShadowMapResolution(1024);
   }
@@ -1526,16 +1599,16 @@ int TestShadowMaps(int, char*[])
     renderer->RemoveViewProp(image);
     // The batched polydata mappers of a composite mapper, which always write the fragment depth.
     cubeSource->Update();
-    vtkNew<vtkMultiBlockDataSet> blocks;
-    blocks->SetNumberOfBlocks(1);
-    blocks->SetBlock(0, cubeSource->GetOutput());
+    vtkNew<vtkMultiBlockDataSet> cubeBlocks;
+    cubeBlocks->SetNumberOfBlocks(1);
+    cubeBlocks->SetBlock(0, cubeSource->GetOutput());
     vtkNew<vtkCompositePolyDataMapper> blocksMapper;
-    blocksMapper->SetInputDataObject(blocks);
-    vtkNew<vtkActor> composite;
-    composite->SetMapper(blocksMapper);
-    renderer->AddActor(composite);
+    blocksMapper->SetInputDataObject(cubeBlocks);
+    vtkNew<vtkActor> compositeCube;
+    compositeCube->SetMapper(blocksMapper);
+    renderer->AddActor(compositeCube);
     check("Opaque composite", lit);
-    renderer->RemoveActor(composite);
+    renderer->RemoveActor(compositeCube);
     cube->VisibilityOn();
   }
 
@@ -1633,6 +1706,25 @@ int TestShadowMaps(int, char*[])
     cube->VisibilityOn();
     renderer->RemoveActor(unknown);
     check("Without the mapper that the maps do not know", lit);
+
+    // A subclass of the polydata mapper keeps its shader code in the maps: the cube of a mapper
+    // that discards its fragments casts no shadow, without clipping planes too.
+    vtkNew<DiscardingMapper> discardingMapper;
+    discardingMapper->SetInputConnection(cubeSource->GetOutputPort());
+    vtkNew<vtkActor> discarded;
+    discarded->SetMapper(discardingMapper);
+    renderer->AddActor(discarded);
+    cube->VisibilityOff();
+    const double behindDiscarded = shadowed();
+    if (std::abs(behindDiscarded - lit) > 3.0)
+    {
+      std::cerr << "A cube whose mapper discards its fragments casts a shadow: " << behindDiscarded
+                << " for " << lit << " without shadows." << std::endl;
+      success = false;
+    }
+    cube->VisibilityOn();
+    renderer->RemoveActor(discarded);
+    check("Without the mapper that discards its fragments", lit);
   }
 
   // A compute pipeline that moves the cube on the device moves its shadow from the frame it is

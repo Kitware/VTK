@@ -260,8 +260,9 @@ void vtkWebGPUBatchedPolyDataMapper::RenderPiece(vtkRenderer* renderer, vtkActor
         vtkWebGPUPolyDataMapper::IsDrawingTranslucentShadowMap(renderer);
       auto skipsShadowMap = [&](const BatchElement& element)
       {
+        // ForceOpaque wins over ForceTranslucent, as in vtkWebGPUActor.
         const bool opaque =
-          (element.IsOpaque || actor->GetForceOpaque()) && !actor->GetForceTranslucent();
+          actor->GetForceOpaque() || (element.IsOpaque && !actor->GetForceTranslucent());
         return (opaqueShadowMap && !opaque) || (translucentShadowMap && opaque);
       };
       auto drawBatch = [&](auto encoder)

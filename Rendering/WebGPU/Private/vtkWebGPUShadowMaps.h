@@ -14,9 +14,10 @@
  * opaque ones let through, which each of their fragments multiplies. A position behind the nearest
  * translucent occluder receives that light.
  *
- * The polydata mappers draw the occluders with pipelines that have no color targets, in a render
- * pass that has the map alone, and fragment shaders that keep only what discards or moves a
- * fragment, or none. The other occluders, which other mappers draw, are drawn after them with the
+ * The polydata mappers of VTK, not their subclasses, which can add shader code of their own, draw
+ * the occluders with pipelines that have no color targets, in a render pass that has the map
+ * alone, and fragment shaders that keep only what discards or moves a fragment, or none. The
+ * other occluders, which other mappers draw, are drawn after them with the
  * pipelines of their mappers, into color and selector attachments that have the formats of those of
  * the renderer. The scene bind group layout has the six bindings of the shadow maps while the
  * renderer draws shadows, and placeholders take the place of the maps while they are drawn, and of
@@ -100,9 +101,10 @@ public:
 
   /**
    * Whether a prop casts a shadow through the maps of the translucent props: a visible actor with
-   * translucent geometry that a polydata mapper draws, unless vtkProp::SHADOW_OCCLUDER() is 0. It
-   * lets 1 - opacity of the light through, tinted by its color in proportion to its opacity, to
-   * what is behind it. An assembly is one when one of its parts is, with the keys of the assembly.
+   * translucent geometry that a polydata mapper of VTK draws, unless vtkProp::SHADOW_OCCLUDER() is
+   * 0 or nothing can give it an opacity above 0. It lets 1 - opacity of the light through, tinted
+   * by its color in proportion to its opacity, to what is behind it. An assembly is one when one
+   * of its parts is, with the keys of the assembly.
    */
   static bool IsTranslucentOccluder(vtkProp* prop);
 

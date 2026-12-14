@@ -31,12 +31,16 @@ wide. `vtkLight::SetShadowAttenuation()` tells how much of the light a shadow re
   are not tinted, the translucent one included, but a surface between two translucent ones gets
   the light that both let through. An actor with translucent and opaque blocks casts both
   shadows, with and without the deep framebuffer. Translucent actors of other mappers than the
-  polydata, composite and glyph mappers cast no shadows.
+  polydata, composite and glyph mappers, subclasses of them included, cast no shadows, and
+  neither do actors of opacity 0. Modify a composite dataset after modifying one of its blocks in
+  place: whether a block is opaque or translucent, for its shadow as for the frame, is computed
+  again when the composite dataset is modified.
 - The maps of the opaque props only hold depth. The polydata mappers, which also draw composite
   datasets, glyphs and images, draw them with pipelines that write depth alone: no colors, lights
   or ids, and no fragment shader at all for a mesh without clipping planes. A Slang program still
-  runs whole, as its hooks can discard fragments. The props of other mappers are drawn into the
-  maps afterwards with the pipelines of the frame. Translucent actors add two more maps for each
+  runs whole, as its hooks can discard fragments. The props of other mappers, and of subclasses
+  of these mappers, which can add shader code of their own, are drawn into the maps afterwards
+  with the pipelines of the frame. Translucent actors add two more maps for each
   light: the depth of the nearest one, and the light that they let through.
 - `vtkWebGPURenderer::SetShadowMapResolution()` sets the size of the maps, 1024 texels by default.
   A map covers every prop that casts shadows, so a larger scene needs larger maps for shadows that
