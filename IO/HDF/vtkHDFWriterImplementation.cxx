@@ -1105,6 +1105,11 @@ bool vtkHDFWriter::Implementation::WriteDataset(hid_t dataset, hid_t memoryType,
     }
     memoryType = emptyType;
   }
+  // Collective flush before writing to avoid desynchronisations between ranks
+  if (this->GetUseDistributedWriting() && H5Fflush(dataset, H5F_SCOPE_LOCAL) < 0)
+  {
+    return false;
+  }
   return H5Dwrite(dataset, memoryType, memorySpace, fileSpace, this->GetTransferPropertyList(),
            empty ? nullptr : data) >= 0;
 }
