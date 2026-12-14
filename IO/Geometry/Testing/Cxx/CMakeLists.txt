@@ -32,6 +32,7 @@ vtk_add_test_cxx(vtkIOGeometryCxxTests tests
   TestOpenFOAMReaderWeighByCellSize.cxx
   TestOpenFOAMReaderRestartFiles.cxx,NO_VALID
   TestOpenFOAMReaderSharedFaces.cxx,NO_VALID
+  TestOpenFOAMReaderWedge.cxx,NO_VALID
   TestProStarReader.cxx
   TestTecplotReader.cxx
   TestAMRReadWrite.cxx,NO_VALID
