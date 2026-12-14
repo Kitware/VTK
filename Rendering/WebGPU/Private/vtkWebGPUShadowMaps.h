@@ -9,6 +9,11 @@
  * view does not depend on the camera of the renderer, so the maps are only drawn again when a
  * light or a prop is modified.
  *
+ * While translucent props cast shadows, the light also gets a layer of two more arrays: the depth
+ * of the nearest translucent occluder, and the light that the translucent occluders in front of the
+ * opaque ones let through, which each of their fragments multiplies. A position behind the nearest
+ * translucent occluder receives that light.
+ *
  * The polydata mappers draw the occluders with pipelines that have no color targets, in a render
  * pass that has the map alone, and fragment shaders that keep only what discards or moves a
  * fragment, or none. The other occluders, which other mappers draw, are drawn after them with the
@@ -61,6 +66,16 @@ public:
   static constexpr std::uint32_t SamplerBinding = 13;
   ///@}
 
+  ///@{
+  /**
+   * Bindings of the maps of the translucent props: the depth of the nearest one, compared with the
+   * sampler of the shadow maps, and the light that they let through, with a filtering sampler.
+   */
+  static constexpr std::uint32_t TranslucentMapsBinding = 14;
+  static constexpr std::uint32_t TransmittanceBinding = 15;
+  static constexpr std::uint32_t TransmittanceSamplerBinding = 16;
+  ///@}
+
   /**
    * Whether a light casts shadows. vtkLight::CAST_SHADOWS() decides when the light has it.
    * Otherwise, every light casts shadows but a headlight. Positional lights only cast shadows
@@ -69,15 +84,29 @@ public:
   static bool LightCastsShadows(vtkLight* light);
 
   /**
-   * Whether a prop is drawn in the shadow maps: a visible vtkProp3D with bounds and opaque
+   * Whether a prop is drawn in the opaque shadow maps: a visible vtkProp3D with bounds and opaque
    * geometry that it draws with depth. A skybox, a volume, an actor without a mapper or with a
    * compute point cloud mapper, and a prop other than an actor with translucent geometry, such as a
    * translucent image, are not, nor is an actor with translucent geometry while the renderer uses
-   * its deep framebuffer, which draws it without depth. A vtkProp::SHADOW_OCCLUDER() of 0 leaves
-   * the prop out; a key of 1 changes nothing. An assembly is an occluder when one of its parts is,
-   * with the keys of the assembly, which it gives its parts as it draws them.
+   * its deep framebuffer, which draws it without depth: IsTranslucentOccluder() tells whether
+   * those actors cast shadows. A vtkProp::SHADOW_OCCLUDER() of 0 leaves the prop out; a key of 1
+   * changes nothing. An assembly is an occluder when one of its parts is, with the keys of the
+   * assembly, which it gives its parts as it draws them.
    */
   static bool IsOccluder(vtkWebGPURenderer* renderer, vtkProp* prop);
+
+  /**
+   * Whether a prop casts a shadow through the maps of the translucent props: a visible actor with
+   * translucent geometry that a polydata mapper draws, unless vtkProp::SHADOW_OCCLUDER() is 0. It
+   * lets 1 - opacity of the light through, tinted by its color in proportion to its opacity, to
+   * what is behind it. An assembly is one when one of its parts is, with the keys of the assembly.
+   */
+  static bool IsTranslucentOccluder(vtkProp* prop);
+
+  /**
+   * Format of the light that the translucent props let through.
+   */
+  static constexpr WGPUTextureFormat TransmittanceFormat = WGPUTextureFormat_RGBA8Unorm;
 
   /**
    * Whether a prop receives shadows. vtkProp::SHADOW_RECEIVER() decides when the prop has it.
@@ -131,10 +160,15 @@ private:
   bool NeedsDrawing(vtkWebGPURenderer* renderer) const;
   void FitLightCameras(vtkWebGPURenderer* renderer);
   void DrawMaps(vtkWebGPURenderer* renderer);
+  void DrawTranslucentMaps(
+    vtkWebGPURenderer* renderer, WGPUBindGroup sceneBindGroup, std::size_t layer);
   void AllocateAttachments(vtkWebGPURenderer* renderer);
+  void ReleaseTranslucentMaps();
   void WriteParameters(vtkWebGPURenderer* renderer);
 
   bool Active = false;
+  // Whether a translucent prop casts shadows in this frame.
+  bool HasTranslucentOccluders = false;
   std::uint32_t Resolution = 0;
   std::uint32_t Layers = 0;
   WGPUTextureFormat ColorFormat = WGPUTextureFormat_Undefined;
@@ -146,6 +180,7 @@ private:
   // One camera per layer, with the view of its light.
   std::vector<vtkSmartPointer<vtkWebGPUCamera>> LightCameras;
   std::vector<vtkProp*> Occluders;
+  std::vector<vtkProp*> TranslucentOccluders;
   // When the maps were last drawn, and whether they have to be drawn whatever the time stamps.
   vtkTimeStamp DrawTime;
   bool Outdated = true;
@@ -156,6 +191,18 @@ private:
   vtkWebGPU::Texture Placeholder;
   vtkWebGPU::TextureView PlaceholderView;
   vtkWebGPU::Sampler Sampler;
+  // The maps of the translucent occluders: the depth of the nearest one, and the light that they
+  // let through, while some cast shadows.
+  std::uint32_t TranslucentLayers = 0;
+  vtkWebGPU::Texture TranslucentMaps;
+  vtkWebGPU::TextureView TranslucentMapsView;
+  std::vector<vtkWebGPU::TextureView> TranslucentLayerViews;
+  vtkWebGPU::Texture Transmittance;
+  vtkWebGPU::TextureView TransmittanceView;
+  std::vector<vtkWebGPU::TextureView> TransmittanceLayerViews;
+  vtkWebGPU::Texture TransmittancePlaceholder;
+  vtkWebGPU::TextureView TransmittancePlaceholderView;
+  vtkWebGPU::Sampler TransmittanceSampler;
   vtkWebGPU::Buffer Parameters;
   // The color and selector attachments of the render pass that draws the occluders of the other
   // mappers into a map, only allocated while there are some. Nothing reads them.

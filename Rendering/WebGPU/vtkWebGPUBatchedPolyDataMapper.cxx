@@ -252,6 +252,7 @@ void vtkWebGPUBatchedPolyDataMapper::RenderPiece(vtkRenderer* renderer, vtkActor
         break;
       }
       this->MeshAttributeDynamicOffsets.resize(1);
+      const bool opaqueShadowMap = vtkWebGPUPolyDataMapper::IsDrawingOpaqueShadowMap(renderer);
       auto drawBatch = [&](auto encoder)
       {
         this->CurrentDrawMeshId = 0;
@@ -261,8 +262,9 @@ void vtkWebGPUBatchedPolyDataMapper::RenderPiece(vtkRenderer* renderer, vtkActor
           {
             continue;
           }
-          // Non-pickable blocks still occupy slots in the visible mesh buffers.
-          if (!wgpuRenderer->GetSelector() || iter.second->Pickability)
+          // Skipped blocks still occupy slots in the visible mesh buffers.
+          if ((!wgpuRenderer->GetSelector() || iter.second->Pickability) &&
+            !(opaqueShadowMap && iter.second->Opacity < 1.0))
           {
             this->MeshAttributeDynamicOffsets[0] =
               static_cast<std::uint32_t>(this->CurrentDrawMeshId) *

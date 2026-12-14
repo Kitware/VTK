@@ -73,7 +73,9 @@ struct ShadowBlock
   // light.
   vtkTypeFloat32 TexelWorldSize = 0.0f;
   vtkTypeUInt32 Perspective = 0;
-  vtkTypeFloat32 Padding[2] = {};
+  // Whether translucent props cast shadows in the layer of the translucent maps.
+  vtkTypeUInt32 Translucent = 0;
+  vtkTypeFloat32 Padding = 0.0f;
 };
 static_assert(sizeof(ShadowBlock) == 96, "ShadowBlock must match the SceneShadow shader structure");
 
@@ -177,35 +179,6 @@ bool IsPartOccluder(vtkWebGPURenderer* renderer, vtkProp* prop, vtkInformation* 
   return bounds != nullptr && vtkMath::AreBoundsInitialized(bounds);
 }
 
-// Call fn with each part of an assembly that draws depth into the maps, placed and given the keys
-// as the assembly places it and gives them when it draws it. The part keeps them after fn.
-template <typename Function>
-void ForEachOccluderPart(vtkWebGPURenderer* renderer, vtkProp* assembly, Function fn)
-{
-  vtkInformation* keys = assembly->GetPropertyKeys();
-  ::ForEachPart(assembly,
-    [&](vtkProp* part, vtkMatrix4x4* matrix)
-    {
-      if (!::IsPartOccluder(renderer, part, keys))
-      {
-        return;
-      }
-      if (part->GetPropertyKeys() != keys)
-      {
-        part->SetPropertyKeys(keys);
-      }
-      if (matrix)
-      {
-        part->PokeMatrix(matrix);
-      }
-      fn(part);
-      if (matrix)
-      {
-        part->PokeMatrix(nullptr);
-      }
-    });
-}
-
 // Whether a prop that is not an assembly draws with polydata mappers, which have pipelines without
 // color targets for the maps. The others are drawn into the color and selector attachments that
 // their pipelines expect, after the depth of the first ones.
@@ -225,9 +198,79 @@ bool DrawsDepthOnly(vtkProp* prop)
   return image != nullptr && vtkWebGPUImageSliceMapper::SafeDownCast(image->GetMapper()) != nullptr;
 }
 
+// Whether a prop that is not an assembly casts a shadow through the maps of the translucent props,
+// drawn with keys: its own, or those of the assembly that draws it. Only the polydata mappers have
+// pipelines that draw the light that translucent geometry lets through.
+bool IsPartTranslucentOccluder(vtkProp* prop, vtkInformation* keys)
+{
+  auto* actor = vtkActor::SafeDownCast(prop);
+  if (actor == nullptr || !actor->GetVisibility() || vtkSkybox::SafeDownCast(actor) ||
+    !::DrawsDepthOnly(actor))
+  {
+    return false;
+  }
+  if (keys && keys->Has(vtkProp::SHADOW_OCCLUDER()) && keys->Get(vtkProp::SHADOW_OCCLUDER()) == 0)
+  {
+    return false;
+  }
+  if (!actor->HasTranslucentPolygonalGeometry())
+  {
+    return false;
+  }
+  const double* bounds = actor->GetBounds();
+  return bounds != nullptr && vtkMath::AreBoundsInitialized(bounds);
+}
+
+// Whether a prop that is not an assembly casts a shadow, opaque or translucent.
+bool IsPartCaster(
+  vtkWebGPURenderer* renderer, vtkProp* prop, vtkInformation* keys, bool translucent)
+{
+  return translucent ? ::IsPartTranslucentOccluder(prop, keys)
+                     : ::IsPartOccluder(renderer, prop, keys);
+}
+
+// Call fn with each part of an assembly that casts a shadow, opaque or translucent, placed and
+// given the keys as the assembly places it and gives them when it draws it. The part keeps them
+// after fn.
+template <typename Function>
+void ForEachCasterPart(
+  vtkWebGPURenderer* renderer, vtkProp* assembly, bool translucent, Function fn)
+{
+  vtkInformation* keys = assembly->GetPropertyKeys();
+  ::ForEachPart(assembly,
+    [&](vtkProp* part, vtkMatrix4x4* matrix)
+    {
+      if (!::IsPartCaster(renderer, part, keys, translucent))
+      {
+        return;
+      }
+      if (part->GetPropertyKeys() != keys)
+      {
+        part->SetPropertyKeys(keys);
+      }
+      if (matrix)
+      {
+        part->PokeMatrix(matrix);
+      }
+      fn(part);
+      if (matrix)
+      {
+        part->PokeMatrix(nullptr);
+      }
+    });
+}
+
+// Call fn with each part of an assembly that draws depth into the maps.
+template <typename Function>
+void ForEachOccluderPart(vtkWebGPURenderer* renderer, vtkProp* assembly, Function fn)
+{
+  ::ForEachCasterPart(renderer, assembly, /*translucent=*/false, fn);
+}
+
 // The bounds of what an occluder draws into the maps: for an assembly, those of the parts that
-// cast shadows, where the assembly places them.
-void AddOccluderBounds(vtkWebGPURenderer* renderer, vtkProp* prop, vtkBoundingBox& box)
+// cast shadows, opaque or translucent, where the assembly places them.
+void AddOccluderBounds(
+  vtkWebGPURenderer* renderer, vtkProp* prop, bool translucent, vtkBoundingBox& box)
 {
   auto add = [&](vtkProp* part)
   {
@@ -242,7 +285,7 @@ void AddOccluderBounds(vtkWebGPURenderer* renderer, vtkProp* prop, vtkBoundingBo
     add(prop);
     return;
   }
-  ::ForEachOccluderPart(renderer, prop, add);
+  ::ForEachCasterPart(renderer, prop, translucent, add);
 }
 
 // When what a prop draws was last modified. The redraw time of an actor covers the first input of
@@ -581,6 +624,28 @@ bool vtkWebGPUShadowMaps::IsOccluder(vtkWebGPURenderer* renderer, vtkProp* prop)
 }
 
 //------------------------------------------------------------------------------
+bool vtkWebGPUShadowMaps::IsTranslucentOccluder(vtkProp* prop)
+{
+  if (prop == nullptr || !prop->GetVisibility())
+  {
+    return false;
+  }
+  vtkInformation* keys = prop->GetPropertyKeys();
+  if (::IsAssembly(prop))
+  {
+    if (keys && keys->Has(vtkProp::SHADOW_OCCLUDER()) && keys->Get(vtkProp::SHADOW_OCCLUDER()) == 0)
+    {
+      return false;
+    }
+    bool casts = false;
+    ::ForEachPart(prop, [&](vtkProp* part, vtkMatrix4x4*)
+      { casts = casts || ::IsPartTranslucentOccluder(part, keys); });
+    return casts;
+  }
+  return ::IsPartTranslucentOccluder(prop, keys);
+}
+
+//------------------------------------------------------------------------------
 bool vtkWebGPUShadowMaps::IsReceiver(vtkProp* prop)
 {
   if (prop == nullptr)
@@ -600,6 +665,7 @@ bool vtkWebGPUShadowMaps::Configure(vtkWebGPURenderer* renderer)
 {
   const bool wasActive = this->Active;
   this->Active = false;
+  this->HasTranslucentOccluders = false;
   if (renderer->GetUseShadows() || renderer->RequestedShadowMapResolution > 0)
   {
     // As Allocate() gives a map to the lights of the light buffer of the renderer: the lights that
@@ -626,12 +692,15 @@ bool vtkWebGPUShadowMaps::Configure(vtkWebGPURenderer* renderer)
     {
       for (auto* prop : ::GetProps(renderer))
       {
-        if (vtkWebGPUShadowMaps::IsOccluder(renderer, prop))
+        this->Active = this->Active || vtkWebGPUShadowMaps::IsOccluder(renderer, prop);
+        this->HasTranslucentOccluders =
+          this->HasTranslucentOccluders || vtkWebGPUShadowMaps::IsTranslucentOccluder(prop);
+        if (this->Active && this->HasTranslucentOccluders)
         {
-          this->Active = true;
           break;
         }
       }
+      this->Active = this->Active || this->HasTranslucentOccluders;
     }
   }
   if (this->Active && !wasActive)
@@ -674,6 +743,29 @@ bool vtkWebGPUShadowMaps::Allocate(vtkWebGPURenderer* renderer)
     descriptor.compare = WGPUCompareFunction_LessEqual;
     this->Sampler =
       vtkWebGPU::Sampler::Acquire(wgpuDeviceCreateSampler(configuration->GetDevice(), &descriptor));
+    changed = true;
+  }
+  if (!this->TransmittanceSampler)
+  {
+    WGPUSamplerDescriptor descriptor = WGPU_SAMPLER_DESCRIPTOR_INIT;
+    descriptor.label = WGPUStringView{ "ShadowMapTransmittanceSampler", WGPU_STRLEN };
+    descriptor.addressModeU = WGPUAddressMode_ClampToEdge;
+    descriptor.addressModeV = WGPUAddressMode_ClampToEdge;
+    descriptor.addressModeW = WGPUAddressMode_ClampToEdge;
+    descriptor.magFilter = WGPUFilterMode_Linear;
+    descriptor.minFilter = WGPUFilterMode_Linear;
+    this->TransmittanceSampler =
+      vtkWebGPU::Sampler::Acquire(wgpuDeviceCreateSampler(configuration->GetDevice(), &descriptor));
+    changed = true;
+  }
+  if (!this->TransmittancePlaceholder)
+  {
+    this->TransmittancePlaceholder =
+      vtkWebGPU::Texture::Acquire(configuration->CreateTexture({ 1, 1, 1 }, WGPUTextureDimension_2D,
+        vtkWebGPUShadowMaps::TransmittanceFormat, usage, 1, "ShadowMapTransmittancePlaceholder"));
+    this->TransmittancePlaceholderView =
+      ::MakeDepthView(this->TransmittancePlaceholder, WGPUTextureViewDimension_2DArray,
+        WGPUTextureAspect_All, 0, 1, "ShadowMapTransmittancePlaceholderView");
     changed = true;
   }
   if (!this->Placeholder || this->DepthFormat != depthFormat)
@@ -763,7 +855,45 @@ bool vtkWebGPUShadowMaps::Allocate(vtkWebGPURenderer* renderer)
       this->Outdated = true;
       changed = true;
     }
+    // The maps of the translucent props, while some cast shadows: the depth of the nearest one,
+    // and the light that they let through, which starts white.
+    if (this->HasTranslucentOccluders &&
+      (!this->TranslucentMaps || resized || this->TranslucentLayers != layers ||
+        this->DepthFormat != depthFormat))
+    {
+      this->TranslucentMaps =
+        vtkWebGPU::Texture::Acquire(configuration->CreateTexture({ resolution, resolution, layers },
+          WGPUTextureDimension_2D, depthFormat, usage, 1, "TranslucentShadowMaps"));
+      this->TranslucentMapsView =
+        ::MakeDepthView(this->TranslucentMaps, WGPUTextureViewDimension_2DArray,
+          WGPUTextureAspect_DepthOnly, 0, layers, "TranslucentShadowMapsView");
+      this->Transmittance = vtkWebGPU::Texture::Acquire(
+        configuration->CreateTexture({ resolution, resolution, layers }, WGPUTextureDimension_2D,
+          vtkWebGPUShadowMaps::TransmittanceFormat, usage, 1, "ShadowMapTransmittance"));
+      this->TransmittanceView =
+        ::MakeDepthView(this->Transmittance, WGPUTextureViewDimension_2DArray,
+          WGPUTextureAspect_All, 0, layers, "ShadowMapTransmittanceView");
+      this->TranslucentLayerViews.clear();
+      this->TransmittanceLayerViews.clear();
+      for (std::uint32_t layer = 0; layer < layers; ++layer)
+      {
+        this->TranslucentLayerViews.emplace_back(
+          ::MakeDepthView(this->TranslucentMaps, WGPUTextureViewDimension_2D, WGPUTextureAspect_All,
+            layer, 1, "TranslucentShadowMapLayerView"));
+        this->TransmittanceLayerViews.emplace_back(
+          ::MakeDepthView(this->Transmittance, WGPUTextureViewDimension_2D, WGPUTextureAspect_All,
+            layer, 1, "ShadowMapTransmittanceLayerView"));
+      }
+      this->TranslucentLayers = layers;
+      this->Outdated = true;
+      changed = true;
+    }
     this->Resolution = resolution;
+  }
+  if (!this->HasTranslucentOccluders && this->TranslucentMaps)
+  {
+    this->ReleaseTranslucentMaps();
+    changed = true;
   }
   this->DepthFormat = depthFormat;
   return changed;
@@ -843,36 +973,50 @@ bool vtkWebGPUShadowMaps::NeedsDrawing(vtkWebGPURenderer* renderer) const
       }
     }
   }
-  std::size_t occluder = 0;
-  for (auto* prop : ::GetProps(renderer))
+  // The occluders, opaque and translucent, and what they draw.
+  const std::vector<vtkProp*> props = ::GetProps(renderer);
+  auto sameCasters = [&](const std::vector<vtkProp*>& casters, bool translucent)
   {
-    if (!vtkWebGPUShadowMaps::IsOccluder(renderer, prop))
+    std::size_t index = 0;
+    for (auto* prop : props)
     {
-      continue;
+      const bool casts = translucent ? vtkWebGPUShadowMaps::IsTranslucentOccluder(prop)
+                                     : vtkWebGPUShadowMaps::IsOccluder(renderer, prop);
+      if (!casts)
+      {
+        continue;
+      }
+      if (index >= casters.size() || casters[index] != prop || ::GetOccluderMTime(prop) > drawTime)
+      {
+        return false;
+      }
+      ++index;
     }
-    if (occluder >= this->Occluders.size() || this->Occluders[occluder] != prop ||
-      ::GetOccluderMTime(prop) > drawTime)
-    {
-      return true;
-    }
-    ++occluder;
-  }
-  return occluder != this->Occluders.size();
+    return index == casters.size();
+  };
+  return !sameCasters(this->Occluders, false) ||
+    (this->HasTranslucentOccluders && !sameCasters(this->TranslucentOccluders, true));
 }
 
 //------------------------------------------------------------------------------
 void vtkWebGPUShadowMaps::FitLightCameras(vtkWebGPURenderer* renderer)
 {
   this->Occluders.clear();
+  this->TranslucentOccluders.clear();
+  // The maps hold the translucent occluders too, whose shadows they draw.
   vtkBoundingBox box;
   for (auto* prop : ::GetProps(renderer))
   {
-    if (!vtkWebGPUShadowMaps::IsOccluder(renderer, prop))
+    if (vtkWebGPUShadowMaps::IsOccluder(renderer, prop))
     {
-      continue;
+      this->Occluders.push_back(prop);
+      ::AddOccluderBounds(renderer, prop, /*translucent=*/false, box);
     }
-    this->Occluders.push_back(prop);
-    ::AddOccluderBounds(renderer, prop, box);
+    if (this->HasTranslucentOccluders && vtkWebGPUShadowMaps::IsTranslucentOccluder(prop))
+    {
+      this->TranslucentOccluders.push_back(prop);
+      ::AddOccluderBounds(renderer, prop, /*translucent=*/true, box);
+    }
   }
   double bounds[6];
   box.GetBounds(bounds);
@@ -948,6 +1092,16 @@ void vtkWebGPUShadowMaps::DrawMaps(vtkWebGPURenderer* renderer)
       occluder->RenderOpaqueGeometry(renderer);
     }
   }
+  const bool recordingTranslucentPass = renderer->RecordingTranslucentPass;
+  renderer->RecordingTranslucentPass = true;
+  for (auto* occluder : this->TranslucentOccluders)
+  {
+    if (synchronized.count(occluder) == 0)
+    {
+      occluder->RenderTranslucentPolygonalGeometry(renderer);
+    }
+  }
+  renderer->RecordingTranslucentPass = recordingTranslucentPass;
 
   // Draw the occluders, or the parts of an assembly that draw depth into the maps, which are the
   // ones its bounds hold, that draw depth only or not.
@@ -1002,8 +1156,7 @@ void vtkWebGPUShadowMaps::DrawMaps(vtkWebGPURenderer* renderer)
   const auto renderStage = renderer->RenderStage;
   renderer->UseRenderBundles = false;
   // A prop with translucent geometry is drawn into the deep framebuffer, without depth, even
-  // where it is opaque: it is left out of the maps, which the opaque pass alone draws.
-  const bool recordingTranslucentPass = renderer->RecordingTranslucentPass;
+  // where it is opaque: it is left out of the opaque maps, which the opaque pass alone draws.
   renderer->RecordingTranslucentPass = false;
   const auto size = static_cast<float>(this->Resolution);
   for (const auto& shadowLight : this->Lights)
@@ -1050,16 +1203,21 @@ void vtkWebGPUShadowMaps::DrawMaps(vtkWebGPURenderer* renderer)
         continue;
       }
       renderer->RenderStage = vtkWebGPURenderer::RenderStageEnum::RecordingCommands;
-      renderer->DrawingShadowMapDepth = depthOnly;
+      renderer->DrawingShadowMap = depthOnly ? vtkWebGPURenderer::ShadowMapPass::Depth
+                                             : vtkWebGPURenderer::ShadowMapPass::None;
       wgpuRenderPassEncoderSetBindGroup(renderer->WGPURenderEncoder, 0, sceneBindGroup, 0, nullptr);
       wgpuRenderPassEncoderSetViewport(
         renderer->WGPURenderEncoder, 0.0f, 0.0f, size, size, 0.0f, 1.0f);
       wgpuRenderPassEncoderSetScissorRect(
         renderer->WGPURenderEncoder, 0, 0, this->Resolution, this->Resolution);
       drawOccluders(depthOnly);
-      renderer->DrawingShadowMapDepth = false;
+      renderer->DrawingShadowMap = vtkWebGPURenderer::ShadowMapPass::None;
       wgpuRenderPassEncoderEnd(renderer->WGPURenderEncoder);
       vtkWebGPU::ReleaseAndNull(renderer->WGPURenderEncoder, wgpuRenderPassEncoderRelease);
+    }
+    if (!this->TranslucentOccluders.empty() && layer < this->TranslucentLayerViews.size())
+    {
+      this->DrawTranslucentMaps(renderer, sceneBindGroup, layer);
     }
   }
   renderer->RenderStage = renderStage;
@@ -1067,6 +1225,65 @@ void vtkWebGPUShadowMaps::DrawMaps(vtkWebGPURenderer* renderer)
   renderer->RecordingTranslucentPass = recordingTranslucentPass;
   this->DrawTime.Modified();
   this->Outdated = false;
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUShadowMaps::DrawTranslucentMaps(
+  vtkWebGPURenderer* renderer, WGPUBindGroup sceneBindGroup, std::size_t layer)
+{
+  auto* window = vtkWebGPURenderWindow::SafeDownCast(renderer->GetRenderWindow());
+  const auto size = static_cast<float>(this->Resolution);
+  // First the depth of the nearest translucent occluder, which tells the positions behind them.
+  // Then the light that they let through, which they multiply, in front of the opaque occluders.
+  for (const auto pass :
+    { vtkWebGPURenderer::ShadowMapPass::Depth, vtkWebGPURenderer::ShadowMapPass::Transmittance })
+  {
+    const bool depth = pass == vtkWebGPURenderer::ShadowMapPass::Depth;
+    std::vector<WGPUTextureView> colorViews;
+    if (!depth)
+    {
+      colorViews = { this->TransmittanceLayerViews[layer] };
+    }
+    vtkWebGPURenderPassDescriptorInternals renderPassDescriptor(colorViews,
+      depth ? this->TranslucentLayerViews[layer].Get() : this->LayerViews[layer].Get(),
+      /*clearColor=*/true, /*clearDepth=*/depth, /*clearStencil=*/depth);
+    renderPassDescriptor.ColorAttachments[0].clearValue = { 1.0, 1.0, 1.0, 1.0 };
+    renderPassDescriptor.label =
+      WGPUStringView{ depth ? "vtkWebGPUShadowMaps::DrawTranslucentMaps(depth)"
+                            : "vtkWebGPUShadowMaps::DrawTranslucentMaps(transmittance)",
+        WGPU_STRLEN };
+    vtkWebGPU::ReleaseAndNull(renderer->WGPURenderEncoder, wgpuRenderPassEncoderRelease);
+    renderer->WGPURenderEncoder =
+      window->NewRenderPass(static_cast<WGPURenderPassDescriptor&>(renderPassDescriptor));
+    if (renderer->WGPURenderEncoder == nullptr)
+    {
+      continue;
+    }
+    renderer->RenderStage = vtkWebGPURenderer::RenderStageEnum::RecordingCommands;
+    renderer->DrawingShadowMap = pass;
+    renderer->RecordingTranslucentPass = true;
+    wgpuRenderPassEncoderSetBindGroup(renderer->WGPURenderEncoder, 0, sceneBindGroup, 0, nullptr);
+    wgpuRenderPassEncoderSetViewport(
+      renderer->WGPURenderEncoder, 0.0f, 0.0f, size, size, 0.0f, 1.0f);
+    wgpuRenderPassEncoderSetScissorRect(
+      renderer->WGPURenderEncoder, 0, 0, this->Resolution, this->Resolution);
+    for (auto* occluder : this->TranslucentOccluders)
+    {
+      if (::IsAssembly(occluder))
+      {
+        ::ForEachCasterPart(renderer, occluder, /*translucent=*/true,
+          [&](vtkProp* part) { part->RenderTranslucentPolygonalGeometry(renderer); });
+      }
+      else
+      {
+        occluder->RenderTranslucentPolygonalGeometry(renderer);
+      }
+    }
+    renderer->RecordingTranslucentPass = false;
+    renderer->DrawingShadowMap = vtkWebGPURenderer::ShadowMapPass::None;
+    wgpuRenderPassEncoderEnd(renderer->WGPURenderEncoder);
+    vtkWebGPU::ReleaseAndNull(renderer->WGPURenderEncoder, wgpuRenderPassEncoderRelease);
+  }
 }
 
 //------------------------------------------------------------------------------
@@ -1112,6 +1329,7 @@ void vtkWebGPUShadowMaps::WriteParameters(vtkWebGPURenderer* renderer)
       }
     }
     block.Layer = shadowLight.Layer;
+    block.Translucent = this->TranslucentMaps && !this->TranslucentOccluders.empty() ? 1u : 0u;
     block.Attenuation = shadowLight.Light->GetShadowAttenuation();
     block.TexelSize = 1.0f / this->Resolution;
     const double* range = camera->GetClippingRange();
@@ -1148,6 +1366,12 @@ void vtkWebGPUShadowMaps::AddLayoutEntries(std::vector<WGPUBindGroupLayoutEntry>
     WGPUTextureSampleType_Depth, WGPUTextureViewDimension_2DArray });
   entries.emplace_back(LayoutEntry{ vtkWebGPUShadowMaps::SamplerBinding, WGPUShaderStage_Fragment,
     WGPUSamplerBindingType_Comparison });
+  entries.emplace_back(LayoutEntry{ vtkWebGPUShadowMaps::TranslucentMapsBinding,
+    WGPUShaderStage_Fragment, WGPUTextureSampleType_Depth, WGPUTextureViewDimension_2DArray });
+  entries.emplace_back(LayoutEntry{ vtkWebGPUShadowMaps::TransmittanceBinding,
+    WGPUShaderStage_Fragment, WGPUTextureSampleType_Float, WGPUTextureViewDimension_2DArray });
+  entries.emplace_back(LayoutEntry{ vtkWebGPUShadowMaps::TransmittanceSamplerBinding,
+    WGPUShaderStage_Fragment, WGPUSamplerBindingType_Filtering });
 }
 
 //------------------------------------------------------------------------------
@@ -1164,6 +1388,30 @@ void vtkWebGPUShadowMaps::AddBindGroupEntries(
                          .GetAsBinding());
   entries.emplace_back(
     Binding{ vtkWebGPUShadowMaps::SamplerBinding, this->Sampler.Get() }.GetAsBinding());
+  // The placeholder of the maps is a depth texture too, which nothing samples: the parameters of
+  // the shadows tell that no translucent prop casts shadows.
+  const bool bindTranslucent = bindMaps && this->TranslucentMapsView;
+  entries.emplace_back(Binding{ vtkWebGPUShadowMaps::TranslucentMapsBinding,
+    bindTranslucent ? this->TranslucentMapsView.Get() : this->PlaceholderView.Get() }
+                         .GetAsBinding());
+  entries.emplace_back(Binding{ vtkWebGPUShadowMaps::TransmittanceBinding,
+    bindTranslucent ? this->TransmittanceView.Get() : this->TransmittancePlaceholderView.Get() }
+                         .GetAsBinding());
+  entries.emplace_back(
+    Binding{ vtkWebGPUShadowMaps::TransmittanceSamplerBinding, this->TransmittanceSampler.Get() }
+      .GetAsBinding());
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUShadowMaps::ReleaseTranslucentMaps()
+{
+  this->TranslucentMaps = nullptr;
+  this->TranslucentMapsView = nullptr;
+  this->TranslucentLayerViews.clear();
+  this->Transmittance = nullptr;
+  this->TransmittanceView = nullptr;
+  this->TransmittanceLayerViews.clear();
+  this->TranslucentLayers = 0;
 }
 
 //------------------------------------------------------------------------------
@@ -1181,6 +1429,11 @@ void vtkWebGPUShadowMaps::ReleaseGraphicsResources()
   this->Ids = nullptr;
   this->IdsView = nullptr;
   this->AttachmentsResolution = 0;
+  this->ReleaseTranslucentMaps();
+  this->TransmittancePlaceholder = nullptr;
+  this->TransmittancePlaceholderView = nullptr;
+  this->TransmittanceSampler = nullptr;
+  this->TranslucentOccluders.clear();
   this->LightTransforms.clear();
   this->LightCameras.clear();
   this->Lights.clear();

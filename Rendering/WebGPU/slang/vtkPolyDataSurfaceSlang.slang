@@ -167,7 +167,8 @@ struct SceneShadow
     float    depth_bias;
     float    texel_world_size;
     uint     perspective;
-    float2   padding;
+    uint     translucent;
+    float    padding;
 };
 // One entry per light of scene_lights, for the first 64 lights (vtkWebGPUShadowMaps).
 struct SceneShadows
@@ -177,25 +178,23 @@ struct SceneShadows
 [vk::binding(11, 0)] ConstantBuffer<SceneShadows> scene_shadows;
 [vk::binding(12, 0)] DepthTexture2DArray           scene_shadow_maps;
 [vk::binding(13, 0)] SamplerComparisonState        scene_shadow_sampler;
+[vk::binding(14, 0)] DepthTexture2DArray           scene_translucent_shadow_maps;
+[vk::binding(15, 0)] Texture2DArray<float4>        scene_shadow_transmittance;
+[vk::binding(16, 0)] SamplerState                  scene_shadow_transmittance_sampler;
 
-float sceneShadowCompare(float2 base_uv, float u, float v, SceneShadow shadow, float depth)
+float sceneShadowCompare(DepthTexture2DArray maps, float2 base_uv, float u, float v,
+    SceneShadow shadow, float depth)
 {
-    return scene_shadow_maps.SampleCmpLevelZero(scene_shadow_sampler,
+    return maps.SampleCmpLevelZero(scene_shadow_sampler,
         float3(base_uv + float2(u, v) * shadow.texel_size, float(shadow.layer)), depth);
 }
 
-// Texture coordinates and depth of a position in the shadow map of a light, and the fraction of
-// the light that reaches it. Returns false when the light has no shadow map there.
-bool sceneShadowVisibility(uint light_id, float3 position_vc, float3 normal_vc,
-    float3 light_direction_vc, out float3 shadow_coord, out float visibility)
+// Texture coordinates and depth of a position in the shadow map of a light. Returns false when
+// the map does not cover it.
+bool sceneShadowCoordinates(SceneShadow shadow, float3 position_vc, float3 normal_vc,
+    float3 light_direction_vc, out float3 shadow_coord)
 {
-    shadow_coord = float3(0.f);
-    visibility   = 1.f;
-    if (light_id >= 64u)
-        return false;
-    SceneShadow shadow = scene_shadows.values[light_id];
-    if (shadow.layer < 0)
-        return false;
+    shadow_coord   = float3(0.f);
     float distance = mul(shadow.view_to_shadow, float4(position_vc, 1.f)).w;
     if (distance <= 0.f)
         return false;
@@ -212,10 +211,16 @@ bool sceneShadowVisibility(uint light_id, float3 position_vc, float3 normal_vc,
     float3 projected       = coordinates.xyz / coordinates.w;
     if (any(projected.xy < float2(0.f)) || any(projected.xy > float2(1.f)))
         return false;
-    float depth  = clamp(projected.z - bias, 0.f, 1.f);
-    shadow_coord = float3(projected.xy, depth);
+    shadow_coord = float3(projected.xy, clamp(projected.z - bias, 0.f, 1.f));
+    return true;
+}
 
-    float2 uv      = projected.xy / shadow.texel_size;
+// Fraction of a 5x5 tent of texels around coordinates that are not nearer to the light than their
+// depth, in nine comparisons, each of which filters four texels.
+float sceneShadowFilter(DepthTexture2DArray maps, SceneShadow shadow, float3 shadow_coord)
+{
+    float  depth   = shadow_coord.z;
+    float2 uv      = shadow_coord.xy / shadow.texel_size;
     float2 base_uv = floor(uv + float2(0.5f));
     float  s       = uv.x + 0.5f - base_uv.x;
     float  t       = uv.y + 0.5f - base_uv.y;
@@ -232,17 +237,53 @@ bool sceneShadowVisibility(uint light_id, float3 position_vc, float3 normal_vc,
     float v0  = (3.f - 2.f * t) / vw0 - 2.f;
     float v1  = (3.f + t) / vw1;
     float v2  = t / vw2 + 2.f;
-    float sum = uw0 * vw0 * sceneShadowCompare(base_uv, u0, v0, shadow, depth);
-    sum += uw1 * vw0 * sceneShadowCompare(base_uv, u1, v0, shadow, depth);
-    sum += uw2 * vw0 * sceneShadowCompare(base_uv, u2, v0, shadow, depth);
-    sum += uw0 * vw1 * sceneShadowCompare(base_uv, u0, v1, shadow, depth);
-    sum += uw1 * vw1 * sceneShadowCompare(base_uv, u1, v1, shadow, depth);
-    sum += uw2 * vw1 * sceneShadowCompare(base_uv, u2, v1, shadow, depth);
-    sum += uw0 * vw2 * sceneShadowCompare(base_uv, u0, v2, shadow, depth);
-    sum += uw1 * vw2 * sceneShadowCompare(base_uv, u1, v2, shadow, depth);
-    sum += uw2 * vw2 * sceneShadowCompare(base_uv, u2, v2, shadow, depth);
-    visibility = 1.f - shadow.attenuation + shadow.attenuation * sum / 144.f;
+    float sum = uw0 * vw0 * sceneShadowCompare(maps, base_uv, u0, v0, shadow, depth);
+    sum += uw1 * vw0 * sceneShadowCompare(maps, base_uv, u1, v0, shadow, depth);
+    sum += uw2 * vw0 * sceneShadowCompare(maps, base_uv, u2, v0, shadow, depth);
+    sum += uw0 * vw1 * sceneShadowCompare(maps, base_uv, u0, v1, shadow, depth);
+    sum += uw1 * vw1 * sceneShadowCompare(maps, base_uv, u1, v1, shadow, depth);
+    sum += uw2 * vw1 * sceneShadowCompare(maps, base_uv, u2, v1, shadow, depth);
+    sum += uw0 * vw2 * sceneShadowCompare(maps, base_uv, u0, v2, shadow, depth);
+    sum += uw1 * vw2 * sceneShadowCompare(maps, base_uv, u1, v2, shadow, depth);
+    sum += uw2 * vw2 * sceneShadowCompare(maps, base_uv, u2, v2, shadow, depth);
+    return sum / 144.f;
+}
+
+// Texture coordinates and depth of a position in the shadow map of a light, and the fraction of
+// the light that reaches it. Returns false when the light has no shadow map there.
+bool sceneShadowVisibility(uint light_id, float3 position_vc, float3 normal_vc,
+    float3 light_direction_vc, out float3 shadow_coord, out float visibility)
+{
+    shadow_coord = float3(0.f);
+    visibility   = 1.f;
+    if (light_id >= 64u)
+        return false;
+    SceneShadow shadow = scene_shadows.values[light_id];
+    if (shadow.layer < 0 ||
+        !sceneShadowCoordinates(shadow, position_vc, normal_vc, light_direction_vc, shadow_coord))
+        return false;
+    float sum  = sceneShadowFilter(scene_shadow_maps, shadow, shadow_coord);
+    visibility = 1.f - shadow.attenuation + shadow.attenuation * sum;
     return true;
+}
+
+// What the translucent props in front of a position let through of a light, once
+// vtkLight::ShadowAttenuation is applied. See sceneShadowColor() in wgsl/SceneShadows.wgsl.
+float3 sceneShadowTranslucency(uint light_id, float3 position_vc, float3 normal_vc,
+    float3 light_direction_vc)
+{
+    if (light_id >= 64u)
+        return float3(1.f);
+    SceneShadow shadow = scene_shadows.values[light_id];
+    float3      shadow_coord;
+    if (shadow.layer < 0 || shadow.translucent == 0u ||
+        !sceneShadowCoordinates(shadow, position_vc, normal_vc, light_direction_vc, shadow_coord))
+        return float3(1.f);
+    float3 transmittance = scene_shadow_transmittance.SampleLevel(scene_shadow_transmittance_sampler,
+        float3(shadow_coord.xy, float(shadow.layer)), 0.f).rgb;
+    float  in_front = sceneShadowFilter(scene_translucent_shadow_maps, shadow, shadow_coord);
+    float3 filtered = lerp(transmittance, float3(1.f), in_front);
+    return float3(1.f - shadow.attenuation) + shadow.attenuation * filtered;
 }
 #endif
 #ifdef VTK_DEEP_FRAMEBUFFER
@@ -1059,6 +1100,12 @@ struct VtkSurface : ISurfaceSource
                     : float3(0.f);
             }
         }
+#ifdef VTK_SHADOWS
+        // The translucent props tint the light, which the shadow() hook does not see: its
+        // visibility is a fraction.
+        if (receivesShadows(actor.render_options.flags_2))
+            light.irradiance *= sceneShadowTranslucency(i, s.position, s.normal, light.direction);
+#endif
         return light;
     }
 
@@ -1163,6 +1210,12 @@ FragmentOutput fragmentMain(VertexOutput vertex, bool is_front_facing : SV_IsFro
 
     VtkSurface source = { vertex, actor_buffer[0] };
     shadeSurface(shading, hookBlock.hooks, source, f);
+#ifdef VTK_SHADOW_TRANSMITTANCE
+    // The light that the fragment lets through for the shadow maps of the translucent props: 1 -
+    // opacity of it, tinted by its color in proportion to its opacity.
+    float alpha = saturate(f.color.a);
+    f.color     = float4((1.f - alpha) * lerp(float3(1.f), f.diffuseColor, alpha), 1.f);
+#endif
 #if defined(VTK_POINT_SELECTION_DEPTH_PASS) && !defined(VTK_GLYPH_INSTANCES)
     f.ids   = uint4(0u);
     f.depth = min(f.depth + 0.0005f, 1.f);

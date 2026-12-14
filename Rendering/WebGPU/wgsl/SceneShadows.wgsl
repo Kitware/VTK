@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // The shadow maps of the renderer. The module that includes this file declares
-// scene_shadows: SceneShadows, scene_shadow_maps: texture_depth_2d_array and
-// scene_shadow_sampler: sampler_comparison.
+// scene_shadows: SceneShadows, scene_shadow_maps: texture_depth_2d_array,
+// scene_shadow_sampler: sampler_comparison, and the maps of the translucent props:
+// scene_translucent_shadow_maps: texture_depth_2d_array,
+// scene_shadow_transmittance: texture_2d_array<f32> and
+// scene_shadow_transmittance_sampler: sampler.
 
 //-------------------------------------------------------------------
 struct SceneShadow {
@@ -21,8 +24,9 @@ struct SceneShadow {
   // light.
   texel_world_size: f32,
   perspective: u32,
+  // Whether translucent props cast shadows in the layer of the translucent maps.
+  translucent: u32,
   padding_0: f32,
-  padding_1: f32,
 }
 
 //-------------------------------------------------------------------
@@ -32,32 +36,16 @@ struct SceneShadows {
 }
 
 //-------------------------------------------------------------------
-// Fraction of the four texels around a position that are not nearer to the light than depth.
-fn sceneShadowCompare(base_uv: vec2<f32>, u: f32, v: f32, shadow: SceneShadow, depth: f32) -> f32
+// The texture coordinates and the depth of a position in the shadow map of a light, in xyz, and
+// whether the map covers it, in w. The position, the normal and the direction from the position to
+// the light are in view coordinates.
+fn sceneShadowCoordinates(shadow: SceneShadow, position_vc: vec3<f32>, normal_vc: vec3<f32>,
+  light_direction_vc: vec3<f32>) -> vec4<f32>
 {
-  return textureSampleCompareLevel(scene_shadow_maps, scene_shadow_sampler,
-    base_uv + vec2<f32>(u, v) * shadow.texel_size, shadow.layer, depth);
-}
-
-//-------------------------------------------------------------------
-// Fraction of a light that reaches a position, from 0 in its shadow to 1. The position, the
-// normal and the direction from the position to the light are in view coordinates.
-fn sceneShadowVisibility(light_id: u32, position_vc: vec3<f32>, normal_vc: vec3<f32>,
-  light_direction_vc: vec3<f32>) -> f32
-{
-  if (light_id >= 64u)
-  {
-    return 1.0;
-  }
-  let shadow = scene_shadows.values[light_id];
-  if (shadow.layer < 0)
-  {
-    return 1.0;
-  }
   let distance = (shadow.view_to_shadow * vec4<f32>(position_vc, 1.0)).w;
   if (distance <= 0.0)
   {
-    return 1.0;
+    return vec4<f32>(0.0);
   }
   var texel = shadow.texel_world_size;
   var bias = shadow.depth_bias;
@@ -77,13 +65,29 @@ fn sceneShadowVisibility(light_id: u32, position_vc: vec3<f32>, normal_vc: vec3<
   if (any(projected.xy < vec2<f32>(0.0)) || any(projected.xy > vec2<f32>(1.0)))
   {
     // No occluder is drawn outside the map.
-    return 1.0;
+    return vec4<f32>(0.0);
   }
   // A position beyond the far plane is behind every occluder of the map.
-  let depth = clamp(projected.z - bias, 0.0, 1.0);
+  return vec4<f32>(projected.xy, clamp(projected.z - bias, 0.0, 1.0), 1.0);
+}
 
-  // A 5x5 tent filter in nine comparisons, each of which filters four texels.
-  let uv = projected.xy / shadow.texel_size;
+//-------------------------------------------------------------------
+// Fraction of the four texels around a position that are not nearer to the light than depth.
+fn sceneShadowCompare(maps: texture_depth_2d_array, base_uv: vec2<f32>, u: f32, v: f32,
+  shadow: SceneShadow, depth: f32) -> f32
+{
+  return textureSampleCompareLevel(maps, scene_shadow_sampler,
+    base_uv + vec2<f32>(u, v) * shadow.texel_size, shadow.layer, depth);
+}
+
+//-------------------------------------------------------------------
+// Fraction of a 5x5 tent of texels around coordinates that are not nearer to the light than their
+// depth, in nine comparisons, each of which filters four texels.
+fn sceneShadowFilter(maps: texture_depth_2d_array, shadow: SceneShadow,
+  coordinates: vec3<f32>) -> f32
+{
+  let depth = coordinates.z;
+  let uv = coordinates.xy / shadow.texel_size;
   var base_uv = floor(uv + vec2<f32>(0.5));
   let s = uv.x + 0.5 - base_uv.x;
   let t = uv.y + 0.5 - base_uv.y;
@@ -100,28 +104,49 @@ fn sceneShadowVisibility(light_id: u32, position_vc: vec3<f32>, normal_vc: vec3<
   let v0 = (3.0 - 2.0 * t) / vw0 - 2.0;
   let v1 = (3.0 + t) / vw1;
   let v2 = t / vw2 + 2.0;
-  var sum = uw0 * vw0 * sceneShadowCompare(base_uv, u0, v0, shadow, depth);
-  sum += uw1 * vw0 * sceneShadowCompare(base_uv, u1, v0, shadow, depth);
-  sum += uw2 * vw0 * sceneShadowCompare(base_uv, u2, v0, shadow, depth);
-  sum += uw0 * vw1 * sceneShadowCompare(base_uv, u0, v1, shadow, depth);
-  sum += uw1 * vw1 * sceneShadowCompare(base_uv, u1, v1, shadow, depth);
-  sum += uw2 * vw1 * sceneShadowCompare(base_uv, u2, v1, shadow, depth);
-  sum += uw0 * vw2 * sceneShadowCompare(base_uv, u0, v2, shadow, depth);
-  sum += uw1 * vw2 * sceneShadowCompare(base_uv, u1, v2, shadow, depth);
-  sum += uw2 * vw2 * sceneShadowCompare(base_uv, u2, v2, shadow, depth);
+  var sum = uw0 * vw0 * sceneShadowCompare(maps, base_uv, u0, v0, shadow, depth);
+  sum += uw1 * vw0 * sceneShadowCompare(maps, base_uv, u1, v0, shadow, depth);
+  sum += uw2 * vw0 * sceneShadowCompare(maps, base_uv, u2, v0, shadow, depth);
+  sum += uw0 * vw1 * sceneShadowCompare(maps, base_uv, u0, v1, shadow, depth);
+  sum += uw1 * vw1 * sceneShadowCompare(maps, base_uv, u1, v1, shadow, depth);
+  sum += uw2 * vw1 * sceneShadowCompare(maps, base_uv, u2, v1, shadow, depth);
+  sum += uw0 * vw2 * sceneShadowCompare(maps, base_uv, u0, v2, shadow, depth);
+  sum += uw1 * vw2 * sceneShadowCompare(maps, base_uv, u1, v2, shadow, depth);
+  sum += uw2 * vw2 * sceneShadowCompare(maps, base_uv, u2, v2, shadow, depth);
   return sum / 144.0;
 }
 
 //-------------------------------------------------------------------
-// What is left of a light at a position, once vtkLight::ShadowAttenuation is applied.
-fn sceneShadowFactor(light_id: u32, position_vc: vec3<f32>, normal_vc: vec3<f32>,
-  light_direction_vc: vec3<f32>) -> f32
+// What is left of a light at a position, once vtkLight::ShadowAttenuation is applied: the opaque
+// props remove the light, and the translucent props in front of the position filter it.
+fn sceneShadowColor(light_id: u32, position_vc: vec3<f32>, normal_vc: vec3<f32>,
+  light_direction_vc: vec3<f32>) -> vec3<f32>
 {
   if (light_id >= 64u)
   {
-    return 1.0;
+    return vec3<f32>(1.0);
   }
-  let attenuation = scene_shadows.values[light_id].attenuation;
-  let visibility = sceneShadowVisibility(light_id, position_vc, normal_vc, light_direction_vc);
-  return 1.0 - attenuation + attenuation * visibility;
+  let shadow = scene_shadows.values[light_id];
+  if (shadow.layer < 0)
+  {
+    return vec3<f32>(1.0);
+  }
+  let coordinates = sceneShadowCoordinates(shadow, position_vc, normal_vc, light_direction_vc);
+  if (coordinates.w == 0.0)
+  {
+    return vec3<f32>(1.0);
+  }
+  let visibility = sceneShadowFilter(scene_shadow_maps, shadow, coordinates.xyz);
+  let attenuation = shadow.attenuation;
+  var color = vec3<f32>(1.0 - attenuation + attenuation * visibility);
+  if (shadow.translucent != 0u)
+  {
+    // The light that the translucent props let through, where the position is behind them.
+    let transmittance = textureSampleLevel(scene_shadow_transmittance,
+      scene_shadow_transmittance_sampler, coordinates.xy, shadow.layer, 0.0).rgb;
+    let in_front = sceneShadowFilter(scene_translucent_shadow_maps, shadow, coordinates.xyz);
+    let filtered = mix(transmittance, vec3<f32>(1.0), in_front);
+    color *= vec3<f32>(1.0 - attenuation) + attenuation * filtered;
+  }
+  return color;
 }

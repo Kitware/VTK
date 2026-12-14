@@ -19,18 +19,23 @@ wide. `vtkLight::SetShadowAttenuation()` tells how much of the light a shadow re
 - `vtkProp::SHADOW_OCCLUDER()` and `vtkProp::SHADOW_RECEIVER()` tell whether a prop casts and
   receives shadows. By default, a prop with opaque geometry casts shadows, and a lit prop receives
   them; an unlit prop never does. An assembly gives its keys to its parts. A key of 0 keeps a prop
-  from casting shadows, but a key of 1 cannot make a prop cast that draws no depth with the opaque
-  geometry: translucent props, translucent images among them, volumes, the point clouds of
-  `vtkWebGPUComputePointCloudMapper`, and actors without a mapper or without geometry cast no
-  shadows. While the renderer composites translucent geometry with its deep framebuffer,
-  neither does an actor with some translucent geometry, such as one with a composite mapper and a
-  translucent block, even where it is opaque. The opaque parts of an assembly still cast their
-  shadows.
-- The maps only hold depth. The polydata mappers, which also draw composite datasets, glyphs and
-  images, draw them with pipelines that write depth alone: no colors, lights or ids, and no
-  fragment shader at all for a mesh without clipping planes. A Slang program still runs whole, as
-  its hooks can discard fragments. The props of other mappers are drawn into the maps afterwards
-  with the pipelines of the frame.
+  from casting shadows, but a key of 1 cannot make a prop cast that draws nothing it could cast
+  with: translucent images, volumes, the point clouds of `vtkWebGPUComputePointCloudMapper`, and
+  actors without a mapper or without geometry cast no shadows.
+- Translucent actors cast partial, colored shadows. A translucent surface lets 1 - opacity of the
+  light through, tinted by its color in proportion to its opacity: a red surface of opacity 0.5
+  lets 0.5 × (1, 0.5, 0.5) of the light through, and the light that crosses both faces of a closed
+  surface is filtered twice. The surfaces in front of the nearest translucent one, from the light,
+  are not tinted, the translucent one included, but a surface between two translucent ones gets
+  the light that both let through. An actor with translucent and opaque blocks casts both
+  shadows, with and without the deep framebuffer. Translucent actors of other mappers than the
+  polydata, composite and glyph mappers cast no shadows.
+- The maps of the opaque props only hold depth. The polydata mappers, which also draw composite
+  datasets, glyphs and images, draw them with pipelines that write depth alone: no colors, lights
+  or ids, and no fragment shader at all for a mesh without clipping planes. A Slang program still
+  runs whole, as its hooks can discard fragments. The props of other mappers are drawn into the
+  maps afterwards with the pipelines of the frame. Translucent actors add two more maps for each
+  light: the depth of the nearest one, and the light that they let through.
 - `vtkWebGPURenderer::SetShadowMapResolution()` sets the size of the maps, 1024 texels by default.
   A map covers every prop that casts shadows, so a larger scene needs larger maps for shadows that
   are as sharp.
@@ -70,6 +75,10 @@ public struct SoftShadows : IShaderHooks {
   }
 };
 ```
+
+`visibility` is what the opaque props leave of the light. The tint of the translucent props is
+applied to the light before the hook sees it, and a Slang program that casts a translucent shadow
+tints it with the diffuse color of its fragments and their opacity once its hooks have run.
 
 The hook needs a SlangKit library that has it. With an older one, a prop that receives shadows is
 drawn by the WGSL shaders, with a warning, for its lit primitives only: a prop that receives no

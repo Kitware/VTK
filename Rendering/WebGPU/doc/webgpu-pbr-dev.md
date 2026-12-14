@@ -108,7 +108,7 @@ the renderer does not see is synchronized first, as it still casts its shadow on
 sees.
 
 The layer is drawn in a render pass without color attachments. While the renderer draws shadows,
-`vtkWebGPUPolyDataMapper` builds a third set of pipelines next to those of the frame and of the
+`vtkWebGPUPolyDataMapper` builds another set of pipelines next to those of the frame and of the
 depth pass of a point selection: the same vertex shaders and depth state, no color targets, and a
 fragment shader that keeps only what discards a fragment or moves it, the clipping planes, the
 shape of round points and spheres and the coincident topology offset, with no colors, lights or
@@ -120,6 +120,33 @@ composite, glyph and image slice mappers are drawn by polydata mappers too. The 
 mapper, which binds pipelines with color targets, are drawn in a second render pass on the same
 layer, which keeps its depth, with color and selector attachments that have the formats of those of
 the renderer and are never read.
+
+### Translucent props
+
+`vtkWebGPUShadowMaps::IsTranslucentOccluder()` finds the actors with translucent geometry that a
+polydata mapper draws. While there are some, each light also gets a layer of two more arrays: a
+depth array with the format of the maps, and an `rgba8unorm` array of transmittance. After the
+opaque passes, two render passes draw the translucent occluders with
+`RenderTranslucentPolygonalGeometry()`. The first one draws their depth into the depth layer with
+the pipelines of the shadow maps, which write depth for these actors too, whether the frame does or
+not. The second one clears the transmittance layer to white and draws them again, against the
+depth of the opaque map, without writing it, with a fourth set of pipelines: one color target in
+the transmittance format, blended by multiplication, and a fragment shader that writes
+`(1 - a) * mix(1, diffuse_color, a)`, where `a` is the opacity of the fragment. The Slang programs
+write the same with `VTK_SHADOW_TRANSMITTANCE`, from the diffuse color of the fragment and the
+alpha of its shaded color, once its hooks have run. Neither writes to the deep framebuffer. The
+renderer tells the mappers which pass they draw with `DrawingShadowMap`. The batched mapper leaves
+its translucent blocks out of the opaque maps, which it otherwise draws with all of its blocks.
+
+A receiver multiplies the opaque factor of each light by
+`1 - attenuation + attenuation * mix(transmittance, 1, in_front)`, where `in_front` is the
+percentage closer filter of the translucent depth layer, computed like that of the opaque map. A
+surface in front of the nearest translucent occluder, as seen from the light, is not tinted,
+whichever prop it is; a surface between two translucent occluders gets the light that both let
+through. `sceneShadowColor()` in `wgsl/SceneShadows.wgsl` returns both factors as a color, and
+the Slang surface program applies the translucent one to the irradiance of the light in `light()`,
+before the `shadow()` hook, whose `visibility` is a fraction. `SceneShadow.translucent` tells
+whether the maps of the translucent props are drawn, so that a light without them reads neither.
 `vtkWebGPUShadowMaps::IsOccluder()` decides which props cast shadows. An assembly is drawn part by
 part, with its keys and its matrices, so its parts that draw no depth are neither drawn nor
 fitted.
@@ -136,9 +163,13 @@ geometry moved by a compute pipeline can leave.
 | Shadow parameters, one per light, for 64 lights | `vtkWebGPUShadowMaps::WriteParameters` | `SceneShadows` uniform buffer | group 0, binding 11 |
 | Shadow maps | `vtkWebGPUShadowMaps::DrawMaps` | depth texture array | group 0, binding 12 |
 | Comparison sampler | `vtkWebGPUShadowMaps::Allocate` | `sampler_comparison`, linear, less or equal | group 0, binding 13 |
+| Depth of the nearest translucent occluder | `vtkWebGPUShadowMaps::DrawTranslucentMaps` | depth texture array | group 0, binding 14 |
+| Transmittance of the translucent occluders | `vtkWebGPUShadowMaps::DrawTranslucentMaps` | `rgba8unorm` texture array | group 0, binding 15 |
+| Transmittance sampler | `vtkWebGPUShadowMaps::Allocate` | `sampler`, linear | group 0, binding 16 |
 
 The scene bind group layout only has these bindings while the renderer draws shadows, as with image
-based lighting, so a renderer without shadows binds what it did before. The parameters are a
+based lighting, so a renderer without shadows binds what it did before. The translucent bindings
+take placeholders while no translucent prop casts shadows. The parameters are a
 uniform buffer of 64 entries, not a storage buffer: the fragment stage of a clipped composite
 mapper with image based lighting already uses the eight storage buffers that some devices allow.
 Lights after the first 64 cast no shadows. The pipelines

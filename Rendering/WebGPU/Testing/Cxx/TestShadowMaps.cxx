@@ -3,8 +3,8 @@
 // Checks the shadow maps of the WebGPU renderer where they meet the rest of the backend: physically
 // based shading, occluders that the camera does not see, render bundles, the resolution of the
 // maps, several lights, a render pass, hardware selection, a resized window, assemblies, volumes,
-// compute point clouds, images, shaped points, mappers that the maps do not know and compute
-// pipelines.
+// compute point clouds, images, shaped points, mappers that the maps do not know, translucent
+// props and compute pipelines.
 
 #include "vtkAbstractVolumeMapper.h"
 #include "vtkActor.h"
@@ -83,6 +83,22 @@ double Probe(
   vtkNew<vtkUnsignedCharArray> pixel;
   window->GetRGBACharPixelData(column, row, column, row, 0, pixel);
   return (pixel->GetValue(0) + pixel->GetValue(1) + pixel->GetValue(2)) / 3.0;
+}
+
+// The color channels, from 0 to 255, of the pixel that shows a position of the scene, in the last
+// frame.
+std::array<double, 3> ProbeColor(
+  vtkRenderWindow* window, vtkRenderer* renderer, double x, double y, double z)
+{
+  renderer->SetWorldPoint(x, y, z, 1.0);
+  renderer->WorldToDisplay();
+  const double* display = renderer->GetDisplayPoint();
+  const int column = static_cast<int>(std::lround(display[0]));
+  const int row = static_cast<int>(std::lround(display[1]));
+  vtkNew<vtkUnsignedCharArray> pixel;
+  window->GetRGBACharPixelData(column, row, column, row, 0, pixel);
+  return { static_cast<double>(pixel->GetValue(0)), static_cast<double>(pixel->GetValue(1)),
+    static_cast<double>(pixel->GetValue(2)) };
 }
 
 // A volume mapper that draws nothing, far away. A volume has the opaque geometry of a vtkProp, but
@@ -702,29 +718,113 @@ int TestShadowMaps(int, char*[])
     check("After the small occluder", lit);
   }
 
-  // A composite prop with a translucent block casts no shadow, so it must not stretch the maps
-  // either: far away, it would leave the cube a fraction of a texel.
+  // A translucent prop lets 1 - opacity of the light through, tinted by its color in proportion to
+  // its opacity, to what is behind it, with and without the deep framebuffer. The light crosses
+  // two faces of the red cube: of opacity 0.5, each lets 0.5 * (1, 0.5, 0.5) of it through to the
+  // plane, and of opacity 0.2, 0.8 * (1, 0.8, 0.8).
   {
-    vtkNew<vtkCubeSource> farBlock;
-    farBlock->SetCenter(1200.0, 0.0, 1.0);
-    farBlock->Update();
-    vtkNew<vtkCubeSource> nearBlock;
-    nearBlock->SetCenter(3.0, 3.0, 1.0);
-    nearBlock->Update();
-    vtkNew<vtkMultiBlockDataSet> farBlocks;
-    farBlocks->SetBlock(0, nearBlock->GetOutput());
-    farBlocks->SetBlock(1, farBlock->GetOutput());
-    vtkNew<vtkCompositeDataDisplayAttributes> farAttributes;
-    farAttributes->SetBlockOpacity(farBlock->GetOutput(), 0.5);
-    vtkNew<vtkCompositePolyDataMapper> farMapper;
-    farMapper->SetInputDataObject(farBlocks);
-    farMapper->SetCompositeDataDisplayAttributes(farAttributes);
-    vtkNew<vtkActor> farComposite;
-    farComposite->SetMapper(farMapper);
-    renderer->AddActor(farComposite);
-    check("With a composite prop with a translucent block far away", lit);
-    renderer->RemoveActor(farComposite);
-    check("Without the far composite prop", lit);
+    cube->GetProperty()->SetColor(1.0, 0.0, 0.0);
+    auto checkColor = [&](const std::string& name, const std::array<double, 3>& color,
+                        const std::array<double, 3>& expected)
+    {
+      for (int i = 0; i < 3; ++i)
+      {
+        if (std::abs(color[i] - expected[i] * lit) > 8.0)
+        {
+          std::cerr << name << ": (" << color[0] << ", " << color[1] << ", " << color[2]
+                    << ") instead of (" << expected[0] * lit << ", " << expected[1] * lit << ", "
+                    << expected[2] * lit << ")." << std::endl;
+          success = false;
+          return;
+        }
+      }
+    };
+    for (const bool deepFramebuffer : { true, false })
+    {
+      wgpuRenderer->SetUseDeepFramebufferTransparency(deepFramebuffer);
+      const std::string mode =
+        deepFramebuffer ? " with the deep framebuffer" : " without the deep framebuffer";
+      cube->GetProperty()->SetOpacity(0.5);
+      window->Render();
+      checkColor("Shadow of a red cube of opacity 0.5" + mode,
+        ::ProbeColor(window, renderer, -0.9, 0.0, 0.0), { 0.25, 0.0625, 0.0625 });
+      checkColor("Outside of the shadow of a translucent cube" + mode,
+        ::ProbeColor(window, renderer, 1.5, 0.0, 0.0), { 1.0, 1.0, 1.0 });
+      cube->GetProperty()->SetOpacity(0.2);
+      window->Render();
+      checkColor("Shadow of a red cube of opacity 0.2" + mode,
+        ::ProbeColor(window, renderer, -0.9, 0.0, 0.0), { 0.64, 0.4096, 0.4096 });
+    }
+    wgpuRenderer->SetUseDeepFramebufferTransparency(true);
+    cube->GetProperty()->SetOpacity(0.5);
+
+    // An opaque box between the light and the translucent cube is in front of it: the light that
+    // reaches its top is not tinted. The box casts no shadow, so the translucent cube is drawn
+    // into the maps behind it too, as it is behind a translucent prop.
+    vtkNew<vtkCubeSource> boxSource;
+    boxSource->SetCenter(0.4, 0.0, 2.3);
+    boxSource->SetXLength(0.3);
+    boxSource->SetYLength(0.3);
+    boxSource->SetZLength(0.3);
+    vtkNew<vtkPolyDataMapper> boxMapper;
+    boxMapper->SetInputConnection(boxSource->GetOutputPort());
+    vtkNew<vtkActor> box;
+    box->SetMapper(boxMapper);
+    vtkNew<vtkInformation> receiverOnly;
+    receiverOnly->Set(vtkProp::SHADOW_OCCLUDER(), 0);
+    box->SetPropertyKeys(receiverOnly);
+    renderer->AddActor(box);
+    window->Render();
+    checkColor("Top of an opaque box in front of a translucent cube",
+      ::ProbeColor(window, renderer, 0.4, 0.0, 2.45), { 1.0, 1.0, 1.0 });
+    renderer->RemoveActor(box);
+
+    // A key of 0 keeps the translucent cube from casting its shadow.
+    vtkNew<vtkInformation> noTranslucentShadow;
+    noTranslucentShadow->Set(vtkProp::SHADOW_OCCLUDER(), 0);
+    cube->SetPropertyKeys(noTranslucentShadow);
+    window->Render();
+    checkColor("A translucent cube with a key of 0", ::ProbeColor(window, renderer, -0.9, 0.0, 0.0),
+      { 1.0, 1.0, 1.0 });
+    cube->SetPropertyKeys(nullptr);
+    cube->GetProperty()->SetOpacity(1.0);
+    cube->GetProperty()->SetColor(1.0, 1.0, 1.0);
+    check("After the translucent cube", lit);
+
+    // A composite prop with an opaque block, where the cube is, and a translucent one at y = 1.5:
+    // the first one casts its whole shadow, and each of the two faces of the second one that the
+    // light crosses lets half of it through.
+    cube->VisibilityOff();
+    vtkNew<vtkCubeSource> opaqueBlock;
+    opaqueBlock->SetCenter(0.0, 0.0, 1.0);
+    opaqueBlock->Update();
+    vtkNew<vtkCubeSource> translucentBlock;
+    translucentBlock->SetCenter(0.0, 1.5, 1.0);
+    translucentBlock->Update();
+    vtkNew<vtkMultiBlockDataSet> mixedBlocks;
+    mixedBlocks->SetBlock(0, opaqueBlock->GetOutput());
+    mixedBlocks->SetBlock(1, translucentBlock->GetOutput());
+    vtkNew<vtkCompositeDataDisplayAttributes> mixedAttributes;
+    mixedAttributes->SetBlockOpacity(translucentBlock->GetOutput(), 0.5);
+    vtkNew<vtkCompositePolyDataMapper> mixedMapper;
+    mixedMapper->SetInputDataObject(mixedBlocks);
+    mixedMapper->SetCompositeDataDisplayAttributes(mixedAttributes);
+    vtkNew<vtkActor> mixed;
+    mixed->SetMapper(mixedMapper);
+    renderer->AddActor(mixed);
+    for (const bool deepFramebuffer : { true, false })
+    {
+      wgpuRenderer->SetUseDeepFramebufferTransparency(deepFramebuffer);
+      const std::string mode =
+        deepFramebuffer ? " with the deep framebuffer" : " without the deep framebuffer";
+      check("Opaque block of a composite prop with a translucent block" + mode, lit);
+      checkColor("Translucent block of a composite prop" + mode,
+        ::ProbeColor(window, renderer, -0.9, 1.5, 0.0), { 0.25, 0.25, 0.25 });
+    }
+    wgpuRenderer->SetUseDeepFramebufferTransparency(true);
+    renderer->RemoveActor(mixed);
+    cube->VisibilityOn();
+    check("Without the composite prop", lit);
   }
 
   // A visible cube that is also a part of a hidden assembly keeps its keys: the assembly is not
@@ -772,12 +872,11 @@ int TestShadowMaps(int, char*[])
                 << shadowed() << " for " << lit << "." << std::endl;
       success = false;
     }
-    // The translucent part does not stretch the maps of the assembly either, nor when the keys of
-    // the assembly, which it gives its parts, ask it to cast shadows.
+    // A translucent image is a part that casts no shadow: far away, it does not stretch the maps of
+    // the assembly, nor when the keys of the assembly, which it gives its parts, ask it to cast
+    // shadows.
     vtkNew<vtkInformation> castKeys;
     castKeys->Set(vtkProp::SHADOW_OCCLUDER(), 1);
-    glass->SetPosition(1200.0, 0.0, 0.0);
-    // A translucent image is a part that casts no shadow either.
     vtkSmartPointer<vtkImageActor> farImage = ::MakeFarImage();
     auto checkFarGlass = [&](vtkProp* assembly, const std::string& name)
     {
@@ -796,7 +895,7 @@ int TestShadowMaps(int, char*[])
         {
           if (shadowed() > 0.25 * lit)
           {
-            std::cerr << "A far translucent part of the " << name
+            std::cerr << "A far translucent image in the " << name
                       << " erases the shadow of its opaque part" << (keys ? " with a key of 1" : "")
                       << " in frame " << frame << ": " << shadowed() << " for " << lit << "."
                       << std::endl;
@@ -867,29 +966,40 @@ int TestShadowMaps(int, char*[])
     checkFarGlass(props, "vtkPropAssembly");
     checkKeyChanges(props, "vtkPropAssembly");
     renderer->RemoveActor(props);
-    glass->SetPosition(0.0, 0.0, 0.0);
 
-    // An assembly of translucent parts casts nothing, even when its keys ask it to: the renderer
-    // draws no shadows when it is the only prop that could.
+    // An assembly of translucent parts casts their translucent shadows: the two faces of the white
+    // glass of opacity 0.5 that the light crosses let a quarter of it through to the plane, around
+    // x = 0.75. Its keys
+    // can turn them off, and the renderer then draws no shadows when it is the only prop that
+    // could.
     vtkNew<vtkAssembly> glassOnly;
     glassOnly->AddPart(glass);
     renderer->AddActor(glassOnly);
     renderer->AddActor(cube);
     cube->SetPropertyKeys(noShadows);
-    if (std::abs(shadowed() - lit) > 3.0)
+    const double behindGlass = ::Probe(window, renderer, 0.75, 1.5, 0.0);
+    if (std::abs(behindGlass - 0.25 * lit) > 8.0)
     {
-      std::cerr << "An assembly of translucent parts casts a shadow." << std::endl;
+      std::cerr << "An assembly of translucent parts lets " << behindGlass << " of the light "
+                << lit << " through instead of a quarter of it." << std::endl;
       success = false;
     }
     ground->SetPropertyKeys(noShadows);
-    glassOnly->SetPropertyKeys(castKeys);
+    if (!bakerReportsShadows())
+    {
+      std::cerr << "The renderer draws no shadows for an assembly of translucent parts."
+                << std::endl;
+      success = false;
+    }
+    glassOnly->SetPropertyKeys(noShadows);
     if (bakerReportsShadows())
     {
-      std::cerr << "An assembly of translucent parts whose keys ask it to cast shadows makes the "
+      std::cerr << "An assembly of translucent parts whose keys turn shadows off makes the "
                    "renderer draw them."
                 << std::endl;
       success = false;
     }
+    glassOnly->SetPropertyKeys(nullptr);
     cube->SetPropertyKeys(nullptr);
     if (!bakerReportsShadows())
     {

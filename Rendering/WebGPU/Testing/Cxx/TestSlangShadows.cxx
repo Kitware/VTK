@@ -32,6 +32,7 @@
 #include "vtkWebGPUShaderProperty.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -119,8 +120,9 @@ int MaxDifference(const std::vector<unsigned char>& a, const std::vector<unsigne
   return difference;
 }
 
-// Mean of the color channels of the pixel that shows a position of the scene.
-double Probe(vtkRenderWindow* window, vtkRenderer* renderer, double x, double y, double z)
+// The color channels of the pixel that shows a position of the scene.
+std::array<double, 3> ProbeColor(
+  vtkRenderWindow* window, vtkRenderer* renderer, double x, double y, double z)
 {
   const std::vector<unsigned char> pixels = ::Capture(window);
   renderer->SetWorldPoint(x, y, z, 1.0);
@@ -129,7 +131,15 @@ double Probe(vtkRenderWindow* window, vtkRenderer* renderer, double x, double y,
   const auto column = static_cast<std::size_t>(std::lround(display[0]));
   const auto row = static_cast<std::size_t>(std::lround(display[1]));
   const std::size_t i = 4 * (row * static_cast<std::size_t>(window->GetSize()[0]) + column);
-  return (pixels[i] + pixels[i + 1] + pixels[i + 2]) / 3.0;
+  return { static_cast<double>(pixels[i]), static_cast<double>(pixels[i + 1]),
+    static_cast<double>(pixels[i + 2]) };
+}
+
+// Mean of the color channels of the pixel that shows a position of the scene.
+double Probe(vtkRenderWindow* window, vtkRenderer* renderer, double x, double y, double z)
+{
+  const std::array<double, 3> color = ::ProbeColor(window, renderer, x, y, z);
+  return (color[0] + color[1] + color[2]) / 3.0;
 }
 }
 
@@ -369,6 +379,49 @@ int TestSlangShadows(int, char*[])
     std::cerr << "The Slang programs with shadows reported: " << observer->GetWarningMessage()
               << observer->GetErrorMessage() << "\n";
     success = false;
+  }
+
+  // A translucent cube lets the light through, tinted by its color: the Slang programs draw its
+  // shadow as the WGSL shaders do, where it is cast and where it is received. The light crosses
+  // two faces of the red cube of opacity 0.5, which let 0.25 * (1, 0.25, 0.25) of it through.
+  {
+    cube->GetProperty()->SetColor(1.0, 0.0, 0.0);
+    cube->GetProperty()->SetOpacity(0.5);
+    groundProperty->UseSlangOff();
+    cubeProperty->UseSlangOff();
+    const std::vector<unsigned char> translucentWgsl = ::Capture(window);
+    const std::array<double, 3> wgslColor = ::ProbeColor(window, renderer, -0.9, 0.0, 0.0);
+    groundProperty->UseSlangOn();
+    cubeProperty->UseSlangOn();
+    const int translucentDifference = ::MaxDifference(::Capture(window), translucentWgsl);
+    if (translucentDifference > 2)
+    {
+      std::cerr << "The Slang programs draw the shadow of a translucent cube that differs from "
+                   "that of the WGSL shaders by "
+                << translucentDifference << " levels.\n";
+      success = false;
+    }
+    const std::array<double, 3> slangColor = ::ProbeColor(window, renderer, -0.9, 0.0, 0.0);
+    for (const auto& color : { wgslColor, slangColor })
+    {
+      if (std::abs(color[0] - 0.25 * lit) > 0.05 * lit ||
+        std::abs(color[1] - 0.0625 * lit) > 0.05 * lit ||
+        std::abs(color[2] - 0.0625 * lit) > 0.05 * lit)
+      {
+        std::cerr << "The shadow of a red translucent cube is (" << color[0] << ", " << color[1]
+                  << ", " << color[2] << ") instead of " << 0.25 * lit << " in red and "
+                  << 0.0625 * lit << " in green and blue.\n";
+        success = false;
+      }
+    }
+    if (observer->GetWarning() || observer->GetError())
+    {
+      std::cerr << "The Slang programs with a translucent cube reported: "
+                << observer->GetWarningMessage() << observer->GetErrorMessage() << "\n";
+      success = false;
+    }
+    cube->GetProperty()->SetColor(1.0, 1.0, 1.0);
+    cube->GetProperty()->SetOpacity(1.0);
   }
 
   // A prop that receives no shadows keeps its Slang shading and gets no shadow, whatever the

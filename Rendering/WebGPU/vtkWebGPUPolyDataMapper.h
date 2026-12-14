@@ -473,6 +473,12 @@ protected:
   static bool UsesDeepFramebuffer(vtkWebGPURenderer* wgpuRenderer, vtkWebGPUActor* wgpuActor);
 
   /**
+   * Whether the renderer draws the depth of the opaque occluders into a shadow map, which leaves
+   * out what is translucent.
+   */
+  static bool IsDrawingOpaqueShadowMap(vtkRenderer* renderer);
+
+  /**
    * Whether draw commands should be recorded in the pass being recorded now.
    * Deep framebuffer geometry is recorded only in the translucent pass, because
    * a mapper asked to render in both would otherwise append every fragment
@@ -636,9 +642,22 @@ the actor's display properties select it and it matches the required topology so
   bool RebuildGraphicsPipelines = true;
   bool SelectingPoints = false;
   bool BuildingPointSelectionDepthPass = false;
-  // Whether the shaders being built draw the depth of a shadow map: the fragments keep their
-  // discards and their depth, without colors, lights or ids.
-  bool BuildingShadowMapPass = false;
+  // The shaders being built for a shadow map: the depth of the actor, whose fragments keep their
+  // discards and their depth, without colors, lights or ids, or the light that it lets through.
+  // Neither writes to the deep framebuffer.
+  enum class ShadowMapShaders
+  {
+    None,
+    Depth,
+    Transmittance
+  };
+  ShadowMapShaders BuildingShadowMapShaders = ShadowMapShaders::None;
+  // Whether the shaders being built write to the deep framebuffer.
+  bool BuildsDeepFramebufferShaders(vtkWebGPURenderer* wgpuRenderer, vtkWebGPUActor* wgpuActor)
+  {
+    return this->BuildingShadowMapShaders == ShadowMapShaders::None &&
+      vtkWebGPUPolyDataMapper::UsesDeepFramebuffer(wgpuRenderer, wgpuActor);
+  }
   // used by RenderPiece and functions it calls to reduce
   // calls to get the input and allow for rendering of
   // other polydata when this mapper is run in batch mode
@@ -707,6 +726,7 @@ the actor's display properties select it and it matches the required topology so
   std::string GraphicsPipelineKeys[GFX_PIPELINE_NB_TYPES] = {};
   std::string PointSelectionDepthKeys[GFX_PIPELINE_NB_TYPES] = {};
   std::string ShadowMapKeys[GFX_PIPELINE_NB_TYPES] = {};
+  std::string ShadowTransmittanceKeys[GFX_PIPELINE_NB_TYPES] = {};
   ///@}
 
 private:
@@ -915,6 +935,7 @@ private:
     PipelineKeys GraphicsPipelineKeys = {};
     PipelineKeys PointSelectionDepthKeys = {};
     PipelineKeys ShadowMapKeys = {};
+    PipelineKeys ShadowTransmittanceKeys = {};
     // When the actor last synchronized this mapper, compared with the renderer's sync time.
     vtkTimeStamp SyncTime;
     // The renderer of the key, which may be destroyed while the state is kept.
@@ -923,12 +944,14 @@ private:
   std::map<std::pair<vtkActor*, vtkRenderer*>, ActorState> CachedActorRendererProperties;
 
   // The pipelines built for each GraphicsPipelineType: those of the frame, those of the depth pass
-  // of a point selection, and those that draw the depth of a shadow map, without color targets.
+  // of a point selection, those that draw the depth of a shadow map, without color targets, and
+  // those that draw the light that a translucent actor lets through into a shadow map.
   enum class PipelineVariant
   {
     Frame,
     PointSelectionDepth,
-    ShadowMap
+    ShadowMap,
+    ShadowTransmittance
   };
 
   /**
