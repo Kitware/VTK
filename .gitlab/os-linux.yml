@@ -39,7 +39,7 @@
     extends: .manylinux_2_28_x86_64
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux312_x86_64
+        CMAKE_CONFIGURATION: wheel_linux312_x86_64_stdthread
         PYTHON_PREFIX: /opt/python/cp312-cp312
 
 .wheel_linux312_x86_64_osmesa:
@@ -48,7 +48,7 @@
         - .wheel_linux_osmesa_addon
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux312_x86_64_osmesa
+        CMAKE_CONFIGURATION: wheel_linux312_x86_64_stdthread_osmesa
 
 .wheel_linux312_x86_64_egl:
     extends:
@@ -56,13 +56,13 @@
         - .wheel_linux_egl_addon
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux312_x86_64_egl
+        CMAKE_CONFIGURATION: wheel_linux312_x86_64_stdthread_egl
 
 .wheel_linux313_x86_64:
     extends: .manylinux_2_28_x86_64
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux313_x86_64
+        CMAKE_CONFIGURATION: wheel_linux313_x86_64_stdthread
         PYTHON_PREFIX: /opt/python/cp313-cp313
 
 .wheel_linux313_x86_64_osmesa:
@@ -71,7 +71,7 @@
         - .wheel_linux_osmesa_addon
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux313_x86_64_osmesa
+        CMAKE_CONFIGURATION: wheel_linux313_x86_64_stdthread_osmesa
 
 .wheel_linux313_x86_64_egl:
     extends:
@@ -79,13 +79,13 @@
         - .wheel_linux_egl_addon
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux313_x86_64_egl
+        CMAKE_CONFIGURATION: wheel_linux313_x86_64_stdthread_egl
 
 .wheel_linux314_x86_64:
     extends: .manylinux_2_28_x86_64
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux314_x86_64
+        CMAKE_CONFIGURATION: wheel_linux314_x86_64_stdthread
         PYTHON_PREFIX: /opt/python/cp314-cp314
 
 .wheel_linux314_x86_64_osmesa:
@@ -94,7 +94,7 @@
         - .wheel_linux_osmesa_addon
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux314_x86_64_osmesa
+        CMAKE_CONFIGURATION: wheel_linux314_x86_64_stdthread_osmesa
 
 .wheel_linux314_x86_64_egl:
     extends:
@@ -102,13 +102,13 @@
         - .wheel_linux_egl_addon
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux314_x86_64_egl
+        CMAKE_CONFIGURATION: wheel_linux314_x86_64_stdthread_egl
 
 .wheel_linux314t_x86_64:
     extends: .manylinux_2_28_x86_64
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux314t_x86_64
+        CMAKE_CONFIGURATION: wheel_linux314t_x86_64_stdthread
         PYTHON_PREFIX: /opt/python/cp314-cp314t
 
 .wheel_linux314t_x86_64_osmesa:
@@ -117,7 +117,7 @@
         - .wheel_linux_osmesa_addon
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux314t_x86_64_osmesa
+        CMAKE_CONFIGURATION: wheel_linux314t_x86_64_stdthread_osmesa
 
 .wheel_linux314t_x86_64_egl:
     extends:
@@ -125,13 +125,13 @@
         - .wheel_linux_egl_addon
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux314t_x86_64_egl
+        CMAKE_CONFIGURATION: wheel_linux314t_x86_64_stdthread_egl
 
 .wheel_linux_abi3_x86_64:
     extends: .manylinux_2_28_x86_64
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux_abi3_x86_64
+        CMAKE_CONFIGURATION: wheel_linux_abi3_x86_64_stdthread
         PYTHON_PREFIX: /opt/python/cp311-cp311
 
 .wheel_linux_abi3_x86_64_osmesa:
@@ -140,7 +140,7 @@
         - .wheel_linux_osmesa_addon
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux_abi3_x86_64_osmesa
+        CMAKE_CONFIGURATION: wheel_linux_abi3_x86_64_stdthread_osmesa
 
 .wheel_linux_abi3_x86_64_egl:
     extends:
@@ -149,7 +149,7 @@
         - .wheel_linux_egl_addon
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux_abi3_x86_64_egl
+        CMAKE_CONFIGURATION: wheel_linux_abi3_x86_64_stdthread_egl
 
 # Test the abi3 wheel (built once with the 3.11 floor) on each newer Python,
 # to exercise the "build once, run on any Python >= floor" abi3 promise.
@@ -185,7 +185,7 @@
     extends: .manylinux_2_28_aarch64
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux312_aarch64
+        CMAKE_CONFIGURATION: wheel_linux312_aarch64_stdthread
         PYTHON_PREFIX: /opt/python/cp312-cp312
 
 .wheel_linux312_aarch64_osmesa:
@@ -194,7 +194,7 @@
         - .wheel_linux_osmesa_addon
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux312_aarch64_osmesa
+        CMAKE_CONFIGURATION: wheel_linux312_aarch64_stdthread_osmesa
 
 .wheel_linux312_aarch64_egl:
     extends:
@@ -202,13 +202,13 @@
         - .wheel_linux_egl_addon
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux312_aarch64_egl
+        CMAKE_CONFIGURATION: wheel_linux312_aarch64_stdthread_egl
 
 .wheel_linux313_aarch64:
     extends: .manylinux_2_28_aarch64
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux313_aarch64
+        CMAKE_CONFIGURATION: wheel_linux313_aarch64_stdthread
         PYTHON_PREFIX: /opt/python/cp313-cp313
 
 .wheel_linux313_aarch64_osmesa:
@@ -217,7 +217,7 @@
         - .wheel_linux_osmesa_addon
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux313_aarch64_osmesa
+        CMAKE_CONFIGURATION: wheel_linux313_aarch64_stdthread_osmesa
 
 .wheel_linux313_aarch64_egl:
     extends:
@@ -225,13 +225,13 @@
         - .wheel_linux_egl_addon
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux313_aarch64_egl
+        CMAKE_CONFIGURATION: wheel_linux313_aarch64_stdthread_egl
 
 .wheel_linux314_aarch64:
     extends: .manylinux_2_28_aarch64
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux314_aarch64
+        CMAKE_CONFIGURATION: wheel_linux314_aarch64_stdthread
         PYTHON_PREFIX: /opt/python/cp314-cp314
 
 .wheel_linux314_aarch64_osmesa:
@@ -240,7 +240,7 @@
         - .wheel_linux_osmesa_addon
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux314_aarch64_osmesa
+        CMAKE_CONFIGURATION: wheel_linux314_aarch64_stdthread_osmesa
 
 .wheel_linux314_aarch64_egl:
     extends:
@@ -248,13 +248,13 @@
         - .wheel_linux_egl_addon
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux314_aarch64_egl
+        CMAKE_CONFIGURATION: wheel_linux314_aarch64_stdthread_egl
 
 .wheel_linux314t_aarch64:
     extends: .manylinux_2_28_aarch64
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux314t_aarch64
+        CMAKE_CONFIGURATION: wheel_linux314t_aarch64_stdthread
         PYTHON_PREFIX: /opt/python/cp314-cp314t
 
 .wheel_linux314t_aarch64_osmesa:
@@ -263,7 +263,7 @@
         - .wheel_linux_osmesa_addon
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux314t_aarch64_osmesa
+        CMAKE_CONFIGURATION: wheel_linux314t_aarch64_stdthread_osmesa
 
 .wheel_linux314t_aarch64_egl:
     extends:
@@ -271,13 +271,13 @@
         - .wheel_linux_egl_addon
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux314t_aarch64_egl
+        CMAKE_CONFIGURATION: wheel_linux314t_aarch64_stdthread_egl
 
 .wheel_linux_abi3_aarch64:
     extends: .manylinux_2_28_aarch64
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux_abi3_aarch64
+        CMAKE_CONFIGURATION: wheel_linux_abi3_aarch64_stdthread
         PYTHON_PREFIX: /opt/python/cp311-cp311
 
 .wheel_linux_abi3_aarch64_osmesa:
@@ -286,7 +286,7 @@
         - .wheel_linux_osmesa_addon
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux_abi3_aarch64_osmesa
+        CMAKE_CONFIGURATION: wheel_linux_abi3_aarch64_stdthread_osmesa
 
 .wheel_linux_abi3_aarch64_egl:
     extends:
@@ -294,7 +294,7 @@
         - .wheel_linux_egl_addon
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux_abi3_aarch64_egl
+        CMAKE_CONFIGURATION: wheel_linux_abi3_aarch64_stdthread_egl
 
 .wheel_linux_abi3_aarch64_py312_test:
     extends: .wheel_linux_abi3_aarch64
