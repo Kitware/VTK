@@ -1,7 +1,29 @@
-"""This is the vtk module"""
+"""This is the vtk module.
 
-# this module has the same contents as vtkmodules.all
-@_vtk_python_external_imports@
+It holds every class, function and constant of the wrapped VTK modules, but it
+imports them lazily: ``from vtk import vtkSphereSource`` loads only
+``vtkmodules.vtkFiltersSources`` and the modules it depends on. ``from vtk
+import *`` and ``import vtkmodules.all`` still load everything.
+
+When a module is loaded, the modules that implement it (rendering backends,
+interactor styles, font rendering and so on) are loaded too, so that
+``vtkRenderWindow()`` creates a window that can render.
+"""
+
+import importlib as _importlib
+import sys as _sys
+import typing as _typing
+
+_names: "dict[str, str] | None"
+_unscanned: "list[str]"
+try:
+    from vtkmodules._vtk_names import names as _names, unscanned as _unscanned
+except ImportError:
+    # The table is generated at build time. Without it, import everything.
+    _names = None
+
+if _typing.TYPE_CHECKING or _names is None:
+    from vtkmodules.all import *
 
 # useful macro for getting type names
 from vtkmodules.util.vtkConstants import vtkImageScalarTypeNameMacro
@@ -17,3 +39,68 @@ import vtkmodules as _vtk_package
 __path__ = _vtk_package.__path__
 __version__ = _vtk_package.__version__
 del _vtk_package
+
+# For each module, the modules that implement it (see `IMPLEMENTS` in
+# vtk.module). They register object factory overrides when they are imported.
+_implementations = {
+@_vtk_python_implementations@}
+_loaded_implementations: "set[str]" = set()
+
+
+def _load_implementations():
+    loaded = True
+    while loaded:
+        loaded = False
+        for module_name, implementations in _implementations.items():
+            if (module_name in _loaded_implementations or
+                    "vtkmodules." + module_name not in _sys.modules):
+                continue
+            _loaded_implementations.add(module_name)
+            loaded = True
+            for implementation in implementations:
+                try:
+                    _importlib.import_module("vtkmodules." + implementation)
+                except ImportError:
+                    pass
+
+
+_load_implementations()
+
+# Hidden from type checkers, so that they see the imports above and flag
+# names that do not exist.
+if not _typing.TYPE_CHECKING and _names is not None:
+    def _scan_unscanned():
+        # Modules that could not be imported when the table was built: look
+        # for the name in them, once.
+        while _unscanned:
+            module_name = _unscanned.pop()
+            try:
+                module = _importlib.import_module("vtkmodules." + module_name)
+            except ImportError:
+                continue
+            for name in vars(module):
+                if not name.startswith("_"):
+                    _names.setdefault(name, module_name)
+
+    def __getattr__(name):
+        if name == "__all__":
+            # For `from vtk import *`, which then loads every module.
+            _scan_unscanned()
+            value = sorted(set(_names).union(
+                key for key in globals() if not key.startswith("_")))
+            globals()[name] = value
+            return value
+        module_name = _names.get(name)
+        if module_name is None and _unscanned:
+            _scan_unscanned()
+            module_name = _names.get(name)
+        if module_name is None:
+            raise AttributeError(f"module 'vtk' has no attribute {name!r}")
+        value = getattr(_importlib.import_module("vtkmodules." + module_name), name)
+        _load_implementations()
+        globals()[name] = value
+        return value
+
+    def __dir__():
+        _scan_unscanned()
+        return sorted(set(globals()).union(_names))
