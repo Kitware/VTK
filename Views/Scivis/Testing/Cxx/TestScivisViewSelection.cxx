@@ -111,6 +111,22 @@ int TestScivisViewSelection(int vtkNotUsed(argc), char* vtkNotUsed(argv)[])
   CHECK(view->GetSelector()->GetFieldAssociation() == vtkDataObject::FIELD_ASSOCIATION_CELLS,
     "Field association should be CELLS after SelectCells");
 
+  // --- Test a selection before the first render ---
+  // It selects what the first render shows, so it renders the view first.
+  {
+    vtkNew<vtkScivisView> fresh;
+    fresh->GetRenderWindow()->SetOffScreenRendering(true);
+    fresh->SetWindowSize(400, 400);
+    vtkNew<vtkSurfaceRepresentation> freshRep;
+    freshRep->SetInputConnection(sphere->GetOutputPort());
+    fresh->AddRepresentation(freshRep);
+    fresh->GetSelector()->SelectRegion(0, 0, 400, 400);
+    CHECK(!fresh->GetRenderWindow()->GetNeverRendered(),
+      "Selecting before the first render should render the view");
+    CHECK(freshRep->GetSelectionActor()->GetVisibility(),
+      "Selecting before the first render should select what that render shows");
+  }
+
   // Render once to initialize the pipeline
   view->Render();
 
