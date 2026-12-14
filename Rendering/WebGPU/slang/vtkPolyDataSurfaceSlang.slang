@@ -1060,8 +1060,7 @@ FragmentOutput fragmentMain(VertexOutput vertex, bool is_front_facing : SV_IsFro
 
     VtkSurface source = { vertex, actor_buffer[0] };
     shadeSurface(shading, hookBlock.hooks, source, f);
-#if defined(VTK_POINT_SELECTION_DEPTH_PASS) && !defined(VTK_COMPOSITE_PROPERTIES_BINDING) && \
-  !defined(VTK_GLYPH_INSTANCES)
+#if defined(VTK_POINT_SELECTION_DEPTH_PASS) && !defined(VTK_GLYPH_INSTANCES)
     f.ids   = uint4(0u);
     f.depth = min(f.depth + 0.0005f, 1.f);
 #endif
