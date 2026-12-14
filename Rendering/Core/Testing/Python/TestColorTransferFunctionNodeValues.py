@@ -1,7 +1,12 @@
 """vtkColorTransferFunction's nodes as one property: node_values."""
 
 from vtkmodules.vtkCommonCore import vtkCommand
-from vtkmodules.vtkRenderingCore import vtkColorTransferFunction
+from vtkmodules.vtkCommonColor import vtkNamedColors
+from vtkmodules.vtkCommonDataModel import vtkColor3f, vtkColor3ub, vtkColor4ub
+from vtkmodules.vtkRenderingCore import (
+    vtkColorTransferFunction,
+    vtkDiscretizableColorTransferFunction,
+)
 from vtkmodules.test import Testing
 
 # x, r, g, b, midpoint, sharpness
@@ -39,6 +44,66 @@ class TestColorTransferFunctionNodeValues(Testing.vtkTest):
         self.assertEqual(copy.node_values, source.node_values)
         for x in (1.0, 4.0, 12.5, 17.0, 19.9):
             self.assertEqual(copy.GetColor(x), source.GetColor(x))
+
+    def test_mixed_node_forms(self):
+        nodes = [
+            (20, (0.8, 0, 0), 0.9, 1),
+            (0, (0.1, 0.2, 0.9)),
+            (10, (0.9, 0.9, 0.1), 0.25, 0.75),
+        ]
+        ctf = vtkColorTransferFunction(node_values=nodes)
+        self.assertEqual(ctf.node_values, tuple(NODES))
+        expected = vtkColorTransferFunction(node_values=NODES)
+        for x in (1.0, 9.5, 12.5, 19.0):
+            self.assertEqual(ctf.GetColor(x), expected.GetColor(x))
+        mtime = ctf.GetMTime()
+        ctf.node_values = iter(nodes)
+        self.assertEqual(ctf.GetMTime(), mtime)
+
+        derived = vtkDiscretizableColorTransferFunction()
+        derived.node_values = nodes
+        self.assertEqual(derived.node_values, ctf.node_values)
+        derived.node_values = None
+        self.assertEqual(derived.node_values, ())
+
+    def test_named_fields_and_vtk_colors(self):
+        tomato = vtkNamedColors().GetColor3d("Tomato")
+        byte_color = vtkColor3ub(0, 128, 255)
+        ctf = vtkColorTransferFunction(node_values=[
+            dict(sharpness=0.25, rgb=tomato, value=-1),
+            (0, byte_color),
+            dict(value=1, rgb=vtkColor3f(0.5, 1, 0), midpoint=0.75),
+        ])
+        self.assertEqual(ctf.node_values, (
+            -1, *tomato, 0.5, 0.25,
+            0, 0, 128 / 255, 1, 0.5, 0,
+            1, 0.5, 1, 0, 0.75, 0,
+        ))
+        ctf.node_values = dict(value=0, rgb=byte_color)
+        self.assertEqual(ctf.node_values, (0, 0, 128 / 255, 1, 0.5, 0))
+        saved = ctf.node_values
+        for bad in (dict(value=0), dict(value=0, rgb=tomato, midpont=0.4),
+                    dict(value=0, rgb=vtkColor4ub(255, 0, 0, 128))):
+            with self.assertRaisesRegex(ValueError, r"node_values\[1\]"):
+                ctf.node_values = [(0, tomato), bad]
+            self.assertEqual(ctf.node_values, saved)
+
+    def test_single_node(self):
+        ctf = vtkColorTransferFunction(node_values=(0, (0.1, 0.2, 0.9)))
+        self.assertEqual(ctf.node_values, tuple(NODES[:6]))
+        ctf.node_values = (10, (0.9, 0.9, 0.1), 0.25, 0.75)
+        self.assertEqual(ctf.node_values, tuple(NODES[6:12]))
+
+    def test_malformed_node_preserves_existing_nodes(self):
+        ctf = vtkColorTransferFunction(node_values=NODES)
+        mtime = ctf.GetMTime()
+        for malformed in [(1, (1, 0)), (1, (1, 0, 0), 0.25),
+                          (1, (1, 0, 0), 0.25, 0.1, 0.5)]:
+            with self.subTest(node=malformed):
+                with self.assertRaisesRegex(ValueError, r"node_values\[1\]"):
+                    ctf.node_values = [(0, (1, 1, 1)), malformed]
+                self.assertEqual(ctf.node_values, tuple(NODES))
+                self.assertEqual(ctf.GetMTime(), mtime)
 
     def test_nodes_are_sorted(self):
         ctf = vtkColorTransferFunction()
@@ -102,7 +167,9 @@ class TestColorTransferFunctionNodeValues(Testing.vtkTest):
         nan_midpoint[4] = float("nan")
         ctf.node_values = nan_midpoint
 
-        self.assertEqual(errors.count, 4)
+        ctf.node_values = [(2, (0, 1, 0), 0.5, 1.5)]
+
+        self.assertEqual(errors.count, 5)
         self.assertEqual(list(ctf.node_values), NODES)
         self.assertEqual(ctf.GetMTime(), mtime)
 

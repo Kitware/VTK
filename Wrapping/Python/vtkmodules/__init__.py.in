@@ -156,6 +156,8 @@ def register_vtk_module_dependencies(vtk_module_name, *import_names):
             importlib.import_module(import_name)
 
 
+register_vtk_module_dependencies("vtkRenderingCore", "vtkmodules.util.color_transfer_function")
+
 def on_vtk_module_init(module_name):
     """Automatically called by vtkmodule when they are loaded"""
     if module_name in LOADED_MODULES:

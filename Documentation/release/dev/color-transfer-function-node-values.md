@@ -13,3 +13,22 @@ Setting the nodes replaces all of them and sorts them by x. When
 `AllowDuplicateScalars` is off, the last node given at an x is kept, as with
 `AddRGBPoint()`. Invalid values leave the nodes unchanged, and setting the
 nodes the function already has does not modify it.
+
+In Python, the `node_values` constructor keyword and property setter also
+accept nodes written as `(value, (r, g, b))` or
+`(value, (r, g, b), midpoint, sharpness)`. A mapping can name the `value`, `rgb`,
+`midpoint` and `sharpness` fields. A single node can be assigned directly,
+and a sequence can mix tuples and mappings.
+Omitting midpoint or sharpness uses its `AddRGBPoint()` default of 0.5 or 0.0.
+The RGB field accepts a normalized triple, a `vtkColor3d` or `vtkColor3f`,
+or a `vtkColor3ub` whose byte channels are converted to the unit range.
+
+```python
+colors = vtkColorTransferFunction(node_values=[
+    (-1, (0.1, 0.3, 0.8)),
+    dict(value=0, rgb=(0.9, 0.9, 0.9), midpoint=0.25, sharpness=0.75),
+    ( 1, (0.8, 0.2, 0.1)),
+])
+```
+
+Reading `colors.node_values` returns a flat tuple with all six values per node.
