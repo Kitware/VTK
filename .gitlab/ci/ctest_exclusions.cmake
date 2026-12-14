@@ -799,12 +799,9 @@ if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "^wasm(32|64)")
   list(APPEND test_exclusions
     # RenderingCoreCxx tests that fail with WebGPU.
     # see https://gitlab.kitware.com/vtk/vtk/-/issues/19921
-    "^VTK::RenderingCoreCxx-WebGPU-TestAreaSelections$"
     "^VTK::RenderingCoreCxx-WebGPU-TestCompositePolyDataMapperBlockTextures$"
     "^VTK::RenderingCoreCxx-WebGPU-TestCompositePolyDataMapperCameraShiftScale$"
     "^VTK::RenderingCoreCxx-WebGPU-TestCompositePolyDataMapperCustomShader$"
-    "^VTK::RenderingCoreCxx-WebGPU-TestCompositePolyDataMapperPickability$"
-    "^VTK::RenderingCoreCxx-WebGPU-TestCompositePolyDataMapperPicking$"
     "^VTK::RenderingCoreCxx-WebGPU-TestCompositePolyDataMapperSpheres$"
     "^VTK::RenderingCoreCxx-WebGPU-TestCompositePolyDataMapperVertices$"
     "^VTK::RenderingCoreCxx-WebGPU-TestLabeledContourMapper$"
@@ -855,10 +852,7 @@ if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "^wasm(32|64)")
     # WebGPU failures observed on Linux hosts, tracked with the other wasm
     # WebGPU RenderingCore failures in
     # https://gitlab.kitware.com/vtk/vtk/-/issues/19921
-    # TestCoincident hangs (times out); TestGlyph3DMapperPicking is an image
-    # mismatch.
     "^VTK::RenderingCoreCxx-WebGPU-TestCoincident$"
-    "^VTK::RenderingCoreCxx-WebGPU-TestGlyph3DMapperPicking$"
     # The test harness treats image comparison INFO logs as errors.
     "^VTK::RenderingCoreCxx-WebGPU-TestSkyboxCubeRotation$"
     # RenderingVolumeCxx tests that fail with WebGPU. The rectilinear grid ones need input the
@@ -902,12 +896,9 @@ if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "webgpu")
   list(APPEND test_exclusions
     # RenderingCoreCxx tests that fail with WebGPU.
     # see https://gitlab.kitware.com/vtk/vtk/-/issues/19921
-    "^VTK::RenderingCoreCxx-WebGPU-TestAreaSelections$"
     "^VTK::RenderingCoreCxx-WebGPU-TestCompositePolyDataMapperBlockTextures$"
     "^VTK::RenderingCoreCxx-WebGPU-TestCompositePolyDataMapperCameraShiftScale$"
     "^VTK::RenderingCoreCxx-WebGPU-TestCompositePolyDataMapperCustomShader$"
-    "^VTK::RenderingCoreCxx-WebGPU-TestCompositePolyDataMapperPickability$"
-    "^VTK::RenderingCoreCxx-WebGPU-TestCompositePolyDataMapperPicking$"
     "^VTK::RenderingCoreCxx-WebGPU-TestCompositePolyDataMapperSpheres$"
     "^VTK::RenderingCoreCxx-WebGPU-TestCompositePolyDataMapperVertices$"
     "^VTK::RenderingCoreCxx-WebGPU-TestLabeledContourMapper$"
