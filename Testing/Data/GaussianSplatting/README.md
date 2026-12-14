@@ -29,7 +29,8 @@ SPDX-FileCopyrightText: 2021-2025 Michael Migliore, Mathieu Westphal
 SPDX-FileCopyrightText: 2025 F3D-APP Foundation
 ```
 
-The full notice is in [LICENSE](../../../IO/gaussian-splatting/LICENSE).
+These are the same BSD 3-Clause terms as VTK's; see
+[Copyright.txt](../../../Copyright.txt).
 
 The `hornedlizard_small_d*.spz` files are identified by F3D as modified
 Niantic SPZ samples under MIT:
