@@ -114,6 +114,18 @@ class TestConstructorArgs(vtkTesting.vtkTest):
     # Keyword arguments (existing VTK kwarg support in tp_init)
     # ------------------------------------------------------------------
 
+    def test_inherited_python_property_keyword(self):
+        # Install a Python descriptor on the wrapped base, as an extension
+        # module would. Construction of a subclass must call its setter.
+        vtkObject.python_name = property(vtkObject.GetObjectName, vtkObject.SetObjectName)
+        try:
+            obj = vtkCollection(python_name="selection")
+            self.assertEqual(obj.GetObjectName(), "selection")
+            with self.assertRaises(TypeError):
+                vtkCollection(GetObjectName="selection")
+        finally:
+            del vtkObject.python_name
+
     def test_kwargs_still_work(self):
         """Keyword arguments are still processed by PyVTKObject_Init."""
         s = vtkSphereSource(radius=10, theta_resolution=20)
