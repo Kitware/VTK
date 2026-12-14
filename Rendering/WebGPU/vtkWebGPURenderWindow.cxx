@@ -1773,7 +1773,7 @@ void vtkWebGPURenderWindow::Frame()
 
   // The full-screen-quad pass copies the offscreen attachment to the surface. Without a surface
   // the attachment is already the final image, and GetPixelData() reads it from there.
-  const bool present = this->Surface != nullptr && this->PresentsToSurface();
+  const bool present = this->SwapBuffers && this->Surface != nullptr && this->PresentsToSurface();
   if (present)
   {
     this->RenderOffscreenTexture();

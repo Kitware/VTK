@@ -2,14 +2,24 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "vtkWebGPUHardwareSelector.h"
 
+#include "vtkActor.h"
+#include "vtkCellData.h"
+#include "vtkCompositeDataSet.h"
+#include "vtkCompositeDataSetRange.h"
+#include "vtkCompositePolyDataMapper.h"
+#include "vtkDataArray.h"
 #include "vtkDataObject.h"
 #include "vtkHardwareSelector.h"
 #include "vtkObjectFactory.h"
 #include "vtkOverrideAttribute.h"
+#include "vtkPolyData.h"
 #include "vtkRenderWindow.h"
 #include "vtkRenderer.h"
 #include "vtkWebGPURenderWindow.h"
 #include "vtkWebGPURenderer.h"
+
+#include <map>
+#include <utility>
 
 #if 0
 #include "vtkImageData.h"
@@ -35,6 +45,55 @@
 #endif
 
 VTK_ABI_NAMESPACE_BEGIN
+namespace
+{
+// The attachment already contains the flat index and the local cell id. Resolve
+// optional per-cell composite ids on the captured rectangle without another GPU buffer.
+void ApplyCompositeIds(vtkWebGPURenderer* renderer, vtkTypeUInt32Array* ids)
+{
+  std::map<std::pair<vtkTypeUInt32, vtkTypeUInt32>, vtkDataArray*> arrays;
+  for (vtkTypeUInt32 i = 0; auto* prop = renderer->GetPropWithId(i); ++i)
+  {
+    auto* actor = vtkActor::SafeDownCast(prop);
+    auto* mapper = actor ? vtkCompositePolyDataMapper::SafeDownCast(actor->GetMapper()) : nullptr;
+    if (!mapper || !mapper->GetCompositeIdArrayName())
+    {
+      continue;
+    }
+    if (auto* input = vtkCompositeDataSet::SafeDownCast(mapper->GetInputDataObject(0, 0)))
+    {
+      for (auto node : vtk::Range(input, vtk::CompositeDataSetOptions::SkipEmptyNodes))
+      {
+        if (auto* mesh = vtkPolyData::SafeDownCast(node.GetDataObject()))
+        {
+          auto* array = mesh->GetCellData()->GetArray(mapper->GetCompositeIdArrayName());
+          if (array && array->GetDataType() == VTK_UNSIGNED_INT &&
+            array->GetNumberOfComponents() == 1)
+          {
+            arrays.emplace(std::make_pair(i + 1, node.GetFlatIndex() + 1), array);
+          }
+        }
+      }
+    }
+  }
+  if (arrays.empty())
+  {
+    return;
+  }
+  // The shader reserves zero for misses and stores each id plus one.
+  for (vtkIdType i = 0; i < ids->GetNumberOfTuples(); ++i)
+  {
+    auto* pixel = ids->GetPointer(4 * i);
+    const auto it = arrays.find({ pixel[1], pixel[2] });
+    const auto cellId = static_cast<vtkTypeInt64>(pixel[0]) - 1;
+    if (it != arrays.end() && cellId >= 0 && cellId < it->second->GetNumberOfTuples())
+    {
+      pixel[2] =
+        static_cast<vtkTypeUInt32>(it->second->GetTuple1(static_cast<vtkIdType>(cellId))) + 1;
+    }
+  }
+}
+}
 
 //------------------------------------------------------------------------------
 vtkStandardNewMacro(vtkWebGPUHardwareSelector);
@@ -55,41 +114,34 @@ vtkOverrideAttribute* vtkWebGPUHardwareSelector::CreateOverrideAttributes()
 //------------------------------------------------------------------------------
 bool vtkWebGPUHardwareSelector::CaptureBuffers()
 {
-  if (!this->Renderer)
+  auto* renderer = vtkWebGPURenderer::SafeDownCast(this->Renderer);
+  if (!renderer)
   {
-    vtkErrorMacro("Renderer must be set before calling Select.");
+    vtkErrorMacro("A WebGPU renderer must be set before calling Select.");
     return false;
   }
   if (auto* wgpuRenderWindow =
         vtkWebGPURenderWindow::SafeDownCast(this->Renderer->GetRenderWindow()))
   {
-    const bool selectingPoints = this->FieldAssociation == vtkDataObject::FIELD_ASSOCIATION_POINTS;
-    auto* wgpuRenderer = vtkWebGPURenderer::SafeDownCast(this->Renderer);
     if (wgpuRenderWindow->GetNeverRendered())
     {
       // The device and the window's textures are created by its first render.
       wgpuRenderWindow->Render();
     }
-    else if (!selectingPoints && wgpuRenderer != nullptr && wgpuRenderer->DrewPointSelection)
-    {
-      // Everything but points is read from the ids of the last frame, and the last frame of
-      // this renderer was the one a selection of points drew. It holds point ids where the
-      // cell ids are expected, so draw an ordinary frame before reading.
-      wgpuRenderWindow->Render();
-    }
     this->BeginSelection();
-    if (selectingPoints)
-    {
-      // render a second time and draw only points.
-      // mappers check if points need to be drawn for selection
-      // if the renderer has a selector and selector->GetFieldAssociation() ==
-      // vtkDataObject::FIELD_ASSOCIATION_POINTS)
-      wgpuRenderWindow->Render();
-    }
+    // Pickability and visibility can change since the last displayed frame.
+    const auto swapBuffers = wgpuRenderWindow->GetSwapBuffers();
+    wgpuRenderWindow->SwapBuffersOff();
+    wgpuRenderWindow->Render();
+    wgpuRenderWindow->SetSwapBuffers(swapBuffers);
 
     // Map a subset of the IDs texture into a buffer and copy the values into this->IdBuffer.
     wgpuRenderWindow->GetIdsData(
       this->Area[0], this->Area[1], this->Area[2], this->Area[3], this->IdBuffer);
+    if (!this->ActorPassOnly && this->FieldAssociation == vtkDataObject::FIELD_ASSOCIATION_CELLS)
+    {
+      ApplyCompositeIds(renderer, this->IdBuffer);
+    }
     SAVE_SELECTION;
     this->BuildPropHitList(this->PixBuffer[ACTOR_PASS]);
     this->EndSelection();
@@ -109,9 +161,7 @@ void vtkWebGPUHardwareSelector::BeginSelection()
   this->Superclass::BeginSelection();
   for (int i = MIN_KNOWN_PASS; i < MAX_KNOWN_PASS + 1; ++i)
   {
-    unsigned char* iPtr = new unsigned char();
-    *iPtr = i;
-    this->PixBuffer[i] = iPtr;
+    this->PixBuffer[i] = new unsigned char[1]{ static_cast<unsigned char>(i) };
   }
 }
 
@@ -138,11 +188,7 @@ void vtkWebGPUHardwareSelector::ReleasePixBuffers()
 {
   this->IdBuffer->Reset();
 
-  for (int i = MIN_KNOWN_PASS; i < MAX_KNOWN_PASS + 1; ++i)
-  {
-    delete this->PixBuffer[i];
-    this->PixBuffer[i] = nullptr;
-  }
+  this->Superclass::ReleasePixBuffers();
 }
 
 //------------------------------------------------------------------------------

@@ -22,7 +22,6 @@
 #include "vtkCollectionRange.h"
 #include "vtkCuller.h"
 #include "vtkCullerCollection.h"
-#include "vtkDataObject.h"
 #include "vtkFrameBufferObjectBase.h"
 #include "vtkHardwareSelector.h"
 #include "vtkLight.h"
@@ -835,6 +834,13 @@ void vtkWebGPURenderer::DeviceRender()
     return;
   }
 
+  // A selection has its own draw list. Neither replay nor replace the display bundle.
+  const bool useRenderBundles = this->UseRenderBundles;
+  if (this->Selector)
+  {
+    this->UseRenderBundles = false;
+  }
+
   // Rendering preparation (camera update, light update, ...) may already have been done by an
   // occlusion culling compute pass (or something else) when pre-rendering some props to fill the z
   // buffer
@@ -906,6 +912,7 @@ void vtkWebGPURenderer::DeviceRender()
   {
     this->RenderPostRasterizationNow();
   }
+  this->UseRenderBundles = useRenderBundles;
 }
 
 //------------------------------------------------------------------------------
@@ -1285,15 +1292,12 @@ void vtkWebGPURenderer::ConfigurePasses()
 //------------------------------------------------------------------------------
 void vtkWebGPURenderer::UpdateBuffers()
 {
-  vtkHardwareSelector* selector = this->GetSelector();
-  this->DrewPointSelection = selector != nullptr &&
-    selector->GetFieldAssociation() == vtkDataObject::FIELD_ASSOCIATION_POINTS;
   this->ConfigurePasses();
   this->RenderStage = RenderStageEnum::SyncDeviceResources;
   this->DeviceResourcesSyncTime.Modified();
   this->UpdateEnvironmentMap();
   this->SetupBindGroupLayouts();
-  this->DeepFramebufferPopulated = this->PrepareDeepFramebuffer();
+  this->DeepFramebufferPopulated = !this->Selector && this->PrepareDeepFramebuffer();
   if (this->DeepFramebufferPopulated)
   {
     this->DeepFramebuffer->Clear();
@@ -2088,7 +2092,7 @@ void vtkWebGPURenderer::BeginRecording()
     renderEncoder, WGPUStringView{ "Renderer start encoding", WGPU_STRLEN });
 #endif
   wgpuRenderPassEncoderSetBindGroup(renderEncoder, 0, this->SceneBindGroup, 0, nullptr);
-  if (this->RebuildRenderBundle)
+  if (this->UseRenderBundles && this->RebuildRenderBundle)
   {
     // destroy previous bundle.
     vtkWebGPU::ReleaseAndNull(this->Bundle, wgpuRenderBundleRelease);
