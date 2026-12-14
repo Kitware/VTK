@@ -352,7 +352,9 @@ if (TARGET VTK::RenderingWebGPU)
   set_tests_properties(VTK::RenderingCoreCxx-WebGPU-TestManyRenderWindows
     PROPERTIES TIMEOUT ${VTK_TEST_TIMEOUT_TestManyRenderWindows})
   # A validation error invalidates a command buffer, which can leave an image that still passes.
-  set_property(TEST VTK::RenderingCoreCxx-WebGPU-TestSkyboxBlurLayers
+  set_property(TEST
+    VTK::RenderingCoreCxx-WebGPU-TestSkyboxBlurLayers
+    VTK::RenderingCoreCxx-WebGPU-TestCompositePolyDataMapperPickability
     APPEND PROPERTY FAIL_REGULAR_EXPRESSION "Validation error")
 endif ()
 

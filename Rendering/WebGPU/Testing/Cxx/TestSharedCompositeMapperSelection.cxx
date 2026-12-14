@@ -4,6 +4,7 @@
 #include "vtkActor.h"
 #include "vtkCamera.h"
 #include "vtkCellArray.h"
+#include "vtkCellData.h"
 #include "vtkCompositePolyDataMapper.h"
 #include "vtkDataObject.h"
 #include "vtkHardwareSelector.h"
@@ -21,6 +22,7 @@
 #include "vtkSelection.h"
 #include "vtkSelectionNode.h"
 #include "vtkSmartPointer.h"
+#include "vtkUnsignedIntArray.h"
 #include "vtkWebGPURenderer.h"
 
 #include <cstdlib>
@@ -37,7 +39,22 @@ bool CheckSelection(vtkRenderer* renderer, const std::set<vtkProp*>& expected)
   selector->SetRenderer(renderer);
   selector->SetFieldAssociation(vtkDataObject::FIELD_ASSOCIATION_POINTS);
   selector->SetArea(0, 0, Width - 1, Height - 1);
-  auto selection = vtk::TakeSmartPointer(selector->Select());
+  if (!selector->CaptureBuffers())
+  {
+    return false;
+  }
+  // The surface depth pass must not report a point in the middle of either quad.
+  for (const unsigned int x : { Width / 4, 3 * Width / 4 })
+  {
+    const unsigned int position[2] = { x, Height / 2 };
+    if (selector->GetPixelInformation(position).Valid)
+    {
+      vtkLog(ERROR, "Point selection picked the interior of a triangle");
+      return false;
+    }
+  }
+  auto selection = vtk::TakeSmartPointer(selector->GenerateSelection());
+  selector->ClearBuffers();
   if (!selection || selection->GetNumberOfNodes() != expected.size())
   {
     vtkLog(ERROR, "Point selection did not report every visible actor");
@@ -71,7 +88,8 @@ enum class Scenario
 {
   SelectAfterFirstRender,
   SelectBeforeFirstRender,
-  DifferentPointSizes
+  DifferentPointSizes,
+  CellIds
 };
 
 bool CheckSharedMapper(bool useBundles, Scenario scenario)
@@ -129,6 +147,41 @@ bool CheckSharedMapper(bool useBundles, Scenario scenario)
   camera->SetParallelScale(1.0);
   camera->SetClippingRange(1.0, 20.0);
 
+  if (scenario == Scenario::CellIds)
+  {
+    vtkNew<vtkUnsignedIntArray> compositeIds;
+    compositeIds->SetName("CompositeIds");
+    compositeIds->InsertNextValue(17);
+    compositeIds->InsertNextValue(19);
+    mesh->GetCellData()->AddArray(compositeIds);
+    mapper->SetCompositeIdArrayName(compositeIds->GetName());
+    left->SetPosition(1.0, 0.0, 1.0);
+    window->Render();
+    left->PickableOff();
+
+    // Pick through the front actor without an intervening display render.
+    vtkNew<vtkHardwareSelector> selector;
+    selector->SetRenderer(renderer);
+    selector->SetFieldAssociation(vtkDataObject::FIELD_ASSOCIATION_CELLS);
+    selector->SetArea(250, 50, 350, 150);
+    if (!selector->CaptureBuffers())
+    {
+      return false;
+    }
+    const unsigned int positions[2][2] = { { 320, 80 }, { 280, 120 } };
+    for (int i = 0; i < 2; ++i)
+    {
+      const auto hit = selector->GetPixelInformation(positions[i]);
+      if (!hit.Valid || hit.Prop != right.Get() || hit.AttributeID != i ||
+        hit.CompositeID != compositeIds->GetValue(i))
+      {
+        vtkLog(ERROR, "Cell selection lost the pickable actor, local cell id or composite id");
+        return false;
+      }
+    }
+    return true;
+  }
+
   if (scenario == Scenario::DifferentPointSizes)
   {
     // The actors need different point pipelines. The wide one builds its selection
@@ -138,6 +191,7 @@ bool CheckSharedMapper(bool useBundles, Scenario scenario)
     vtkNew<vtkProperty> narrowProperty;
     narrowProperty->LightingOff();
     narrowProperty->SetPointSize(1.0);
+    narrowProperty->SetSelectionPointSize(1.0);
     left->SetProperty(narrowProperty);
     left->VisibilityOff();
     if (!CheckSelection(renderer, { right }))
@@ -195,7 +249,7 @@ int TestSharedCompositeMapperSelection(int, char*[])
   for (const bool useBundles : { false, true })
   {
     for (const auto scenario : { Scenario::SelectAfterFirstRender,
-           Scenario::SelectBeforeFirstRender, Scenario::DifferentPointSizes })
+           Scenario::SelectBeforeFirstRender, Scenario::DifferentPointSizes, Scenario::CellIds })
     {
       if (!CheckSharedMapper(useBundles, scenario))
       {
