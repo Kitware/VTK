@@ -256,23 +256,19 @@ void vtkInteractorStyleRubberBand2D::RedrawRubberBand()
 
   int min[2], max[2];
 
-  min[0] =
-    this->StartPosition[0] <= this->EndPosition[0] ? this->StartPosition[0] : this->EndPosition[0];
+  min[0] = std::min(this->StartPosition[0], this->EndPosition[0]);
   min[0] = std::max(min[0], 0);
   min[0] = std::min(min[0], size[0] - 1);
 
-  min[1] =
-    this->StartPosition[1] <= this->EndPosition[1] ? this->StartPosition[1] : this->EndPosition[1];
+  min[1] = std::min(this->StartPosition[1], this->EndPosition[1]);
   min[1] = std::max(min[1], 0);
   min[1] = std::min(min[1], size[1] - 1);
 
-  max[0] =
-    this->EndPosition[0] > this->StartPosition[0] ? this->EndPosition[0] : this->StartPosition[0];
+  max[0] = std::max(this->StartPosition[0], this->EndPosition[0]);
   max[0] = std::max(max[0], 0);
-  min[1] = std::min(min[1], size[2] - 1);
+  max[0] = std::min(max[0], size[1] - 1);
 
-  max[1] =
-    this->EndPosition[1] > this->StartPosition[1] ? this->EndPosition[1] : this->StartPosition[1];
+  max[1] = std::max(this->StartPosition[1], this->EndPosition[1]);
   max[1] = std::max(max[1], 0);
   max[1] = std::min(max[1], size[1] - 1);
 
