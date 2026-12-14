@@ -18,3 +18,4 @@ PRIVATE_DEPENDS
   VTK::CommonMath
   VTK::CommonTransforms
   VTK::IOXML
+INCLUDE_MARSHAL
