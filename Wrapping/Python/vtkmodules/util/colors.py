@@ -1,6 +1,45 @@
-# This module defines many standard colors that should be useful.
-# These colors should be exactly the same as the ones defined in
-# vtkNamedColors.h.
+"""Historical Python RGB constants and color lookup for Pythonic VTK.
+
+The constants retain their original values. String inputs to rendering
+properties use vtkNamedColors, which gives CSS colors precedence.
+"""
+
+from functools import lru_cache as _lru_cache
+
+
+@_lru_cache(maxsize=1)
+def _default_named_colors():
+    from vtkmodules.vtkCommonColor import vtkNamedColors
+
+    return vtkNamedColors()
+
+
+def _resolve_color(color, rgba=False):
+    """Resolve a name or typed byte color for a normalized RGB or RGBA input."""
+    if isinstance(color, str):
+        catalog = _default_named_colors()
+        if not catalog.ColorExists(color):
+            raise ValueError(f"Unknown VTK color name {color!r}")
+        return catalog.GetColor4d(color) if rgba else catalog.GetColor3d(color)
+
+    # vtkLookupTable belongs to CommonCore. Numeric sequences must also work
+    # in builds without the CommonDataModel or CommonColor Python wrappers.
+    if hasattr(type(color), "ToDouble"):
+        from vtkmodules.vtkCommonDataModel import vtkColor3ub, vtkColor4ub
+        if isinstance(color, (vtkColor3ub, vtkColor4ub)):
+            return color.ToDouble()
+    return color
+
+
+def _accept_color(cls, name, rgba=False):
+    # Keep native overloads, virtual dispatch, getter and access restrictions.
+    native = vars(cls)[name]
+
+    def set_color(obj, value):
+        native.__set__(obj, _resolve_color(value, rgba))
+
+    setattr(cls, name, property(native.__get__, set_color, doc=native.__doc__))
+
 
 #  Whites
 antique_white = (0.9804, 0.9216, 0.8431)

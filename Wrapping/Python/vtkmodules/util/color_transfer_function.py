@@ -2,14 +2,12 @@
 
 from collections.abc import Mapping
 
-from vtkmodules.vtkCommonDataModel import vtkColor3ub
+from vtkmodules.util.colors import _resolve_color
 from vtkmodules.vtkRenderingCore import vtkColorTransferFunction
 
 
 def _node_values(value, rgb, midpoint=0.5, sharpness=0.0):
-    if isinstance(rgb, vtkColor3ub):
-        rgb = rgb.ToDouble()
-    r, g, b = rgb
+    r, g, b = _resolve_color(rgb)
     return value, r, g, b, midpoint, sharpness
 
 
@@ -64,7 +62,8 @@ vtkColorTransferFunction.node_values = property(
     Assign a flat sequence, a single node, or an iterable of nodes. Each
     node can be (value, rgb), (value, rgb, midpoint, sharpness), or a mapping
     with value and rgb and optional midpoint (0.5) and sharpness (0.0).
-    vtkColor3ub components are converted from bytes to normalized RGB.
+    RGB accepts a vtkNamedColors name or a normalized triple. vtkColor3ub
+    components are converted from bytes to normalized RGB.
     Assignment replaces all nodes.
     """,
 )

@@ -1,6 +1,6 @@
 """vtkColorTransferFunction's nodes as one property: node_values."""
 
-from vtkmodules.vtkCommonCore import vtkCommand
+from vtkmodules.vtkCommonCore import vtkCommand, vtkLookupTable
 from vtkmodules.vtkCommonColor import vtkNamedColors
 from vtkmodules.vtkCommonDataModel import vtkColor3f, vtkColor3ub, vtkColor4ub
 from vtkmodules.vtkRenderingCore import (
@@ -87,6 +87,56 @@ class TestColorTransferFunctionNodeValues(Testing.vtkTest):
             with self.assertRaisesRegex(ValueError, r"node_values\[1\]"):
                 ctf.node_values = [(0, tomato), bad]
             self.assertEqual(ctf.node_values, saved)
+
+    def test_named_colors(self):
+        catalog = vtkNamedColors()
+        green = tuple(catalog.GetColor3d("Green"))
+        blue = tuple(catalog.GetColor3d("SteelBlue"))
+        self.assertEqual(green, (0, 128 / 255, 0))
+        ctf = vtkColorTransferFunction(node_values=[
+            (0, "gReEn"), dict(value=1, rgb="SteelBlue", sharpness=0.4),
+        ], nan_color="lime")
+        self.assertEqual(ctf.node_values, (0, *green, 0.5, 0, 1, *blue, 0.5, 0.4))
+        self.assertEqual(ctf.nan_color, (0, 1, 0))
+        saved = ctf.node_values
+        with self.assertRaisesRegex(ValueError, r"node_values\[1\].*nosuchcolor"):
+            ctf.node_values = [(0, "black"), (1, "nosuchcolor")]
+        self.assertEqual(ctf.node_values, saved)
+        ctf.node_values = (2, "GREEN")
+        self.assertEqual(ctf.node_values, (2, *green, 0.5, 0))
+        self.assertEqual(vtkColorTransferFunction(node_values=saved).node_values, saved)
+
+    def test_range_colors(self):
+        for cls in (vtkColorTransferFunction, vtkDiscretizableColorTransferFunction):
+            ctf = cls(nan_color="Green", above_range_color="lime",
+                      below_range_color=vtkColor3ub(128, 1, 255))
+            self.assertEqual(ctf.GetNanColor(), (0, 128 / 255, 0))
+            self.assertEqual(ctf.GetBelowRangeColor(), (128 / 255, 1 / 255, 1))
+            self.assertEqual(ctf.GetAboveRangeColor(), (0, 1, 0))
+            ctf.nan_color = "black"
+            mtime = ctf.GetMTime()
+            with self.assertRaisesRegex(ValueError, "nosuchcolor"):
+                ctf.nan_color = "nosuchcolor"
+            self.assertEqual(ctf.GetMTime(), mtime)
+
+    def test_rgba_channels(self):
+        from vtkmodules.vtkRenderingCore import vtkProperty, vtkTextProperty
+
+        color = vtkColor4ub(1, 128, 255, 64)
+        rgba = tuple(color.ToDouble())
+        lut = vtkLookupTable(nan_color=color, below_range_color="Green")
+        self.assertEqual(lut.GetNanColor(), rgba)
+        self.assertEqual(lut.GetBelowRangeColor(), (0, 128 / 255, 0, 1))
+        lut.above_range_color = (0.1, 0.2, 0.3, 0.4)
+        self.assertEqual(lut.GetAboveRangeColor(), (0.1, 0.2, 0.3, 0.4))
+        with self.assertRaises((ValueError, TypeError)):
+            lut.nan_color = (0, 1, 0)
+        self.assertEqual(lut.GetNanColor(), rgba)
+        self.assertEqual(vtkProperty(selection_color=color).GetSelectionColor(), rgba)
+        label = vtkTextProperty(background_rgba=color)
+        self.assertEqual((*label.GetBackgroundColor(), label.GetBackgroundOpacity()), rgba)
+        ctf = vtkColorTransferFunction(nan_color_rgba=color)
+        self.assertEqual((*ctf.GetNanColor(), ctf.GetNanOpacity()), rgba)
 
     def test_single_node(self):
         ctf = vtkColorTransferFunction(node_values=(0, (0.1, 0.2, 0.9)))

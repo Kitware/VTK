@@ -55,8 +55,14 @@ anything finer, as `GetProperty()` and `GetVolumeProperty()` are for the line
 width, point size and lighting of surfaces and volumes.
 
 In Python, properties are snake case and accept names for enumerated values and
-colors (`rep.representation = "outline"`, `rep.color = "steel_blue"`). A
-property a class does not carry is routed to the object that owns it, and
+colors (`rep.representation = "outline"`, `rep.color = "SteelBlue"`).
+Color names use the case-insensitive `vtkNamedColors` dictionary. The same
+name gives the same RGB on a surface, in a view background, on scalar-bar
+text and in a transfer function. For example, `"green"` is CSS green
+(0, 128, 0 in bytes) and `"lime"` is (0, 255, 0). Passing a constant such
+as `vtkmodules.util.colors.green` explicitly preserves its historical RGB.
+
+A property a class does not carry is routed to the object that owns it, and
 constructors take dicts for sub-objects. `view += rep` and `view -= rep` add and
 remove representations, and the collections behave like Python containers:
 

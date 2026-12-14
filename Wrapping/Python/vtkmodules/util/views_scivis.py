@@ -8,7 +8,7 @@ properties backed by ``Set<Prop>To<Name>()`` methods already accept strings
 (e.g. ``rep.representation = "wireframe"``, ``view.selector.mode = "frustum"``).
 These overrides add the few things the wrapping does not provide on its own:
 
-* named colors -- ``color="tomato"``, resolved via :mod:`vtkmodules.util.colors`
+* named colors -- ``color="tomato"``, resolved via :class:`vtkNamedColors`
 * delegation of properties the C++ classes deliberately do not carry -- setting
   ``rep.specular`` or ``view.key_light_intensity`` reaches the property,
   geometry filter or light kit that owns it, so the flat spelling that makes
@@ -25,7 +25,7 @@ The layer is registered for ``vtkViewsScivis`` in
 imported.
 """
 
-from vtkmodules.util import colors as _colors
+from vtkmodules.util.colors import _resolve_color
 from vtkmodules.vtkViewsScivis import (
     vtkBlockProperties,
     vtkGridAxesRepresentation,
@@ -66,25 +66,6 @@ def _make_representation(representation_type):
             ) from None
         return factory()
     return representation_type()
-
-
-def _resolve_color(color):
-    """Return an ``(r, g, b)`` tuple for *color*.
-
-    *color* is either a 3-sequence with components in ``[0, 1]`` or a
-    snake_case named color from :mod:`vtkmodules.util.colors` (e.g.
-    ``"tomato"``, ``"steel_blue"``).
-    """
-    if isinstance(color, str):
-        try:
-            return tuple(getattr(_colors, color))
-        except AttributeError:
-            raise ValueError(
-                f"unknown color name {color!r}; use an (r, g, b) tuple or a "
-                "snake_case name from vtkmodules.util.colors"
-            )
-    return tuple(color)
-
 
 
 def _wrapped_base(cls):
@@ -254,6 +235,14 @@ class ScalarBars(vtkScivisScalarBars):
     A bar's title is the array it is labelled with.  Use ``GetActor(name,
     association)`` to reach one for a particular array instead.
     """
+
+    @property
+    def text_color(self):
+        return self.GetTextColor()
+
+    @text_color.setter
+    def text_color(self, value):
+        self.SetTextColor(*_resolve_color(value))
 
     def __len__(self):
         return self.GetNumberOfBars()

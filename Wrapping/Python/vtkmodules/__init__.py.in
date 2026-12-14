@@ -120,6 +120,7 @@ MODULE_MAPPER = {
         "vtkmodules.numpy_interface.array_overrides",
         "vtkmodules.util.data_array_selection",
         "vtkmodules.util.information",
+        "vtkmodules.util.lookup_table",
         "vtkmodules.util.string_array",
         "vtkmodules.util.variant_array",
     ],
@@ -156,7 +157,11 @@ def register_vtk_module_dependencies(vtk_module_name, *import_names):
             importlib.import_module(import_name)
 
 
-register_vtk_module_dependencies("vtkRenderingCore", "vtkmodules.util.color_transfer_function")
+register_vtk_module_dependencies(
+    "vtkRenderingCore",
+    "vtkmodules.util.color_transfer_function",
+    "vtkmodules.util.rendering_colors",
+)
 
 def on_vtk_module_init(module_name):
     """Automatically called by vtkmodule when they are loaded"""
