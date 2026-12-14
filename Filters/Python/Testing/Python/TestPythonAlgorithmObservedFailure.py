@@ -16,7 +16,7 @@ import weakref
 
 import numpy
 
-from vtkmodules.vtkCommonCore import vtkCommand, vtkOutputWindow
+from vtkmodules.vtkCommonCore import vtkCommand, vtkObject
 from vtkmodules.util.vtkAlgorithm import VTKPythonAlgorithmBase
 from vtkmodules.test import Testing
 
@@ -62,12 +62,12 @@ def collecting(caller, event):
 
 class TestPythonAlgorithmObservedFailure(Testing.vtkTest):
     def setUp(self):
-        self.window = vtkOutputWindow.GetInstance()
-        self.mode = self.window.GetDisplayMode()
-        self.window.SetDisplayModeToNever()
+        # The failures are expected: do not log them, or the test fails on their output.
+        self.warnings = vtkObject.GetGlobalWarningDisplay()
+        vtkObject.GlobalWarningDisplayOff()
 
     def tearDown(self):
-        self.window.SetDisplayMode(self.mode)
+        vtkObject.SetGlobalWarningDisplay(self.warnings)
 
     def printed(self, observer):
         algorithm = Failing()

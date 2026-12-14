@@ -11,6 +11,7 @@ rather than hanging it.
 """
 
 import os
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -63,11 +64,18 @@ WORKLOAD = textwrap.dedent("""
 
 class TestGarbageCollectorThreads(Testing.vtkTest):
     def testPythonFinalizersDoNotDeadlock(self):
-        # sys.executable may be the Python that vtkpython embeds, which does not find
-        # vtkmodules by itself: give the subprocess this process's path.
+        # Under vtkpython, sys.executable usually names a file that does not exist (only
+        # a macOS framework Python resolves it to a real interpreter). Fall back to
+        # whatever launched this process, vtkpython included.
+        candidates = [sys.executable] + getattr(sys, "orig_argv", [])[:1]
+        interpreter = next(filter(None, map(shutil.which, candidates)), None)
+        if interpreter is None:
+            self.skipTest("cannot find an interpreter to run the threads with")
+        # VTK may be on sys.path only because vtkpython put it there: give the
+        # subprocess this process's path.
         env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
         try:
-            done = subprocess.run([sys.executable, "-c", WORKLOAD, "3"], capture_output=True,
+            done = subprocess.run([interpreter, "-c", WORKLOAD, "3"], capture_output=True,
                                   text=True, timeout=60, env=env)
         except subprocess.TimeoutExpired:
             self.fail("two threads dropping collected objects deadlocked")
