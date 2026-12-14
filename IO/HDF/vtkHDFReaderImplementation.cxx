@@ -315,6 +315,12 @@ bool vtkHDFReader::Implementation::GetAttribute(
 }
 
 //------------------------------------------------------------------------------
+bool vtkHDFReader::Implementation::GetStringAttribute(const char* attributeName, std::string& value)
+{
+  return vtkHDFUtilities::GetStringAttribute(this->VTKGroup, attributeName, value);
+}
+
+//------------------------------------------------------------------------------
 bool vtkHDFReader::Implementation::HasAttribute(const char* groupName, const char* attributeName)
 {
   vtkHDF::ScopedH5GHandle groupID = H5Gopen(this->File, groupName, H5P_DEFAULT);
@@ -468,11 +474,34 @@ bool vtkHDFReader::Implementation::FillAssembly(
   vtkDataAssembly* assembly, hid_t assemblyHandle, int assemblyID, std::string path)
 {
   vtkHDF::ScopedH5GHandle currentHandle = H5Gopen(assemblyHandle, path.c_str(), H5P_DEFAULT);
-  if (currentHandle < H5I_INVALID_HID)
+  if (currentHandle <= H5I_INVALID_HID)
   {
     vtkErrorWithObjectMacro(this->Reader,
       "Can't open '" << path << "' group. A valid Composite vtkHDF file should have it.");
     return false;
+  }
+
+  // optional 'Name' override
+  const bool hasName = H5Aexists(currentHandle, "Name") > 0;
+  if (hasName)
+  {
+    std::string name;
+    if (!vtkHDFUtilities::GetStringAttribute(currentHandle, "Name", name))
+    {
+      return false;
+    }
+    if (!vtkDataAssembly::IsNodeNameValid(name.c_str()))
+    {
+      vtkErrorWithObjectMacro(
+        this->Reader, "Invalid assembly node name '" << name << "' in '" << path << "'.");
+      return false;
+    }
+    assembly->SetNodeName(assemblyID, name.c_str());
+  }
+  else if (!hasName && assemblyID != vtkDataAssembly::GetRootNode())
+  {
+    const auto name = path.substr(path.find_last_of('/') + 1);
+    assembly->SetAttribute(assemblyID, "label", name.c_str());
   }
 
   std::vector<std::string> childrenPath;
@@ -513,11 +542,10 @@ bool vtkHDFReader::Implementation::FillAssembly(
     {
       const auto validName = vtkDataAssembly::MakeValidNodeName(childPath.c_str());
       int groupIndex = assembly->AddNode(validName.c_str(), assemblyID);
-      if (!childPath.empty())
+      if (!this->FillAssembly(assembly, currentHandle, groupIndex, childFullPath))
       {
-        assembly->SetAttribute(groupIndex, "label", childPath.c_str());
+        return false;
       }
-      this->FillAssembly(assembly, currentHandle, groupIndex, childFullPath);
     }
   }
 

@@ -48,6 +48,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <functional>
+#include <map>
 #include <string>
 
 VTK_ABI_NAMESPACE_BEGIN
@@ -2468,7 +2469,8 @@ bool vtkHDFWriter::AppendBlocks(hid_t group, vtkPartitionedDataSetCollection* pd
   {
     vtkHDF::ScopedH5GHandle datasetGroup;
     vtkPartitionedDataSet* currentBlock = pdc->GetPartitionedDataSet(datasetId);
-    const std::string currentName = ::getBlockName(pdc, datasetId);
+    // Dataset names are not necessarily unique in the hierarchy, only the index is.
+    const std::string currentName = "Block_" + vtk::to_string(datasetId);
 
     if ((this->ExternalFlags & ExternalComposite) && !this->Impl->GetSubfilesAreTimeSteps() &&
       !this->Impl->GetSubFilesReady())
@@ -2504,6 +2506,7 @@ bool vtkHDFWriter::AppendBlocks(hid_t group, vtkPartitionedDataSetCollection* pd
     }
 
     this->Impl->CreateScalarAttribute(datasetGroup, "Index", datasetId);
+    this->Impl->CreateStringAttribute(datasetGroup, "Name", ::getBlockName(pdc, datasetId));
   }
 
   return ret;
@@ -2550,26 +2553,36 @@ bool vtkHDFWriter::AppendAssembly(hid_t assemblyGroup, vtkPartitionedDataSetColl
 
   std::vector<int> assemblyIndices = assembly->GetChildNodes(
     assembly->GetRootNode(), true, vtkDataAssembly::TraversalOrder::DepthFirst);
+  assemblyIndices.insert(assemblyIndices.begin(), assembly->GetRootNode());
+  std::map<int, std::string> nodePaths;
+  nodePaths[assembly->GetRootNode()] = ".";
 
   for (auto& nodeIndex : assemblyIndices)
   {
-    std::string nodePath = assembly->GetNodePath(nodeIndex);
-    const std::string rootPrefix = "/" + std::string(assembly->GetRootNodeName()) + "/";
-    nodePath = nodePath.substr(rootPrefix.length());
+    // Give nodes unique names based on their id,
+    // and add the 'Name' attribute for actual naming to avoid duplicates
+    if (nodeIndex != assembly->GetRootNode())
+    {
+      nodePaths[nodeIndex] =
+        nodePaths.at(assembly->GetParent(nodeIndex)) + "/Node_" + vtk::to_string(nodeIndex);
+    }
+    const std::string& nodePath = nodePaths.at(nodeIndex);
 
     // Keep track of link creation order because children order matters
-    vtkHDF::ScopedH5GHandle nodeGroup =
-      this->Impl->CreateHdfGroupWithLinkOrder(assemblyGroup, nodePath.c_str());
-
+    vtkHDF::ScopedH5GHandle nodeGroup = nodeIndex == assembly->GetRootNode()
+      ? this->Impl->OpenExistingGroup(assemblyGroup, ".")
+      : this->Impl->CreateHdfGroupWithLinkOrder(assemblyGroup, nodePath.c_str());
+    if (nodeGroup < 0 ||
+      this->Impl->CreateStringAttribute(nodeGroup, "Name", assembly->GetNodeName(nodeIndex)) < 0)
+    {
+      return false;
+    }
     // Softlink all datasets associated with this node.
     for (auto& datasetId : assembly->GetDataSetIndices(nodeIndex, false))
     {
-      const std::string datasetName = ::getBlockName(pdc, datasetId);
+      const std::string datasetName = "Block_" + vtk::to_string(datasetId);
       const std::string linkTarget = vtkHDFUtilities::VTKHDF_ROOT_PATH + "/" + datasetName;
-      const std::string linkSource =
-        vtkHDFUtilities::VTKHDF_ROOT_PATH + "/Assembly/" + nodePath + "/" + datasetName;
-      if (!this->Impl->CreateSoftLink(
-            this->Impl->GetRoot(), linkSource.c_str(), linkTarget.c_str()))
+      if (!this->Impl->CreateSoftLink(nodeGroup, datasetName.c_str(), linkTarget.c_str()))
       {
         return false;
       }
@@ -2612,8 +2625,10 @@ bool vtkHDFWriter::AppendMultiblock(hid_t assemblyGroup, vtkMultiBlockDataSet* m
       // Create a subgroup and recurse
       auto subTree = vtkMultiBlockDataSet::SafeDownCast(treeIter->GetCurrentDataObject());
       vtkHDF::ScopedH5GHandle subTreeGroup =
-        this->Impl->CreateHdfGroupWithLinkOrder(assemblyGroup, originalSubTreeName.c_str());
-      if (!this->AppendMultiblock(subTreeGroup, subTree, leafIndex))
+        this->Impl->CreateHdfGroupWithLinkOrder(assemblyGroup, uniqueSubTreeName.c_str());
+      if (subTreeGroup < 0 ||
+        this->Impl->CreateStringAttribute(subTreeGroup, "Name", originalSubTreeName) < 0 ||
+        !this->AppendMultiblock(subTreeGroup, subTree, leafIndex))
       {
         return false;
       }
@@ -2649,11 +2664,17 @@ bool vtkHDFWriter::AppendMultiblock(hid_t assemblyGroup, vtkMultiBlockDataSet* m
         }
       }
 
-      // Create a soft-link from the dataset on root group to the hierarchy positions where it
-      // belongs
+      auto datasetGroup =
+        this->Impl->OpenExistingGroup(this->Impl->GetRoot(), uniqueSubTreeName.c_str());
+      if (datasetGroup < 0 ||
+        this->Impl->CreateStringAttribute(datasetGroup, "Name", originalSubTreeName) < 0)
+      {
+        return false;
+      }
+
       const std::string linkTarget = vtkHDFUtilities::VTKHDF_ROOT_PATH + "/" + uniqueSubTreeName;
       const std::string linkSource =
-        this->Impl->GetGroupName(assemblyGroup) + "/" + originalSubTreeName;
+        this->Impl->GetGroupName(assemblyGroup) + "/" + uniqueSubTreeName;
 
       if (!this->Impl->CreateSoftLink(
             this->Impl->GetRoot(), linkSource.c_str(), linkTarget.c_str()))
