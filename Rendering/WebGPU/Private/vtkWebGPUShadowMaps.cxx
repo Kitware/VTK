@@ -16,7 +16,9 @@
 #include "vtkCollectionRange.h"
 #include "vtkCompositeDataIterator.h"
 #include "vtkCompositeDataSet.h"
+#include "vtkCompositePolyDataMapper.h"
 #include "vtkDataObject.h"
+#include "vtkImageSlice.h"
 #include "vtkInformation.h"
 #include "vtkInformationIntegerKey.h"
 #include "vtkLight.h"
@@ -40,6 +42,9 @@
 #include "vtkWebGPUCamera.h"
 #include "vtkWebGPUComputePointCloudMapper.h"
 #include "vtkWebGPUConfiguration.h"
+#include "vtkWebGPUGlyph3DMapper.h"
+#include "vtkWebGPUImageSliceMapper.h"
+#include "vtkWebGPUPolyDataMapper.h"
 #include "vtkWebGPURenderWindow.h"
 #include "vtkWebGPURenderer.h"
 #include "vtkWebGPUShaderProperty.h"
@@ -199,6 +204,25 @@ void ForEachOccluderPart(vtkWebGPURenderer* renderer, vtkProp* assembly, Functio
         part->PokeMatrix(nullptr);
       }
     });
+}
+
+// Whether a prop that is not an assembly draws with polydata mappers, which have pipelines without
+// color targets for the maps. The others are drawn into the color and selector attachments that
+// their pipelines expect, after the depth of the first ones.
+bool DrawsDepthOnly(vtkProp* prop)
+{
+  if (auto* actor = vtkActor::SafeDownCast(prop))
+  {
+    vtkMapper* mapper = actor->GetMapper();
+    // A composite mapper draws with batched polydata mappers, and a glyph mapper with polydata
+    // mappers that draw instances.
+    return vtkWebGPUPolyDataMapper::SafeDownCast(mapper) != nullptr ||
+      vtkCompositePolyDataMapper::SafeDownCast(mapper) != nullptr ||
+      vtkWebGPUGlyph3DMapper::SafeDownCast(mapper) != nullptr;
+  }
+  // An image slice draws a textured quad with a polydata mapper.
+  auto* image = vtkImageSlice::SafeDownCast(prop);
+  return image != nullptr && vtkWebGPUImageSliceMapper::SafeDownCast(image->GetMapper()) != nullptr;
 }
 
 // The bounds of what an occluder draws into the maps: for an assembly, those of the parts that
@@ -739,22 +763,6 @@ bool vtkWebGPUShadowMaps::Allocate(vtkWebGPURenderer* renderer)
       this->Outdated = true;
       changed = true;
     }
-    const WGPUTextureFormat colorFormat = renderer->GetColorTextureFormat();
-    const WGPUTextureFormat idsFormat = window->GetPreferredSelectorIdsTextureFormat();
-    if (!this->Color || resized || this->ColorFormat != colorFormat || this->IdsFormat != idsFormat)
-    {
-      this->Color = vtkWebGPU::Texture::Acquire(
-        configuration->CreateTexture({ resolution, resolution, 1 }, WGPUTextureDimension_2D,
-          colorFormat, WGPUTextureUsage_RenderAttachment, 1, "ShadowMapColor"));
-      this->ColorView =
-        vtkWebGPU::TextureView::Acquire(wgpuTextureCreateView(this->Color, nullptr));
-      this->Ids = vtkWebGPU::Texture::Acquire(
-        configuration->CreateTexture({ resolution, resolution, 1 }, WGPUTextureDimension_2D,
-          idsFormat, WGPUTextureUsage_RenderAttachment, 1, "ShadowMapIds"));
-      this->IdsView = vtkWebGPU::TextureView::Acquire(wgpuTextureCreateView(this->Ids, nullptr));
-      this->ColorFormat = colorFormat;
-      this->IdsFormat = idsFormat;
-    }
     this->Resolution = resolution;
   }
   this->DepthFormat = depthFormat;
@@ -893,6 +901,33 @@ void vtkWebGPUShadowMaps::FitLightCameras(vtkWebGPURenderer* renderer)
 }
 
 //------------------------------------------------------------------------------
+void vtkWebGPUShadowMaps::AllocateAttachments(vtkWebGPURenderer* renderer)
+{
+  auto* window = vtkWebGPURenderWindow::SafeDownCast(renderer->GetRenderWindow());
+  auto* configuration = window->GetWGPUConfiguration();
+  const WGPUTextureFormat colorFormat = renderer->GetColorTextureFormat();
+  const WGPUTextureFormat idsFormat = window->GetPreferredSelectorIdsTextureFormat();
+  if (this->Color && this->AttachmentsResolution == this->Resolution &&
+    this->ColorFormat == colorFormat && this->IdsFormat == idsFormat)
+  {
+    return;
+  }
+  const std::uint32_t resolution = this->Resolution;
+  // Nothing reads them, and nothing has to keep them past the render pass.
+  this->Color = vtkWebGPU::Texture::Acquire(
+    configuration->CreateTexture({ resolution, resolution, 1 }, WGPUTextureDimension_2D,
+      colorFormat, WGPUTextureUsage_RenderAttachment, 1, "ShadowMapColor"));
+  this->ColorView = vtkWebGPU::TextureView::Acquire(wgpuTextureCreateView(this->Color, nullptr));
+  this->Ids =
+    vtkWebGPU::Texture::Acquire(configuration->CreateTexture({ resolution, resolution, 1 },
+      WGPUTextureDimension_2D, idsFormat, WGPUTextureUsage_RenderAttachment, 1, "ShadowMapIds"));
+  this->IdsView = vtkWebGPU::TextureView::Acquire(wgpuTextureCreateView(this->Ids, nullptr));
+  this->ColorFormat = colorFormat;
+  this->IdsFormat = idsFormat;
+  this->AttachmentsResolution = resolution;
+}
+
+//------------------------------------------------------------------------------
 void vtkWebGPUShadowMaps::DrawMaps(vtkWebGPURenderer* renderer)
 {
   auto* window = vtkWebGPURenderWindow::SafeDownCast(renderer->GetRenderWindow());
@@ -912,6 +947,54 @@ void vtkWebGPUShadowMaps::DrawMaps(vtkWebGPURenderer* renderer)
     {
       occluder->RenderOpaqueGeometry(renderer);
     }
+  }
+
+  // Draw the occluders, or the parts of an assembly that draw depth into the maps, which are the
+  // ones its bounds hold, that draw depth only or not.
+  auto drawOccluders = [&](bool depthOnly)
+  {
+    auto draw = [&](vtkProp* part)
+    {
+      if (::DrawsDepthOnly(part) == depthOnly)
+      {
+        part->RenderOpaqueGeometry(renderer);
+      }
+    };
+    for (auto* occluder : this->Occluders)
+    {
+      if (::IsAssembly(occluder))
+      {
+        ::ForEachOccluderPart(renderer, occluder, draw);
+      }
+      else
+      {
+        draw(occluder);
+      }
+    }
+  };
+  bool withAttachments = false;
+  for (auto* occluder : this->Occluders)
+  {
+    if (::IsAssembly(occluder))
+    {
+      ::ForEachOccluderPart(renderer, occluder,
+        [&](vtkProp* part) { withAttachments = withAttachments || !::DrawsDepthOnly(part); });
+    }
+    else
+    {
+      withAttachments = withAttachments || !::DrawsDepthOnly(occluder);
+    }
+  }
+  if (withAttachments)
+  {
+    this->AllocateAttachments(renderer);
+  }
+  else
+  {
+    this->Color = nullptr;
+    this->ColorView = nullptr;
+    this->Ids = nullptr;
+    this->IdsView = nullptr;
   }
 
   // A render bundle binds the scene bind group with the camera of the renderer.
@@ -939,39 +1022,45 @@ void vtkWebGPUShadowMaps::DrawMaps(vtkWebGPURenderer* renderer)
     {
       continue;
     }
-    vtkWebGPURenderPassDescriptorInternals renderPassDescriptor({ this->ColorView, this->IdsView },
-      this->LayerViews[layer], /*clearColor=*/true,
-      /*clearDepth=*/true, /*clearStencil=*/true);
-    renderPassDescriptor.label = WGPUStringView{ "vtkWebGPUShadowMaps::DrawMaps", WGPU_STRLEN };
-    vtkWebGPU::ReleaseAndNull(renderer->WGPURenderEncoder, wgpuRenderPassEncoderRelease);
-    renderer->WGPURenderEncoder =
-      window->NewRenderPass(static_cast<WGPURenderPassDescriptor&>(renderPassDescriptor));
-    if (renderer->WGPURenderEncoder == nullptr)
+    // The polydata mappers draw depth alone, into the cleared map. The other occluders are drawn
+    // after them, with the color and selector attachments that their pipelines expect.
+    for (const bool depthOnly : { true, false })
     {
-      continue;
-    }
-    renderer->RenderStage = vtkWebGPURenderer::RenderStageEnum::RecordingCommands;
-    wgpuRenderPassEncoderSetBindGroup(renderer->WGPURenderEncoder, 0, sceneBindGroup, 0, nullptr);
-    wgpuRenderPassEncoderSetViewport(
-      renderer->WGPURenderEncoder, 0.0f, 0.0f, size, size, 0.0f, 1.0f);
-    wgpuRenderPassEncoderSetScissorRect(
-      renderer->WGPURenderEncoder, 0, 0, this->Resolution, this->Resolution);
-    for (auto* occluder : this->Occluders)
-    {
-      // The parts of an assembly that draw no depth into the maps are left out of their bounds,
-      // so they are not drawn either.
-      if (::IsAssembly(occluder))
+      if (!depthOnly && !withAttachments)
       {
-        ::ForEachOccluderPart(
-          renderer, occluder, [&](vtkProp* part) { part->RenderOpaqueGeometry(renderer); });
+        break;
       }
-      else
+      std::vector<WGPUTextureView> colorViews;
+      if (!depthOnly)
       {
-        occluder->RenderOpaqueGeometry(renderer);
+        colorViews = { this->ColorView, this->IdsView };
       }
+      vtkWebGPURenderPassDescriptorInternals renderPassDescriptor(colorViews,
+        this->LayerViews[layer], /*clearColor=*/true, /*clearDepth=*/depthOnly,
+        /*clearStencil=*/depthOnly);
+      renderPassDescriptor.label =
+        WGPUStringView{ depthOnly ? "vtkWebGPUShadowMaps::DrawMaps"
+                                  : "vtkWebGPUShadowMaps::DrawMaps(attachments)",
+          WGPU_STRLEN };
+      vtkWebGPU::ReleaseAndNull(renderer->WGPURenderEncoder, wgpuRenderPassEncoderRelease);
+      renderer->WGPURenderEncoder =
+        window->NewRenderPass(static_cast<WGPURenderPassDescriptor&>(renderPassDescriptor));
+      if (renderer->WGPURenderEncoder == nullptr)
+      {
+        continue;
+      }
+      renderer->RenderStage = vtkWebGPURenderer::RenderStageEnum::RecordingCommands;
+      renderer->DrawingShadowMapDepth = depthOnly;
+      wgpuRenderPassEncoderSetBindGroup(renderer->WGPURenderEncoder, 0, sceneBindGroup, 0, nullptr);
+      wgpuRenderPassEncoderSetViewport(
+        renderer->WGPURenderEncoder, 0.0f, 0.0f, size, size, 0.0f, 1.0f);
+      wgpuRenderPassEncoderSetScissorRect(
+        renderer->WGPURenderEncoder, 0, 0, this->Resolution, this->Resolution);
+      drawOccluders(depthOnly);
+      renderer->DrawingShadowMapDepth = false;
+      wgpuRenderPassEncoderEnd(renderer->WGPURenderEncoder);
+      vtkWebGPU::ReleaseAndNull(renderer->WGPURenderEncoder, wgpuRenderPassEncoderRelease);
     }
-    wgpuRenderPassEncoderEnd(renderer->WGPURenderEncoder);
-    vtkWebGPU::ReleaseAndNull(renderer->WGPURenderEncoder, wgpuRenderPassEncoderRelease);
   }
   renderer->RenderStage = renderStage;
   renderer->UseRenderBundles = useRenderBundles;
@@ -1091,6 +1180,7 @@ void vtkWebGPUShadowMaps::ReleaseGraphicsResources()
   this->ColorView = nullptr;
   this->Ids = nullptr;
   this->IdsView = nullptr;
+  this->AttachmentsResolution = 0;
   this->LightTransforms.clear();
   this->LightCameras.clear();
   this->Lights.clear();

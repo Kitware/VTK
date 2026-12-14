@@ -3,13 +3,15 @@
 // Checks the shadow maps of the WebGPU renderer where they meet the rest of the backend: physically
 // based shading, occluders that the camera does not see, render bundles, the resolution of the
 // maps, several lights, a render pass, hardware selection, a resized window, assemblies, volumes,
-// compute point clouds and compute pipelines.
+// compute point clouds, images, shaped points, mappers that the maps do not know and compute
+// pipelines.
 
 #include "vtkAbstractVolumeMapper.h"
 #include "vtkActor.h"
 #include "vtkAssembly.h"
 #include "vtkCamera.h"
 #include "vtkCameraPass.h"
+#include "vtkCellArray.h"
 #include "vtkCompositeDataDisplayAttributes.h"
 #include "vtkCompositePolyDataMapper.h"
 #include "vtkCubeSource.h"
@@ -21,6 +23,7 @@
 #include "vtkInformation.h"
 #include "vtkLight.h"
 #include "vtkLightsPass.h"
+#include "vtkMapper.h"
 #include "vtkMatrix4x4.h"
 #include "vtkMultiBlockDataSet.h"
 #include "vtkNew.h"
@@ -105,6 +108,34 @@ private:
   std::array<double, 6> FarBounds = { 1199.5, 1200.5, -0.5, 0.5, 0.5, 1.5 };
 };
 vtkStandardNewMacro(FarVolumeMapper);
+
+// A mapper that the shadow maps do not know, which draws its input with a polydata mapper.
+class DelegatingMapper : public vtkMapper
+{
+public:
+  static DelegatingMapper* New();
+  vtkTypeMacro(DelegatingMapper, vtkMapper);
+  void Render(vtkRenderer* renderer, vtkActor* actor) override
+  {
+    this->Delegate->Render(renderer, actor);
+  }
+  using vtkMapper::GetBounds;
+  double* GetBounds() override { return this->Delegate->GetBounds(); }
+  void ReleaseGraphicsResources(vtkWindow* window) override
+  {
+    this->Delegate->ReleaseGraphicsResources(window);
+  }
+  vtkNew<vtkPolyDataMapper> Delegate;
+
+protected:
+  int FillInputPortInformation(int port, vtkInformation* info) override
+  {
+    this->Superclass::FillInputPortInformation(port, info);
+    info->Set(vtkAlgorithm::INPUT_IS_OPTIONAL(), 1);
+    return 1;
+  }
+};
+vtkStandardNewMacro(DelegatingMapper);
 
 // A translucent 2x2 image, far away along x.
 vtkSmartPointer<vtkImageActor> MakeFarImage()
@@ -1240,6 +1271,133 @@ int TestShadowMaps(int, char*[])
       renderer->RemoveViewProp(far.first);
     }
     check("Without the props that draw no depth", lit);
+  }
+
+  // The polydata mappers draw the maps without color attachments, those of the textured quad of an
+  // image and of a composite mapper too. An opaque image where the cube is, at z = 1, shadows the
+  // plane from x = -1 to 0, and a composite cube as the cube does.
+  {
+    cube->VisibilityOff();
+    vtkNew<vtkImageData> data;
+    data->SetDimensions(11, 11, 1);
+    data->SetSpacing(0.1, 0.1, 1.0);
+    data->SetOrigin(-0.5, -0.5, 1.0);
+    data->AllocateScalars(VTK_UNSIGNED_CHAR, 1);
+    std::fill_n(static_cast<unsigned char*>(data->GetScalarPointer()), 121, 200);
+    vtkNew<vtkImageActor> image;
+    image->SetInputData(data);
+    renderer->AddViewProp(image);
+    check("Opaque image", lit);
+    renderer->RemoveViewProp(image);
+    // The batched polydata mappers of a composite mapper, which always write the fragment depth.
+    cubeSource->Update();
+    vtkNew<vtkMultiBlockDataSet> blocks;
+    blocks->SetNumberOfBlocks(1);
+    blocks->SetBlock(0, cubeSource->GetOutput());
+    vtkNew<vtkCompositePolyDataMapper> blocksMapper;
+    blocksMapper->SetInputDataObject(blocks);
+    vtkNew<vtkActor> composite;
+    composite->SetMapper(blocksMapper);
+    renderer->AddActor(composite);
+    check("Opaque composite", lit);
+    renderer->RemoveActor(composite);
+    cube->VisibilityOn();
+  }
+
+  // Points of 100 pixels, which are 100 texels in the maps, at z = 2 above the center: the light
+  // moves their shadow by 1 along -x. Round points and spheres discard the fragments outside their
+  // disc in the maps too, which square points keep.
+  {
+    cube->VisibilityOff();
+    vtkNew<vtkPoints> positions;
+    positions->InsertNextPoint(0.0, 0.0, 2.0);
+    vtkNew<vtkCellArray> vertices;
+    vertices->InsertNextCell(1);
+    vertices->InsertCellPoint(0);
+    vtkNew<vtkPolyData> point;
+    point->SetPoints(positions);
+    point->SetVerts(vertices);
+    vtkNew<vtkPolyDataMapper> pointMapper;
+    pointMapper->SetInputData(point);
+    vtkNew<vtkActor> pointActor;
+    pointActor->SetMapper(pointMapper);
+    pointActor->GetProperty()->SetPointSize(100.0);
+    renderer->AddActor(pointActor);
+    // The distance from the center of the shadow at which the plane is lit, along a direction
+    // away from the point, which the camera sees around the center of the plane.
+    auto extent = [&](double dx, double dy)
+    {
+      double distance = 0.0;
+      while (distance < 1.0 &&
+        ::Probe(window, renderer, -1.0 + distance * dx, distance * dy, 0.0, false) < 0.5 * lit)
+      {
+        distance += 0.005;
+      }
+      return distance;
+    };
+    struct Shape
+    {
+      const char* Name;
+      bool Spheres;
+      vtkProperty::Point2DShapeType Shape;
+      bool Round;
+    };
+    for (const Shape& shape :
+      { Shape{ "Square points", false, vtkProperty::Point2DShapeType::Square, false },
+        Shape{ "Round points", false, vtkProperty::Point2DShapeType::Round, true },
+        Shape{ "Points as spheres", true, vtkProperty::Point2DShapeType::Square, true } })
+    {
+      pointActor->GetProperty()->SetRenderPointsAsSpheres(shape.Spheres);
+      pointActor->GetProperty()->SetPoint2DShape(shape.Shape);
+      const double center = shadowed();
+      const double halfWidth = extent(-1.0, 0.0);
+      const double halfHeight = extent(0.0, 1.0);
+      // Inside the square around the disc, outside the disc.
+      const double corner =
+        ::Probe(window, renderer, -1.0 - 0.8 * halfWidth, 0.8 * halfHeight, 0.0, /*render=*/false);
+      const bool cornerShadowed = corner < 0.5 * lit;
+      if (center > 0.25 * lit || halfWidth < 0.1 || halfHeight < 0.1 ||
+        cornerShadowed == shape.Round)
+      {
+        std::cerr << shape.Name << ": the plane is " << center << " under the point, its shadow "
+                  << halfWidth << " by " << halfHeight << " from there, and " << corner
+                  << " in a corner of the shadow, for " << lit << " without shadows." << std::endl;
+        success = false;
+      }
+    }
+    renderer->RemoveActor(pointActor);
+    cube->VisibilityOn();
+  }
+
+  // A mapper that the maps do not know draws into them after the polydata mappers, with the color
+  // and selector attachments that its pipelines expect. Its cube, at y = 1.2, shadows the plane
+  // there, and the cube of the polydata mapper keeps its shadow.
+  {
+    vtkNew<DelegatingMapper> unknownMapper;
+    unknownMapper->Delegate->SetInputConnection(cubeSource->GetOutputPort());
+    vtkNew<vtkActor> unknown;
+    unknown->SetMapper(unknownMapper);
+    unknown->SetPosition(0.0, 1.2, 0.0);
+    renderer->AddActor(unknown);
+    check("Next to a mapper that the maps do not know", lit);
+    const double unknownShadow = ::Probe(window, renderer, -0.9, 1.2, 0.0, /*render=*/false);
+    if (unknownShadow > 0.25 * lit)
+    {
+      std::cerr << "A mapper that the maps do not know casts no shadow: " << unknownShadow
+                << " for " << lit << " without shadows." << std::endl;
+      success = false;
+    }
+    cube->VisibilityOff();
+    const double alone = ::Probe(window, renderer, -0.9, 1.2, 0.0);
+    if (alone > 0.25 * lit)
+    {
+      std::cerr << "A mapper that the maps do not know casts no shadow alone: " << alone << " for "
+                << lit << " without shadows." << std::endl;
+      success = false;
+    }
+    cube->VisibilityOn();
+    renderer->RemoveActor(unknown);
+    check("Without the mapper that the maps do not know", lit);
   }
 
   // A compute pipeline that moves the cube on the device moves its shadow from the frame it is

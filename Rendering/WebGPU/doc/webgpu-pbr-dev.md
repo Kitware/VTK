@@ -102,11 +102,24 @@ pipeline when the format it draws into changes, as it does when the blur is turn
 
 With `vtkRenderer::SetUseShadows(true)`, `vtkWebGPUShadowMaps` gives each light that casts shadows
 one layer of a depth texture array. It fits a camera to the bounds of the props that cast shadows,
-along the light, and draws those props into the layer whenever a light or a prop is modified. The
-props are drawn with the pipelines of their mappers, in a render pass whose color and selector
-attachments have the formats of those of the renderer and are never read, and with a scene bind
-group that takes its transforms from the camera of the light. A prop that the camera of the
-renderer does not see is synchronized first, as it still casts its shadow on what the camera sees.
+along the light, and draws those props into the layer whenever a light or a prop is modified, with a
+scene bind group that takes its transforms from the camera of the light. A prop that the camera of
+the renderer does not see is synchronized first, as it still casts its shadow on what the camera
+sees.
+
+The layer is drawn in a render pass without color attachments. While the renderer draws shadows,
+`vtkWebGPUPolyDataMapper` builds a third set of pipelines next to those of the frame and of the
+depth pass of a point selection: the same vertex shaders and depth state, no color targets, and a
+fragment shader that keeps only what discards a fragment or moves it, the clipping planes, the
+shape of round points and spheres and the coincident topology offset, with no colors, lights or
+ids. A pipeline that needs none of these, such as one that draws the triangles of a mesh without
+clipping planes, has no fragment stage at all. A Slang program is kept whole, as its hooks can
+discard or move fragments; only its attachments are dropped. The renderer flag
+`DrawingShadowMapDepth` makes `RecordDrawCommands()` bind those pipelines. The actors of the
+composite, glyph and image slice mappers are drawn by polydata mappers too. The props of any other
+mapper, which binds pipelines with color targets, are drawn in a second render pass on the same
+layer, which keeps its depth, with color and selector attachments that have the formats of those of
+the renderer and are never read.
 `vtkWebGPUShadowMaps::IsOccluder()` decides which props cast shadows. An assembly is drawn part by
 part, with its keys and its matrices, so its parts that draw no depth are neither drawn nor
 fitted.
@@ -136,7 +149,7 @@ the maps up: `sceneShadowFactor()` in
 `wgsl/SceneShadows.wgsl`, and `sceneShadowVisibility()` in the Slang surface program, scale each
 light of the Phong and physically based lighting. Both move the fragment along its normal by about
 the width of the filter before they look it up, instead of a depth bias in the pipelines that draw
-the maps, which are those of the frame. A prop tells that it receives shadows with a bit of
+the maps, which keep the depth state of those of the frame. A prop tells that it receives shadows with a bit of
 `ActorRenderOptions.flags_2`.
 
 `SceneShadow.view_to_shadow` takes the view coordinates of the camera of the renderer to the

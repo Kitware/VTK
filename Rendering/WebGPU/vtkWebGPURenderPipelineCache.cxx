@@ -290,7 +290,9 @@ std::string vtkWebGPURenderPipelineCache::GetPipelineKey(WGPURenderPipelineDescr
       vertexShaderSource,
       fragmentShaderSource,
       vtkWebGPUStringViewToStdString(descriptor->vertex.entryPoint),
-      vtkWebGPUStringViewToStdString(descriptor->fragment->entryPoint),
+      // A pipeline that only writes depth can have no fragment stage.
+      descriptor->fragment ? vtkWebGPUStringViewToStdString(descriptor->fragment->entryPoint)
+                           : std::string(),
       stateStr,
       constantsStr,
       layoutKey,

@@ -636,6 +636,9 @@ the actor's display properties select it and it matches the required topology so
   bool RebuildGraphicsPipelines = true;
   bool SelectingPoints = false;
   bool BuildingPointSelectionDepthPass = false;
+  // Whether the shaders being built draw the depth of a shadow map: the fragments keep their
+  // discards and their depth, without colors, lights or ids.
+  bool BuildingShadowMapPass = false;
   // used by RenderPiece and functions it calls to reduce
   // calls to get the input and allow for rendering of
   // other polydata when this mapper is run in batch mode
@@ -703,6 +706,7 @@ the actor's display properties select it and it matches the required topology so
    */
   std::string GraphicsPipelineKeys[GFX_PIPELINE_NB_TYPES] = {};
   std::string PointSelectionDepthKeys[GFX_PIPELINE_NB_TYPES] = {};
+  std::string ShadowMapKeys[GFX_PIPELINE_NB_TYPES] = {};
   ///@}
 
 private:
@@ -910,6 +914,7 @@ private:
     std::size_t LastPipelineGeneration = 0;
     PipelineKeys GraphicsPipelineKeys = {};
     PipelineKeys PointSelectionDepthKeys = {};
+    PipelineKeys ShadowMapKeys = {};
     // When the actor last synchronized this mapper, compared with the renderer's sync time.
     vtkTimeStamp SyncTime;
     // The renderer of the key, which may be destroyed while the state is kept.
@@ -917,13 +922,27 @@ private:
   };
   std::map<std::pair<vtkActor*, vtkRenderer*>, ActorState> CachedActorRendererProperties;
 
+  // The pipelines built for each GraphicsPipelineType: those of the frame, those of the depth pass
+  // of a point selection, and those that draw the depth of a shadow map, without color targets.
+  enum class PipelineVariant
+  {
+    Frame,
+    PointSelectionDepth,
+    ShadowMap
+  };
+
   /**
    * Keys of the pipelines that draw this actor, indexed by GraphicsPipelineType. An actor that
    * synchronized this mapper in the current render pass uses the pipelines built for it.
    * Otherwise it uses those of the actor that last built its pipelines.
    */
   const std::string* GetActorPipelineKeys(
-    vtkRenderer* renderer, vtkActor* actor, bool pointSelectionDepth = false) const;
+    vtkRenderer* renderer, vtkActor* actor, PipelineVariant variant = PipelineVariant::Frame) const;
+
+  /**
+   * The variant of the pipelines that draw into the current render pass of the renderer.
+   */
+  static PipelineVariant GetRecordedPipelineVariant(vtkRenderer* renderer);
 
   // Actors sharing this mapper clip in their own model coordinates. Each one
   // binds its own planes through its own mesh bind group.

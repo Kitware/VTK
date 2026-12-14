@@ -651,6 +651,9 @@ private:
   int ShadowMapResolution = 1024;
   // Requested by the render passes of this frame, 0 when none did.
   int RequestedShadowMapResolution = 0;
+  // While vtkWebGPUShadowMaps draws the depth of a map in a render pass without color
+  // attachments: the polydata mappers draw with their pipelines without color targets.
+  bool DrawingShadowMapDepth = false;
   std::vector<vtkWebGPUImageProcessingStage*> ImageProcessingStages;
   // Blurs the background prop, which is only set when SkyboxBlurEnabled is true.
   vtkSmartPointer<vtkHexagonalBokehBlurPass> BackgroundPass;

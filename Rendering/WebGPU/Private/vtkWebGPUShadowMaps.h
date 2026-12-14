@@ -9,10 +9,12 @@
  * view does not depend on the camera of the renderer, so the maps are only drawn again when a
  * light or a prop is modified.
  *
- * The occluders are drawn with the pipelines of their mappers, into attachments that have the
- * formats of the attachments of the renderer. The scene bind group layout has the three bindings of
- * the shadow maps while the renderer draws shadows, and a placeholder takes the place of the maps
- * while they are drawn.
+ * The polydata mappers draw the occluders with pipelines that have no color targets, in a render
+ * pass that has the map alone, and fragment shaders that keep only what discards or moves a
+ * fragment, or none. The other occluders, which other mappers draw, are drawn after them with the
+ * pipelines of their mappers, into color and selector attachments that have the formats of those of
+ * the renderer. The scene bind group layout has the three bindings of the shadow maps while the
+ * renderer draws shadows, and a placeholder takes the place of the maps while they are drawn.
  */
 
 #ifndef vtkWebGPUShadowMaps_h
@@ -129,6 +131,7 @@ private:
   bool NeedsDrawing(vtkWebGPURenderer* renderer) const;
   void FitLightCameras(vtkWebGPURenderer* renderer);
   void DrawMaps(vtkWebGPURenderer* renderer);
+  void AllocateAttachments(vtkWebGPURenderer* renderer);
   void WriteParameters(vtkWebGPURenderer* renderer);
 
   bool Active = false;
@@ -154,8 +157,9 @@ private:
   vtkWebGPU::TextureView PlaceholderView;
   vtkWebGPU::Sampler Sampler;
   vtkWebGPU::Buffer Parameters;
-  // The color and selector attachments that the pipelines of the props write while the depth of
-  // a map is drawn. Nothing reads them.
+  // The color and selector attachments of the render pass that draws the occluders of the other
+  // mappers into a map, only allocated while there are some. Nothing reads them.
+  std::uint32_t AttachmentsResolution = 0;
   vtkWebGPU::Texture Color;
   vtkWebGPU::TextureView ColorView;
   vtkWebGPU::Texture Ids;
