@@ -388,6 +388,10 @@ int vtkWrapPython_WrapTemplatedClass(
       "\n"
       "  PyObject *temp = PyVTKTemplate_New(\"%sPython.%s\",\n"
       "                                     Py%s_Doc);\n"
+      "  if (!temp)\n"
+      "  {\n"
+      "    return nullptr;\n"
+      "  }\n"
       "\n",
       data->Name, modulename, data->Name, data->Name);
 
@@ -407,9 +411,10 @@ int vtkWrapPython_WrapTemplatedClass(
       }
 
       fprintf(fp,
-        "  if (o && PyVTKTemplate_AddItem(temp, o) != 0)\n"
+        "  if (!o || PyVTKTemplate_AddItem(temp, o) != 0)\n"
         "  {\n"
-        "    Py_DECREF(o);\n"
+        "    Py_DECREF(temp);\n"
+        "    return nullptr;\n"
         "  }\n"
         "\n");
 

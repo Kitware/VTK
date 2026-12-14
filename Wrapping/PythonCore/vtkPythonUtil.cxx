@@ -573,6 +573,10 @@ PyObject* vtkPythonUtil::GetObjectFromPointer(vtkObjectBase* ptr)
     {
       const char* classname = ptr->GetClassName();
       vtkclass = vtkPythonUtil::FindNearestBaseClass(ptr);
+      if (!vtkclass)
+      {
+        return PyErr_Format(PyExc_TypeError, "no wrapped base class for %s", classname);
+      }
       vtkPythonClassMap::iterator i = vtkPythonMap->ClassMap->find(classname);
       if (i == vtkPythonMap->ClassMap->end())
       {
@@ -1276,33 +1280,29 @@ bool vtkPythonUtil::ImportModule(const char* fullname, PyObject* globals)
 //------------------------------------------------------------------------------
 void vtkPythonUtil::AddModule(const char* name)
 {
-  vtkPythonMap->ModuleList->push_back(name);
+  auto* list = vtkPythonMap->ModuleList;
 
   // Register module name into pending list for deferred side module loading
-  PyObject* pModule = PyImport_ImportModule("vtkmodules");
-  PyObject* pFunc = PyObject_GetAttrString(pModule, "on_vtk_module_init");
-  PyObject* pArgs = PyTuple_New(1);
-  PyTuple_SetItem(pArgs, 0, PyUnicode_FromString(name));
-  PyObject* execVal = PyObject_CallObject(pFunc, pArgs);
-  Py_DECREF(execVal);
-  Py_DECREF(pArgs);
-  Py_DECREF(pFunc);
-  Py_DECREF(pModule);
+  if (PyObject* module = PyImport_ImportModule("vtkmodules"))
+  {
+    PyObject* result = PyObject_CallMethod(module, "on_vtk_module_init", "s", name);
+    Py_DECREF(module);
+    if (result)
+    {
+      list->emplace_back(name);
+      Py_DECREF(result);
+    }
+  }
 }
 
 //------------------------------------------------------------------------------
 // mangle a void pointer into a SWIG-style string
-char* vtkPythonUtil::ManglePointer(const void* ptr, const char* type)
+std::string vtkPythonUtil::ManglePointer(const void* ptr, const char* type)
 {
-  static char ptrText[128];
   int ndigits = 2 * (int)sizeof(void*);
   union vtkPythonUtilConstPointerUnion u;
   u.p = ptr;
-  auto result = vtk::format_to_n(
-    ptrText, sizeof(ptrText), "_{:0{}x}_{}", static_cast<unsigned long long>(u.l), ndigits, type);
-  *result.out = '\0';
-
-  return ptrText;
+  return vtk::format("_{:0{}x}_{}", static_cast<unsigned long long>(u.l), ndigits, type);
 }
 
 //------------------------------------------------------------------------------

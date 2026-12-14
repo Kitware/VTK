@@ -476,8 +476,9 @@ int VTK_PARSE_MAIN(int argc, char* argv[])
     {
       fprintf(fp,
         "  o = PyVTKNamespace_%s();\n"
-        "  if (o && PyDict_SetItemString(dict, \"%s\", o) != 0)\n"
+        "  if (o)\n"
         "  {\n"
+        "    PyDict_SetItemString(dict, \"%s\", o);\n"
         "    Py_DECREF(o);\n"
         "  }\n"
         "\n",
@@ -541,12 +542,15 @@ int VTK_PARSE_MAIN(int argc, char* argv[])
     }
 
     fprintf(fp,
-      "  if (o && PyDict_SetItemString(dict, \"%s\", o) != 0)\n"
+      "  if (o)\n"
       "  {\n"
-      "    Py_DECREF(o);\n"
-      "  }\n"
-      "\n",
+      "    PyDict_SetItemString(dict, \"%s\", o);\n",
       data->Name);
+    if (data->Template)
+    {
+      fprintf(fp, "    Py_DECREF(o);\n");
+    }
+    fprintf(fp, "  }\n\n");
   }
 
   /* add any enum types defined in the file */

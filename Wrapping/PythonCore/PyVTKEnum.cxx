@@ -25,6 +25,14 @@ PyTypeObject* PyVTKEnum_Add(PyTypeObject* pytype, const char* name)
 //------------------------------------------------------------------------------
 PyObject* PyVTKEnum_New(PyTypeObject* pytype, int val)
 {
+  if (!pytype)
+  {
+    // The `pytype` argument is `Py*_TypeNew()` from the wrapper's codegen. If
+    // it is `nullptr`, it set an error message. Avoid crashing later on
+    // `nullptr` and return early here so that its error message may be
+    // surfaced.
+    return nullptr;
+  }
   // our enums are subtypes of Python's int() type
   PyObject* args = Py_BuildValue("(i)", val);
   newfunc longNew = (newfunc)PyType_GetSlot(&PyLong_Type, Py_tp_new);

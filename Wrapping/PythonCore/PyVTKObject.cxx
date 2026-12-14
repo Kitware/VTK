@@ -824,7 +824,7 @@ static PyObject* PyVTKObject_GetThis(PyObject* op, void*)
   }
   auto result = vtk::format_to_n(buf, sizeof(buf), "p_{:.500s}", classname);
   *result.out = '\0';
-  return PyUnicode_FromString(vtkPythonUtil::ManglePointer(self->vtk_ptr, buf));
+  return PyUnicode_FromString(vtkPythonUtil::ManglePointer(self->vtk_ptr, buf).c_str());
 }
 
 PyGetSetDef PyVTKObject_GetSet[] = { { "__dict__", PyVTKObject_GetDict, nullptr,

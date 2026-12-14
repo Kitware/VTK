@@ -39,7 +39,7 @@ static void PyVTKNamespace_Delete(PyObject* op)
     dtor(op);
   }
 #else
-  PyVTKNamespace_Type->tp_base->tp_dealloc(op);
+  type->tp_base->tp_dealloc(op);
 #endif
   Py_DECREF((PyObject*)type);
 }

@@ -89,12 +89,18 @@ static void CreateInitFile(
 
   for (i = 0; i < numFiles; i++)
   {
-    fprintf(fout, "  PyVTKAddFile_%s(d);\n", files[i]);
+    fprintf(fout,
+      "  PyVTKAddFile_%s(d);\n"
+      "  if (PyErr_Occurred())\n"
+      "  {\n"
+      "    return -1;\n"
+      "  }\n",
+      files[i]);
   }
 
   fprintf(fout, "\n");
   fprintf(fout, "  vtkPythonUtil::AddModule(\"%s\");\n\n", libName);
-  fprintf(fout, "  return 0;\n");
+  fprintf(fout, "  return PyErr_Occurred() ? -1 : 0;\n");
   fprintf(fout, "}\n");
 
   /* module slots for multi-phase initialization */
