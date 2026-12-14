@@ -3,7 +3,8 @@
 
 // A unit cube, and the same cube with its top pushed in to a point at height 0.6. A point in
 // the dent is outside the concave cell, and linear fields are interpolated exactly and
-// differentiated exactly everywhere in both, the corners of the box included.
+// differentiated exactly everywhere in both, the corners of the box included. Two cubes loaded
+// in turn into one vtkGenericCell, as filters do, each give the distance to a point outside.
 
 #include "vtkCellType.h"
 #include "vtkGenericCell.h"
@@ -34,7 +35,7 @@ void Check(bool condition, const std::string& message)
   }
 }
 
-vtkSmartPointer<vtkUnstructuredGrid> MakeCube(bool dented)
+vtkSmartPointer<vtkUnstructuredGrid> MakeCube(bool dented, int copies = 1)
 {
   vtkNew<vtkPoints> points;
   points->SetDataTypeToDouble();
@@ -55,19 +56,33 @@ vtkSmartPointer<vtkUnstructuredGrid> MakeCube(bool dented)
   {
     faces.push_back({ 4, 5, 6, 7 });
   }
-  vtkNew<vtkIdList> stream;
-  stream->InsertNextId(static_cast<vtkIdType>(faces.size()));
-  for (const auto& face : faces)
+  // further copies of the cube, each 10 further along x
+  const vtkIdType numPts = points->GetNumberOfPoints();
+  for (int copy = 1; copy < copies; copy++)
   {
-    stream->InsertNextId(static_cast<vtkIdType>(face.size()));
-    for (vtkIdType id : face)
+    for (vtkIdType i = 0; i < numPts; i++)
     {
-      stream->InsertNextId(id);
+      double p[3];
+      points->GetPoint(i, p);
+      points->InsertNextPoint(p[0] + 10.0 * copy, p[1], p[2]);
     }
   }
   auto grid = vtkSmartPointer<vtkUnstructuredGrid>::New();
   grid->SetPoints(points);
-  grid->InsertNextCell(VTK_POLYHEDRON, stream);
+  for (int copy = 0; copy < copies; copy++)
+  {
+    vtkNew<vtkIdList> stream;
+    stream->InsertNextId(static_cast<vtkIdType>(faces.size()));
+    for (const auto& face : faces)
+    {
+      stream->InsertNextId(static_cast<vtkIdType>(face.size()));
+      for (vtkIdType id : face)
+      {
+        stream->InsertNextId(id + copy * numPts);
+      }
+    }
+    grid->InsertNextCell(VTK_POLYHEDRON, stream);
+  }
   return grid;
 }
 
@@ -78,6 +93,23 @@ int Evaluate(vtkPolyhedron* cell, double x, double y, double z, double& dist2)
   std::vector<double> weights(cell->GetNumberOfPoints());
   int subId;
   return cell->EvaluatePosition(point, closest, subId, pcoords, dist2, weights.data());
+}
+
+// Each cube of grid, loaded in turn into the same generic cell, gives the distance to the point
+// one above the middle of its top: the boundary built for one cube is not kept for the next.
+void CheckReusedCell(vtkUnstructuredGrid* grid, vtkGenericCell* cell)
+{
+  for (vtkIdType cellId = 0; cellId < grid->GetNumberOfCells(); cellId++)
+  {
+    grid->GetCell(cellId, cell);
+    auto* polyhedron = vtkPolyhedron::SafeDownCast(cell->GetRepresentativeCell());
+    double dist2 = -2.0;
+    const int inside = Evaluate(polyhedron, 10.0 * cellId + 0.5, 0.5, 2.0, dist2);
+    Check(inside == 0 && std::abs(dist2 - 1.0) <= 1e-9,
+      "cube " + vtk::to_string(cellId) + " loaded into a reused cell: a point 1 above it is at " +
+        vtk::to_string(dist2) + " squared, with status " + vtk::to_string(inside) +
+        ", instead of 1 and 0");
+  }
 }
 
 double Linear(const double p[3])
@@ -171,6 +203,9 @@ int TestPolyhedronEvaluate(int, char*[])
   }
   const double center[3] = { 0.5, 0.5, 0.5 };
   CheckDerivatives(polyhedron, center, "box center");
+
+  auto boxes = MakeCube(false, 2);
+  CheckReusedCell(boxes, cell);
 
   if (Failures > 0)
   {
