@@ -709,6 +709,7 @@ private:
   vtkWebGPUPolyDataMapper(const vtkWebGPUPolyDataMapper&) = delete;
   void operator=(const vtkWebGPUPolyDataMapper&) = delete;
   friend class vtkWebGPUComputeRenderBuffer;
+  friend class vtkWebGPUActor;
   friend class vtkWebGPURenderer;
   // For the batched mapper to synchronize the pipelines of every actor that shares it
   friend class vtkWebGPUBatchedPolyDataMapper;
@@ -759,7 +760,7 @@ private:
    * the graphics pipeline.
    */
   bool GetNeedToRebuildGraphicsPipelines(vtkActor* actor, vtkRenderer* renderer,
-    bool hasTranslucentPolygonalGeometry, vtkTypeUInt32 triangleFragmentDepth);
+    bool usesDeepFramebuffer, vtkTypeUInt32 triangleFragmentDepth);
 
   /**
    * This method keeps track of few properties of the actor which when changed,
@@ -772,7 +773,7 @@ private:
    * are cached for the first time, false otherwise.
    */
   bool CacheActorRendererProperties(vtkActor* actor, vtkRenderer* renderer,
-    bool hasTranslucentPolygonalGeometry, vtkTypeUInt32 triangleFragmentDepth);
+    bool usesDeepFramebuffer, vtkTypeUInt32 triangleFragmentDepth);
 
   /**
    * Builds the graphics pipelines of this actor when they are out of date and records that the
@@ -888,7 +889,7 @@ private:
     bool LastActorFrontfaceCulling = false;
     bool LastVertexVisibility = false;
     int LastRepresentation = VTK_SURFACE;
-    bool LastHasRenderingTranslucentGeometry = false;
+    bool LastUsesDeepFramebuffer = false;
     bool LastWidePoints = false;
     bool LastWideLines = false;
     vtkProperty::LineJoinType LastLineJoin = vtkProperty::LineJoinType::NoJoin;

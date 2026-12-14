@@ -110,7 +110,7 @@ private:
   static std::size_t GetCacheSizeBytes();
 
   bool CacheActorTransforms();
-  bool CacheActorRenderOptions();
+  bool CacheActorRenderOptions(bool selectingPoints);
   bool CacheActorShadeOptions();
   bool CacheActorId();
 

@@ -22,6 +22,7 @@
 
 #include "vtk_wgpu.h"
 
+#include <algorithm>
 #include <array>   // for std::array
 #include <cstddef> // for offsetof
 #include <string>
@@ -34,6 +35,12 @@ class VTKRENDERINGWEBGPU_NO_EXPORT vtkWebGPUActorInternals
   friend class vtkWebGPUPolyDataMapper;
 
 public:
+  static float GetPointSize(vtkProperty* property, bool selectingPoints)
+  {
+    return selectingPoints ? std::max(property->GetPointSize(), property->GetSelectionPointSize())
+                           : property->GetPointSize();
+  }
+
   struct ActorBlock
   {
     struct TransformInfo
