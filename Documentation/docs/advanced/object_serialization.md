@@ -152,6 +152,8 @@ your custom `RegisterHandlers_vtkClassNameSerDesHelper`.
 
 - When the `-t, --test` argument is used, the source tree is checked for inconsistent use of marshal macros.
 
+- [Utilities/Marshalling/ignore_reasons.json](https://gitlab.kitware.com/vtk/vtk/-/blob/master//Utilities/Marshalling/ignore_reasons.json) records why a header in `ignore.txt` is not marshalled. Its `reasons` table defines the reason codes, and its `headers` table maps a header to one of those codes and an optional `note`. Headers without an entry have not been reviewed yet. When you move a header out of `ignore.txt`, delete its entry; `--update` does this for you, and `--test` fails on entries for headers that are no longer ignored, on unknown reason codes and on a file that is not formatted with two-space indentation and sorted keys.
+
 ## Testing serialization code
 
 Serialization testing can be run on top of regular VTK C++ regression tests by performing an image comparison test after serializing and deserializing the test's render window.

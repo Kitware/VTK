@@ -1,0 +1,2151 @@
+{
+  "headers": {
+    "Common/ComputationalGeometry/vtkBilinearQuadIntersection.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkABI.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkAOSDataArrayTemplate.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkAffineArray.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkAffineImplicitBackend.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkAnimationCue.h": {
+      "note": "Settable state the generator skips: AnimationTime, DeltaTime, ClockTime",
+      "reason": "needs-accessors"
+    },
+    "Common/Core/vtkArray.h": {
+      "note": "Settable state the generator skips: DimensionLabel",
+      "reason": "needs-accessors"
+    },
+    "Common/Core/vtkArrayComponents.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkArrayCoordinates.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkArrayDispatch.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkArrayDispatchDataSetArrayList.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkArrayExtents.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkArrayExtentsList.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkArrayInterpolate.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkArrayIterator.h": {
+      "reason": "deprecated"
+    },
+    "Common/Core/vtkArrayIteratorIncludes.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkArrayIteratorTemplate.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkArrayPrint.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkArrayRange.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkArraySort.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkArrayWeights.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkAssume.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkAtomicMutex.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkAutoInit.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkBatch.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkBitArrayIterator.h": {
+      "reason": "deprecated"
+    },
+    "Common/Core/vtkBoxMuellerRandomSequence.h": {
+      "note": "Settable state the generator skips: Value",
+      "reason": "needs-accessors"
+    },
+    "Common/Core/vtkBreakPoint.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkBuffer.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkByteSwap.h": {
+      "reason": "is-redundant"
+    },
+    "Common/Core/vtkCallbackCommand.h": {
+      "note": "vtkWrapSerDes cannot handle the ClientData property",
+      "reason": "generator-limitation"
+    },
+    "Common/Core/vtkCollectionIterator.h": {
+      "reason": "deprecated"
+    },
+    "Common/Core/vtkCollectionRange.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkCommonCorePCH.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkCommonInformationKeyManager.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkCompiler.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkCompositeArray.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkCompositeImplicitBackend.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkConstantArray.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkConstantImplicitBackend.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkDataArrayAccessor.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkDataArrayCollectionIterator.h": {
+      "reason": "deprecated"
+    },
+    "Common/Core/vtkDataArrayIteratorMacro.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkDataArrayMeta.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkDataArrayRange.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkDataArrayTupleRange_AOS.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkDataArrayTupleRange_Generic.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkDataArrayValueRange_AOS.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkDataArrayValueRange_Generic.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkDebugLeaks.h": {
+      "note": "vtkWrapSerDes cannot handle the DebugLeaksObserver property",
+      "reason": "generator-limitation"
+    },
+    "Common/Core/vtkDebugLeaksManager.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkDenseArray.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkDeprecation.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkDeserializer.h": {
+      "reason": "serialization-infrastructure"
+    },
+    "Common/Core/vtkDeviceArrayFactory.h": {
+      "note": "Settable state the generator skips: Buffer, LevelZeroContext",
+      "reason": "needs-accessors"
+    },
+    "Common/Core/vtkDeviceDataArray.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkDeviceMemory.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkDynamicLoader.h": {
+      "reason": "is-redundant"
+    },
+    "Common/Core/vtkEventForwarderCommand.h": {
+      "note": "Settable state the generator skips: Target",
+      "reason": "needs-accessors"
+    },
+    "Common/Core/vtkFileOutputWindow.h": {
+      "note": "vtkOutputWindow is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/Core/vtkFloatingPointExceptions.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkGarbageCollectorManager.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkGenericDataArray.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkGenericDataArrayLookupHelper.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkHashCombiner.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkIOStream.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkIOStreamFwd.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkImplicitArray.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkImplicitArrayTraits.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkIndent.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkIndexedArray.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkIndexedImplicitBackend.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkInformationDataObjectKey.h": {
+      "reason": "is-internal"
+    },
+    "Common/Core/vtkInformationDoubleKey.h": {
+      "reason": "is-internal"
+    },
+    "Common/Core/vtkInformationDoubleVectorKey.h": {
+      "reason": "is-internal"
+    },
+    "Common/Core/vtkInformationIdTypeKey.h": {
+      "reason": "is-internal"
+    },
+    "Common/Core/vtkInformationInformationKey.h": {
+      "reason": "is-internal"
+    },
+    "Common/Core/vtkInformationInformationVectorKey.h": {
+      "reason": "is-internal"
+    },
+    "Common/Core/vtkInformationIntegerKey.h": {
+      "reason": "is-internal"
+    },
+    "Common/Core/vtkInformationIntegerPointerKey.h": {
+      "reason": "is-internal"
+    },
+    "Common/Core/vtkInformationIntegerVectorKey.h": {
+      "reason": "is-internal"
+    },
+    "Common/Core/vtkInformationInternals.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkInformationIterator.h": {
+      "note": "Settable state the generator skips: InformationWeak",
+      "reason": "needs-accessors"
+    },
+    "Common/Core/vtkInformationKey.h": {
+      "note": "Settable state the generator skips: Name, Location",
+      "reason": "needs-accessors"
+    },
+    "Common/Core/vtkInformationKeyLookup.h": {
+      "reason": "is-redundant"
+    },
+    "Common/Core/vtkInformationKeyText.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkInformationKeyVectorKey.h": {
+      "reason": "is-internal"
+    },
+    "Common/Core/vtkInformationObjectBaseKey.h": {
+      "reason": "is-internal"
+    },
+    "Common/Core/vtkInformationObjectBaseVectorKey.h": {
+      "reason": "is-internal"
+    },
+    "Common/Core/vtkInformationRequestKey.h": {
+      "reason": "is-internal"
+    },
+    "Common/Core/vtkInformationStringKey.h": {
+      "reason": "is-internal"
+    },
+    "Common/Core/vtkInformationStringVectorKey.h": {
+      "reason": "is-internal"
+    },
+    "Common/Core/vtkInformationUnsignedLongKey.h": {
+      "reason": "is-internal"
+    },
+    "Common/Core/vtkInformationVariantKey.h": {
+      "reason": "is-internal"
+    },
+    "Common/Core/vtkInformationVariantVectorKey.h": {
+      "reason": "is-internal"
+    },
+    "Common/Core/vtkInherits.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkInvoker.h": {
+      "reason": "serialization-infrastructure"
+    },
+    "Common/Core/vtkKeys.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkKeysTraits.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkLargeInteger.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkLegacy.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkLogger.h": {
+      "note": "Settable state the generator skips: StderrVerbosity, InternalVerbosityLevel",
+      "reason": "needs-accessors"
+    },
+    "Common/Core/vtkMarshalContext.h": {
+      "reason": "serialization-infrastructure"
+    },
+    "Common/Core/vtkMathUtilities.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkMatrixUtilities.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkMemoryDescriptor.h": {
+      "note": "Settable state the generator skips: ReleaseAddress, Release, ReleaseContext",
+      "reason": "needs-accessors"
+    },
+    "Common/Core/vtkMeta.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkNew.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkNumberToString.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkOStrStreamWrapper.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkOStreamWrapper.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkObjectFactory.h": {
+      "note": "Settable state the generator skips: AllEnableFlags, LibraryPath",
+      "reason": "needs-accessors"
+    },
+    "Common/Core/vtkOutputWindow.h": {
+      "note": "Settable state the generator skips: PromptUser, ShowWindow",
+      "reason": "needs-accessors"
+    },
+    "Common/Core/vtkOverrideAttribute.h": {
+      "note": "Settable state the generator skips: Name, Value, Next",
+      "reason": "needs-accessors"
+    },
+    "Common/Core/vtkOverrideInformation.h": {
+      "note": "Settable state the generator skips: ObjectFactory, OverrideAttributes",
+      "reason": "needs-accessors"
+    },
+    "Common/Core/vtkRandomPool.h": {
+      "note": "Settable state the generator skips: TotalSize, Pool",
+      "reason": "needs-accessors"
+    },
+    "Common/Core/vtkRange.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkRangeIterableTraits.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkReferenceCount.h": {
+      "reason": "is-redundant"
+    },
+    "Common/Core/vtkSMPThreadLocal.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkSMPThreadLocalObject.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkSMPTools.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkSOADataArrayTemplate.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkScaledSOADataArrayTemplate.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkSerializer.h": {
+      "reason": "serialization-infrastructure"
+    },
+    "Common/Core/vtkSetGet.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkSmartPointer.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkSmartPointerBase.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkSortDataArray.h": {
+      "reason": "is-redundant"
+    },
+    "Common/Core/vtkSparseArray.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkStdFunctionArray.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkStdString.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkStridedArray.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkStridedImplicitBackend.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkStringFormatter.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkStringOutputWindow.h": {
+      "note": "vtkOutputWindow is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/Core/vtkStringScanner.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkStringToken.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkStructuredPointArray.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkStructuredPointBackend.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkSystemIncludes.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkTemplateAliasMacro.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkTestDataArray.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkThreadedCallbackQueue.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkThreadedTaskQueue.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkTimePointUtility.h": {
+      "reason": "is-redundant"
+    },
+    "Common/Core/vtkTimeStamp.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkType.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkTypeList.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkTypeName.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkTypeTraits.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkTypedArray.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkValueFromString.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkVariant.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkVariantCast.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkVariantCreate.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkVariantExtract.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkVariantInlineOperators.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkVariantSerDesHelper.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkVersion.h": {
+      "reason": "is-redundant"
+    },
+    "Common/Core/vtkVoidArray.h": {
+      "reason": "deprecated"
+    },
+    "Common/Core/vtkWeakPointer.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkWeakPointerBase.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkWeakPtr.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkWin32Header.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkWindows.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkWrappingHints.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Core/vtkXMLFileOutputWindow.h": {
+      "note": "vtkFileOutputWindow is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkAMRBox.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkAMRMetaData.h": {
+      "note": "Settable state the generator skips: NumBlocks",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkAMRUtilities.h": {
+      "reason": "is-redundant"
+    },
+    "Common/DataModel/vtkAbstractCellLocator.h": {
+      "note": "vtkLocator is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkAbstractElectronicData.h": {
+      "note": "Settable state the generator skips: Padding",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkAbstractPointLocator.h": {
+      "note": "Settable state the generator skips: NumberOfBuckets",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkAdjacentVertexIterator.h": {
+      "note": "Settable state the generator skips: Graph, Vertex",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkAngularPeriodicDataArray.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkAnimationScene.h": {
+      "note": "Generated code calls the missing method GetCue()",
+      "reason": "generator-limitation"
+    },
+    "Common/DataModel/vtkAnnotationLayers.h": {
+      "note": "Settable state the generator skips: Annotation",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkArrayData.h": {
+      "note": "Settable state the generator skips: Array",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkArrayListTemplate.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkAtom.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkBSPCuts.h": {
+      "note": "Settable state the generator skips: NumberOfCuts",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkBSPIntersections.h": {
+      "note": "Settable state the generator skips: NumberOfRegions",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkBezierCurve.h": {
+      "note": "vtkHigherOrderCurve is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkBezierHexahedron.h": {
+      "note": "Settable state the generator skips: EdgeCell, FaceCell",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkBezierInterpolation.h": {
+      "note": "vtkHigherOrderInterpolation is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkBezierQuadrilateral.h": {
+      "note": "Settable state the generator skips: EdgeCell",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkBezierTetra.h": {
+      "note": "Settable state the generator skips: EdgeCell, FaceCell",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkBezierTriangle.h": {
+      "note": "Settable state the generator skips: EdgeCell",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkBezierWedge.h": {
+      "note": "Settable state the generator skips: EdgeCell",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkBiQuadraticQuad.h": {
+      "note": "Settable state the generator skips: Edge",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkBiQuadraticQuadraticHexahedron.h": {
+      "note": "Settable state the generator skips: Edge, Face",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkBiQuadraticQuadraticWedge.h": {
+      "note": "Settable state the generator skips: Edge, Face",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkBiQuadraticTriangle.h": {
+      "note": "Settable state the generator skips: Edge, Face",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkBond.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkBoundingBox.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkCell.h": {
+      "note": "Generated code does not compile",
+      "reason": "generator-limitation"
+    },
+    "Common/DataModel/vtkCell3D.h": {
+      "note": "vtkCell is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkCellArrayIterator.h": {
+      "note": "Settable state the generator skips: CellArray, CurrentCellId",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkCellGridBoundsQuery.h": {
+      "note": "Bounds is the query result, accumulated while vtkCellGrid runs the query",
+      "reason": "is-internal"
+    },
+    "Common/DataModel/vtkCellGridCopyQuery.h": {
+      "note": "Settable state the generator skips: CellAttributeIds, ArrayMap, AttributeMap",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkCellGridEvaluator.h": {
+      "note": "Settable state the generator skips: InputPoints, ClassifierCellTypes, ClassifierCellOffsets, ClassifierPointIDs, ClassifierCellIndices, ClassifierPointParameters, PhasesToPerform",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkCellGridQuery.h": {
+      "note": "Settable state the generator skips: Pass",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkCellGridRangeQuery.h": {
+      "note": "vtkCellGridQuery is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkCellGridResponder.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkCellGridSidesQuery.h": {
+      "note": "Settable state the generator skips: Sides",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkCellLocator.h": {
+      "note": "vtkAbstractCellLocator is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkCellLocatorStrategy.h": {
+      "reason": "deprecated"
+    },
+    "Common/DataModel/vtkCellStatus.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkCellType.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkCellTypeSides.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkCellTypeTraits.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkCellTypeUtilities.h": {
+      "reason": "is-redundant"
+    },
+    "Common/DataModel/vtkCellTypes.h": {
+      "note": "Settable state the generator skips: CellTypes",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkClosestNPointsStrategy.h": {
+      "reason": "deprecated"
+    },
+    "Common/DataModel/vtkClosestPointStrategy.h": {
+      "reason": "deprecated"
+    },
+    "Common/DataModel/vtkColor.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkCommonDataModelPCH.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkCompositeDataIterator.h": {
+      "note": "Settable state the generator skips: Reverse",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkCompositeDataSetNodeReference.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkCompositeDataSetRange.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkConvexPointSet.h": {
+      "note": "Settable state the generator skips: ParametricCoords",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkCubicLine.h": {
+      "note": "vtkNonLinearCell is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkDataAssembly.h": {
+      "note": "Settable state the generator skips: NodeName",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkDataAssemblyUtilities.h": {
+      "reason": "is-redundant"
+    },
+    "Common/DataModel/vtkDataObjectImplicitBackendInterface.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkDataObjectSummary.h": {
+      "note": "Settable state the generator skips: NumberOfElements",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkDataObjectTreeInternals.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkDataObjectTreeIterator.h": {
+      "reason": "is-internal"
+    },
+    "Common/DataModel/vtkDataObjectTreeRange.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkDataObjectTypes.h": {
+      "reason": "is-redundant"
+    },
+    "Common/DataModel/vtkDataSetAttributesFieldList.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkDataSetCellIterator.h": {
+      "reason": "is-internal"
+    },
+    "Common/DataModel/vtkEdgeTable.h": {
+      "note": "Settable state the generator skips: NumberOfEdges",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkEmptyCell.h": {
+      "note": "vtkCell is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkExtractStructuredGridHelper.h": {
+      "note": "Settable state the generator skips: OutputWholeExtent",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkGenericAdaptorCell.h": {
+      "note": "Abstract cell adaptor created by a generic dataset; its state is read-only",
+      "reason": "is-internal"
+    },
+    "Common/DataModel/vtkGenericAttributeCollection.h": {
+      "note": "Settable state the generator skips: ActiveAttribute, ActiveComponent, NumberOfAttributesToInterpolate, AttributesToInterpolate",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkGenericCell.h": {
+      "note": "vtkCell is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkGenericDataSet.h": {
+      "note": "Settable state the generator skips: Attributes",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkGenericInterpolatedVelocityField.h": {
+      "note": "Settable state the generator skips: DataSet, CacheHit, CacheMiss, VectorsSelection, LastDataSet",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkHexagonalPrism.h": {
+      "note": "vtkCell3D is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkHexahedron.h": {
+      "note": "vtkCell3D is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkHigherOrderCurve.h": {
+      "note": "Settable state the generator skips: Order",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkHigherOrderHexahedron.h": {
+      "note": "Settable state the generator skips: UniformOrderFromNumPoints, Order",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkHigherOrderQuadrilateral.h": {
+      "note": "Settable state the generator skips: UniformOrderFromNumPoints, Order",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkHigherOrderTetra.h": {
+      "note": "Settable state the generator skips: Order",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkHigherOrderTriangle.h": {
+      "note": "Settable state the generator skips: Face, Order",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkHigherOrderWedge.h": {
+      "note": "Settable state the generator skips: UniformOrderFromNumPoints, Order",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkHyperTree.h": {
+      "note": "vtkWrapSerDes cannot handle the Scales property",
+      "reason": "generator-limitation"
+    },
+    "Common/DataModel/vtkHyperTreeGrid.h": {
+      "note": "Settable state the generator skips: NumberOfChildren, FixedCoordinates, Tree, PureMask",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkHyperTreeGridEntry.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkHyperTreeGridGeometryEntry.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkHyperTreeGridGeometryLevelEntry.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkHyperTreeGridGeometryUnlimitedEntry.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkHyperTreeGridGeometryUnlimitedLevelEntry.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkHyperTreeGridLevelEntry.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkHyperTreeGridNonOrientedCursor.h": {
+      "note": "Settable state the generator skips: Grid, Tree, GlobalIndexStart, GlobalIndexFromLocal, Mask, Level",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkHyperTreeGridNonOrientedGeometryCursor.h": {
+      "note": "Settable state the generator skips: Tree, GlobalIndexStart, GlobalIndexFromLocal, Mask, Level",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkHyperTreeGridNonOrientedMooreSuperCursor.h": {
+      "reason": "is-internal"
+    },
+    "Common/DataModel/vtkHyperTreeGridNonOrientedMooreSuperCursorLight.h": {
+      "reason": "is-internal"
+    },
+    "Common/DataModel/vtkHyperTreeGridNonOrientedSuperCursor.h": {
+      "note": "Settable state the generator skips: Grid, GlobalIndexStart, GlobalIndexFromLocal, Mask, NumberOfCursors, IndiceCentralCursor",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkHyperTreeGridNonOrientedSuperCursorLight.h": {
+      "note": "Settable state the generator skips: Grid, GlobalIndexStart, GlobalIndexFromLocal, Mask, NumberOfCursors",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkHyperTreeGridNonOrientedUnlimitedGeometryCursor.h": {
+      "note": "Settable state the generator skips: Tree, GlobalIndexStart, GlobalIndexFromLocal, Mask, Level",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkHyperTreeGridNonOrientedUnlimitedMooreSuperCursor.h": {
+      "reason": "is-internal"
+    },
+    "Common/DataModel/vtkHyperTreeGridNonOrientedUnlimitedSuperCursor.h": {
+      "note": "Settable state the generator skips: Grid, GlobalIndexStart, GlobalIndexFromLocal, Mask, NumberOfCursors",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkHyperTreeGridNonOrientedVonNeumannSuperCursor.h": {
+      "reason": "is-internal"
+    },
+    "Common/DataModel/vtkHyperTreeGridNonOrientedVonNeumannSuperCursorLight.h": {
+      "reason": "is-internal"
+    },
+    "Common/DataModel/vtkHyperTreeGridOrientedCursor.h": {
+      "note": "Settable state the generator skips: Grid, Tree, GlobalIndexStart, GlobalIndexFromLocal, Mask, Level",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkHyperTreeGridOrientedGeometryCursor.h": {
+      "note": "Settable state the generator skips: Tree, GlobalIndexStart, GlobalIndexFromLocal, Mask, Level",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkHyperTreeGridScales.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkHyperTreeGridTools.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkImageIterator.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkImageTransform.h": {
+      "reason": "is-redundant"
+    },
+    "Common/DataModel/vtkImplicitBoolean.h": {
+      "note": "Settable state the generator skips: Function",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkImplicitSum.h": {
+      "note": "Settable state the generator skips: Function",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkInEdgeIterator.h": {
+      "note": "Settable state the generator skips: Graph, Vertex",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkIncrementalOctreeNode.h": {
+      "note": "Settable state the generator skips: NumberOfPoints, PointIdSet, MinBounds, MaxBounds",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkIncrementalOctreePointLocator.h": {
+      "note": "Settable state the generator skips: LocatorPoints, NumberOfNodes",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkIncrementalPointLocator.h": {
+      "note": "vtkAbstractPointLocator is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkInformationQuadratureSchemeDefinitionVectorKey.h": {
+      "reason": "is-internal"
+    },
+    "Common/DataModel/vtkIntersectionCounter.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkIterativeClosestPointTransform.h": {
+      "note": "Settable state the generator skips: NumberOfIterations, MeanDistance, LandmarkTransform",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkJumpAndWalkCellLocator.h": {
+      "note": "vtkAbstractCellLocator is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkKdNode.h": {
+      "note": "Settable state the generator skips: Bounds, DataBounds",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkKdTree.h": {
+      "note": "Settable state the generator skips: NewBounds, NumberOfRegions",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkKdTreePointLocator.h": {
+      "note": "vtkAbstractPointLocator is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkLabelMapLookup.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkLagrangeCurve.h": {
+      "note": "vtkHigherOrderCurve is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkLagrangeHexahedron.h": {
+      "note": "Settable state the generator skips: EdgeCell, FaceCell",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkLagrangeInterpolation.h": {
+      "note": "vtkHigherOrderInterpolation is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkLagrangeQuadrilateral.h": {
+      "note": "Settable state the generator skips: EdgeCell",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkLagrangeTetra.h": {
+      "note": "Settable state the generator skips: EdgeCell, FaceCell",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkLagrangeTriangle.h": {
+      "note": "Settable state the generator skips: EdgeCell",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkLagrangeWedge.h": {
+      "note": "Settable state the generator skips: EdgeCell",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkLine.h": {
+      "note": "vtkCell is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkLocator.h": {
+      "note": "Settable state the generator skips: Level, Tolerance, BuildTime",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkLocatorInterface.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkMappedUnstructuredGrid.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkMappedUnstructuredGridCellIterator.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkMarchingCellsClipCases.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkMarchingCellsContourCases.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkMarchingCubesPolygonCases.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkMarchingCubesTriangleCases.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkMarchingSquaresLineCases.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkMeanValueCoordinatesInterpolator.h": {
+      "reason": "is-redundant"
+    },
+    "Common/DataModel/vtkMergePoints.h": {
+      "note": "vtkPointLocator is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkMolecule.h": {
+      "note": "Settable state the generator skips: AtomAtomicNumber, AtomPosition, BondOrder, LatticeOrigin, AtomGhostArray, BondGhostArray",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkMutableDirectedGraph.h": {
+      "note": "Settable state the generator skips: Vertex, Edges",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkMutableUndirectedGraph.h": {
+      "note": "Settable state the generator skips: Vertex, Edges",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkNonLinearCell.h": {
+      "note": "vtkCell is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkNonLinearCell3D.h": {
+      "note": "vtkNonLinearCell is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkNonMergingPointLocator.h": {
+      "note": "vtkPointLocator is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkOctreePointLocator.h": {
+      "note": "Settable state the generator skips: NumberOfLeafNodes",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkOctreePointLocatorNode.h": {
+      "note": "Settable state the generator skips: Bounds, DataBounds, MinBounds, MaxBounds, MinDataBounds, MaxDataBounds, ID, MinID",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkOrderedTriangulator.h": {
+      "note": "Settable state the generator skips: NumberOfPoints, Triangles",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkOutEdgeIterator.h": {
+      "note": "Settable state the generator skips: Graph, Vertex",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkOverlappingAMR.h": {
+      "note": "Settable state the generator skips: Origin, Spacing, RefinementRatio",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkOverlappingAMRMetaData.h": {
+      "note": "Settable state the generator skips: Origin, Spacing, AMRBlockSourceIndex, RefinementRatio",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkPentagonalPrism.h": {
+      "note": "vtkCell3D is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkPeriodicDataArray.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkPixel.h": {
+      "note": "vtkCell is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkPixelExtent.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkPixelTransfer.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkPlanes.h": {
+      "note": "Settable state the generator skips: FrustumPlanes, Bounds, Plane",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkPlanesIntersection.h": {
+      "note": "Settable state the generator skips: RegionVertices",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkPointLocator.h": {
+      "note": "Settable state the generator skips: Points",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkPointSetCellIterator.h": {
+      "reason": "is-internal"
+    },
+    "Common/DataModel/vtkPolyDataInternals.h": {
+      "reason": "is-internal"
+    },
+    "Common/DataModel/vtkPolyLine.h": {
+      "note": "vtkCell is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkPolyVertex.h": {
+      "note": "vtkCell is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkPolyhedron.h": {
+      "note": "vtkCell3D is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkPolyhedronContour.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkPyramid.h": {
+      "note": "vtkCell3D is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkQuad.h": {
+      "note": "vtkCell is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkQuadraticEdge.h": {
+      "note": "vtkNonLinearCell is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkQuadraticHexahedron.h": {
+      "note": "Settable state the generator skips: Edge, Face",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkQuadraticLinearQuad.h": {
+      "note": "Settable state the generator skips: Edge",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkQuadraticLinearWedge.h": {
+      "note": "Settable state the generator skips: Edge, Face",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkQuadraticPolygon.h": {
+      "note": "Settable state the generator skips: Edge",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkQuadraticPyramid.h": {
+      "note": "Settable state the generator skips: Edge, Face",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkQuadraticQuad.h": {
+      "note": "Settable state the generator skips: Edge",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkQuadraticTetra.h": {
+      "note": "Settable state the generator skips: Edge, Face",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkQuadraticTriangle.h": {
+      "note": "Settable state the generator skips: Edge, Face",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkQuadraticWedge.h": {
+      "note": "Settable state the generator skips: Edge, Face",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkQuadratureSchemeDefinition.h": {
+      "note": "Settable state the generator skips: CellType, QuadratureKey, NumberOfNodes, NumberOfQuadraturePoints, Dimension, ShapeFunctionWeights, ShapeFunctionDerivativeWeights, QuadratureWeights",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkRect.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkReebGraph.h": {
+      "note": "vtkMutableDirectedGraph is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkSelectionNode.h": {
+      "note": "Settable state the generator skips: Properties",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkSimpleCellTessellator.h": {
+      "note": "Settable state the generator skips: GenericCell, SubdivisionLevels",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkSortFieldData.h": {
+      "reason": "is-redundant"
+    },
+    "Common/DataModel/vtkSpheres.h": {
+      "note": "Settable state the generator skips: Sphere",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkStaticCellLinksTemplate.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkStaticCellLocator.h": {
+      "note": "vtkAbstractCellLocator is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkStaticEdgeLocatorTemplate.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkStaticElementLocator.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkStaticFaceHashLinksTemplate.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkStaticPointLocator.h": {
+      "note": "Settable state the generator skips: Static",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkStaticPointLocator2D.h": {
+      "note": "Settable state the generator skips: Static",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkStaticPointLocator2DPrivate.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkStaticPointLocatorPrivate.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkStructuredExtent.h": {
+      "reason": "is-redundant"
+    },
+    "Common/DataModel/vtkTetra.h": {
+      "note": "vtkCell3D is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkTreeBFSIterator.h": {
+      "reason": "is-internal"
+    },
+    "Common/DataModel/vtkTreeDFSIterator.h": {
+      "reason": "is-internal"
+    },
+    "Common/DataModel/vtkTriQuadraticHexahedron.h": {
+      "note": "Settable state the generator skips: Edge, Face",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkTriQuadraticPyramid.h": {
+      "note": "Settable state the generator skips: Edge",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkTriangle.h": {
+      "note": "vtkCell is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkTriangleStrip.h": {
+      "note": "vtkCell is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkUniformGridAMRIterator.h": {
+      "reason": "is-internal"
+    },
+    "Common/DataModel/vtkUniformHyperTreeGrid.h": {
+      "note": "Settable state the generator skips: FixedCoordinates",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkUnstructuredGridCellIterator.h": {
+      "reason": "is-internal"
+    },
+    "Common/DataModel/vtkUnstructuredGridSideMap.h": {
+      "note": "Settable state the generator skips: Authored, NumberOfSides, NumberOfHalfSides, SideCells, CellSideOffsets, HalfSideToSide, SideOffsets",
+      "reason": "needs-accessors"
+    },
+    "Common/DataModel/vtkUnstructuredGridSides.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkVector.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/DataModel/vtkVertex.h": {
+      "note": "vtkCell is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkVoxel.h": {
+      "note": "vtkCell3D is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkWedge.h": {
+      "note": "vtkCell3D is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/DataModel/vtkXMLDataElement.h": {
+      "note": "Settable state the generator skips: CharacterData, NumberOfAttributes",
+      "reason": "needs-accessors"
+    },
+    "Common/ExecutionModel/vtkCommonExecutionModelPCH.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/ExecutionModel/vtkEndFor.h": {
+      "note": "Settable state the generator skips: Aggregator",
+      "reason": "needs-accessors"
+    },
+    "Common/ExecutionModel/vtkEnsembleSource.h": {
+      "note": "Settable state the generator skips: Member, MetaData",
+      "reason": "needs-accessors"
+    },
+    "Common/ExecutionModel/vtkExtentRCBPartitioner.h": {
+      "note": "Settable state the generator skips: NumberOfPartitions, GlobalExtent, NumExtents",
+      "reason": "needs-accessors"
+    },
+    "Common/ExecutionModel/vtkExtentTranslator.h": {
+      "note": "Settable state the generator skips: SplitMode, SplitPath",
+      "reason": "needs-accessors"
+    },
+    "Common/ExecutionModel/vtkFilteringInformationKeyManager.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/ExecutionModel/vtkForEach.h": {
+      "note": "Settable state the generator skips: Range",
+      "reason": "needs-accessors"
+    },
+    "Common/ExecutionModel/vtkImageProgressIterator.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/ExecutionModel/vtkInformationDataObjectMetaDataKey.h": {
+      "reason": "is-internal"
+    },
+    "Common/ExecutionModel/vtkInformationExecutivePortKey.h": {
+      "reason": "is-internal"
+    },
+    "Common/ExecutionModel/vtkInformationExecutivePortVectorKey.h": {
+      "reason": "is-internal"
+    },
+    "Common/ExecutionModel/vtkInformationIntegerRequestKey.h": {
+      "reason": "is-internal"
+    },
+    "Common/ExecutionModel/vtkProgressObserver.h": {
+      "note": "Settable state the generator skips: Progress",
+      "reason": "needs-accessors"
+    },
+    "Common/ExecutionModel/vtkSMPProgressObserver.h": {
+      "note": "vtkProgressObserver is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/ExecutionModel/vtkSimpleScalarTree.h": {
+      "note": "Settable state the generator skips: Level",
+      "reason": "needs-accessors"
+    },
+    "Common/ExecutionModel/vtkSphereTree.h": {
+      "note": "Settable state the generator skips: NumberOfLevels",
+      "reason": "needs-accessors"
+    },
+    "Common/ExecutionModel/vtkTemporalAlgorithm.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Math/vtkAmoebaMinimizer.h": {
+      "note": "Settable state the generator skips: ParameterValue, ParameterScale, NumberOfParameters, Iterations, FunctionEvaluations",
+      "reason": "needs-accessors"
+    },
+    "Common/Math/vtkPolynomialSolversUnivariate.h": {
+      "reason": "is-redundant"
+    },
+    "Common/Math/vtkQuaternion.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Math/vtkReservoirSampler.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Math/vtkTuple.h": {
+      "reason": "not-vtk-object"
+    },
+    "Common/Transforms/vtkCylindricalTransform.h": {
+      "note": "vtkWarpTransform is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/Transforms/vtkSphericalTransform.h": {
+      "note": "vtkWarpTransform is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/Transforms/vtkThinPlateSplineTransform.h": {
+      "note": "vtkWarpTransform is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Common/Transforms/vtkWarpTransform.h": {
+      "note": "Settable state the generator skips: InverseFlag",
+      "reason": "needs-accessors"
+    },
+    "Filters/Core/vtkFiltersCorePCH.h": {
+      "reason": "not-vtk-object"
+    },
+    "Filters/Core/vtkHyperTreeGridProbeFilterUtilities.h": {
+      "reason": "not-vtk-object"
+    },
+    "Filters/Core/vtkSurfaceNets3DNonManifoldCases.h": {
+      "reason": "not-vtk-object"
+    },
+    "Filters/Core/vtkVoronoi2D.h": {
+      "reason": "deprecated"
+    },
+    "Filters/Meshing/vtkAnnularBinIterator.h": {
+      "reason": "not-vtk-object"
+    },
+    "Filters/Meshing/vtkShellBinIterator.h": {
+      "reason": "not-vtk-object"
+    },
+    "Filters/Meshing/vtkVoronoiCore.h": {
+      "reason": "not-vtk-object"
+    },
+    "Filters/Meshing/vtkVoronoiCore2D.h": {
+      "reason": "not-vtk-object"
+    },
+    "Filters/Meshing/vtkVoronoiCore3D.h": {
+      "reason": "not-vtk-object"
+    },
+    "Filters/Meshing/vtkVoronoiHull.h": {
+      "reason": "not-vtk-object"
+    },
+    "Filters/Meshing/vtkVoronoiTile.h": {
+      "reason": "not-vtk-object"
+    },
+    "IO/XML/vtkXMLOffsetsManager.h": {
+      "reason": "not-vtk-object"
+    },
+    "IO/XML/vtkXMLPHyperTreeGridReader.h": {
+      "reason": "deprecated"
+    },
+    "IO/XML/vtkXMLReaderVersion.h": {
+      "reason": "not-vtk-object"
+    },
+    "IO/XML/vtkXMLWriterC.h": {
+      "reason": "not-vtk-object"
+    },
+    "Imaging/Color/vtkImageQuantizeRGBToIndex.h": {
+      "note": "Settable state the generator skips: LookupTable, InputType",
+      "reason": "needs-accessors"
+    },
+    "Imaging/Core/vtkImageBSplineCoefficients.h": {
+      "note": "Settable state the generator skips: BorderMode",
+      "reason": "needs-accessors"
+    },
+    "Imaging/Core/vtkImageBSplineInternals.h": {
+      "reason": "not-vtk-object"
+    },
+    "Imaging/Core/vtkImageBlend.h": {
+      "note": "Settable state the generator skips: Opacity, StencilConnection, StencilData",
+      "reason": "needs-accessors"
+    },
+    "Imaging/Core/vtkImageChangeInformation.h": {
+      "note": "Settable state the generator skips: InformationInputData, OutputDirection",
+      "reason": "needs-accessors"
+    },
+    "Imaging/Core/vtkImageClip.h": {
+      "note": "Settable state the generator skips: OutputWholeExtent",
+      "reason": "needs-accessors"
+    },
+    "Imaging/Core/vtkImageDecomposeFilter.h": {
+      "note": "vtkImageIterateFilter is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Imaging/Core/vtkImageDifference.h": {
+      "note": "Settable state the generator skips: ImageConnection, ImageData, Error, ThresholdedError",
+      "reason": "needs-accessors"
+    },
+    "Imaging/Core/vtkImageExtractComponents.h": {
+      "note": "Settable state the generator skips: NumberOfComponents (restoring the three Components always sets it to 3)",
+      "reason": "needs-accessors"
+    },
+    "Imaging/Core/vtkImageIterateFilter.h": {
+      "note": "Settable state the generator skips: Iteration, NumberOfIterations",
+      "reason": "needs-accessors"
+    },
+    "Imaging/Core/vtkImageMask.h": {
+      "note": "Settable state the generator skips: MaskedOutputValue, MaskedOutputValueLength, ImageInputData, MaskInputData, Input1Data, Input2Data",
+      "reason": "needs-accessors"
+    },
+    "Imaging/Core/vtkImagePointDataIterator.h": {
+      "reason": "not-vtk-object"
+    },
+    "Imaging/Core/vtkImagePointIterator.h": {
+      "reason": "not-vtk-object"
+    },
+    "Imaging/Core/vtkImageResample.h": {
+      "note": "Settable state the generator skips: AxisOutputSpacing, AxisMagnificationFactor",
+      "reason": "needs-accessors"
+    },
+    "Imaging/Core/vtkImageSSIM.h": {
+      "note": "Settable state the generator skips: ImageConnection, ImageData, InputRange",
+      "reason": "needs-accessors"
+    },
+    "Imaging/Core/vtkImageStencilIterator.h": {
+      "reason": "not-vtk-object"
+    },
+    "Imaging/Core/vtkImageThreshold.h": {
+      "reason": "deprecated"
+    },
+    "Imaging/Core/vtkInterpolationMath.h": {
+      "reason": "not-vtk-object"
+    },
+    "Interaction/Widgets/vtkAbstractPolygonalHandleRepresentation3D.h": {
+      "note": "Settable state the generator skips: LabelTextScale, LabelTextActor, UniformScale",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkAbstractSplineRepresentation.h": {
+      "note": "vtkCurveRepresentation is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Interaction/Widgets/vtkAngleRepresentation2D.h": {
+      "note": "Settable state the generator skips: Ray1, Ray2, Arc",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkAngleRepresentation3D.h": {
+      "note": "Settable state the generator skips: Angle, Ray1, Ray2, Arc, TextActor, TextActorScale",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkBiDimensionalRepresentation2D.h": {
+      "note": "Settable state the generator skips: LineProperty, SelectedLineProperty, TextProperty",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkBoundedPlanePointPlacer.h": {
+      "note": "Generated code calls the missing method GetNumberOfBoundingPlanes()",
+      "reason": "generator-limitation"
+    },
+    "Interaction/Widgets/vtkBoxWidget.h": {
+      "note": "vtkWrapSerDes cannot handle the Transform property",
+      "reason": "generator-limitation"
+    },
+    "Interaction/Widgets/vtkBrokenLineWidget.h": {
+      "note": "Settable state the generator skips: PlaneSource, HandlePosition",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkCameraHandleSource.h": {
+      "note": "Settable state the generator skips: Camera",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkCameraRepresentation.h": {
+      "note": "Settable state the generator skips: Property",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkCellCentersPointPlacer.h": {
+      "note": "Settable state the generator skips: Prop, CellPicker",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkClosedSurfacePointPlacer.h": {
+      "note": "Generated code calls the missing method GetNumberOfBoundingPlanes()",
+      "reason": "generator-limitation"
+    },
+    "Interaction/Widgets/vtkConstrainedPointHandleRepresentation.h": {
+      "note": "Generated code calls the missing method GetNumberOfBoundingPlanes()",
+      "reason": "generator-limitation"
+    },
+    "Interaction/Widgets/vtkCurveRepresentation.h": {
+      "note": "Settable state the generator skips: PlaneSource, HandleProperty, SelectedHandleProperty, LineProperty, SelectedLineProperty, HandlePosition, Bounds, LineColor",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkDijkstraImageContourLineInterpolator.h": {
+      "note": "Settable state the generator skips: DijkstraImageGeodesicPath",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkEvent.h": {
+      "note": "Generated code does not compile",
+      "reason": "generator-limitation"
+    },
+    "Interaction/Widgets/vtkFixedSizeHandleRepresentation3D.h": {
+      "note": "Settable state the generator skips: SphereSource",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkImageOrthoPlanes.h": {
+      "note": "Settable state the generator skips: Plane, Transform",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkImagePlaneWidget.h": {
+      "note": "Settable state the generator skips: Texture, Picker, CurrentCursorPosition, CurrentImageValue, ResliceAxes, Reslice",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkImageTracerWidget.h": {
+      "note": "Settable state the generator skips: ViewProp, HandlePosition, NumberOfHandles",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkImplicitImageRepresentation.h": {
+      "note": "Settable state the generator skips: Reslice",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkImplicitPlaneWidget.h": {
+      "note": "Settable state the generator skips: Plane, NormalProperty, SelectedNormalProperty, PlaneProperty, SelectedPlaneProperty, OutlineProperty, SelectedOutlineProperty, EdgesProperty",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkLineWidget.h": {
+      "note": "Settable state the generator skips: HandleProperty, SelectedHandleProperty, LineProperty, SelectedLineProperty",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkMeasurementCubeHandleRepresentation3D.h": {
+      "note": "Settable state the generator skips: LabelText",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkOrientedGlyphContourRepresentation.h": {
+      "note": "Settable state the generator skips: Property, ActiveProperty, LinesProperty, LineColor",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkOrientedGlyphFocalPlaneContourRepresentation.h": {
+      "note": "Settable state the generator skips: Property, ActiveProperty, LinesProperty",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkOrientedPolygonalHandleRepresentation3D.h": {
+      "note": "vtkAbstractPolygonalHandleRepresentation3D is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Interaction/Widgets/vtkPlaneWidget.h": {
+      "note": "Settable state the generator skips: HandleProperty, SelectedHandleProperty, SelectedPlaneProperty",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkPlaybackRepresentation.h": {
+      "note": "Settable state the generator skips: Property",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkPointWidget.h": {
+      "note": "Settable state the generator skips: Property, SelectedProperty",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkPolyDataPointPlacer.h": {
+      "note": "Settable state the generator skips: Prop, PropPicker",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkPolygonalHandleRepresentation3D.h": {
+      "note": "vtkAbstractPolygonalHandleRepresentation3D is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Interaction/Widgets/vtkPolygonalSurfacePointPlacer.h": {
+      "note": "Settable state the generator skips: Prop, CellPicker",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkProp3DButtonRepresentation.h": {
+      "note": "Settable state the generator skips: ButtonProp",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkResliceCursorPicker.h": {
+      "note": "Settable state the generator skips: PickedAxis1, PickedAxis2, PickedCenter, TransformMatrix",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkSliderRepresentation2D.h": {
+      "note": "Settable state the generator skips: Point1Coordinate, Point2Coordinate, SliderProperty, TubeProperty, CapProperty, SelectedProperty, LabelProperty, TitleProperty",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkSliderRepresentation3D.h": {
+      "note": "Settable state the generator skips: Point1Coordinate, Point1InWorldCoordinates, Point2Coordinate, Point2InWorldCoordinates, SliderProperty, TubeProperty, CapProperty, SelectedProperty",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkSphereWidget.h": {
+      "note": "Settable state the generator skips: HandlePosition, SphereProperty, SelectedSphereProperty, HandleProperty, SelectedHandleProperty",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkSplineWidget.h": {
+      "note": "Settable state the generator skips: PlaneSource, HandlePosition",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkTerrainContourLineInterpolator.h": {
+      "note": "Settable state the generator skips: Projector",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkTerrainDataPointPlacer.h": {
+      "note": "Settable state the generator skips: Prop, PropPicker",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkTexturedButtonRepresentation.h": {
+      "note": "Settable state the generator skips: ButtonGeometryConnection, ButtonTexture",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkTexturedButtonRepresentation2D.h": {
+      "note": "Settable state the generator skips: ButtonTexture, Balloon",
+      "reason": "needs-accessors"
+    },
+    "Interaction/Widgets/vtkWidgetEventTranslator.h": {
+      "note": "Settable state the generator skips: Translation",
+      "reason": "needs-accessors"
+    },
+    "Rendering/Annotation/vtkScalarBarActorInternal.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/Context2D/vtkAbstractContextBufferId.h": {
+      "note": "Settable state the generator skips: Values",
+      "reason": "needs-accessors"
+    },
+    "Rendering/Context2D/vtkContext2D.h": {
+      "note": "Settable state the generator skips: Device",
+      "reason": "needs-accessors"
+    },
+    "Rendering/Context2D/vtkContextDevice2D.h": {
+      "note": "vtkWrapSerDes cannot handle the Matrix property",
+      "reason": "generator-limitation"
+    },
+    "Rendering/Context2D/vtkContextDevice3D.h": {
+      "note": "vtkWrapSerDes cannot handle the Matrix property",
+      "reason": "generator-limitation"
+    },
+    "Rendering/Context2D/vtkContextKeyEvent.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/Context2D/vtkContextMouseEvent.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/Context2D/vtkContextScenePrivate.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/Context2D/vtkMarkerUtilities.h": {
+      "reason": "is-redundant"
+    },
+    "Rendering/ContextOpenGL2/vtkOpenGLContextBufferId.h": {
+      "note": "Object factory override of vtkAbstractContextBufferId; marshal both together",
+      "reason": "blocked-by-superclass"
+    },
+    "Rendering/ContextOpenGL2/vtkOpenGLContextDevice2D.h": {
+      "note": "vtkWrapSerDes cannot handle the Matrix property",
+      "reason": "generator-limitation"
+    },
+    "Rendering/ContextOpenGL2/vtkOpenGLContextDevice2DPrivate.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/ContextOpenGL2/vtkOpenGLContextDevice3D.h": {
+      "note": "vtkWrapSerDes cannot handle the Matrix property",
+      "reason": "generator-limitation"
+    },
+    "Rendering/ContextOpenGL2/vtkOpenGLContextDeviceBufferObjectBuilder.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/Core/vtkAbstractHyperTreeGridMapper.h": {
+      "note": "Settable state the generator skips: Scale, ViewportSize",
+      "reason": "needs-accessors"
+    },
+    "Rendering/Core/vtkAbstractRenderDevice.h": {
+      "note": "Settable state the generator skips: RequestedGLVersion",
+      "reason": "needs-accessors"
+    },
+    "Rendering/Core/vtkCIEDE2000.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/Core/vtkCompositeCellGridMapper.h": {
+      "note": "Settable state the generator skips: ProcessIdAttributeName, CompositeIdAttributeName, PointIdAttributeName, CellIdAttributeName, ProcessIdArrayName, CompositeIdArrayName, PointIdArrayName, CellIdArrayName",
+      "reason": "needs-accessors"
+    },
+    "Rendering/Core/vtkCompositeDataDisplayAttributesLegacy.h": {
+      "reason": "deprecated"
+    },
+    "Rendering/Core/vtkCompositePolyDataMapperDelegator.h": {
+      "note": "Settable state the generator skips: Delegate, Marked, Parent",
+      "reason": "needs-accessors"
+    },
+    "Rendering/Core/vtkGPUInfoListArray.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/Core/vtkGraphicsFactory.h": {
+      "reason": "is-redundant"
+    },
+    "Rendering/Core/vtkHierarchicalPolyDataMapper.h": {
+      "reason": "deprecated"
+    },
+    "Rendering/Core/vtkLabeledDatatypeDefinitions.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/Core/vtkNoise200x200.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/Core/vtkPythagoreanQuadruples.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/Core/vtkRayCastStructures.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/Core/vtkRenderState.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/Core/vtkRenderWidget.h": {
+      "note": "Settable state the generator skips: Position, Size",
+      "reason": "needs-accessors"
+    },
+    "Rendering/Core/vtkRenderingCoreEnums.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/Core/vtkRenderingCorePCH.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/Core/vtkStateStorage.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/Core/vtkTDxInteractorStyleCamera.h": {
+      "reason": "is-internal"
+    },
+    "Rendering/Core/vtkTDxMotionEventInfo.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/FreeType/vtkFreeTypeToolsPrivate.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/GridAxes/vtkGridAxesHelper.h": {
+      "reason": "is-internal"
+    },
+    "Rendering/LICOpenGL2/vtkCompositeSurfaceLICMapperDelegator.h": {
+      "reason": "is-internal"
+    },
+    "Rendering/LICOpenGL2/vtkLICNoiseHelper.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/LICOpenGL2/vtkPainterCommunicator.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/LICOpenGL2/vtkSurfaceLICHelper.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/LICOpenGL2/vtkTextureIO.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/Label/vtkLabelHierarchyCompositeIterator.h": {
+      "reason": "is-internal"
+    },
+    "Rendering/Label/vtkLabelHierarchyIterator.h": {
+      "note": "Settable state the generator skips: Hierarchy, TraversedBounds",
+      "reason": "needs-accessors"
+    },
+    "Rendering/Label/vtkLabelHierarchyPrivate.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/OpenGL2/vtkCocoaGLView.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/OpenGL2/vtkDrawTexturedElements.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/OpenGL2/vtkDummyGPUInfoList.h": {
+      "note": "Object factory override of vtkGPUInfoList; marshal both together",
+      "reason": "blocked-by-superclass"
+    },
+    "Rendering/OpenGL2/vtkGLSLModCamera.h": {
+      "reason": "is-internal"
+    },
+    "Rendering/OpenGL2/vtkGLSLModCoincidentTopology.h": {
+      "reason": "is-internal"
+    },
+    "Rendering/OpenGL2/vtkGLSLModLight.h": {
+      "reason": "is-internal"
+    },
+    "Rendering/OpenGL2/vtkGLSLModPixelDebugger.h": {
+      "reason": "is-internal"
+    },
+    "Rendering/OpenGL2/vtkGLSLModifierBase.h": {
+      "note": "Settable state the generator skips: PrimitiveType",
+      "reason": "needs-accessors"
+    },
+    "Rendering/OpenGL2/vtkGLSLModifierFactory.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/OpenGL2/vtkGenericOpenGLRenderWindow.h": {
+      "note": "Settable state the generator skips: FrontLeftBuffer, FrontRightBuffer, BackLeftBuffer, BackRightBuffer, OwnContext, NextWindowId, NextWindowInfo, IsDirect, SupportsOpenGL, IsCurrent",
+      "reason": "needs-accessors"
+    },
+    "Rendering/OpenGL2/vtkOpenGLArrayTextureBufferAdapter.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/OpenGL2/vtkOpenGLBatchedPolyDataMapper.h": {
+      "note": "Settable state the generator skips: Parent",
+      "reason": "needs-accessors"
+    },
+    "Rendering/OpenGL2/vtkOpenGLCellToVTKCellMap.h": {
+      "note": "Settable state the generator skips: PrimitiveOffsets, StartOffset",
+      "reason": "needs-accessors"
+    },
+    "Rendering/OpenGL2/vtkOpenGLCompositePolyDataMapperDelegator.h": {
+      "note": "Object factory override of vtkCompositePolyDataMapperDelegator; marshal both together",
+      "reason": "blocked-by-superclass"
+    },
+    "Rendering/OpenGL2/vtkOpenGLFramebufferObject.h": {
+      "reason": "is-internal"
+    },
+    "Rendering/OpenGL2/vtkOpenGLGL2PSHelper.h": {
+      "note": "Settable state the generator skips: RenderWindow, ActiveState",
+      "reason": "needs-accessors"
+    },
+    "Rendering/OpenGL2/vtkOpenGLGlyph3DHelper.h": {
+      "note": "Settable state the generator skips: LODs, LODColoring",
+      "reason": "needs-accessors"
+    },
+    "Rendering/OpenGL2/vtkOpenGLHardwareSelector.h": {
+      "note": "Object factory override of vtkHardwareSelector; marshal both together",
+      "reason": "blocked-by-superclass"
+    },
+    "Rendering/OpenGL2/vtkOpenGLHelper.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/OpenGL2/vtkOpenGLHyperTreeGridMapper.h": {
+      "note": "Object factory override of vtkHyperTreeGridMapper; marshal both together",
+      "reason": "blocked-by-superclass"
+    },
+    "Rendering/OpenGL2/vtkOpenGLImageAlgorithmHelper.h": {
+      "note": "Settable state the generator skips: RenderWindow",
+      "reason": "needs-accessors"
+    },
+    "Rendering/OpenGL2/vtkOpenGLIndexBufferObject.h": {
+      "note": "Generated code does not compile",
+      "reason": "generator-limitation"
+    },
+    "Rendering/OpenGL2/vtkOpenGLLowMemoryBatchedPolyDataMapper.h": {
+      "note": "Settable state the generator skips: Parent",
+      "reason": "needs-accessors"
+    },
+    "Rendering/OpenGL2/vtkOpenGLLowMemoryCellTypeAgent.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/OpenGL2/vtkOpenGLLowMemoryLinesAgent.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/OpenGL2/vtkOpenGLLowMemoryPolygonsAgent.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/OpenGL2/vtkOpenGLLowMemoryStripsAgent.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/OpenGL2/vtkOpenGLLowMemoryVerticesAgent.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/OpenGL2/vtkOpenGLPointGaussianMapperHelper.h": {
+      "reason": "is-internal"
+    },
+    "Rendering/OpenGL2/vtkOpenGLQuadHelper.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/OpenGL2/vtkOpenGLRenderTimer.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/OpenGL2/vtkOpenGLRenderTimerLog.h": {
+      "note": "Object factory override of vtkRenderTimerLog; marshal both together",
+      "reason": "blocked-by-superclass"
+    },
+    "Rendering/OpenGL2/vtkOpenGLRenderUtilities.h": {
+      "reason": "is-redundant"
+    },
+    "Rendering/OpenGL2/vtkOpenGLResourceFreeCallback.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/OpenGL2/vtkOpenGLShaderCache.h": {
+      "note": "Settable state the generator skips: LastShaderBound, ElapsedTime",
+      "reason": "needs-accessors"
+    },
+    "Rendering/OpenGL2/vtkOpenGLShaderDeclaration.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/OpenGL2/vtkOpenGLStickMapper.h": {
+      "note": "Settable state the generator skips: ScaleArray, OrientationArray, SelectionIdArray",
+      "reason": "needs-accessors"
+    },
+    "Rendering/OpenGL2/vtkOpenGLUniforms.h": {
+      "note": "Object factory override of vtkUniforms; marshal both together",
+      "reason": "blocked-by-superclass"
+    },
+    "Rendering/OpenGL2/vtkOpenGLVertexArrayObject.h": {
+      "note": "Settable state the generator skips: ForceEmulation",
+      "reason": "needs-accessors"
+    },
+    "Rendering/OpenGL2/vtkOpenGLVertexBufferObject.h": {
+      "reason": "is-internal"
+    },
+    "Rendering/OpenGL2/vtkPixelBufferObject.h": {
+      "note": "Settable state the generator skips: Handle",
+      "reason": "needs-accessors"
+    },
+    "Rendering/OpenGL2/vtkRenderbuffer.h": {
+      "note": "Settable state the generator skips: Handle, Width, Height, Samples, Format",
+      "reason": "needs-accessors"
+    },
+    "Rendering/OpenGL2/vtkShader.h": {
+      "note": "Settable state the generator skips: Error, Handle",
+      "reason": "needs-accessors"
+    },
+    "Rendering/OpenGL2/vtkTestOpenGLVersion.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/OpenGL2/vtkTextureUnitManager.h": {
+      "note": "Settable state the generator skips: NumberOfTextureUnits",
+      "reason": "needs-accessors"
+    },
+    "Rendering/OpenGL2/vtkTransformFeedback.h": {
+      "note": "Settable state the generator skips: Varyings, BufferData",
+      "reason": "needs-accessors"
+    },
+    "Rendering/UI/vtkCocoaAutoreleasePool.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/UI/vtkCocoaMacOSXSDKCompatibility.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/Volume/vtkBlockSortHelper.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/Volume/vtkEncodedGradientEstimator.h": {
+      "note": "Settable state the generator skips: LastUpdateTimeInSeconds, LastUpdateTimeInCPUSeconds, UseCylinderClip, CircleLimits, InputSize, InputAspect",
+      "reason": "needs-accessors"
+    },
+    "Rendering/Volume/vtkFiniteDifferenceGradientEstimator.h": {
+      "note": "vtkEncodedGradientEstimator is not marshalled",
+      "reason": "blocked-by-superclass"
+    },
+    "Rendering/Volume/vtkFixedPointRayCastImage.h": {
+      "note": "Settable state the generator skips: Image, ZBuffer",
+      "reason": "needs-accessors"
+    },
+    "Rendering/Volume/vtkFixedPointVolumeRayCastCompositeGOHelper.h": {
+      "reason": "is-internal"
+    },
+    "Rendering/Volume/vtkFixedPointVolumeRayCastCompositeGOShadeHelper.h": {
+      "reason": "is-internal"
+    },
+    "Rendering/Volume/vtkFixedPointVolumeRayCastCompositeHelper.h": {
+      "reason": "is-internal"
+    },
+    "Rendering/Volume/vtkFixedPointVolumeRayCastCompositeShadeHelper.h": {
+      "reason": "is-internal"
+    },
+    "Rendering/Volume/vtkFixedPointVolumeRayCastMIPHelper.h": {
+      "reason": "is-internal"
+    },
+    "Rendering/Volume/vtkRecursiveSphereDirectionEncoder.h": {
+      "reason": "is-internal"
+    },
+    "Rendering/Volume/vtkSphericalDirectionEncoder.h": {
+      "reason": "is-internal"
+    },
+    "Rendering/Volume/vtkUnstructuredGridBunykRayCastFunction.h": {
+      "reason": "is-internal"
+    },
+    "Rendering/Volume/vtkUnstructuredGridHomogeneousRayIntegrator.h": {
+      "reason": "is-internal"
+    },
+    "Rendering/Volume/vtkUnstructuredGridLinearRayIntegrator.h": {
+      "reason": "is-internal"
+    },
+    "Rendering/Volume/vtkUnstructuredGridPreIntegration.h": {
+      "note": "Settable state the generator skips: IntegrationTableScalarShift, IntegrationTableScalarScale, IntegrationTableLengthScale",
+      "reason": "needs-accessors"
+    },
+    "Rendering/Volume/vtkUnstructuredGridVolumeRayCastMapper.h": {
+      "note": "Settable state the generator skips: ImageInUseSize, ImageOrigin, ImageViewportSize",
+      "reason": "needs-accessors"
+    },
+    "Rendering/Volume/vtkUnstructuredGridVolumeZSweepMapper.h": {
+      "note": "Settable state the generator skips: ImageInUseSize, ImageOrigin, ImageViewportSize",
+      "reason": "needs-accessors"
+    },
+    "Rendering/Volume/vtkVolumePicker.h": {
+      "note": "Settable state the generator skips: CroppingPlaneId",
+      "reason": "needs-accessors"
+    },
+    "Rendering/Volume/vtkVolumeRayCastSpaceLeapingImageFilter.h": {
+      "note": "vtkWrapSerDes cannot handle the GradientMagnitude property",
+      "reason": "generator-limitation"
+    },
+    "Rendering/VolumeOpenGL2/vtkOpenGLRayCastImageDisplayHelper.h": {
+      "note": "Object factory override of vtkRayCastImageDisplayHelper; marshal both together",
+      "reason": "blocked-by-superclass"
+    },
+    "Rendering/VolumeOpenGL2/vtkOpenGLVolumeGradientOpacityTable.h": {
+      "reason": "is-internal"
+    },
+    "Rendering/VolumeOpenGL2/vtkOpenGLVolumeLookupTable.h": {
+      "reason": "is-internal"
+    },
+    "Rendering/VolumeOpenGL2/vtkOpenGLVolumeLookupTables.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/VolumeOpenGL2/vtkOpenGLVolumeMaskGradientOpacityTransferFunction2D.h": {
+      "reason": "is-internal"
+    },
+    "Rendering/VolumeOpenGL2/vtkOpenGLVolumeMaskTransferFunction2D.h": {
+      "reason": "is-internal"
+    },
+    "Rendering/VolumeOpenGL2/vtkOpenGLVolumeOpacityTable.h": {
+      "reason": "is-internal"
+    },
+    "Rendering/VolumeOpenGL2/vtkOpenGLVolumeRGBTable.h": {
+      "reason": "is-internal"
+    },
+    "Rendering/VolumeOpenGL2/vtkOpenGLVolumeTransferFunction2D.h": {
+      "reason": "is-internal"
+    },
+    "Rendering/VolumeOpenGL2/vtkVolumeInputHelper.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/VolumeOpenGL2/vtkVolumeMask.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/VolumeOpenGL2/vtkVolumeShaderComposer.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/VolumeOpenGL2/vtkVolumeStateRAII.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/VolumeOpenGL2/vtkVolumeTexture.h": {
+      "note": "Settable state the generator skips: Partitions",
+      "reason": "needs-accessors"
+    },
+    "Rendering/WebGPU/vtkWebGPUBatchedPolyDataMapper.h": {
+      "note": "Settable state the generator skips: Parent",
+      "reason": "needs-accessors"
+    },
+    "Rendering/WebGPU/vtkWebGPUCommandEncoderDebugGroup.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/WebGPU/vtkWebGPUCompositePolyDataMapperDelegator.h": {
+      "note": "Object factory override of vtkCompositePolyDataMapperDelegator; marshal both together",
+      "reason": "blocked-by-superclass"
+    },
+    "Rendering/WebGPU/vtkWebGPUComputePipeline.h": {
+      "note": "Settable state the generator skips: ComputePasses",
+      "reason": "needs-accessors"
+    },
+    "Rendering/WebGPU/vtkWebGPUComputeRenderBuffer.h": {
+      "reason": "is-internal"
+    },
+    "Rendering/WebGPU/vtkWebGPUComputeRenderTexture.h": {
+      "note": "vtkWrapSerDes cannot handle the WebGPUTexture property",
+      "reason": "generator-limitation"
+    },
+    "Rendering/WebGPU/vtkWebGPUContextDevice2D.h": {
+      "note": "vtkWrapSerDes cannot handle the Matrix property",
+      "reason": "generator-limitation"
+    },
+    "Rendering/WebGPU/vtkWebGPUDeepFramebuffer.h": {
+      "note": "Settable state the generator skips: LastFrameStatus, LastFragmentCount, MaximumFragmentNodeCapacity, WGPUConfiguration, Width, Height, FragmentNodeCapacity, AllocationGeneration",
+      "reason": "needs-accessors"
+    },
+    "Rendering/WebGPU/vtkWebGPUHelpers.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/WebGPU/vtkWebGPUProcTable.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/WebGPU/vtkWebGPUUniforms.h": {
+      "note": "Object factory override of vtkUniforms; marshal both together",
+      "reason": "blocked-by-superclass"
+    },
+    "Rendering/WebXR/vtkWebXR.h": {
+      "reason": "not-vtk-object"
+    },
+    "Rendering/WebXR/vtkWebXRUtilities.h": {
+      "reason": "not-vtk-object"
+    }
+  },
+  "reasons": {
+    "blocked-by-superclass": "A superclass is not marshalled yet",
+    "deprecated": "Deprecated; will not be marshalled",
+    "generator-limitation": "vtkWrapSerDes cannot generate working code for it yet",
+    "is-internal": "Internal implementation detail, such as a backend helper, iterator or cache",
+    "is-redundant": "Static utility or no state worth serializing",
+    "needs-accessors": "State is set through methods that are not properties; needs VTK_MARSHALGETTER/VTK_MARSHALSETTER hints, accessors or a manual helper",
+    "not-vtk-object": "Not a vtkObjectBase subclass, or a class template",
+    "serialization-infrastructure": "Part of the marshalling system itself"
+  }
+}
