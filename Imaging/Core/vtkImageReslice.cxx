@@ -2020,7 +2020,7 @@ void vtkImageResliceExecute(vtkImageReslice* self, vtkDataArray* scalars,
   if (interpolationMode == VTK_NEAREST_INTERPOLATION && borderMode == VTK_IMAGE_BORDER_CLAMP &&
     !(newtrans || perspective || convertScalars || rescaleScalars) &&
     inputScalarType == outData->GetScalarType() && fullSize == scalars->GetNumberOfTuples() &&
-    self->GetBorder() == 1 && nsamples <= 1)
+    self->GetBorder() && self->GetBorderThickness() == 0.5 && nsamples <= 1)
   {
     optimizeNearest = true;
   }
@@ -2265,6 +2265,10 @@ void vtkImageResliceExecute(vtkImageReslice* self, vtkDataArray* scalars,
         int inExtY = inExt[3] - inExt[2] + 1;
         int inExtZ = inExt[5] - inExt[4] + 1;
 
+        F upperBoundX = inExt[1] + static_cast<F>(0.5);
+        F upperBoundY = inExt[3] + static_cast<F>(0.5);
+        F upperBoundZ = inExt[5] + static_cast<F>(0.5);
+
         int startIdX = idXmin;
         int endIdX = idXmin - 1;
         bool isInBounds = false;
@@ -2280,6 +2284,21 @@ void vtkImageResliceExecute(vtkImageReslice* self, vtkDataArray* scalars,
           int inIdX = vtkInterpolationMath::Round(inPoint[0]) - inExt[0];
           int inIdY = vtkInterpolationMath::Round(inPoint[1]) - inExt[2];
           int inIdZ = vtkInterpolationMath::Round(inPoint[2]) - inExt[4];
+
+          // force upper bound check to be inclusive, rather than exclusive,
+          // to match the behavior of the vtkImageInterpolator bounds check
+          if (inIdX == inExtX && inPoint[0] <= upperBoundX)
+          {
+            --inIdX;
+          }
+          if (inIdY == inExtY && inPoint[1] <= upperBoundY)
+          {
+            --inIdY;
+          }
+          if (inIdZ == inExtZ && inPoint[2] <= upperBoundZ)
+          {
+            --inIdZ;
+          }
 
           if (inIdX >= 0 && inIdX < inExtX && inIdY >= 0 && inIdY < inExtY && inIdZ >= 0 &&
             inIdZ < inExtZ)
