@@ -10,8 +10,9 @@ the traceback saying why the algorithm failed was never printed.
 `vtkPythonCommand` now sets a pending exception aside while it runs a Python observer
 and sets it again afterwards.
 
-The exceptions VTK prints from Python callbacks (algorithms, observers, items, the
-archiver) are no longer kept in `sys.last_exc`, `sys.last_value` and
-`sys.last_traceback`. Their traceback held the failed method's frames, and every
-object those referenced, until another error replaced it: an algorithm that ran out of
-memory kept its temporaries, and the memory it had asked for, after it failed.
+The exceptions VTK prints from Python callbacks (algorithms, observers, items,
+`vtkPythonDataObject` hooks, the archiver) are no longer kept in `sys.last_exc`,
+`sys.last_value` and `sys.last_traceback`. Their traceback held the failed method's
+frames, and every object those referenced, until another error replaced it: an
+algorithm that ran out of memory kept its temporaries, and the memory it had asked
+for, after it failed.

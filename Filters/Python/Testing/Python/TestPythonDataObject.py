@@ -2,6 +2,9 @@
 
 import copy
 import gc
+import io
+import sys
+import weakref
 
 from vtkmodules.vtkCommonCore import (VTK_DOUBLE, VTK_EXTERNAL_DATA_OBJECT,
                                        VTK_POLY_DATA, VTK_STRING, vtkCommand, vtkDoubleArray,
@@ -430,6 +433,29 @@ class TestPythonDataObject(Testing.vtkTest):
         self.assertEqual(len(errors), 2)
         self.assertIn("OnComputeRange", errors[0])
         self.assertIn("OnDescribe", errors[1])
+
+    def testHookErrorKeepsNoFrames(self):
+        # A hook that raises is printed without keeping its traceback in sys.last_exc,
+        # whose frames would keep what the hook referenced alive.
+        made = []
+
+        class Broken(Described):
+            def OnComputeRange(self, name, association, component):
+                temporary = Payload([2.0])
+                made.append(weakref.ref(temporary))
+                raise ValueError("no range here")
+
+        data = Broken(Payload([1.0]))
+        data.AddObserver(vtkCommand.ErrorEvent, lambda caller, event: None)
+        stderr, sys.stderr = sys.stderr, io.StringIO()
+        try:
+            self.assertFalse(data.ComputeRange("x", 0, 0, [0.0, 0.0]))
+            printed = sys.stderr.getvalue()
+        finally:
+            sys.stderr = stderr
+        self.assertIn("no range here", printed)
+        gc.collect()
+        self.assertIsNone(made[0](), "the traceback kept it")
 
     def testFailedRunLeavesNothing(self):
         source = Source()
