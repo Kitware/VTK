@@ -701,6 +701,7 @@ void vtkCompositePolyDataMapper::BuildRenderValues(
     {
       // Capture the display attributes in the batch element.
       inputItem->Opacity = internals.BlockState.Opacity.top();
+      inputItem->OverridesOpacity = internals.BlockState.Opacity.size() > 1;
       inputItem->Visibility = internals.BlockState.Visibility.top();
       inputItem->Pickability = internals.BlockState.Pickability.top();
       inputItem->AmbientColor = internals.BlockState.AmbientColor.top();

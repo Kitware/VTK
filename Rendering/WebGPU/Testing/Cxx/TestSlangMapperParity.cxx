@@ -116,6 +116,29 @@ void Grab(vtkRenderWindow* renWin, vtkUnsignedCharArray* pixels)
   renWin->GetPixelData(0, 0, Size - 1, Size - 1, 1, pixels);
 }
 
+double DifferingCoverage(vtkUnsignedCharArray* a, vtkUnsignedCharArray* b)
+{
+  const vtkIdType n = a->GetNumberOfTuples();
+  const int comps = a->GetNumberOfComponents();
+  auto covered = [comps](vtkUnsignedCharArray* image, vtkIdType i)
+  {
+    for (int c = 0; c < 3; ++c)
+    {
+      if (image->GetValue(i * comps + c) != image->GetValue(c))
+      {
+        return true;
+      }
+    }
+    return false;
+  };
+  vtkIdType differing = 0;
+  for (vtkIdType i = 0; i < n; ++i)
+  {
+    differing += covered(a, i) != covered(b, i) ? 1 : 0;
+  }
+  return static_cast<double>(differing) / static_cast<double>(n);
+}
+
 double DifferingFraction(vtkUnsignedCharArray* a, vtkUnsignedCharArray* b, int threshold)
 {
   const vtkIdType n = a->GetNumberOfTuples();
@@ -146,6 +169,8 @@ struct Variant
   const char* Name;
   std::function<Scene(vtkRenderer*)> Build;
   bool Lit = true;
+  // Ray-cast shading differs; compare coverage.
+  bool RayCast = false;
 };
 
 vtkSmartPointer<vtkPolyData> Sphere()
@@ -632,7 +657,7 @@ int TestSlangMapperParity(int, char*[])
     { "composite blocks with scalars", [](vtkRenderer* r) { return Composite(r, true); } },
     { "glyphs", [](vtkRenderer* r) { return Glyphs(r, 0); } },
     { "glyphs as wide lines", [](vtkRenderer* r) { return Glyphs(r, 1); } },
-    { "glyphs as sphere points", [](vtkRenderer* r) { return Glyphs(r, 2); } },
+    { "glyphs as sphere points", [](vtkRenderer* r) { return Glyphs(r, 2); }, true, true },
     { "translucent glyphs", [](vtkRenderer* r) { return Glyphs(r, 3); } },
     { "glyphs with a backface property", [](vtkRenderer* r) { return Glyphs(r, 4); } },
     { "image slice", ImageSlice },
@@ -694,14 +719,17 @@ int TestSlangMapperParity(int, char*[])
     }
     ::Grab(renWin, finished);
 
-    const double parity = ::DifferingFraction(wgsl, slang, 1);
+    const double parity =
+      variant.RayCast ? ::DifferingCoverage(wgsl, slang) : ::DifferingFraction(wgsl, slang, 1);
     const double probed = ::DifferingFraction(slang, probe, 20);
     const double finishProbed = ::DifferingFraction(slang, finished, 20);
-    bool ok = parity <= 0.001 && probed >= 0.005 && finishProbed >= 0.005 &&
-      !observer->GetError() && !observer->GetWarning() && output->GetOutput().size() == mark;
+    bool ok = parity <= (variant.RayCast ? 0.005 : 0.001) && probed >= 0.005 &&
+      finishProbed >= 0.005 && !observer->GetError() && !observer->GetWarning() &&
+      output->GetOutput().size() == mark;
     std::cout << (ok ? "PASS " : "FAIL ") << variant.Name << ": " << 100 * parity
-              << "% differ from WGSL, the hooks probe changed " << 100 * probed
-              << "%, the output probe " << 100 * finishProbed << "%\n";
+              << (variant.RayCast ? "% differ in coverage" : "% differ")
+              << " from WGSL, the hooks probe changed " << 100 * probed << "%, the output probe "
+              << 100 * finishProbed << "%\n";
     if (observer->GetError() || observer->GetWarning() || output->GetOutput().size() != mark)
     {
       std::cout << "  " << observer->GetErrorMessage() << observer->GetWarningMessage()

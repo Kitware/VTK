@@ -55,6 +55,7 @@ set(cxx_tests
   TestCompositePolyDataMapperMixedGeometryCellScalars.cxx,NO_DATA
   TestCompositePolyDataMapperMixedGeometryEdges.cxx,NO_DATA
   TestCompositePolyDataMapperNaNPartial.cxx,NO_DATA
+  TestCompositePolyDataMapperOpacityInheritance.cxx,NO_DATA
   TestCompositePolyDataMapperOverrideScalarArray.cxx,NO_DATA
   TestCompositePolyDataMapperOverrideLUT.cxx,NO_DATA
   TestCompositePolyDataMapperPartialFieldData.cxx,NO_DATA
@@ -319,6 +320,29 @@ if (TARGET VTK::RenderingWebGPU)
   vtk_add_test_cxx(vtkRenderingCoreCxxTests tests
     --vtk-factory-prefer RenderingBackend=WebGPU
     ${cxx_tests})
+  if (VTK_USE_SLANG)
+    set(vtk_test_prefix "WebGPU-Slang-")
+    vtk_add_test_cxx(vtkRenderingCoreCxxTests tests
+      --vtk-factory-prefer RenderingBackend=WebGPU
+      TestBlockOpacity.cxx,NO_SERDES
+      TestCompositePolyDataMapperBlockOpacities.cxx,NO_DATA,NO_SERDES
+      TestCompositePolyDataMapperOpacityInheritance.cxx,NO_DATA,NO_SERDES)
+    set_property(TEST
+      VTK::RenderingCoreCxx-WebGPU-Slang-TestBlockOpacity
+      VTK::RenderingCoreCxx-WebGPU-Slang-TestCompositePolyDataMapperBlockOpacities
+      VTK::RenderingCoreCxx-WebGPU-Slang-TestCompositePolyDataMapperOpacityInheritance
+      APPEND PROPERTY ENVIRONMENT "VTK_WEBGPU_SLANG=1")
+    set_property(TEST
+      VTK::RenderingCoreCxx-WebGPU-Slang-TestBlockOpacity
+      VTK::RenderingCoreCxx-WebGPU-Slang-TestCompositePolyDataMapperBlockOpacities
+      VTK::RenderingCoreCxx-WebGPU-Slang-TestCompositePolyDataMapperOpacityInheritance
+      APPEND PROPERTY FAIL_REGULAR_EXPRESSION "Validation error" "using the WGSL shaders")
+  endif ()
+  set_property(TEST
+    VTK::RenderingCoreCxx-WebGPU-TestBlockOpacity
+    VTK::RenderingCoreCxx-WebGPU-TestCompositePolyDataMapperBlockOpacities
+    VTK::RenderingCoreCxx-WebGPU-TestCompositePolyDataMapperOpacityInheritance
+    APPEND PROPERTY FAIL_REGULAR_EXPRESSION "Validation error")
   unset(vtk_test_prefix)
   # Extend the timeout because this test can take much longer on slow machines.
   if (NOT VTK_TEST_TIMEOUT_TestManyRenderWindows)

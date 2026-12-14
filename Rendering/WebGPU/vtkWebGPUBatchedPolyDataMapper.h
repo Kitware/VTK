@@ -174,7 +174,10 @@ private:
 
   struct CompositeDataProperties
   {
-    vtkTypeUInt32 ApplyOverrideColors = 0;
+    static constexpr vtkTypeUInt32 ColorOverride = 1u;
+    static constexpr vtkTypeUInt32 OpacityOverride = 2u;
+
+    vtkTypeUInt32 Flags = 0;
     vtkTypeFloat32 Opacity = 0;
     vtkTypeUInt32 CompositeId = 0;
     vtkTypeUInt32 Pickable = 1;
@@ -186,6 +189,8 @@ private:
     vtkTypeUInt32 CellIdOffsetForSelector = 0;
     vtkTypeUInt32 PointIdOffsetForSelector = 0;
   };
+  static_assert(
+    sizeof(CompositeDataProperties) == 60, "Composite property layout must match shaders");
   struct StorageBuffer
   {
     WGPUBuffer Buffer = nullptr;

@@ -419,7 +419,10 @@ void vtkWebGPUBatchedPolyDataMapper::UpdateMeshGeometryBuffers(
       }
     }
     CompositeDataProperties properties;
-    properties.ApplyOverrideColors = useNanColor || batchElement->OverridesColor;
+    properties.Flags =
+      ((useNanColor || batchElement->OverridesColor) ? CompositeDataProperties::ColorOverride
+                                                     : 0u) |
+      (batchElement->OverridesOpacity ? CompositeDataProperties::OpacityOverride : 0u);
     properties.Opacity = batchElement->Opacity;
     properties.CompositeId = batchElement->FlatIndex;
     properties.Pickable = batchElement->Pickability;
@@ -767,7 +770,7 @@ void vtkWebGPUBatchedPolyDataMapper::ReplaceShaderCustomDef(
 {
   const std::string code = R"(struct CompositeDataProperties
 {
-  apply_override_colors: u32,
+  flags: u32,
   opacity: f32,
   composite_id: u32,
   pickable: u32,
@@ -778,7 +781,15 @@ void vtkWebGPUBatchedPolyDataMapper::ReplaceShaderCustomDef(
   cell_id_offset_for_polys: u32,
   cell_id_offset_for_selector: u32,
   point_id_offset_for_selector: u32
-};)";
+};
+fn hasCompositeColorOverride(flags: u32) -> bool
+{
+  return (flags & 1u) != 0u;
+}
+fn hasCompositeOpacityOverride(flags: u32) -> bool
+{
+  return (flags & 2u) != 0u;
+})";
   vtkWebGPURenderPipelineCache::Substitute(vss, "//VTK::Custom::Def", code,
     /*all=*/false);
   vtkWebGPURenderPipelineCache::Substitute(fss, "//VTK::Custom::Def", code,
@@ -870,16 +881,34 @@ void vtkWebGPUBatchedPolyDataMapper::ReplaceVertexShaderPicking(
 void vtkWebGPUBatchedPolyDataMapper::ReplaceFragmentShaderColors(GraphicsPipelineType pipelineType,
   vtkWebGPURenderer* wgpuRenderer, vtkWebGPUActor* wgpuActor, std::string& fss)
 {
-  if (this->HasCellAttributes[CELL_COLORS] || this->HasPointAttributes[POINT_COLORS] ||
-    this->HasPointAttributes[POINT_COLOR_UVS])
+  const bool hasScalarColors = this->HasCellAttributes[CELL_COLORS] ||
+    this->HasPointAttributes[POINT_COLORS] || this->HasPointAttributes[POINT_COLOR_UVS];
+  std::string overrideOpacity = "hasCompositeOpacityOverride(composite_data_properties.flags)";
+  // Preserve backface material opacity on uncolored triangles.
+  if (!hasScalarColors &&
+    (pipelineType == GFX_PIPELINE_TRIANGLES ||
+      pipelineType == GFX_PIPELINE_TRIANGLES_HOMOGENEOUS_CELL_SIZE))
+  {
+    overrideOpacity +=
+      " && (is_front_facing || !hasBackfaceProperty(actor.render_options.flags_2))";
+  }
+  vtkWebGPURenderPipelineCache::Substitute(fss, "//VTK::Colors::Impl",
+    "if (" + overrideOpacity +
+      ")\n"
+      "  {\n"
+      "    color_options.opacity = composite_data_properties.opacity;\n"
+      "  }\n"
+      "//VTK::Colors::Impl",
+    /*all=*/false);
+
+  if (hasScalarColors)
   {
     vtkWebGPURenderPipelineCache::Substitute(fss, "//VTK::Colors::Impl",
       R"(//VTK::Colors::Impl
-  if (composite_data_properties.apply_override_colors == 1u)
+  if (hasCompositeColorOverride(composite_data_properties.flags))
   {
     ambient_color = composite_data_properties.ambient.rgb;
     diffuse_color = composite_data_properties.diffuse.rgb;
-    opacity = composite_data_properties.opacity;
   })",
       /*all=*/false);
   }
@@ -896,8 +925,7 @@ void vtkWebGPUBatchedPolyDataMapper::ReplaceFragmentShaderColors(GraphicsPipelin
         vtkWebGPURenderPipelineCache::Substitute(fss, "//VTK::Colors::Impl",
           R"(//VTK::Colors::Impl
     ambient_color = composite_data_properties.ambient.rgb;
-    diffuse_color = composite_data_properties.diffuse.rgb;
-    opacity = composite_data_properties.opacity;)",
+    diffuse_color = composite_data_properties.diffuse.rgb;)",
           /*all=*/false);
         break;
     }
