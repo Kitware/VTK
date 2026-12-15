@@ -119,10 +119,11 @@ the pipeline key holds the program and the layout of the group.
 One program draws every volume of the pass, so the types of the first volume that selects one
 for `IVolumeShaderHooks`, with the values of that volume's shader property, apply to all of them;
 that volume's mapper warns once when two volumes select different types. A type selected for
-another interface counts for nothing, and the mapper of the volume that selects it warns once. A
-property with search paths compiles again whenever it is modified, since the files it imports are
-not watched: the program it compiled before is dropped and SlangKit reads the imported files
-again. Another property that selects the same keeps its own program.
+another interface counts for nothing, and the mapper of the volume that selects it warns once.
+Either warning comes again when what it warns of goes away and is selected again. A property
+with search paths compiles again whenever it is modified, since the files it imports are not
+watched: the program it compiled before is dropped and SlangKit reads the imported files again.
+Another property that selects the same keeps its own program.
 `VolumeSample::volume` is the index of the volume in the pass. A module or type that does not
 compile reports an error through that volume's mapper and the default types are used. A
 SlangKit whose `slangkit_volume` is older than `kVolumeInterfaceVersion` 3 has no
@@ -133,7 +134,8 @@ that Slang compiles into WGSL that WebGPU does not take, such as one that sample
 textures than the adapter binds, is found when the bind group of its fields and its pipeline are
 created inside a validation error scope: the mapper reports what WebGPU said and the default
 types are used. A rejection of the bind group is kept with the property and tried again when
-the property or what one of its textures binds changes, as it does with the texture's input.
+the property or what one of its textures binds changes, as it does with the texture's input, and
+on another device.
 WGSL that is turned down is kept with the program. A pipeline that is turned down is kept by its
 key, which holds the layout of the fields, so the types are used again once the property binds
 textures and samplers that make a pipeline WebGPU takes.

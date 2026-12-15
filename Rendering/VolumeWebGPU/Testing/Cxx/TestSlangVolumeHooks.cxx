@@ -29,6 +29,7 @@
 #include "vtkWebGPURenderTextureDeviceResource.h"
 #include "vtkWebGPUShaderProperty.h"
 #include "vtkWebGPUTexture.h"
+#include "vtkWebGPUVolumeRayCastCoordinator.h"
 #include "vtkWebGPUVolumeRayCastMapper.h"
 
 #include <algorithm>
@@ -587,6 +588,17 @@ int TestSlangVolumeHooks(int argc, char* argv[])
       "a texture that WebGPU does not bind to its field reports it and the default types draw "
       "the volume: " +
         scene.Messages->GetErrorMessage());
+    // What one device does not bind another one may, so the bind group is tried again once the
+    // resources of the device are released, with nothing of the property changed.
+    scene.Messages->Clear();
+    vtkWebGPUVolumeRayCastCoordinator::GetForRenderer(scene.Renderer)
+      ->ReleaseGraphicsResources(nullptr);
+    const auto released = scene.DrawOnce();
+    check(scene.Messages->GetErrorMessage().find("WebGPU does not take what is bound") !=
+          std::string::npos &&
+        DifferingFraction(plain, released) <= 0.001,
+      "the texture is tried again once the device resources are released: " +
+        scene.Messages->GetErrorMessage());
     scene.Messages->Clear();
     scene.Shader->SetSlangTexture("hooks.ramp", Flat(0, 255, 0));
     check(DifferingFraction(ramped, scene.DrawOnce()) <= 0.001 && !scene.Messages->GetError(),
@@ -1003,6 +1015,27 @@ int TestSlangVolumeHooks(int argc, char* argv[])
         scene.Messages->GetWarningMessage());
   }
 
+  // A type that is no longer selected and then selected again is named again, also when no
+  // volume asked for Slang in between.
+  {
+    Scene scene(wavelet);
+    scene.Shader->SetSlangSpecialization("IMaterial", "HostDrivenMaterial");
+    scene.Draw();
+    const bool named = scene.Messages->GetWarningMessage().find(
+                         "IMaterial = HostDrivenMaterial.") != std::string::npos;
+    scene.Messages->Clear();
+    scene.Shader->RemoveAllSlangSpecializations();
+    scene.Draw();
+    const bool silent = !scene.Messages->GetWarning();
+    scene.Shader->SetSlangSpecialization("IMaterial", "HostDrivenMaterial");
+    scene.Draw();
+    check(named && silent &&
+        scene.Messages->GetWarningMessage().find("IMaterial = HostDrivenMaterial.") !=
+          std::string::npos,
+      "a type the ray caster does not take is named again when it is selected again: " +
+        scene.Messages->GetWarningMessage());
+  }
+
   // Imported files are not watched, so a property with search paths compiles again when it is
   // modified. Two such properties still select the same types.
   {
@@ -1092,6 +1125,38 @@ int TestSlangVolumeHooks(int argc, char* argv[])
     scene.Draw();
     check(second->GetWarningMessage().find("select different Slang types") != std::string::npos,
       "the mapper of the volume that takes over warns of the types that still differ");
+  }
+
+  // The warning comes again when the volumes select different types again, also when no volume
+  // asked for Slang in between.
+  {
+    Scene scene(wavelet, true);
+    const auto select = [&scene]()
+    {
+      scene.SelectProbe();
+      scene.SecondShader->SetSlangModule(Hooks);
+      scene.SecondShader->SetSlangSpecialization("IVolumeShaderHooks", "Ramped");
+      scene.SecondShader->SetSlangTexture("hooks.ramp", Flat(0, 255, 0));
+    };
+    select();
+    scene.Draw();
+    const bool warned =
+      scene.Messages->GetWarningMessage().find("select different Slang types") != std::string::npos;
+    scene.Messages->Clear();
+    for (vtkWebGPUShaderProperty* shader : { scene.Shader, scene.SecondShader })
+    {
+      shader->RemoveAllSlangSpecializations();
+      shader->SetSlangModule("");
+    }
+    scene.Draw();
+    const bool silent = !scene.Messages->GetWarning();
+    select();
+    scene.Draw();
+    check(warned && silent &&
+        scene.Messages->GetWarningMessage().find("select different Slang types") !=
+          std::string::npos,
+      "volumes that select different types again are warned of again: " +
+        scene.Messages->GetWarningMessage());
   }
 
   // A module that Slang compiles into WGSL that WebGPU does not take says so, and the default

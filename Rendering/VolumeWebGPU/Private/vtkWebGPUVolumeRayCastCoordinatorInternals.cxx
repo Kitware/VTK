@@ -1113,6 +1113,10 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::ReleaseDeviceResources()
   this->Pipeline = nullptr;
   this->Pipelines.clear();
   this->SlangRejectedPipelines.clear();
+  // What a device turned down is tried again on the next one.
+  this->SlangBindingRejection.clear();
+  this->SlangBindingRejectedProperty = nullptr;
+  this->SlangBindingRejectedTime = 0;
   this->ReleaseSlangHooks();
   this->SlangRayCastPrograms.clear();
   this->PipelineColorFormat = WGPUTextureFormat_Undefined;
@@ -2782,8 +2786,13 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateSlangRayCast(
   this->SlangRayCast = nullptr;
   if (!this->UsesSlang())
   {
+    // No volume selects anything in this frame, so what was reported and warned of before it is
+    // told again when it is selected again.
     this->ReleaseSlangHooks();
     this->SlangRayCastError.clear();
+    this->SlangRayCastErrorReporter = nullptr;
+    this->SlangConflictReporter = nullptr;
+    this->SlangIgnoredSelections.clear();
     return;
   }
 
@@ -2864,15 +2873,14 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateSlangRayCast(
     if (found == this->SlangRayCastPrograms.end())
     {
       // What a property with search paths compiled to before it was modified is not asked for
-      // again, and neither is what one that is gone compiled to. Another property that selects
-      // the same keeps its own program.
+      // again, since its key holds a time that the property has left behind, and neither is what
+      // one that is gone compiled to. Another property that selects the same keeps its own
+      // program.
       for (auto it = this->SlangRayCastPrograms.begin(); it != this->SlangRayCastPrograms.end();)
       {
         const SlangRayCastProgram& other = it->second;
         const bool stale = other.Watches &&
-          (other.Watched.GetPointer() == nullptr ||
-            (watched && other.Watched.GetPointer() == selecting &&
-              other.WatchedTime != selecting->GetMTime()));
+          (other.Watched.GetPointer() == nullptr || other.Watched->GetMTime() != other.WatchedTime);
         if (!stale)
         {
           ++it;
@@ -3105,7 +3113,10 @@ const std::string* vtkWebGPUVolumeRayCastCoordinator::vtkInternals::SlangPipelin
   vtkWebGPURenderWindow* window, vtkRenderer* renderer, const SlangRayCastProgram& program,
   vtkWebGPUShaderProperty* property)
 {
-  if (this->SlangRejectedPipelines.empty())
+  // Only a program that had a pipeline turned down has one to look for.
+  if (std::none_of(this->SlangRejectedPipelines.begin(), this->SlangRejectedPipelines.end(),
+        [&program](const std::pair<const PipelineKey, std::string>& rejected)
+        { return rejected.first.SlangProgram == &program; }))
   {
     return nullptr;
   }
