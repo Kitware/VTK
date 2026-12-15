@@ -2643,8 +2643,9 @@ void vtkWebGPURenderWindow::GetIdsData(int x1, int y1, int x2, int y2, vtkTypeUI
   data->SetComponentName(2, "CompositeId");
   data->SetComponentName(3, "ProcessId");
   auto* ids = this->GetIdsData(xMin, yMin, xMax, yMax);
-  // take ownership of ids
-  data->SetArray(ids, width * height * outNumberOfComponents, /*save=*/0);
+  // take ownership of ids, which GetTextureDataInternal() allocated with new[]
+  data->SetArray(ids, width * height * outNumberOfComponents, /*save=*/0,
+    vtkAbstractArray::VTK_DATA_ARRAY_DELETE);
 }
 
 //------------------------------------------------------------------------------
