@@ -477,6 +477,7 @@ Interaction/Widgets/vtkBiDimensionalRepresentation.h
 Interaction/Widgets/vtkBiDimensionalWidget.h
 Interaction/Widgets/vtkBorderRepresentation.h
 Interaction/Widgets/vtkBorderWidget.h
+Interaction/Widgets/vtkBoundedPlanePointPlacer.h
 Interaction/Widgets/vtkBoundedWidgetRepresentation.h
 Interaction/Widgets/vtkBoxRepresentation.h
 Interaction/Widgets/vtkBoxWidget2.h
@@ -495,6 +496,7 @@ Interaction/Widgets/vtkCenteredSliderRepresentation.h
 Interaction/Widgets/vtkCenteredSliderWidget.h
 Interaction/Widgets/vtkCheckerboardRepresentation.h
 Interaction/Widgets/vtkCheckerboardWidget.h
+Interaction/Widgets/vtkClosedSurfacePointPlacer.h
 Interaction/Widgets/vtkCompassRepresentation.h
 Interaction/Widgets/vtkCompassWidget.h
 Interaction/Widgets/vtkContinuousValueWidget.h

@@ -540,13 +540,11 @@ Interaction/Widgets/vtkAbstractSplineRepresentation.h
 Interaction/Widgets/vtkAngleRepresentation2D.h
 Interaction/Widgets/vtkAngleRepresentation3D.h
 Interaction/Widgets/vtkBiDimensionalRepresentation2D.h
-Interaction/Widgets/vtkBoundedPlanePointPlacer.h
 Interaction/Widgets/vtkBoxWidget.h
 Interaction/Widgets/vtkBrokenLineWidget.h
 Interaction/Widgets/vtkCameraHandleSource.h
 Interaction/Widgets/vtkCameraRepresentation.h
 Interaction/Widgets/vtkCellCentersPointPlacer.h
-Interaction/Widgets/vtkClosedSurfacePointPlacer.h
 Interaction/Widgets/vtkConstrainedPointHandleRepresentation.h
 Interaction/Widgets/vtkCurveRepresentation.h
 Interaction/Widgets/vtkDijkstraImageContourLineInterpolator.h

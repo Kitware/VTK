@@ -1514,10 +1514,6 @@
       "note": "Settable state the generator skips: LineProperty, SelectedLineProperty, TextProperty",
       "reason": "needs-accessors"
     },
-    "Interaction/Widgets/vtkBoundedPlanePointPlacer.h": {
-      "note": "Generated code calls the missing method GetNumberOfBoundingPlanes()",
-      "reason": "generator-limitation"
-    },
     "Interaction/Widgets/vtkBoxWidget.h": {
       "note": "vtkWrapSerDes cannot handle the Transform property",
       "reason": "generator-limitation"
@@ -1537,10 +1533,6 @@
     "Interaction/Widgets/vtkCellCentersPointPlacer.h": {
       "note": "Settable state the generator skips: Prop, CellPicker",
       "reason": "needs-accessors"
-    },
-    "Interaction/Widgets/vtkClosedSurfacePointPlacer.h": {
-      "note": "Generated code calls the missing method GetNumberOfBoundingPlanes()",
-      "reason": "generator-limitation"
     },
     "Interaction/Widgets/vtkConstrainedPointHandleRepresentation.h": {
       "note": "Generated code calls the missing method GetNumberOfBoundingPlanes()",
