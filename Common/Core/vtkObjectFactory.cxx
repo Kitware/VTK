@@ -3,7 +3,6 @@
 #include "vtkObjectFactory.h"
 
 #include "vtkCollectionRange.h"
-#include "vtkDynamicLoader.h"
 #include "vtkLogger.h"
 #include "vtkNew.h"
 #include "vtkObjectFactoryCollection.h"
@@ -12,7 +11,6 @@
 #include "vtkOverrideInformationCollection.h"
 #include "vtkVersion.h"
 
-#include "vtksys/Directory.hxx"
 #include "vtksys/SystemTools.hxx"
 
 #include <cctype>
@@ -254,7 +252,15 @@ void vtkObjectFactory::Init()
 
   vtkObjectFactory::RegisteredFactories = vtkObjectFactoryCollection::New();
   vtkObjectFactory::RegisterDefaults();
-  vtkObjectFactory::LoadDynamicFactories();
+
+  if (vtksys::SystemTools::GetEnv("VTK_AUTOLOAD_PATH"))
+  {
+    vtkErrorWithObjectMacro(nullptr,
+      "`VTK_AUTOLOAD_PATH` is set; this is an ancient feature which is no longer "
+      "supported due to the security implications. Please post to VTK Discourse "
+      "(https://discourse.vtk.org) with your use case if the functionality is "
+      "still necessary.");
+  }
 
   if (const char* envPreferences = vtksys::SystemTools::GetEnv("VTK_FACTORY_PREFER"))
   {
@@ -271,166 +277,6 @@ void vtkObjectFactory::Init()
 
 void vtkObjectFactory::RegisterDefaults() {}
 
-// Load all libraries in VTK_AUTOLOAD_PATH
-
-void vtkObjectFactory::LoadDynamicFactories()
-{
-  // follow PATH conventions
-#ifdef _WIN32
-  char PathSeparator = ';';
-#else
-  char PathSeparator = ':';
-#endif
-
-  char* LoadPath = nullptr;
-
-#ifndef _WIN32_WCE
-  LoadPath = getenv("VTK_AUTOLOAD_PATH");
-#endif
-  if (LoadPath == nullptr || LoadPath[0] == 0)
-  {
-    return;
-  }
-  std::string CurrentPath;
-  CurrentPath.reserve(strlen(LoadPath) + 1);
-  char* SeparatorPosition = LoadPath; // initialize to env variable
-  while (SeparatorPosition)
-  {
-    CurrentPath.clear();
-
-    size_t PathLength = 0;
-    // find PathSeparator in LoadPath
-    SeparatorPosition = strchr(LoadPath, PathSeparator);
-    // if not found then use the whole string
-    if (SeparatorPosition == nullptr)
-    {
-      PathLength = strlen(LoadPath);
-    }
-    else
-    {
-      PathLength = static_cast<size_t>(SeparatorPosition - LoadPath);
-    }
-    // copy the path out of LoadPath into CurrentPath
-    CurrentPath.append(LoadPath, PathLength);
-    // Get ready for the next path
-    LoadPath = SeparatorPosition + 1;
-    // Load the libraries in the current path
-    vtkObjectFactory::LoadLibrariesInPath(CurrentPath);
-  }
-}
-
-// A file scope helper function to concat path and file into
-// a full path
-static char* CreateFullPath(const std::string& path, const char* file)
-{
-  size_t lenpath = path.size();
-  char* ret = new char[lenpath + strlen(file) + 2];
-#ifdef _WIN32
-  const char sep = '\\';
-#else
-  constexpr char sep = '/';
-#endif
-  // make sure the end of path is a separator
-  strcpy(ret, path.c_str());
-  if (ret[lenpath - 1] != sep)
-  {
-    ret[lenpath] = sep;
-    ret[lenpath + 1] = 0;
-  }
-  strcat(ret, file);
-  return ret;
-}
-
-// A file scope typedef to make the cast code to the load
-// function cleaner to read.
-typedef vtkObjectFactory* (*VTK_LOAD_FUNCTION)();
-typedef const char* (*VTK_VERSION_FUNCTION)();
-typedef const char* (*VTK_COMPILER_FUNCTION)();
-
-// A file scoped function to determine if a file has
-// the shared library extension in its name, this converts name to lower
-// case before the compare, vtkDynamicLoader always uses
-// lower case for LibExtension values.
-
-inline int vtkNameIsSharedLibrary(const char* name)
-{
-  int len = static_cast<int>(strlen(name));
-  char* copy = new char[len + 1];
-
-  for (int i = 0; i < len; i++)
-  {
-    copy[i] = static_cast<char>(tolower(name[i]));
-  }
-  copy[len] = 0;
-  char* ret = strstr(copy, vtkDynamicLoader::LibExtension());
-  delete[] copy;
-  return (ret != nullptr);
-}
-
-void vtkObjectFactory::LoadLibrariesInPath(const std::string& path)
-{
-  vtksys::Directory dir;
-  if (!dir.Load(path))
-  {
-    return;
-  }
-
-  // Attempt to load each file in the directory as a shared library
-  for (unsigned long i = 0; i < dir.GetNumberOfFiles(); i++)
-  {
-    const char* file = dir.GetFile(i);
-    // try to make sure the file has at least the extension
-    // for a shared library in it.
-    if (vtkNameIsSharedLibrary(file))
-    {
-      char* fullpath = CreateFullPath(path, file);
-      vtkLibHandle lib = vtkDynamicLoader::OpenLibrary(fullpath);
-      if (lib)
-      {
-        // Look for the symbol vtkLoad and vtkGetFactoryVersion in the library
-        VTK_LOAD_FUNCTION loadfunction =
-          (VTK_LOAD_FUNCTION)(vtkDynamicLoader::GetSymbolAddress(lib, "vtkLoad"));
-        VTK_VERSION_FUNCTION versionFunction =
-          (VTK_VERSION_FUNCTION)(vtkDynamicLoader::GetSymbolAddress(lib, "vtkGetFactoryVersion"));
-        // if the symbol is found call it to create the factory
-        // from the library
-        if (loadfunction && versionFunction)
-        {
-          const char* version = (*versionFunction)();
-          if (strcmp(version, vtkVersion::GetVTKSourceVersion()) != 0)
-          {
-            vtkGenericWarningMacro(<< "Incompatible factory rejected:"
-                                   << "\nRunning VTK version: " << vtkVersion::GetVTKSourceVersion()
-                                   << "\nFactory version: " << version
-                                   << "\nPath to rejected factory: " << fullpath << "\n");
-          }
-          else
-          {
-            vtkObjectFactory* newfactory = (*loadfunction)();
-            newfactory->LibraryVTKVersion = strcpy(new char[strlen(version) + 1], version);
-            // initialize class members if load worked
-            newfactory->LibraryHandle = static_cast<void*>(lib);
-            newfactory->LibraryPath = strcpy(new char[strlen(fullpath) + 1], fullpath);
-            vtkObjectFactory::RegisterFactory(newfactory);
-            newfactory->Delete();
-          }
-        }
-        // if only the loadfunction is found, then warn
-        else if (loadfunction)
-        {
-          vtkGenericWarningMacro(
-            "Old Style Factory not loaded.  Shared object has vtkLoad, but is missing "
-            "vtkGetFactoryVersion.  Recompile factory: "
-            << fullpath << ", and use VTK_FACTORY_INTERFACE_IMPLEMENT macro.");
-        }
-      }
-      delete[] fullpath;
-    }
-  }
-}
-
-// Recheck the VTK_AUTOLOAD_PATH for new libraries
-
 void vtkObjectFactory::ReHash()
 {
   vtkObjectFactory::UnRegisterAllFactories();
@@ -440,22 +286,15 @@ void vtkObjectFactory::ReHash()
 // initialize class members
 vtkObjectFactory::vtkObjectFactory()
 {
-  this->LibraryHandle = nullptr;
-  this->LibraryPath = nullptr;
   this->OverrideArray = nullptr;
   this->OverrideClassNames = nullptr;
   this->SizeOverrideArray = 0;
   this->OverrideArrayLength = 0;
-  this->LibraryVTKVersion = nullptr;
 }
 
 // Unload the library and free the path string
 vtkObjectFactory::~vtkObjectFactory()
 {
-  delete[] this->LibraryVTKVersion;
-  delete[] this->LibraryPath;
-  this->LibraryPath = nullptr;
-
   for (int i = 0; i < this->OverrideArrayLength; i++)
   {
     delete[] this->OverrideClassNames[i];
@@ -472,35 +311,6 @@ vtkObjectFactory::~vtkObjectFactory()
 // Add a factory to the registered list
 void vtkObjectFactory::RegisterFactory(vtkObjectFactory* factory)
 {
-  if (factory->LibraryHandle == nullptr)
-  {
-    const char* nonDynamicName = "Non-Dynamicly loaded factory";
-    factory->LibraryPath = strcpy(new char[strlen(nonDynamicName) + 1], nonDynamicName);
-    factory->LibraryVTKVersion = strcpy(
-      new char[strlen(vtkVersion::GetVTKSourceVersion()) + 1], vtkVersion::GetVTKSourceVersion());
-  }
-  else
-  {
-    if (strcmp(factory->LibraryVTKVersion, vtkVersion::GetVTKSourceVersion()) != 0)
-    {
-      vtkGenericWarningMacro(<< "Possible incompatible factory load:"
-                             << "\nRunning vtk version :\n"
-                             << vtkVersion::GetVTKSourceVersion() << "\nLoaded Factory version:\n"
-                             << factory->LibraryVTKVersion << "\nRejecting factory:\n"
-                             << factory->LibraryPath << "\n");
-      return;
-    }
-    if (strcmp(factory->GetVTKSourceVersion(), vtkVersion::GetVTKSourceVersion()) != 0)
-    {
-      vtkGenericWarningMacro(<< "Possible incompatible factory load:"
-                             << "\nRunning vtk version :\n"
-                             << vtkVersion::GetVTKSourceVersion() << "\nLoaded Factory version:\n"
-                             << factory->GetVTKSourceVersion() << "\nRejecting factory:\n"
-                             << factory->LibraryPath << "\n");
-      return;
-    }
-  }
-
   vtkObjectFactory::Init();
   vtkObjectFactory::RegisteredFactories->AddItem(factory);
 }
@@ -509,14 +319,6 @@ void vtkObjectFactory::RegisterFactory(vtkObjectFactory* factory)
 void vtkObjectFactory::PrintSelf(ostream& os, vtkIndent indent)
 {
   this->Superclass::PrintSelf(os, indent);
-  if (this->LibraryPath)
-  {
-    os << indent << "Factory DLL path: " << this->LibraryPath << "\n";
-  }
-  if (this->LibraryVTKVersion)
-  {
-    os << indent << "Library version: " << this->LibraryVTKVersion << "\n";
-  }
   os << indent << "Factory description: " << this->GetDescription() << endl;
   int num = this->GetNumberOfOverrides();
   os << indent << "Factory overrides " << num << " classes:" << endl;
@@ -533,12 +335,7 @@ void vtkObjectFactory::PrintSelf(ostream& os, vtkIndent indent)
 // Remove a factory from the list of registered factories.
 void vtkObjectFactory::UnRegisterFactory(vtkObjectFactory* factory)
 {
-  void* lib = factory->LibraryHandle;
   vtkObjectFactory::RegisteredFactories->RemoveItem(factory);
-  if (lib)
-  {
-    vtkDynamicLoader::CloseLibrary(static_cast<vtkLibHandle>(lib));
-  }
 }
 
 // unregister all factories and delete the RegisteredFactories list
@@ -549,31 +346,11 @@ void vtkObjectFactory::UnRegisterAllFactories()
   {
     return;
   }
-  int num = vtkObjectFactory::RegisteredFactories->GetNumberOfItems();
-  // collect up all the library handles so they can be closed
-  // AFTER the factory has been deleted.
-  void** libs = new void*[num + 1];
-  vtkObjectFactory* factory;
   vtkCollectionSimpleIterator osit;
   vtkObjectFactory::RegisteredFactories->InitTraversal(osit);
-  int index = 0;
-  while ((factory = vtkObjectFactory::RegisteredFactories->GetNextObjectFactory(osit)))
-  {
-    libs[index++] = factory->LibraryHandle;
-  }
   // delete the factory list and its factories
   vtkObjectFactory::RegisteredFactories->Delete();
   vtkObjectFactory::RegisteredFactories = nullptr;
-  // now close the libraries
-  for (int i = 0; i < num; i++)
-  {
-    void* lib = libs[i];
-    if (lib)
-    {
-      vtkDynamicLoader::CloseLibrary(reinterpret_cast<vtkLibHandle>(lib));
-    }
-  }
-  delete[] libs;
 }
 
 // Register an override function with a factory.
