@@ -13,6 +13,7 @@ vtk_add_test_cxx(vtkGUISupportQtWebGPUCxxTests tests
   TestQVTKWebGPUWidgetHiDPI.cxx
   TestQVTKWebGPUWidgetMultipleRenderers.cxx
   TestQVTKWebGPUWidgetPicking.cxx
+  TestQVTKWebGPUWidgetRenderBeforeShow.cxx
   TestQVTKWebGPUWidgetSwapWindows.cxx
   )
 vtk_add_test_cxx(vtkGUISupportQtWebGPUCxxTests tests

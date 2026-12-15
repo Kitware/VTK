@@ -555,7 +555,13 @@ void QVTKWebGPUWidget::initializeWebGPU()
   }
 
   this->updateSize();
-  this->RenderWindow->Initialize();
+  // A render before the widget was first painted, for instance before show(),
+  // initialized the render window already. Initializing it again would create
+  // new attachments without releasing the old ones.
+  if (!this->RenderWindow->GetInitialized())
+  {
+    this->RenderWindow->Initialize();
+  }
   if (auto* iren = this->interactor(); iren && !iren->GetInitialized())
   {
     iren->Initialize();
