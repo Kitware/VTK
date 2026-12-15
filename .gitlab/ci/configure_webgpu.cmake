@@ -7,3 +7,7 @@
 # Where download_dawn.cmake puts the implementation.
 get_filename_component(dawn_dir "${CMAKE_CURRENT_LIST_DIR}/../dawn" ABSOLUTE)
 set(CMAKE_PREFIX_PATH "${dawn_dir}")
+
+# Build what uses Dawn's extensions, such as sharing textures with other graphics
+# APIs, and check VTK's declarations of them against the Dawn downloaded above.
+set(VTK_USE_DAWN_WEBGPU ON CACHE BOOL "")
