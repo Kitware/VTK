@@ -118,7 +118,9 @@ discard or move fragments; only its attachments are dropped. The renderer flag
 `DrawingShadowMap` makes `RecordDrawCommands()` bind those pipelines. The actors of the
 composite, glyph and image slice mappers are drawn by polydata mappers too. `DrawsDepthOnly()`
 accepts those mappers, and not their subclasses, which can add shader code, such as a discard,
-that these pipelines would leave out. The props of any other mapper, which binds pipelines with
+that these pipelines would leave out. `SetupGraphicsPipelines()` asks it too, and builds no
+pipelines of the shadow maps for the actor of a subclass, whose shader replacements may depend on
+the ones that these pipelines skip. The props of any other mapper, which binds pipelines with
 color targets, are drawn in a second render pass on the same
 layer, which keeps its depth, with color and selector attachments that have the formats of those of
 the renderer and are never read.
@@ -141,16 +143,21 @@ alpha of its shaded color, once its hooks have run. Neither writes to the deep f
 renderer tells the mappers which pass they draw with `DrawingShadowMap`. The batched mapper draws
 its opaque blocks into the opaque maps and its translucent ones into the maps of the translucent
 props, as the opaque and translucent passes of `vtkOpenGLBatchedPolyDataMapper` draw them: a block
-is opaque when `BatchElement::IsOpaque` (its opacity, texture and scalars) or the actor's
-`ForceOpaque` says so, unless the actor's `ForceTranslucent` is on. An actor that the frame draws
+is opaque when the actor's `ForceOpaque` is on, or when `BatchElement::IsOpaque` (its opacity,
+texture and scalars) says so and the actor's `ForceTranslucent` is off: `ForceOpaque` wins over
+`ForceTranslucent`, as in `vtkWebGPUActor`. An actor that the frame draws
 into the deep framebuffer still draws its opaque blocks into the opaque maps, with the pipelines of
 the shadow maps, which write depth. The maps of the translucent props depend on the colors of their
 occluders, so the textures of those occluders, their images and their lookup tables redraw them.
-An actor of opacity 0 casts no shadow, unless blocks, glyphs, a back face property or shader code
-of its own can give it an opacity: it would only stretch the maps. `BatchElement::IsOpaque` and
+An actor of opacity 0 is left out of both kinds of maps, which it would only stretch, unless
+something else can give its fragments an opacity: a back face property, an opacity of a block in
+the attributes of its composite or glyph mapper, shader code of its own, or a Slang program,
+which a module or a specialization asks for as `UseSlangOn()` does
+(`vtkWebGPUSlangInternals::IsRequested()`). `BatchElement::IsOpaque` and
 the translucency of the actor are those of `vtkCompositePolyDataMapper`, which computes them again
-when its input is modified, not when a block of the input is modified in place; the frame uses the
-same ones to choose its passes.
+when its input is modified, or when the image of the actor's texture becomes opaque or translucent,
+not when a block of the input is modified in place; the frame uses the same ones to choose its
+passes.
 
 A receiver multiplies the opaque factor of each light by
 `1 - attenuation + attenuation * mix(transmittance, 1, in_front)`, where `in_front` is the

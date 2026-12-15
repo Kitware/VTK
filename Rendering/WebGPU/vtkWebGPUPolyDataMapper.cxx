@@ -2855,11 +2855,14 @@ void vtkWebGPUPolyDataMapper::SetupGraphicsPipelines(
 
   // Update local parameters that decide whether a pipeline must be rebuilt.
   this->RebuildGraphicsPipelines = false;
-  // Every actor gets pipelines for the shadow maps while the renderer draws shadows: whether it
-  // casts them depends on keys, its own or those of its assembly, that do not rebuild its
-  // pipelines. Those that draw the depth of a translucent actor write it, whether the frame does or
-  // not. A translucent actor also draws the light that it lets through.
-  const bool buildShadowMapPipelines = wgpuRenderer->HasShadows();
+  // Every actor that the shadow maps draw with pipelines of their own gets them while the renderer
+  // draws shadows: whether it casts them depends on keys, its own or those of its assembly, that
+  // do not rebuild its pipelines. Those that draw the depth of a translucent actor write it,
+  // whether the frame does or not. A translucent actor also draws the light that it lets through.
+  // The actor of a mapper subclass is drawn into the maps with the pipelines of its frame: these
+  // ones leave shader replacements out, which its own shader code may need to compile.
+  const bool buildShadowMapPipelines =
+    wgpuRenderer->HasShadows() && vtkWebGPUShadowMaps::DrawsDepthOnly(actor);
   const bool buildTransmittancePipelines =
     buildShadowMapPipelines && actor->HasTranslucentPolygonalGeometry();
 

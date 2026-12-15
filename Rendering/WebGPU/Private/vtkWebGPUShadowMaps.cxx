@@ -5,6 +5,7 @@
 #include "Private/vtkWebGPUBindGroupInternals.h"
 #include "Private/vtkWebGPUBindGroupLayoutInternals.h"
 #include "Private/vtkWebGPURenderPassDescriptorInternals.h"
+#include "Private/vtkWebGPUSlangInternals.h"
 #include "vtkActor.h"
 #include "vtkAlgorithm.h"
 #include "vtkAlgorithmOutput.h"
@@ -14,10 +15,12 @@
 #include "vtkBoundingBox.h"
 #include "vtkCamera.h"
 #include "vtkCollectionRange.h"
+#include "vtkCompositeDataDisplayAttributes.h"
 #include "vtkCompositeDataIterator.h"
 #include "vtkCompositeDataSet.h"
 #include "vtkCompositePolyDataMapper.h"
 #include "vtkDataObject.h"
+#include "vtkGlyph3DMapper.h"
 #include "vtkImageSlice.h"
 #include "vtkInformation.h"
 #include "vtkInformationIntegerKey.h"
@@ -117,6 +120,7 @@ bool IsAssembly(vtkProp* prop)
 }
 
 bool DrawsDepthOnly(vtkProp* prop);
+bool IsFullyTransparent(vtkActor* actor);
 
 // Call fn with each part that an assembly draws, and the matrix it places the part with.
 template <typename Function>
@@ -165,10 +169,17 @@ bool IsPartOccluder(vtkWebGPURenderer* renderer, vtkProp* prop, vtkInformation* 
   {
     return false;
   }
+  // A composite prop of opacity 0 has opaque geometry, as its blocks may have an opacity of their
+  // own. Without one, it draws nothing, and its bounds would only stretch the maps.
+  auto* actor = vtkActor::SafeDownCast(prop);
+  if (actor != nullptr && ::IsFullyTransparent(actor))
+  {
+    return false;
+  }
   // An actor with translucent geometry is drawn into the deep framebuffer, without depth, even
   // where it is opaque. The polydata mappers draw the maps with pipelines of their own, which
   // write the depth of its opaque blocks; the pipelines of other mappers would draw nothing.
-  const bool isActor = vtkActor::SafeDownCast(prop) != nullptr;
+  const bool isActor = actor != nullptr;
   if (renderer != nullptr && renderer->GetUseDeepFramebufferTransparency() && isActor &&
     prop->HasTranslucentPolygonalGeometry() && !::DrawsDepthOnly(prop))
   {
@@ -207,6 +218,38 @@ bool DrawsDepthOnly(vtkProp* prop)
   return image != nullptr && is(image->GetMapper(), typeid(vtkWebGPUImageSliceMapper));
 }
 
+// Whether an actor that a polydata mapper of VTK draws has an opacity of 0 that nothing else
+// changes: neither a back face property, nor an opacity of a block of its composite dataset or of
+// its glyphs, nor shader code of its own, which a Slang program is too. It lets all of the light
+// through. Forced to be opaque, it is left to the opaque maps.
+bool IsFullyTransparent(vtkActor* actor)
+{
+  if (actor->GetProperty()->GetOpacity() > 0.0 || actor->GetBackfaceProperty() != nullptr ||
+    actor->GetForceOpaque() || !::DrawsDepthOnly(actor))
+  {
+    return false;
+  }
+  vtkMapper* mapper = actor->GetMapper();
+  vtkCompositeDataDisplayAttributes* blocks = nullptr;
+  if (auto* composite = vtkCompositePolyDataMapper::SafeDownCast(mapper))
+  {
+    blocks = composite->GetCompositeDataDisplayAttributes();
+  }
+  else if (auto* glyphs = vtkGlyph3DMapper::SafeDownCast(mapper))
+  {
+    blocks = glyphs->GetBlockAttributes();
+  }
+  if (blocks != nullptr && blocks->HasBlockOpacities())
+  {
+    return false;
+  }
+  // A Slang program can be asked for with a module or a specialization alone.
+  vtkShaderProperty* shaderProperty = actor->GetShaderProperty();
+  return !shaderProperty->HasVertexShaderCode() && !shaderProperty->HasFragmentShaderCode() &&
+    shaderProperty->GetNumberOfShaderReplacements() == 0 &&
+    !vtkWebGPUSlangInternals::IsRequested(shaderProperty);
+}
+
 // Whether a prop that is not an assembly casts a shadow through the maps of the translucent props,
 // drawn with keys: its own, or those of the assembly that draws it. Only the polydata mappers have
 // pipelines that draw the light that translucent geometry lets through.
@@ -227,16 +270,8 @@ bool IsPartTranslucentOccluder(vtkProp* prop, vtkInformation* keys)
     return false;
   }
   // An actor of opacity 0 lets all of the light through, unless something else gives its
-  // fragments an opacity: the blocks of a composite dataset or of glyphs, a back face property,
-  // or shader code of its own.
-  vtkMapper* mapper = actor->GetMapper();
-  vtkShaderProperty* shaderProperty = actor->GetShaderProperty();
-  auto* wgpuShaderProperty = vtkWebGPUShaderProperty::SafeDownCast(shaderProperty);
-  if (actor->GetProperty()->GetOpacity() <= 0.0 && actor->GetBackfaceProperty() == nullptr &&
-    typeid(*mapper) == typeid(vtkWebGPUPolyDataMapper) && !shaderProperty->HasVertexShaderCode() &&
-    !shaderProperty->HasFragmentShaderCode() &&
-    shaderProperty->GetNumberOfShaderReplacements() == 0 &&
-    !(wgpuShaderProperty && wgpuShaderProperty->GetUseSlang()))
+  // fragments an opacity.
+  if (::IsFullyTransparent(actor))
   {
     return false;
   }
@@ -642,6 +677,12 @@ bool vtkWebGPUShadowMaps::LightCastsShadows(vtkLight* light)
     return keys->Get(vtkLight::CAST_SHADOWS()) != 0;
   }
   return !light->LightTypeIsHeadlight();
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUShadowMaps::DrawsDepthOnly(vtkProp* prop)
+{
+  return ::DrawsDepthOnly(prop);
 }
 
 //------------------------------------------------------------------------------

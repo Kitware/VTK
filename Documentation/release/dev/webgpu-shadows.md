@@ -32,7 +32,8 @@ wide. `vtkLight::SetShadowAttenuation()` tells how much of the light a shadow re
   the light that both let through. An actor with translucent and opaque blocks casts both
   shadows, with and without the deep framebuffer. Translucent actors of other mappers than the
   polydata, composite and glyph mappers, subclasses of them included, cast no shadows, and
-  neither do actors of opacity 0. Modify a composite dataset after modifying one of its blocks in
+  neither do actors of opacity 0, unless a block opacity, a back face property or shader code of
+  their own can give them one. Modify a composite dataset after modifying one of its blocks in
   place: whether a block is opaque or translucent, for its shadow as for the frame, is computed
   again when the composite dataset is modified.
 - The maps of the opaque props only hold depth. The polydata mappers, which also draw composite

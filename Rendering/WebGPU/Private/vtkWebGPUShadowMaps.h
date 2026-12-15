@@ -94,19 +94,32 @@ public:
    * depth. The polydata mappers draw the opaque blocks of a composite dataset in the opaque maps,
    * and IsTranslucentOccluder() tells whether translucent geometry casts shadows through the maps
    * of the translucent props. A vtkProp::SHADOW_OCCLUDER() of 0 leaves the prop out; a key of 1
-   * changes nothing. An assembly is an occluder when one of its parts is, with the keys of the
-   * assembly, which it gives its parts as it draws them.
+   * changes nothing. An actor of opacity 0 that nothing can give another opacity is left out too,
+   * as in IsTranslucentOccluder(). An assembly is an occluder when one of its parts is, with the
+   * keys of the assembly, which it gives its parts as it draws them.
    */
   static bool IsOccluder(vtkWebGPURenderer* renderer, vtkProp* prop);
 
   /**
    * Whether a prop casts a shadow through the maps of the translucent props: a visible actor with
    * translucent geometry that a polydata mapper of VTK draws, unless vtkProp::SHADOW_OCCLUDER() is
-   * 0 or nothing can give it an opacity above 0. It lets 1 - opacity of the light through, tinted
-   * by its color in proportion to its opacity, to what is behind it. An assembly is one when one
-   * of its parts is, with the keys of the assembly.
+   * 0 or nothing can give it an opacity above 0: its opacity is 0, and it has neither a back face
+   * property, nor block opacities in its composite or glyph mapper, nor shader code of its own,
+   * nor a Slang program. It lets 1 - opacity of the light through, tinted by its color in
+   * proportion to its opacity, to what is behind it. An assembly is one when one of its parts is,
+   * with the keys of the assembly.
    */
   static bool IsTranslucentOccluder(vtkProp* prop);
+
+  /**
+   * Whether a prop that is not an assembly is drawn into the maps with the pipelines that the
+   * polydata mappers build for them, which have no color targets: an actor whose mapper is exactly
+   * vtkWebGPUPolyDataMapper, vtkCompositePolyDataMapper or vtkWebGPUGlyph3DMapper, or an image
+   * slice whose mapper is exactly vtkWebGPUImageSliceMapper. Another prop, such as one whose
+   * mapper is a subclass of these, is drawn with the pipelines of its frame, and its mapper builds
+   * none for the maps.
+   */
+  static bool DrawsDepthOnly(vtkProp* prop);
 
   /**
    * Format of the light that the translucent props let through.

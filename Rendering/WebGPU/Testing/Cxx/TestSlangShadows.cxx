@@ -88,6 +88,10 @@ import slangkit_hooks;
 public struct RedOutput : IShaderHooks {
   public override void output(inout FragmentContext f) { f.color = float4(1.f, 0.f, 0.f, 1.f); }
 };
+// Gives the fragments an opacity of their own.
+public struct HalfOpaque : IShaderHooks {
+  public override void output(inout FragmentContext f) { f.color.a = 0.5f; }
+};
 public struct Red : IShaderHooks {
   public override void color(inout FragmentContext f) {
     f.diffuseColor = float3(1.f, 0.f, 0.f);
@@ -435,6 +439,31 @@ int TestSlangShadows(int, char*[])
                 << observer->GetWarningMessage() << observer->GetErrorMessage() << "\n";
       success = false;
     }
+    // A hook can give the fragments of a cube of opacity 0 an opacity, so the cube still casts
+    // its shadow, when a module and a type alone ask for its Slang program too.
+    cube->GetProperty()->SetOpacity(0.0);
+    cubeProperty->UseSlangOff();
+    cubeProperty->SetSlangModule(PaintHooks);
+    cubeProperty->SetSlangSpecialization("IShaderHooks", "HalfOpaque");
+    const std::array<double, 3> hookColor = ::ProbeColor(window, renderer, -0.9, 0.0, 0.0);
+    if (std::abs(hookColor[0] - 0.25 * lit) > 0.05 * lit ||
+      std::abs(hookColor[1] - 0.0625 * lit) > 0.05 * lit ||
+      std::abs(hookColor[2] - 0.0625 * lit) > 0.05 * lit)
+    {
+      std::cerr << "The shadow of a red cube of opacity 0 that a hook makes translucent is ("
+                << hookColor[0] << ", " << hookColor[1] << ", " << hookColor[2] << ") instead of "
+                << 0.25 * lit << " in red and " << 0.0625 * lit << " in green and blue.\n";
+      success = false;
+    }
+    if (observer->GetWarning() || observer->GetError())
+    {
+      std::cerr << "The Slang program of a cube of opacity 0 reported: "
+                << observer->GetWarningMessage() << observer->GetErrorMessage() << "\n";
+      success = false;
+    }
+    cubeProperty->RemoveAllSlangSpecializations();
+    cubeProperty->SetSlangModule(nullptr);
+    cubeProperty->UseSlangOn();
     cube->GetProperty()->SetColor(1.0, 1.0, 1.0);
     cube->GetProperty()->SetOpacity(1.0);
   }

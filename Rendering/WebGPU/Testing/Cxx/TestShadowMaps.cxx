@@ -175,6 +175,32 @@ protected:
 };
 vtkStandardNewMacro(DiscardingMapper);
 
+// A subclass of the polydata mapper whose shader replacements depend on one another: the end of
+// its fragment shader reads a variable that its colors declare.
+class DependentMapper : public vtkWebGPUPolyDataMapper
+{
+public:
+  static DependentMapper* New();
+  vtkTypeMacro(DependentMapper, vtkWebGPUPolyDataMapper);
+
+protected:
+  void ReplaceFragmentShaderColors(GraphicsPipelineType pipelineType, vtkWebGPURenderer* renderer,
+    vtkWebGPUActor* actor, std::string& fss) override
+  {
+    vtkWebGPURenderPipelineCache::Substitute(
+      fss, "//VTK::Colors::Impl", "let custom_alpha = 1.0;\n  //VTK::Colors::Impl", false);
+    this->Superclass::ReplaceFragmentShaderColors(pipelineType, renderer, actor, fss);
+  }
+  void ReplaceFragmentShaderMainEnd(GraphicsPipelineType pipelineType, vtkWebGPURenderer* renderer,
+    vtkWebGPUActor* actor, std::string& fss) override
+  {
+    vtkWebGPURenderPipelineCache::Substitute(fss, "//VTK::FragmentMain::End",
+      "if (custom_alpha < 0.5) { discard; }\n//VTK::FragmentMain::End", false);
+    this->Superclass::ReplaceFragmentShaderMainEnd(pipelineType, renderer, actor, fss);
+  }
+};
+vtkStandardNewMacro(DependentMapper);
+
 // A translucent 2x2 image, far away along x.
 vtkSmartPointer<vtkImageActor> MakeFarImage()
 {
@@ -914,6 +940,56 @@ int TestShadowMaps(int, char*[])
     }
     wgpuRenderer->SetUseDeepFramebufferTransparency(true);
     renderer->RemoveActor(scalarActor);
+
+    // The blocks of a composite prop are opaque or translucent with the texture of the actor too,
+    // whose image changes in place: translucent, its block lets the light through, and opaque
+    // again, it casts its whole shadow.
+    vtkNew<vtkImageData> blockTextureImage;
+    blockTextureImage->SetDimensions(2, 2, 1);
+    blockTextureImage->AllocateScalars(VTK_UNSIGNED_CHAR, 4);
+    auto* blockTexels = static_cast<unsigned char*>(blockTextureImage->GetScalarPointer());
+    auto setBlockTextureAlpha = [&](unsigned char alpha)
+    {
+      for (int texel = 0; texel < 4; ++texel)
+      {
+        const unsigned char white[4] = { 255, 255, 255, alpha };
+        std::copy_n(white, 4, blockTexels + 4 * texel);
+      }
+      blockTextureImage->GetPointData()->GetScalars()->Modified();
+    };
+    setBlockTextureAlpha(128);
+    vtkNew<vtkTexture> blockTexture;
+    blockTexture->SetInputData(blockTextureImage);
+    blockTexture->InterpolateOff();
+    // The cube source gives its points texture coordinates.
+    vtkNew<vtkMultiBlockDataSet> texturedBlocks;
+    texturedBlocks->SetBlock(0, opaqueBlock->GetOutput());
+    vtkNew<vtkCompositePolyDataMapper> texturedMapper;
+    texturedMapper->SetInputDataObject(texturedBlocks);
+    vtkNew<vtkActor> texturedActor;
+    texturedActor->SetMapper(texturedMapper);
+    texturedActor->SetTexture(blockTexture);
+    renderer->AddActor(texturedActor);
+    for (const bool deepFramebuffer : { true, false })
+    {
+      wgpuRenderer->SetUseDeepFramebufferTransparency(deepFramebuffer);
+      const std::string mode =
+        deepFramebuffer ? " with the deep framebuffer" : " without the deep framebuffer";
+      setBlockTextureAlpha(128);
+      window->Render();
+      checkColor("Shadow of a block with a translucent texture" + mode,
+        ::ProbeColor(window, renderer, -0.9, 0.0, 0.0), { 0.25, 0.25, 0.25 });
+      setBlockTextureAlpha(255);
+      window->Render();
+      checkColor("Shadow of a block whose texture became opaque" + mode,
+        ::ProbeColor(window, renderer, -0.9, 0.0, 0.0), { 0.0, 0.0, 0.0 });
+    }
+    setBlockTextureAlpha(128);
+    wgpuRenderer->SetUseDeepFramebufferTransparency(true);
+    window->Render();
+    checkColor("Shadow of a block whose texture became translucent again",
+      ::ProbeColor(window, renderer, -0.9, 0.0, 0.0), { 0.25, 0.25, 0.25 });
+    renderer->RemoveActor(texturedActor);
     cube->VisibilityOn();
     check("Without the composite prop", lit);
 
@@ -1022,7 +1098,80 @@ int TestShadowMaps(int, char*[])
     }
     wgpuRenderer->SetUseDeepFramebufferTransparency(true);
     renderer->RemoveActor(farCube);
+    // Neither do the glyphs and the composite prop of opacity 0 whose blocks have no opacity of
+    // their own.
+    vtkNew<vtkPolyData> farPoint;
+    vtkNew<vtkPoints> farPoints;
+    farPoints->InsertNextPoint(1200.0, 0.0, 1.0);
+    farPoint->SetPoints(farPoints);
+    vtkNew<vtkCubeSource> farGlyphSource;
+    vtkNew<vtkGlyph3DMapper> farGlyphMapper;
+    farGlyphMapper->SetInputData(farPoint);
+    farGlyphMapper->SetSourceConnection(farGlyphSource->GetOutputPort());
+    vtkNew<vtkActor> farGlyph;
+    farGlyph->SetMapper(farGlyphMapper);
+    farGlyph->GetProperty()->SetOpacity(0.0);
+    farSource->Update();
+    vtkNew<vtkMultiBlockDataSet> farBlocks;
+    farBlocks->SetBlock(0, farSource->GetOutput());
+    vtkNew<vtkCompositeDataDisplayAttributes> farAttributes;
+    vtkNew<vtkCompositePolyDataMapper> farBlocksMapper;
+    farBlocksMapper->SetInputDataObject(farBlocks);
+    farBlocksMapper->SetCompositeDataDisplayAttributes(farAttributes);
+    vtkNew<vtkActor> farComposite;
+    farComposite->SetMapper(farBlocksMapper);
+    farComposite->GetProperty()->SetOpacity(0.0);
+    for (vtkActor* farActor : { farGlyph.Get(), farComposite.Get() })
+    {
+      renderer->AddActor(farActor);
+      for (const bool deepFramebuffer : { true, false })
+      {
+        wgpuRenderer->SetUseDeepFramebufferTransparency(deepFramebuffer);
+        check(std::string("With ") +
+            (farActor == farGlyph ? "a far glyph" : "a far composite prop") + " of opacity 0" +
+            (deepFramebuffer ? " with the deep framebuffer" : " without the deep framebuffer"),
+          lit);
+      }
+      renderer->RemoveActor(farActor);
+    }
+    wgpuRenderer->SetUseDeepFramebufferTransparency(true);
     wgpuRenderer->SetShadowMapResolution(1024);
+    // An opacity of a block gives its fragments one that the opacity of the actor does not change:
+    // the block of opacity 1 of a composite prop of opacity 0 casts its whole shadow.
+    cube->VisibilityOff();
+    vtkNew<vtkMultiBlockDataSet> nearBlocks;
+    nearBlocks->SetBlock(0, cubeSource->GetOutput());
+    vtkNew<vtkCompositeDataDisplayAttributes> nearAttributes;
+    nearAttributes->SetBlockOpacity(cubeSource->GetOutput(), 1.0);
+    vtkNew<vtkCompositePolyDataMapper> nearBlocksMapper;
+    nearBlocksMapper->SetInputDataObject(nearBlocks);
+    nearBlocksMapper->SetCompositeDataDisplayAttributes(nearAttributes);
+    vtkNew<vtkActor> nearComposite;
+    nearComposite->SetMapper(nearBlocksMapper);
+    nearComposite->GetProperty()->SetOpacity(0.0);
+    renderer->AddActor(nearComposite);
+    for (const bool deepFramebuffer : { true, false })
+    {
+      wgpuRenderer->SetUseDeepFramebufferTransparency(deepFramebuffer);
+      check(std::string("Block of opacity 1 of a composite prop of opacity 0") +
+          (deepFramebuffer ? " with the deep framebuffer" : " without the deep framebuffer"),
+        lit);
+    }
+    // Without one, the block has the opacity of the actor, once: of opacity 0.5, each of the two
+    // faces that the light crosses lets half of it through, as those of the cube do.
+    nearAttributes->RemoveBlockOpacities();
+    nearComposite->GetProperty()->SetOpacity(0.5);
+    for (const bool deepFramebuffer : { true, false })
+    {
+      wgpuRenderer->SetUseDeepFramebufferTransparency(deepFramebuffer);
+      window->Render();
+      checkColor(std::string("Shadow of a composite prop of opacity 0.5") +
+          (deepFramebuffer ? " with the deep framebuffer" : " without the deep framebuffer"),
+        ::ProbeColor(window, renderer, -0.9, 0.0, 0.0), { 0.25, 0.25, 0.25 });
+    }
+    wgpuRenderer->SetUseDeepFramebufferTransparency(true);
+    renderer->RemoveActor(nearComposite);
+    cube->VisibilityOn();
   }
 
   // A visible cube that is also a part of a hidden assembly keeps its keys: the assembly is not
@@ -1725,6 +1874,26 @@ int TestShadowMaps(int, char*[])
     cube->VisibilityOn();
     renderer->RemoveActor(discarded);
     check("Without the mapper that discards its fragments", lit);
+
+    // The mapper of a subclass builds no pipelines for the maps, which leave out shader
+    // replacements that its own may need: its shaders would not compile without the colors that
+    // declare the variable. Its cube casts its shadow with the pipelines of the frame, with a
+    // clipping plane that cuts nothing too.
+    vtkNew<DependentMapper> dependentMapper;
+    dependentMapper->SetInputConnection(cubeSource->GetOutputPort());
+    vtkNew<vtkActor> dependent;
+    dependent->SetMapper(dependentMapper);
+    renderer->AddActor(dependent);
+    cube->VisibilityOff();
+    check("Cube of a mapper whose shader replacements depend on one another", lit);
+    vtkNew<vtkPlane> wholeCube;
+    wholeCube->SetOrigin(0.0, 0.0, -10.0);
+    wholeCube->SetNormal(0.0, 0.0, 1.0);
+    dependentMapper->AddClippingPlane(wholeCube);
+    check("Cube of such a mapper with a clipping plane", lit);
+    cube->VisibilityOn();
+    renderer->RemoveActor(dependent);
+    check("Without the mapper whose shader replacements depend on one another", lit);
   }
 
   // A compute pipeline that moves the cube on the device moves its shadow from the frame it is
