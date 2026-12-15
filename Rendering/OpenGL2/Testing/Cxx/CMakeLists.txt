@@ -70,7 +70,10 @@ vtk_add_test_cxx(vtkRenderingOpenGL2CxxTests tests
 
   TestPointGaussianMapper.cxx
   TestPointGaussianMapperAnisotropic.cxx
+  TestPointGaussianMapperInstancedDepthSorting.cxx,NO_DATA,NO_VALID,NO_SERDES
   TestPointGaussianMapperOpacity.cxx
+  TestPointGaussianMapperPLYInput.cxx,NO_DATA,NO_VALID,NO_SERDES
+  TestPointGaussianMapperSphericalHarmonics.cxx,NO_DATA,NO_VALID,NO_SERDES
   TestPointGaussianSelection.cxx,NO_DATA
   TestProgramPointSize.cxx
   TestPropPicker2Renderers.cxx,NO_DATA
@@ -121,6 +124,14 @@ vtk_add_test_cxx(vtkRenderingOpenGL2CxxTests tests
   UnitTestOpenGLUniforms.cxx,NO_DATA,NO_VALID,NO_OUTPUT
   )
 
+# Reuse the selection baselines to check the instanced geometry path.
+vtk_add_test_cxx(vtkRenderingOpenGL2CxxTests tests
+  TestPointGaussianSelectionInstanced,TestPointGaussianSelection.cxx,NO_DATA,NO_VALID,NO_SERDES
+  --instancing -V "DATA{../Data/Baseline/TestPointGaussianSelection.png}")
+vtk_add_test_cxx(vtkRenderingOpenGL2CxxTests tests
+  TestCompositeDataPointGaussianSelectionInstanced,TestCompositeDataPointGaussianSelection.cxx,NO_DATA,NO_VALID,NO_SERDES
+  --instancing -V "DATA{../Data/Baseline/TestCompositeDataPointGaussianSelection.png}")
+
 # Allow local customization of timeout for this test.
 if(NOT VTK_TEST_TIMEOUT_TestFramebufferHDR)
   set(VTK_TEST_TIMEOUT_TestFramebufferHDR 300)
@@ -129,6 +140,9 @@ set_tests_properties(VTK::RenderingOpenGL2Cxx-TestFramebufferHDR
   PROPERTIES TIMEOUT ${VTK_TEST_TIMEOUT_TestFramebufferHDR})
 
 if (NOT VTK_OPENGL_USE_GLES)
+  # This test requires geometry shaders and GPU buffer readback, unavailable in WebGL.
+  vtk_add_test_cxx(vtkRenderingOpenGL2CxxTests tests
+    TestPointGaussianMapperDepthSorting.cxx,NO_DATA,NO_VALID,NO_SERDES)
   # vtkFastLabeledDataMapper needs geometry shaders and GLES does not have them.
   vtk_add_test_cxx(vtkRenderingOpenGL2CxxTests tests
     TestLabeledDataMappers.cxx,NO_SERDES)

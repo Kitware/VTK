@@ -35,6 +35,9 @@ vtkPointGaussianMapper::vtkPointGaussianMapper()
 //------------------------------------------------------------------------------
 vtkPointGaussianMapper::~vtkPointGaussianMapper()
 {
+  this->SetSHDegree1Array(nullptr);
+  this->SetSHDegree2Array(nullptr);
+  this->SetSHDegree3Array(nullptr);
   this->SetScaleArray(nullptr);
   this->SetOpacityArray(nullptr);
   this->SetRotationArray(nullptr);
@@ -44,10 +47,43 @@ vtkPointGaussianMapper::~vtkPointGaussianMapper()
 }
 
 //------------------------------------------------------------------------------
+void vtkPointGaussianMapper::ShallowCopy(vtkAbstractMapper* mapper)
+{
+  this->Superclass::ShallowCopy(mapper);
+  if (auto* source = vtkPointGaussianMapper::SafeDownCast(mapper))
+  {
+    this->SetScaleArray(source->GetScaleArray());
+    this->SetScaleArrayComponent(source->GetScaleArrayComponent());
+    this->SetScaleFunction(source->GetScaleFunction());
+    this->SetScaleTableSize(source->GetScaleTableSize());
+    this->SetScaleFactor(source->GetScaleFactor());
+    this->SetOpacityArray(source->GetOpacityArray());
+    this->SetOpacityArrayComponent(source->GetOpacityArrayComponent());
+    this->SetScalarOpacityFunction(source->GetScalarOpacityFunction());
+    this->SetOpacityTableSize(source->GetOpacityTableSize());
+    this->SetRotationArray(source->GetRotationArray());
+    this->SetAnisotropic(source->GetAnisotropic());
+    this->SetEmissive(source->GetEmissive());
+    this->SetSplatShaderCode(source->GetSplatShaderCode());
+    this->SetBoundScale(source->GetBoundScale());
+    this->SetLowpassMatrix(source->GetLowpassMatrix());
+    this->SetSHDegree1Array(source->GetSHDegree1Array());
+    this->SetSHDegree2Array(source->GetSHDegree2Array());
+    this->SetSHDegree3Array(source->GetSHDegree3Array());
+  }
+}
+
+//------------------------------------------------------------------------------
 void vtkPointGaussianMapper::PrintSelf(ostream& os, vtkIndent indent)
 {
   this->Superclass::PrintSelf(os, indent);
 
+  os << indent << "SHDegree1Array: " << (this->SHDegree1Array ? this->SHDegree1Array : "(none)")
+     << "\n";
+  os << indent << "SHDegree2Array: " << (this->SHDegree2Array ? this->SHDegree2Array : "(none)")
+     << "\n";
+  os << indent << "SHDegree3Array: " << (this->SHDegree3Array ? this->SHDegree3Array : "(none)")
+     << "\n";
   os << indent << "Scale Array: " << (this->ScaleArray ? this->ScaleArray : "(none)") << "\n";
   os << indent << "Scale Array Component: " << this->ScaleArrayComponent << "\n";
   os << indent << "Opacity Array: " << (this->OpacityArray ? this->OpacityArray : "(none)") << "\n";

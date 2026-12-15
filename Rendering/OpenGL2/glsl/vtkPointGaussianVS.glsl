@@ -15,7 +15,7 @@ in vec4 vertexMC;
 
 //VTK::Covariance::Dec
 
-out mat2 transformVCVSOutput;
+//VTK::PositionVC::Dec
 
 // optional normal declaration
 //VTK::Normal::Dec
@@ -87,6 +87,8 @@ mat3 getProjectionMatrix(vec3 positionVC)
 
 void main()
 {
+  //VTK::Splat::Impl
+
   //VTK::Color::Impl
 
   //VTK::Normal::Impl
@@ -112,6 +114,8 @@ void main()
   // For example, it can be useful for making sure the point is at least 1 pixel wide
   cov2d += mat2(lowpassMatrix.x, lowpassMatrix.y, lowpassMatrix.y, lowpassMatrix.z);
 
+  mat2 transform;
+
   // eigen vectors of the covariance matrix
   if (abs(cov2d[0][1]) > 1e-6)
   {
@@ -127,13 +131,13 @@ void main()
     vec2 eigenVector1 = normalize(vec2(eigenValue1 - cov2d[1][1], cov2d[0][1]));
     vec2 eigenVector2 = vec2(eigenVector1.y, -eigenVector1.x);
 
-    transformVCVSOutput = mat2(sqrt(eigenValue1) * eigenVector1, sqrt(eigenValue2) * eigenVector2);
+    transform = mat2(sqrt(eigenValue1) * eigenVector1, sqrt(eigenValue2) * eigenVector2);
   }
   else
   {
     // the covariance is a diagonal matrix, so axis aligned
     // we just need to extract the scaling matrix (the square root of the covariance in this case)
-    transformVCVSOutput = mat2(sqrt(cov2d[0][0]), 0.0, 0.0, sqrt(cov2d[1][1]));
+    transform = mat2(sqrt(cov2d[0][0]), 0.0, 0.0, sqrt(cov2d[1][1]));
   }
 
   // filter out points outside of the frustum inflated by 30% because the approximation may stretch them too much
@@ -143,10 +147,10 @@ void main()
 
   if (posDC.x < -1.3*posDC.w || posDC.x > 1.3*posDC.w || posDC.y < -1.3*posDC.w || posDC.y > 1.3*posDC.w)
   {
-    transformVCVSOutput = mat2(0);
+    transform = mat2(0);
   }
 
-  gl_Position = posDC;
+  //VTK::PositionVC::Impl
 
   //VTK::Picking::Impl
 }

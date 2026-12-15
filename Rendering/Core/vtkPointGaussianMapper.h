@@ -9,7 +9,8 @@
  * custom shader code is set. Supports transparency and picking as well. It
  * draws all the points and does not require cell arrays. If cell arrays are
  * provided it will only draw the points used by the Verts cell array. The shape
- * of the imposter is a triangle.
+ * of the imposter is a triangle. Optional spherical harmonic (SH) arrays provide
+ * view-dependent color contributions through degree three.
  */
 
 #ifndef vtkPointGaussianMapper_h
@@ -28,6 +29,12 @@ public:
   static vtkPointGaussianMapper* New();
   vtkTypeMacro(vtkPointGaussianMapper, vtkPolyDataMapper);
   void PrintSelf(ostream& os, vtkIndent indent) override;
+
+  /**
+   * Copy Gaussian rendering settings and array selections. Scale and opacity
+   * transfer functions are shared with the source mapper.
+   */
+  void ShallowCopy(vtkAbstractMapper* mapper) override;
 
   ///@{
   /**
@@ -196,6 +203,24 @@ public:
    */
   bool GetSupportsSelection() override { return true; }
 
+  ///@{
+  /**
+   * Select optional point-data arrays of encoded spherical harmonic coefficients.
+   * Degrees 1, 2, and 3 require unsigned-char arrays with 9, 15, and 21 components,
+   * respectively, and one tuple per Gaussian. Within each tuple, RGB coefficients
+   * are consecutive, ordered by increasing m from -degree to +degree, where m
+   * identifies a directional basis function within the degree. Values in
+   * [0, 255] encode [-1, 1]. A degree is used only if all preceding degrees exist.
+   * Defaults are nullptr (disabled).
+   */
+  vtkSetStringMacro(SHDegree1Array);
+  vtkGetStringMacro(SHDegree1Array);
+  vtkSetStringMacro(SHDegree2Array);
+  vtkGetStringMacro(SHDegree2Array);
+  vtkSetStringMacro(SHDegree3Array);
+  vtkGetStringMacro(SHDegree3Array);
+  ///@}
+
 protected:
   vtkPointGaussianMapper();
   ~vtkPointGaussianMapper() override;
@@ -222,6 +247,9 @@ private:
   void operator=(const vtkPointGaussianMapper&) = delete;
 
   char* RotationArray = nullptr;
+  char* SHDegree1Array = nullptr;
+  char* SHDegree2Array = nullptr;
+  char* SHDegree3Array = nullptr;
   float LowpassMatrix[3] = { 0.f, 0.f, 0.f };
   bool Anisotropic = false;
 };

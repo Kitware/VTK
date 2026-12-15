@@ -169,6 +169,12 @@ set(shader_files
   glsl/vtkPointFillPassFS.glsl
   glsl/vtkPointGaussianVS.glsl
   glsl/vtkPointGaussianGS.glsl
+  glsl/vtkPointGaussianComputeDepthCS.glsl
+  glsl/vtkPointGaussianBitonicSortFunctions.glsl
+  glsl/vtkPointGaussianBitonicSortLocalSortCS.glsl
+  glsl/vtkPointGaussianBitonicSortLocalDisperseCS.glsl
+  glsl/vtkPointGaussianBitonicSortGlobalFlipCS.glsl
+  glsl/vtkPointGaussianBitonicSortGlobalDisperseCS.glsl
   glsl/vtkPolyData2DFS.glsl
   glsl/vtkPolyData2DVS.glsl
   glsl/vtkPolyDataFS.glsl
