@@ -25,8 +25,7 @@ void ReportPythonError(vtkPythonDataObject* self, const char* hook)
 {
   if (PyErr_Occurred() != nullptr)
   {
-    PyErr_Print();
-    PyErr_Clear();
+    PyErr_PrintEx(0); // not kept in sys.last_exc: it would keep the frames alive
   }
   vtkErrorWithObjectMacro(self, "Failure when calling method: \"" << hook << "\"");
 }
@@ -290,8 +289,7 @@ vtkObjectBase* vtkPythonDataObject::NewInstanceInternal() const
       // Report it, and make a vtkPythonDataObject: see the header.
       if (PyErr_Occurred() != nullptr)
       {
-        PyErr_Print();
-        PyErr_Clear();
+        PyErr_PrintEx(0); // not kept in sys.last_exc: it would keep the frames alive
       }
       vtkErrorWithObjectMacro(self,
         "NewInstance: calling the Python class with no arguments failed; made a "

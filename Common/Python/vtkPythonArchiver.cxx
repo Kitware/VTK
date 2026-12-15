@@ -75,7 +75,7 @@ int vtkPythonArchiver::CheckResult(const char* method, const vtkSmartPyObject& r
     vtkErrorMacro("Failure when calling method: \"" << method << "\":");
     if (PyErr_Occurred() != nullptr)
     {
-      PyErr_Print();
+      PyErr_PrintEx(0); // not kept in sys.last_exc: it would keep the frames alive
       PyErr_Clear();
     }
     return 0;

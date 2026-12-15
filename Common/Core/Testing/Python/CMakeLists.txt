@@ -23,6 +23,7 @@ vtk_add_test_python(
   TestFilePath.py
   TestFunctions.py
   TestGarbageCollection.py
+  TestGarbageCollectorThreads.py
   TestGhost.py
   TestGhostCleanup.py
   TestImplicitArrayInstantiation.py
