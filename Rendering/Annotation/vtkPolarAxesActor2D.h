@@ -23,6 +23,7 @@
 
 #include "vtkActor2D.h"
 #include "vtkRenderingAnnotationModule.h" // For export macro
+#include "vtkWrappingHints.h"             // For VTK_MARSHALAUTO
 
 #include "vtkNew.h"    // for vtkNew
 #include "vtkSetGet.h" // for macros
@@ -32,7 +33,7 @@ class vtkArcGridActorInternal;
 class vtkRadialGridActor2D;
 class vtkTextProperty;
 
-class VTKRENDERINGANNOTATION_EXPORT vtkPolarAxesActor2D : public vtkActor2D
+class VTKRENDERINGANNOTATION_EXPORT VTK_MARSHALAUTO vtkPolarAxesActor2D : public vtkActor2D
 {
 public:
   static vtkPolarAxesActor2D* New();

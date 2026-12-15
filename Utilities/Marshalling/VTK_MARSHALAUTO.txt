@@ -646,7 +646,9 @@ Rendering/Annotation/vtkLegendScaleActor.h
 Rendering/Annotation/vtkParallelCoordinatesActor.h
 Rendering/Annotation/vtkPieChartActor.h
 Rendering/Annotation/vtkPolarAxesActor.h
+Rendering/Annotation/vtkPolarAxesActor2D.h
 Rendering/Annotation/vtkProp3DAxisFollower.h
+Rendering/Annotation/vtkRadialGridActor2D.h
 Rendering/Annotation/vtkScalarBarActor.h
 Rendering/Annotation/vtkSpiderPlotActor.h
 Rendering/Context2D/vtkAbstractContextItem.h
