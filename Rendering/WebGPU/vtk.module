@@ -34,7 +34,9 @@ TEST_DEPENDS
   VTK::RenderingFreeType
   VTK::FiltersExtraction
   VTK::FiltersGeneral
+  VTK::FiltersGeometry
   VTK::FiltersSources
+  VTK::ImagingCore
   VTK::RenderingUI
   VTK::InteractionStyle
   VTK::InteractionWidgets

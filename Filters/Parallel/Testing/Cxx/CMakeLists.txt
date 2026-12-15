@@ -3,6 +3,7 @@ vtk_add_test_cxx(vtkFiltersParallelCxxTests testsStd
   TestAngularPeriodicFilter.cxx
   TestGaussianQuadratureIntegration.cxx,NO_VALID
   TestGeometryFilterDispatcher.cxx
+  TestGeometryFilterDispatcherPointIdentity.cxx,NO_VALID
   TestMultiVariateToRGBA.cxx
   TestMultiVariateToRGBADegenerate.cxx,NO_VALID
   TestMultiVariateToRGBALens.cxx,NO_VALID
@@ -35,6 +36,7 @@ if (TARGET VTK::ParallelMPI)
     UnitTestPMaskPoints.cxx
     TestGenerateProcessIds.cxx,NO_VALID
     TestGenerateProcessIdsHTG.cxx,NO_VALID
+    TestGeometryFilterDispatcherPointIdentityMPI.cxx,NO_VALID
     TestPAxisAlignedReflectionFilter.cxx,NO_VALID
     TestPOutlineFilter.cxx,NO_VALID
     )

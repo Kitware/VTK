@@ -18,7 +18,8 @@
  *
  * @warning As the edge flag mechanism does not allow to specify a single edge
  * from a point the filter might duplicate some points, so topology
- * is not preserved.
+ * is not preserved. Enable PreserveOriginalPointIds to keep the original vertex
+ * identity across these duplicates.
  *
  * @sa
  * vtkDataSetSurfaceFilter
@@ -52,6 +53,22 @@ public:
   vtkGetMacro(CellIdsAttribute, std::string);
   ///@}
 
+  ///@{
+  /**
+   * When on, add a point vtkIdTypeArray that maps each output point, including
+   * the duplicates this filter creates, to its input point id. The output
+   * edge-flag array names it through
+   * vtkDataSetAttributes::EDGEFLAG_ORIGINAL_POINT_IDS() information. Renderers
+   * can use it to recover adjacency without welding coincident points; the
+   * WebGPU backend uses it to draw continuous cell boundaries.
+   *
+   * Default is off.
+   */
+  vtkSetMacro(PreserveOriginalPointIds, bool);
+  vtkGetMacro(PreserveOriginalPointIds, bool);
+  vtkBooleanMacro(PreserveOriginalPointIds, bool);
+  ///@}
+
 protected:
   vtkRecoverGeometryWireframe();
   ~vtkRecoverGeometryWireframe() override;
@@ -64,6 +81,7 @@ private:
   void operator=(const vtkRecoverGeometryWireframe&) = delete;
 
   std::string CellIdsAttribute;
+  bool PreserveOriginalPointIds = false;
 };
 
 VTK_ABI_NAMESPACE_END

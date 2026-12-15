@@ -5,6 +5,7 @@
 #include "vtkArrayDispatch.h"
 #include "vtkBitArray.h"
 #include "vtkDataArrayRange.h"
+#include "vtkInformationStringKey.h"
 #include "vtkObjectFactory.h"
 #include "vtkSMPThreadLocalObject.h"
 #include "vtkSMPTools.h"
@@ -16,6 +17,8 @@
 #include <vector>
 
 VTK_ABI_NAMESPACE_BEGIN
+vtkInformationKeyMacro(vtkDataSetAttributes, EDGEFLAG_ORIGINAL_POINT_IDS, String);
+
 //------------------------------------------------------------------------------
 vtkStandardNewMacro(vtkDataSetAttributes);
 

@@ -183,17 +183,29 @@ void vtkWebGPUBatchedPolyDataMapper::RenderPiece(vtkRenderer* renderer, vtkActor
       }
       else
       {
-        // The buffers are up to date for the actor that synchronized them. This actor may
-        // need the topology of another representation, and other pipelines.
-        auto* displayProperty = actor->GetProperty();
-        if (this->TopologyRepresentation != displayProperty->GetRepresentation() ||
-          this->TopologyVertexVisibility != (displayProperty->GetVertexVisibility() != 0))
+        // Clipping planes are in model coordinates, so they follow actor moves.
+        auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(renderer->GetRenderWindow());
+        auto* wgpuConfiguration = wgpuRenderWindow->GetWGPUConfiguration();
+        if (this->UpdateClippingPlanesBuffer(wgpuConfiguration, actor))
         {
-          auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(renderer->GetRenderWindow());
-          this->UpdateMeshTopologyBuffers(
-            wgpuRenderWindow->GetWGPUConfiguration(), displayProperty);
+          wgpuRenderer->InvalidateBundle();
         }
-        this->SynchronizeActorPipelines(renderer, actor);
+        if (this->UpdateBoundaryEdges(renderer, actor) || this->RebuildGraphicsPipelines)
+        {
+          this->Superclass::RenderPiece(renderer, actor);
+        }
+        else
+        {
+          // The buffers are up to date for the actor that synchronized them. This actor may
+          // need the topology of another representation, and other pipelines.
+          auto* displayProperty = actor->GetProperty();
+          if (this->TopologyRepresentation != displayProperty->GetRepresentation() ||
+            this->TopologyVertexVisibility != (displayProperty->GetVertexVisibility() != 0))
+          {
+            this->UpdateMeshTopologyBuffers(wgpuConfiguration, displayProperty);
+          }
+          this->SynchronizeActorPipelines(renderer, actor);
+        }
       }
       break;
     }
@@ -459,6 +471,20 @@ void vtkWebGPUBatchedPolyDataMapper::UpdateMeshGeometryBuffers(
       "Write composite properties");
     iMesh++;
   }
+}
+
+//------------------------------------------------------------------------------
+std::vector<vtkPolyData*> vtkWebGPUBatchedPolyDataMapper::GetBoundaryEdgeInputs()
+{
+  std::vector<vtkPolyData*> meshes;
+  for (const auto& entry : this->VTKPolyDataToBatchElement)
+  {
+    if (entry.second->Visibility)
+    {
+      meshes.push_back(entry.second->PolyData);
+    }
+  }
+  return meshes;
 }
 
 //------------------------------------------------------------------------------
