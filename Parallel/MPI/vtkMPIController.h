@@ -123,9 +123,9 @@ public:
    */
   void SetCommunicator(vtkMPICommunicator* comm);
 
-  vtkMPIController* CreateSubController(vtkProcessGroup* group) override;
+  VTK_NEWINSTANCE vtkMPIController* CreateSubController(vtkProcessGroup* group) override;
 
-  vtkMPIController* PartitionController(int localColor, int localKey) override;
+  VTK_NEWINSTANCE vtkMPIController* PartitionController(int localColor, int localKey) override;
 
   ///@{
   /**
@@ -178,7 +178,7 @@ public:
    * degenerates the "numberOfGroups > number of nodes" branch above into
    * the base class' block distribution.
    */
-  vtkMPIController* PartitionControllerByCount(int numberOfGroups) override;
+  VTK_NEWINSTANCE vtkMPIController* PartitionControllerByCount(int numberOfGroups) override;
 
   ///@{
   /**
