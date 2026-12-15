@@ -71,7 +71,9 @@ endforeach()
 set(serdes_data_array_tests)
 if (VTK_WRAP_SERIALIZATION)
   list(APPEND serdes_data_array_tests
+    TestDataArraySerDes.cxx
     TestDataArraySerDesDemangledNames.cxx
+    TestInvokeDataArray.cxx
   )
 endif ()
 

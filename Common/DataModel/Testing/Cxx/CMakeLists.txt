@@ -185,10 +185,20 @@ vtk_add_test_cxx(vtkCommonDataModelCxxTests output_tests
   TestKdTreeRepresentation.cxx,NO_DATA
   )
 
+set(serdes_tests)
+if (VTK_WRAP_SERIALIZATION)
+  vtk_add_test_cxx(vtkCommonDataModelCxxTests serdes_tests
+    NO_DATA NO_VALID NO_OUTPUT
+    TestCompositeDataSetSerDes.cxx
+    TestDataSetSerDes.cxx
+    )
+endif ()
+
 set(all_tests
   ${tests}
   ${data_tests}
   ${output_tests}
+  ${serdes_tests}
   ${custom_tests}
   )
 vtk_test_cxx_executable(vtkCommonDataModelCxxTests all_tests)

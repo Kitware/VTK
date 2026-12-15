@@ -456,7 +456,6 @@ if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "macos")
     "^VTK::RenderingVolumeOpenGL2Cxx-TestGPURayCastUserShader$"
     "^VTK::RenderingVolumeOpenGL2Cxx-TestSurfaceProbeVolumeMapper$"
     "^VTK::RenderingVolumeOpenGL2Cxx-TestSurfaceProbeVolumeMapperColoring$"
-    "^VTK::SerializationManagerPython-TestSkybox$"
     "^VTK::IOImportCxx-TestGLTFImporterKHRMaterialsSpecular(SerDes)?$"
 
     # https://gitlab.kitware.com/vtk/vtk/-/issues/20153

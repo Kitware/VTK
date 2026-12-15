@@ -169,6 +169,7 @@ vtk_add_test_cxx(vtkChartsCoreCxxTests tests
 )
 if (VTK_WRAP_SERIALIZATION)
   vtk_add_test_cxx(vtkChartsCoreCxxTests tests
+    TestContextViewSerDes.cxx,NO_DATA,NO_SERDES
     TestRadVizSerDes.cxx,NO_DATA,NO_VALID
   )
 endif ()
