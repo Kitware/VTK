@@ -261,12 +261,14 @@ def _reduce_dims(array, controller):
 # duplicates, or with a bit that the point or cell data skips in its ranges
 # (GetGhostsToSkip(): hidden points, hidden and refined cells).
 #
-# The pieces of a mesh often have no ghost array: the partitions of a
-# vtkPartitionedDataSet, or one dataset per rank. For the reductions that
-# count values (all but min, max and all), the points they share are then
-# marked with vtkGhostCellsGenerator, which adds no ghost cells. The data
-# isn't changed: the marks are kept here, for as long as the data isn't
-# modified.
+# The pieces of a mesh often don't mark the points they share: the
+# partitions of a vtkPartitionedDataSet, or one dataset per rank, usually
+# have no ghost array, and a blanked structured grid's marks only its hidden
+# points. For the reductions that count values (all but min, max and all),
+# when no piece marks a duplicate point, the points they share are marked
+# with vtkGhostCellsGenerator, which adds no ghost cells. The data isn't
+# changed: the marks are kept here, for as long as the data isn't modified,
+# and the points that the pieces' own ghost arrays skip are still skipped.
 
 _GHOST_CACHE_SIZE = 8
 _ghost_cache = {}
@@ -313,6 +315,20 @@ def _ghost_keep_mask(attributes, association, ghosts):
         duplicate = vtkDataSetAttributes.DUPLICATECELL
     skip = duplicate | attributes.GetGhostsToSkip()
     return (numpy.asarray(ghosts) & skip) == 0
+
+
+def _marks_duplicate_points(dataset):
+    """Whether the dataset's ghost array marks any point as a duplicate. A
+    ghost array may mark only hidden points, as a blanked structured grid's
+    does."""
+    from ..vtkCommonDataModel import vtkDataSetAttributes
+    ghosts = dataset.GetPointData().GetArray(
+        vtkDataSetAttributes.GhostArrayName())
+    if ghosts is None:
+        return False
+    duplicates = (numpy_support.vtk_to_numpy(ghosts)
+                  & vtkDataSetAttributes.DUPLICATEPOINT)
+    return bool(numpy.any(duplicates))
 
 
 def _existing_ghost_mask(dataset, association):
@@ -384,8 +400,9 @@ def _ghost_masks(array, controller, generate=True):
 
     ``controller`` is the MPI controller of the reduction, or None for a
     reduction on this rank only. With ``generate``, marks the points shared
-    by pieces without ghost arrays, which with a controller is collective:
-    every rank must call this, whatever data it has.
+    by pieces whose ghost arrays, if any, mark no duplicate point, which
+    with a controller is collective: every rank must call this, whatever
+    data it has.
     """
     if isinstance(array, VTKPartitionedArray):
         blocks = list(array.arrays)
@@ -417,7 +434,10 @@ def _ghost_masks(array, controller, generate=True):
         veto = (composite is not None
                 and not composite.IsA('vtkPartitionedDataSet'))
         veto = veto or not _can_generate()
-        present = any(masks[k] is not None for k in points)
+        # A piece that owns all the points it shares marks none of them, so
+        # whether the shared points are marked is a question for all the
+        # pieces together.
+        present = any(_marks_duplicate_points(d) for d in datasets)
         key = _ghost_cache_key(datasets, controller)
         cached = _ghost_cache.get(key)
         flags = numpy.array([len(points), present, veto, cached is None],
@@ -431,8 +451,12 @@ def _ghost_masks(array, controller, generate=True):
                 if len(_ghost_cache) >= _GHOST_CACHE_SIZE:
                     _ghost_cache.pop(next(iter(_ghost_cache)))
                 _ghost_cache[key] = cached
+            # The generator's marks replace the ghost values of the shared
+            # points, so the points that the pieces' own ghost arrays skip,
+            # such as hidden points, are skipped here.
             for k, mask in zip(points, cached):
-                masks[k] = mask
+                if mask is not None:
+                    masks[k] = mask if masks[k] is None else masks[k] & mask
     return blocks, masks
 
 

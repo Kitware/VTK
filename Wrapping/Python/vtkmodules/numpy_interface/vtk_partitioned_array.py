@@ -1501,7 +1501,7 @@ def _owned_blocks(array, generate=True, weights=None):
     """The blocks of ``array`` without their ghost tuples, for the statistics
     over all the tuples, and the blocks of ``weights`` (a partitioned array
     like ``array``) without the same tuples. ``generate`` marks the points
-    that pieces without ghost arrays share, for the statistics they would
+    that pieces share without marking them, for the statistics they would
     change. See the ghost section of ``vtkmodules.util.functions``.
     """
     from ..util.functions import _ghost_masks, _apply_ghost_masks

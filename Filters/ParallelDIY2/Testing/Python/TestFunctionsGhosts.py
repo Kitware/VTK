@@ -12,8 +12,9 @@ except ImportError:
     print("This test requires numpy!")
     vtkmodules.test.Testing.skip()
 
-from vtkmodules.vtkCommonDataModel import vtkPartitionedDataSet
+from vtkmodules.vtkCommonDataModel import vtkPartitionedDataSet, vtkStructuredGrid
 from vtkmodules.vtkFiltersCore import vtkContourFilter
+from vtkmodules.vtkFiltersGeneral import vtkImageDataToPointSet
 from vtkmodules.vtkImagingCore import vtkRTAnalyticSource
 from vtkmodules.util import functions
 from vtkmodules.test import Testing
@@ -23,6 +24,12 @@ def piece(i, n):
     wavelet = vtkRTAnalyticSource()
     wavelet.UpdatePiece(i, n, 0)
     return wavelet.GetOutput()
+
+
+def structured_piece(i, n):
+    grid = vtkStructuredGrid()
+    grid.ShallowCopy((piece(i, n) >> vtkImageDataToPointSet())())
+    return grid
 
 
 def partitioned(parts):
@@ -76,6 +83,28 @@ class TestFunctionsGhosts(Testing.vtkTest):
         self.parts[0].Modified()
         after = float(functions.sum(partitioned(self.parts).point_data["RTData"]))
         self.assertLess(after, before)
+
+    def testBlankedPiecesSharePoints(self):
+        # Blanking a point makes a ghost array that marks only that hidden
+        # point, so the shared points still need marking.
+        parts = [structured_piece(i, 4) for i in range(4)]
+        hidden = []
+        for part in parts:
+            # The middle point is inside the piece, not on a shared face.
+            extent = part.GetExtent()
+            dims = [extent[2 * i + 1] - extent[2 * i] + 1 for i in range(3)]
+            middle = (dims[0] // 2) + dims[0] * ((dims[1] // 2) + dims[1] * (dims[2] // 2))
+            part.BlankPoint(middle)
+            hidden.append(float(part.point_data["RTData"][middle]))
+        a = partitioned(parts).point_data["RTData"]
+        self.assertEqual(int(functions.array_count(a, None, None)), 9261 - 4)
+        self.assertAlmostEqual(float(functions.sum(a)),
+                               float(np.sum(self.whole, dtype=np.float64)) - np.sum(hidden),
+                               delta=1)
+        visible = np.sort(self.whole)
+        for value in hidden:
+            visible = np.delete(visible, np.searchsorted(visible, value))
+        self.assertEqual(float(np.median(a)), float(np.median(visible)))
 
     def testGhostCellsSkipped(self):
         # The contour filter asks its input for a layer of ghost cells, so the
