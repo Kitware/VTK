@@ -19,11 +19,12 @@
 
 #include "vtkBorderWidget.h"
 #include "vtkInteractionWidgetsModule.h" // For export macro
+#include "vtkWrappingHints.h"            // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkLogoRepresentation;
 
-class VTKINTERACTIONWIDGETS_EXPORT vtkLogoWidget : public vtkBorderWidget
+class VTKINTERACTIONWIDGETS_EXPORT VTK_MARSHALAUTO vtkLogoWidget : public vtkBorderWidget
 {
 public:
   /**

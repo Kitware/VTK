@@ -464,6 +464,7 @@ Interaction/Style/vtkTrackballZoomToMouse.h
 Interaction/Widgets/vtk3DCursorRepresentation.h
 Interaction/Widgets/vtk3DCursorWidget.h
 Interaction/Widgets/vtkAffineRepresentation.h
+Interaction/Widgets/vtkAffineRepresentation2D.h
 Interaction/Widgets/vtkAffineWidget.h
 Interaction/Widgets/vtkAngleRepresentation.h
 Interaction/Widgets/vtkAngleWidget.h
@@ -471,6 +472,7 @@ Interaction/Widgets/vtkAxesTransformRepresentation.h
 Interaction/Widgets/vtkAxesTransformWidget.h
 Interaction/Widgets/vtkBalloonRepresentation.h
 Interaction/Widgets/vtkBalloonWidget.h
+Interaction/Widgets/vtkBezierContourLineInterpolator.h
 Interaction/Widgets/vtkBiDimensionalRepresentation.h
 Interaction/Widgets/vtkBiDimensionalWidget.h
 Interaction/Widgets/vtkBorderRepresentation.h
@@ -486,6 +488,7 @@ Interaction/Widgets/vtkCameraOrientationRepresentation.h
 Interaction/Widgets/vtkCameraOrientationWidget.h
 Interaction/Widgets/vtkCameraPathRepresentation.h
 Interaction/Widgets/vtkCameraPathWidget.h
+Interaction/Widgets/vtkCameraWidget.h
 Interaction/Widgets/vtkCaptionRepresentation.h
 Interaction/Widgets/vtkCaptionWidget.h
 Interaction/Widgets/vtkCenteredSliderRepresentation.h
@@ -496,6 +499,7 @@ Interaction/Widgets/vtkCompassRepresentation.h
 Interaction/Widgets/vtkCompassWidget.h
 Interaction/Widgets/vtkContinuousValueWidget.h
 Interaction/Widgets/vtkContinuousValueWidgetRepresentation.h
+Interaction/Widgets/vtkContourLineInterpolator.h
 Interaction/Widgets/vtkContourRepresentation.h
 Interaction/Widgets/vtkContourWidget.h
 Interaction/Widgets/vtkCoordinateFrameRepresentation.h
@@ -508,6 +512,7 @@ Interaction/Widgets/vtkDistanceRepresentation3D.h
 Interaction/Widgets/vtkDistanceWidget.h
 Interaction/Widgets/vtkFinitePlaneRepresentation.h
 Interaction/Widgets/vtkFinitePlaneWidget.h
+Interaction/Widgets/vtkFocalPlaneContourRepresentation.h
 Interaction/Widgets/vtkFocalPlanePointPlacer.h
 Interaction/Widgets/vtkHandleRepresentation.h
 Interaction/Widgets/vtkHandleWidget.h
@@ -524,8 +529,11 @@ Interaction/Widgets/vtkImplicitPlaneRepresentation.h
 Interaction/Widgets/vtkImplicitPlaneWidget2.h
 Interaction/Widgets/vtkLightRepresentation.h
 Interaction/Widgets/vtkLightWidget.h
+Interaction/Widgets/vtkLinearContourLineInterpolator.h
 Interaction/Widgets/vtkLineRepresentation.h
 Interaction/Widgets/vtkLineWidget2.h
+Interaction/Widgets/vtkLogoRepresentation.h
+Interaction/Widgets/vtkLogoWidget.h
 Interaction/Widgets/vtkMagnifierRepresentation.h
 Interaction/Widgets/vtkMagnifierWidget.h
 Interaction/Widgets/vtkMultiLineRepresentation.h
@@ -535,6 +543,7 @@ Interaction/Widgets/vtkOrientationRepresentation.h
 Interaction/Widgets/vtkOrientationWidget.h
 Interaction/Widgets/vtkParallelopipedRepresentation.h
 Interaction/Widgets/vtkParallelopipedWidget.h
+Interaction/Widgets/vtkPlaybackWidget.h
 Interaction/Widgets/vtkPointCloudRepresentation.h
 Interaction/Widgets/vtkPointCloudWidget.h
 Interaction/Widgets/vtkPointHandleRepresentation2D.h
@@ -568,6 +577,7 @@ Interaction/Widgets/vtkTensorProbeWidget.h
 Interaction/Widgets/vtkTensorRepresentation.h
 Interaction/Widgets/vtkTensorWidget.h
 Interaction/Widgets/vtkTextRepresentation.h
+Interaction/Widgets/vtkTextWidget.h
 Interaction/Widgets/vtkWidgetRepresentation.h
 IO/XML/vtkRTXMLPolyDataReader.h
 IO/XML/vtkXMLCompositeDataReader.h

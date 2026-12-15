@@ -21,12 +21,13 @@
 
 #include "vtkBorderWidget.h"
 #include "vtkInteractionWidgetsModule.h" // For export macro
+#include "vtkWrappingHints.h"            // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkTextRepresentation;
 class vtkTextActor;
 
-class VTKINTERACTIONWIDGETS_EXPORT vtkTextWidget : public vtkBorderWidget
+class VTKINTERACTIONWIDGETS_EXPORT VTK_MARSHALAUTO vtkTextWidget : public vtkBorderWidget
 {
 public:
   /**
