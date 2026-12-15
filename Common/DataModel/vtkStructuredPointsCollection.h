@@ -15,9 +15,10 @@
 #include "vtkCollection.h"
 #include "vtkCommonDataModelModule.h" // For export macro
 #include "vtkStructuredPoints.h"      // Needed for static cast
+#include "vtkWrappingHints.h"         // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
-class VTKCOMMONDATAMODEL_EXPORT vtkStructuredPointsCollection : public vtkCollection
+class VTKCOMMONDATAMODEL_EXPORT VTK_MARSHALAUTO vtkStructuredPointsCollection : public vtkCollection
 {
 public:
   static vtkStructuredPointsCollection* New();

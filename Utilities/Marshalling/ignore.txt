@@ -197,7 +197,6 @@ Common/DataModel/vtkAngularPeriodicDataArray.h
 Common/DataModel/vtkAnimationScene.h
 Common/DataModel/vtkAnnotation.h
 Common/DataModel/vtkAnnotationLayers.h
-Common/DataModel/vtkAnnulus.h
 Common/DataModel/vtkArrayData.h
 Common/DataModel/vtkArrayListTemplate.h
 Common/DataModel/vtkAtom.h
@@ -217,7 +216,6 @@ Common/DataModel/vtkBiQuadraticQuadraticWedge.h
 Common/DataModel/vtkBiQuadraticTriangle.h
 Common/DataModel/vtkBond.h
 Common/DataModel/vtkBoundingBox.h
-Common/DataModel/vtkBox.h
 Common/DataModel/vtkCell.h
 Common/DataModel/vtkCell3D.h
 Common/DataModel/vtkCellArrayIterator.h
@@ -253,15 +251,11 @@ Common/DataModel/vtkCommonDataModelPCH.h
 Common/DataModel/vtkCompositeDataIterator.h
 Common/DataModel/vtkCompositeDataSetNodeReference.h
 Common/DataModel/vtkCompositeDataSetRange.h
-Common/DataModel/vtkCone.h
 Common/DataModel/vtkConvexPointSet.h
-Common/DataModel/vtkCoordinateFrame.h
 Common/DataModel/vtkCubicLine.h
-Common/DataModel/vtkCylinder.h
 Common/DataModel/vtkDataAssembly.h
 Common/DataModel/vtkDataAssemblyUtilities.h
 Common/DataModel/vtkDataAssemblyVisitor.h
-Common/DataModel/vtkDataObjectCollection.h
 Common/DataModel/vtkDataObjectImplicitBackendInterface.h
 Common/DataModel/vtkDataObjectSummary.h
 Common/DataModel/vtkDataObjectTreeInternals.h
@@ -270,7 +264,6 @@ Common/DataModel/vtkDataObjectTreeRange.h
 Common/DataModel/vtkDataObjectTypes.h
 Common/DataModel/vtkDataSetAttributesFieldList.h
 Common/DataModel/vtkDataSetCellIterator.h
-Common/DataModel/vtkDataSetCollection.h
 Common/DataModel/vtkDistributedGraphHelper.h
 Common/DataModel/vtkEdgeListIterator.h
 Common/DataModel/vtkEdgeTable.h
@@ -279,7 +272,6 @@ Common/DataModel/vtkExplicitStructuredGrid.h
 Common/DataModel/vtkExternalDataObject.h
 Common/DataModel/vtkExtractStructuredGridHelper.h
 Common/DataModel/vtkFindCellStrategy.h
-Common/DataModel/vtkFrustum.h
 Common/DataModel/vtkGenericAdaptorCell.h
 Common/DataModel/vtkGenericAttribute.h
 Common/DataModel/vtkGenericAttributeCollection.h
@@ -331,13 +323,8 @@ Common/DataModel/vtkHyperTreeGridTools.h
 Common/DataModel/vtkImageIterator.h
 Common/DataModel/vtkImageTransform.h
 Common/DataModel/vtkImplicitBoolean.h
-Common/DataModel/vtkImplicitDataSet.h
-Common/DataModel/vtkImplicitFunctionCollection.h
-Common/DataModel/vtkImplicitHalo.h
 Common/DataModel/vtkImplicitSelectionLoop.h
 Common/DataModel/vtkImplicitSum.h
-Common/DataModel/vtkImplicitVolume.h
-Common/DataModel/vtkImplicitWindowFunction.h
 Common/DataModel/vtkInEdgeIterator.h
 Common/DataModel/vtkIncrementalOctreeNode.h
 Common/DataModel/vtkIncrementalOctreePointLocator.h
@@ -384,7 +371,6 @@ Common/DataModel/vtkOverlappingAMR.h
 Common/DataModel/vtkOverlappingAMRMetaData.h
 Common/DataModel/vtkPentagonalPrism.h
 Common/DataModel/vtkPeriodicDataArray.h
-Common/DataModel/vtkPerlinNoise.h
 Common/DataModel/vtkPixel.h
 Common/DataModel/vtkPixelExtent.h
 Common/DataModel/vtkPixelTransfer.h
@@ -393,7 +379,6 @@ Common/DataModel/vtkPlanesIntersection.h
 Common/DataModel/vtkPointLocator.h
 Common/DataModel/vtkPointSetCellIterator.h
 Common/DataModel/vtkPointsProjectedHull.h
-Common/DataModel/vtkPolyDataCollection.h
 Common/DataModel/vtkPolyDataInternals.h
 Common/DataModel/vtkPolyDataMaterial.h
 Common/DataModel/vtkPolyLine.h
@@ -416,7 +401,6 @@ Common/DataModel/vtkQuadraticTetra.h
 Common/DataModel/vtkQuadraticTriangle.h
 Common/DataModel/vtkQuadraticWedge.h
 Common/DataModel/vtkQuadratureSchemeDefinition.h
-Common/DataModel/vtkQuadric.h
 Common/DataModel/vtkRect.h
 Common/DataModel/vtkReebGraph.h
 Common/DataModel/vtkReebGraphSimplificationMetric.h
@@ -425,7 +409,6 @@ Common/DataModel/vtkSelectionNode.h
 Common/DataModel/vtkSimpleCellTessellator.h
 Common/DataModel/vtkSmoothErrorMetric.h
 Common/DataModel/vtkSortFieldData.h
-Common/DataModel/vtkSphere.h
 Common/DataModel/vtkSpheres.h
 Common/DataModel/vtkSphericalPointIterator.h
 Common/DataModel/vtkStaticCellLinksTemplate.h
@@ -441,8 +424,6 @@ Common/DataModel/vtkStatisticalModel.h
 Common/DataModel/vtkStructuredCellArray.h
 Common/DataModel/vtkStructuredData.h
 Common/DataModel/vtkStructuredExtent.h
-Common/DataModel/vtkStructuredPointsCollection.h
-Common/DataModel/vtkSuperquadric.h
 Common/DataModel/vtkTetra.h
 Common/DataModel/vtkTreeBFSIterator.h
 Common/DataModel/vtkTreeDFSIterator.h

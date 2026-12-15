@@ -15,11 +15,12 @@
 
 #include "vtkCollection.h"
 #include "vtkCommonDataModelModule.h" // For export macro
+#include "vtkWrappingHints.h"         // For VTK_MARSHALAUTO
 
 #include "vtkImplicitFunction.h" // Needed for inline methods
 
 VTK_ABI_NAMESPACE_BEGIN
-class VTKCOMMONDATAMODEL_EXPORT vtkImplicitFunctionCollection : public vtkCollection
+class VTKCOMMONDATAMODEL_EXPORT VTK_MARSHALAUTO vtkImplicitFunctionCollection : public vtkCollection
 {
 public:
   vtkTypeMacro(vtkImplicitFunctionCollection, vtkCollection);
