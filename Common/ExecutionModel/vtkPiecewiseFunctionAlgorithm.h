@@ -24,12 +24,14 @@
 #include "vtkAlgorithm.h"
 #include "vtkCommonExecutionModelModule.h" // For export macro
 #include "vtkPiecewiseFunction.h"          // makes things a bit easier
+#include "vtkWrappingHints.h"              // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkDataSet;
 class vtkDataObject;
 
-class VTKCOMMONEXECUTIONMODEL_EXPORT vtkPiecewiseFunctionAlgorithm : public vtkAlgorithm
+class VTKCOMMONEXECUTIONMODEL_EXPORT VTK_MARSHALAUTO vtkPiecewiseFunctionAlgorithm
+  : public vtkAlgorithm
 {
 public:
   static vtkPiecewiseFunctionAlgorithm* New();

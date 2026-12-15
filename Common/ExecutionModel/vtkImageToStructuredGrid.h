@@ -14,6 +14,7 @@
 
 #include "vtkCommonExecutionModelModule.h" // For export macro
 #include "vtkStructuredGridAlgorithm.h"
+#include "vtkWrappingHints.h" // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkStructuredGrid;
@@ -21,7 +22,8 @@ class vtkImageData;
 class vtkInformation;
 class vtkInformationVector;
 
-class VTKCOMMONEXECUTIONMODEL_EXPORT vtkImageToStructuredGrid : public vtkStructuredGridAlgorithm
+class VTKCOMMONEXECUTIONMODEL_EXPORT VTK_MARSHALAUTO vtkImageToStructuredGrid
+  : public vtkStructuredGridAlgorithm
 {
 public:
   static vtkImageToStructuredGrid* New();

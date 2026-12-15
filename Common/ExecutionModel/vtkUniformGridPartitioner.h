@@ -18,13 +18,14 @@
 
 #include "vtkCommonExecutionModelModule.h" // For export macro
 #include "vtkMultiBlockDataSetAlgorithm.h"
+#include "vtkWrappingHints.h" // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkInformation;
 class vtkInformationVector;
 class vtkIndent;
 
-class VTKCOMMONEXECUTIONMODEL_EXPORT vtkUniformGridPartitioner
+class VTKCOMMONEXECUTIONMODEL_EXPORT VTK_MARSHALAUTO vtkUniformGridPartitioner
   : public vtkMultiBlockDataSetAlgorithm
 {
 public:
