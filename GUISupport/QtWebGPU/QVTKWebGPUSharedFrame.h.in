@@ -17,6 +17,7 @@
  * The memory keeps the image until the next copy, whatever happens to the render window in
  * between. Both sides wait for the GPU around each copy: copyFromRenderWindow() until Dawn has
  * written the memory, copyToTexture() until Qt has read it, so neither needs to fence the other.
+ * With Metal, Qt waits itself, at the end of the offscreen frame in which QRhiWidget renders.
  *
  * This is a private class of the module; it is not installed.
  */
@@ -81,7 +82,8 @@ public:
   /**
    * Copy the frame into `target`, a texture of the frame's size on Qt's device, recording the copy
    * in `batch` or directly on `cb`. Takes `batch`, which it submits to `cb` or releases. Returns
-   * Done once Qt's GPU has finished the copy.
+   * Done once Qt's GPU has finished the copy, or, with Metal, once the copy is recorded on `cb`,
+   * whose offscreen frame Qt waits for.
    */
   virtual Status copyToTexture(
     QRhi* rhi, QRhiCommandBuffer* cb, QRhiTexture* target, QRhiResourceUpdateBatch* batch) = 0;

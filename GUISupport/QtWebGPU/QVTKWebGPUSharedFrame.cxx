@@ -105,7 +105,11 @@ public:
         return Status::Failed;
       }
     }
-    // Qt's Metal backend waits for the GPU at the end of the frame that holds the copy.
+    // QRhiWidget records render() in an offscreen frame, and Qt's Metal backend
+    // waits for an offscreen frame's command buffer to complete in
+    // endOffscreenFrame(), unlike a swapchain frame's. The copy is therefore
+    // done before the next copy into the IOSurface, and before a resize
+    // releases the texture over it, which Qt's command buffers do not retain.
     batch->copyTexture(target, this->RhiTexture.get());
     cb->resourceUpdate(batch);
     return Status::Done;
