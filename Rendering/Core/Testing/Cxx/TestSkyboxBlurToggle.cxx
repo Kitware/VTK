@@ -3,7 +3,8 @@
 
 // Checks that the skybox blur can be turned off and on again, and that a renderer with a blurred
 // skybox shows the same image with a gradient background, which the skybox hides, and inside a
-// tone mapping pass that does not change colors.
+// tone mapping pass that does not change colors. The scene has no image based lighting: the
+// checks do not need it, and precomputing its textures can take the OpenGL backend over a minute.
 
 #include "vtkActor.h"
 #include "vtkCameraPass.h"
@@ -87,17 +88,13 @@ int TestSkyboxBlurToggle(int argc, char* argv[])
   mapper->SetInputConnection(sphere->GetOutputPort());
   vtkNew<vtkActor> actor;
   actor->SetMapper(mapper);
-  actor->GetProperty()->SetInterpolationToPBR();
   actor->GetProperty()->SetColor(1.0, 0.0, 0.0);
-  actor->GetProperty()->SetRoughness(0.0);
 
   vtkNew<vtkSkybox> skybox;
   skybox->SetTexture(texture);
   skybox->SetProjectionToSphere();
 
   vtkNew<vtkRenderer> renderer;
-  renderer->UseImageBasedLightingOn();
-  renderer->SetEnvironmentTexture(texture);
   renderer->SetSkyboxBlurRadius(40.0f);
   renderer->AddActor(actor);
   renderer->AddActor(skybox);
