@@ -1514,6 +1514,13 @@ void vtkPolyData::ShallowCopy(vtkDataObject* dataObject)
     // Me either! But it's been 20 years so I think it'll be ok.
     this->Cells = polyData->Cells;
 
+    this->CellsBoundsTime = polyData->CellsBoundsTime;
+    for (int idx = 0; idx < 3; ++idx)
+    {
+      this->CellsBounds[2 * idx] = polyData->CellsBounds[2 * idx];
+      this->CellsBounds[2 * idx + 1] = polyData->CellsBounds[2 * idx + 1];
+    }
+
     if (polyData->Links)
     {
       this->Links = vtkSmartPointer<vtkAbstractCellLinks>::Take(polyData->Links->NewInstance());

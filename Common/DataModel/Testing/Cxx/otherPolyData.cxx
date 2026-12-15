@@ -17,6 +17,8 @@
 #include "vtkPolyData.h"
 #include "vtkUnsignedCharArray.h"
 
+#include <algorithm>
+
 namespace
 {
 //------------------------------------------------------------------------------
@@ -175,6 +177,74 @@ bool TestRemoveGhostCells()
 
   return true;
 }
+
+//------------------------------------------------------------------------------
+// Make pd a single triangle with its right angle at (x0, y0, 0) and unit legs
+// along +x and +y.
+void SetToTriangle(vtkPolyData* pd, double x0, double y0)
+{
+  vtkNew<vtkPoints> points;
+  points->InsertNextPoint(x0, y0, 0.0);
+  points->InsertNextPoint(x0 + 1.0, y0, 0.0);
+  points->InsertNextPoint(x0, y0 + 1.0, 0.0);
+
+  vtkNew<vtkCellArray> polys;
+  const vtkIdType triangle[3] = { 0, 1, 2 };
+  polys->InsertNextCell(3, triangle);
+
+  pd->SetPoints(points);
+  pd->SetPolys(polys);
+}
+
+//------------------------------------------------------------------------------
+bool TestShallowCopyCellsBoundsUncachedSource()
+{
+  vtkNew<vtkPolyData> source;
+  SetToTriangle(source, 0.0, 0.0);
+  double bounds[6];
+
+  // Built after the source, so the bounds cached here are newer than the
+  // source's points and cells.
+  vtkNew<vtkPolyData> target;
+  target->ShallowCopy(source);
+
+  const double expected[6] = { 0.0, 1.0, 0.0, 1.0, 0.0, 0.0 };
+  target->GetCellsBounds(bounds);
+  if (!std::equal(bounds, bounds + 6, expected))
+  {
+    vtkLog(ERROR, << "ShallowCopy from a source with uncached cell bounds gave cell bounds ("
+                  << bounds[0] << ", " << bounds[1] << ", " << bounds[2] << ", " << bounds[3]
+                  << ", " << bounds[4] << ", " << bounds[5] << "), expected (0, 1, 0, 1, 0, 0).");
+    return false;
+  }
+  return true;
+}
+
+//------------------------------------------------------------------------------
+bool TestShallowCopyCellsBoundsCachedSource()
+{
+  vtkNew<vtkPolyData> source;
+  SetToTriangle(source, 0.0, 0.0);
+  double bounds[6];
+
+  // Built after the source, so the bounds cached here are newer than the
+  // source's points and cells.
+  vtkNew<vtkPolyData> target;
+  SetToTriangle(target, 10.0, 10.0);
+  target->ShallowCopy(source);
+
+  const double expected[6] = { 0.0, 1.0, 0.0, 1.0, 0.0, 0.0 };
+  target->GetCellsBounds(bounds);
+  if (!std::equal(bounds, bounds + 6, expected))
+  {
+    vtkLog(ERROR, << "ShallowCopy from a source with cached cell bounds gave cell bounds ("
+                  << bounds[0] << ", " << bounds[1] << ", " << bounds[2] << ", " << bounds[3]
+                  << ", " << bounds[4] << ", " << bounds[5] << "), expected (0, 1, 0, 1, 0, 0).");
+    return false;
+  }
+  return true;
+}
+
 } // anonymous namespace
 
 //------------------------------------------------------------------------------
@@ -183,5 +253,7 @@ int otherPolyData(int, char*[])
   bool status = true;
   status &= TestSupportsGhostArray();
   status &= TestRemoveGhostCells();
+  status &= TestShallowCopyCellsBoundsUncachedSource();
+  status &= TestShallowCopyCellsBoundsCachedSource();
   return status ? EXIT_SUCCESS : EXIT_FAILURE;
 }
