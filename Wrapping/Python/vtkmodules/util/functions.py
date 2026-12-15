@@ -265,7 +265,7 @@ def _reduce_dims(array, controller):
 # partitions of a vtkPartitionedDataSet, or one dataset per rank, usually
 # have no ghost array, and a blanked structured grid's marks only its hidden
 # points. For the reductions that count values (all but min, max and all),
-# when no piece marks a duplicate point, the points they share are marked
+# the points they share are marked
 # with vtkGhostCellsGenerator, which adds no ghost cells. The data isn't
 # changed: the marks are kept here, for as long as the data isn't modified,
 # and the points that the pieces' own ghost arrays skip are still skipped.
@@ -317,20 +317,6 @@ def _ghost_keep_mask(attributes, association, ghosts):
     return (numpy.asarray(ghosts) & skip) == 0
 
 
-def _marks_duplicate_points(dataset):
-    """Whether the dataset's ghost array marks any point as a duplicate. A
-    ghost array may mark only hidden points, as a blanked structured grid's
-    does."""
-    from ..vtkCommonDataModel import vtkDataSetAttributes
-    ghosts = dataset.GetPointData().GetArray(
-        vtkDataSetAttributes.GhostArrayName())
-    if ghosts is None:
-        return False
-    duplicates = (numpy_support.vtk_to_numpy(ghosts)
-                  & vtkDataSetAttributes.DUPLICATEPOINT)
-    return bool(numpy.any(duplicates))
-
-
 def _existing_ghost_mask(dataset, association):
     """The tuples to keep according to the dataset's ghost array, or None if
     it has none."""
@@ -346,63 +332,140 @@ def _existing_ghost_mask(dataset, association):
         attributes, association, numpy_support.vtk_to_numpy(ghosts))
 
 
-def _ghost_cache_key(datasets, controller):
-    return (controller is not None,) + tuple(
-        (ds.GetAddressAsString('vtkObject'), ds.GetMTime()) for ds in datasets)
+def _structured_input_ids(ds, out, ids):
+    """Map a trimmed structured extent back into the input extent."""
+    extent = numpy.asarray(ds.GetExtent()).reshape(3, 2)
+    trimmed = numpy.asarray(out.GetExtent()).reshape(3, 2) - extent[:, :1]
+    shape = trimmed[:, 1] - trimmed[:, 0] + 1
+    dims = extent[:, 1] - extent[:, 0] + 1
+    ijk = numpy.unravel_index(ids, tuple(shape[::-1]))
+    return numpy.ravel_multi_index(
+        tuple(index + lo for index, lo in zip(ijk, trimmed[::-1, 0])), tuple(dims[::-1]))
 
 
-def _generate_point_masks(datasets, controller):
-    """The points to keep in each of ``datasets``, pieces of one mesh, once
-    the points they share with other pieces (on this rank, and on the other
-    ranks of ``controller``) are marked. Collective over ``controller``."""
-    from ..vtkCommonDataModel import vtkDataSetAttributes, vtkPartitionedDataSet
+def _elect_visible_copies(masks, candidates, controller):
+    """Keep the first eligible copy when VTK's chosen owner was excluded.
+
+    The generator copied the same owner tag onto every duplicate, even
+    across ranks. Only contested points participate in this exchange.
+    """
+    rank = controller.GetLocalProcessId() if controller is not None else 0
+    rows = [numpy.column_stack((tags, numpy.full(len(ids), rank),
+                                numpy.full(len(ids), block), ids))
+            for block, ids, tags in candidates]
+    rows = numpy.concatenate(rows) if rows else numpy.empty((0, 5), dtype=numpy.int64)
+    if controller is not None:
+        send = numpy_support.numpy_to_vtk(rows)
+        recv = send.NewInstance()
+        if not controller.AllGatherV(send, recv):
+            raise RuntimeError("Could not gather point ownership candidates")
+        rows = numpy_support.vtk_to_numpy(recv).reshape(-1, 5)
+    if len(rows):
+        _, first = numpy.unique(rows[:, :2], axis=0, return_index=True)
+        local = rows[first]
+        local = local[local[:, 2] == rank]
+        for block in numpy.unique(local[:, 3]):
+            masks[block][local[local[:, 3] == block, 4]] = True
+
+
+def _generate_point_masks(datasets, existing, controller, has_exclusions):
+    from ..vtkCommonDataModel import vtkDataSetAttributes as DSA, vtkPartitionedDataSet
     from ..vtkFiltersParallelDIY2 import vtkGhostCellsGenerator
     from ..vtkParallelCore import vtkDummyController
 
+    rank = controller.GetLocalProcessId() if controller is not None else 0
     pieces = vtkPartitionedDataSet()
-    for i, ds in enumerate(datasets):
-        pieces.SetPartition(i, ds)
+    input_ids = []
+    offset = 0
+    for i, (ds, keep) in enumerate(zip(datasets, existing)):
+        # Pass just the topology and the attributes used for matching and
+        # peeling. The reduction never needs copies of the user's fields.
+        part = ds.NewInstance()
+        part.CopyStructure(ds)
+        gids = ds.GetPointData().GetGlobalIds()
+        if gids is not None:
+            # The input ids may be unnamed or use one of our scratch names.
+            ids = gids.NewInstance()
+            ids.ShallowCopy(gids)
+            ids.SetName('_vtkReductionGlobalIds')
+            part.GetPointData().SetGlobalIds(ids)
+        if ds.GetCellGhostArray() is not None:
+            part.GetCellData().AddArray(ds.GetCellGhostArray())
+        if has_exclusions:
+            # Eligible owners have a negative tag. Other owners identify
+            # the shared point by rank and a rank-local unique point id.
+            n = ds.GetNumberOfPoints()
+            tags = numpy.full((n, 2), -1, dtype=numpy.int64)
+            if keep is not None:
+                ids = numpy.flatnonzero(~keep)
+                tags[ids, 0] = rank
+                tags[ids, 1] = offset + ids
+            part.point_data['_vtkReductionOwner'] = tags
+            offset += n
+        ids = None
+        unstructured = ds.IsA('vtkUnstructuredGrid') or ds.IsA('vtkPolyData')
+        if unstructured and ds.GetCellGhostArray() is not None:
+            # These meshes renumber their points when peeling ghost cells.
+            # Establish that numbering before exchanging interface tuples.
+            part.point_data['_vtkReductionInputId'] = numpy.arange(ds.GetNumberOfPoints())
+            part.GetPointData().CopyGlobalIdsOn()
+            part.RemoveGhostCells()
+            ids = numpy.asarray(part.point_data['_vtkReductionInputId'])
+            part.GetPointData().RemoveArray('_vtkReductionInputId')
+            part.GetCellData().RemoveArray(DSA.GhostArrayName())
+        input_ids.append(ids)
+        pieces.SetPartition(i, part)
+
     generator = vtkGhostCellsGenerator()
-    generator.SetController(controller if controller is not None
-                            else vtkDummyController())
+    generator.SetController(controller if controller is not None else vtkDummyController())
     generator.BuildIfRequiredOff()
     generator.SetNumberOfGhostLayers(0)
     generator.SetInputDataObject(pieces)
     generator.Update()
-    marked = generator.GetOutputDataObject(0)
+
+    outputs = [generator.GetOutputDataObject(0).GetPartition(i) for i in range(len(datasets))]
+    failed = any(out is None or (out.GetNumberOfPoints() and out.GetPointGhostArray() is None)
+                 for out in outputs)
+    if controller is not None:
+        failed = _allreduce(controller, numpy.int32(failed), 'max')
+    if failed:
+        raise RuntimeError("Could not determine shared point ownership")
 
     masks = []
-    for i, ds in enumerate(datasets):
-        out = marked.GetPartition(i)
-        ghosts = None if out is None else out.GetPointData().GetArray(
-            vtkDataSetAttributes.GhostArrayName())
-        if ghosts is None or out.GetNumberOfPoints() != ds.GetNumberOfPoints():
-            masks.append(None)
-        else:
-            masks.append(_ghost_keep_mask(
-                ds.GetPointData(), ArrayAssociation.POINT,
-                numpy_support.vtk_to_numpy(ghosts)))
-    return masks
+    candidates = []
+    for i, (ds, keep, out) in enumerate(zip(datasets, existing, outputs)):
+        ghosts = out.GetPointGhostArray()
+        if ghosts is None:
+            masks.append(keep)
+            continue
+        duplicate = numpy.flatnonzero(numpy_support.vtk_to_numpy(ghosts) & DSA.DUPLICATEPOINT)
+        ids = duplicate
+        if input_ids[i] is not None:
+            ids = input_ids[i][duplicate]
+        elif len(duplicate) and out.GetNumberOfPoints() != ds.GetNumberOfPoints():
+            ids = _structured_input_ids(ds, out, duplicate)
+        mask = numpy.ones(ds.GetNumberOfPoints(), dtype=bool) if keep is None else keep.copy()
+        if has_exclusions:
+            tags = numpy.asarray(out.point_data['_vtkReductionOwner'])[duplicate]
+            contest = mask[ids] & (tags[:, 0] >= 0)
+            if numpy.any(contest):
+                candidates.append((i, ids[contest], tags[contest]))
+        mask[ids] = False
+        masks.append(mask)
+    if has_exclusions:
+        _elect_visible_copies(masks, candidates, controller)
+    return [None if mask is None or numpy.all(mask) else mask for mask in masks]
 
 
-def _can_generate():
-    try:
-        from ..vtkFiltersParallelDIY2 import vtkGhostCellsGenerator  # noqa: F401
-        return True
-    except ImportError:
-        return False
-
-
-def _ghost_masks(array, controller, generate=True):
+def _ghost_masks(array, controller, generate=True, per_block=False):
     """The blocks of ``array`` (itself, unless it is partitioned) and, for
     each, the mask of the tuples that the reductions keep, or None to keep
     them all.
 
     ``controller`` is the MPI controller of the reduction, or None for a
-    reduction on this rank only. With ``generate``, marks the points shared
-    by pieces whose ghost arrays, if any, mark no duplicate point, which
-    with a controller is collective: every rank must call this, whatever
-    data it has.
+    reduction on this rank only. With ``generate``, marks shared points among
+    the eligible tuples. All ranks of the controller must participate,
+    including ranks without data. Per-block reductions use only local marks.
     """
     if isinstance(array, VTKPartitionedArray):
         blocks = list(array.arrays)
@@ -425,38 +488,49 @@ def _ghost_masks(array, controller, generate=True):
     masks = [None if info is None else _existing_ghost_mask(*info)
              for info in infos]
 
+    if per_block:
+        return blocks, masks
+
+    points = [k for k, info in enumerate(infos)
+              if info is not None and info[1] == ArrayAssociation.POINT]
+    datasets = [infos[k][0] for k in points]
+    separate = composite is not None and not composite.IsA('vtkPartitionedDataSet')
+    # Each communicator caches only its last collective generation. If any
+    # rank's input or cache entry changed, every rank regenerates together.
+    signature = tuple((d.GetAddressAsString('vtkObject'), d.GetMTime()) for d in datasets)
+    key = controller.GetCommunicator() if controller is not None else signature
+    cached = _ghost_cache.get(key) if generate else None
+    stale = cached is None or cached[0] != signature
+    types = [info[0].GetDataObjectType() for info in infos if info is not None]
+    # The min and max agree for a homogeneous mesh. Empty ranks contribute
+    # only sentinels to the two maxima.
+    flags = numpy.array([_builtin_max(types, default=-1),
+                         -_builtin_min(types, default=numpy.iinfo(numpy.int32).max),
+                         separate], dtype=numpy.int64)
+    if controller is not None:
+        flags = _allreduce(controller, flags, 'max')
+    largest, minus_smallest, separate = flags
+    if separate:
+        return blocks, masks
+    if largest >= 0 and largest != -minus_smallest:
+        raise ValueError("Mesh reductions require all partitions to have the same dataset type")
     if generate:
-        points = [k for k, info in enumerate(infos)
-                  if info is not None and info[1] == ArrayAssociation.POINT]
-        datasets = [infos[k][0] for k in points]
-        # Only the partitions of a vtkPartitionedDataSet, or one dataset per
-        # rank, are pieces of one mesh.
-        veto = (composite is not None
-                and not composite.IsA('vtkPartitionedDataSet'))
-        veto = veto or not _can_generate()
-        # A piece that owns all the points it shares marks none of them, so
-        # whether the shared points are marked is a question for all the
-        # pieces together.
-        present = any(_marks_duplicate_points(d) for d in datasets)
-        key = _ghost_cache_key(datasets, controller)
-        cached = _ghost_cache.get(key)
-        flags = numpy.array([len(points), present, veto, cached is None],
-                            dtype=numpy.int64)
+        exclusions = any(masks[k] is not None and not numpy.all(masks[k]) for k in points)
+        flags = numpy.array([len(points), stale, exclusions], dtype=numpy.int64)
         if controller is not None:
             flags = _allreduce(controller, flags, 'sum')
-        npieces, present, veto, missing = (int(f) for f in flags)
-        if npieces > 1 and not present and not veto:
-            if missing:
-                cached = _generate_point_masks(datasets, controller)
-                if len(_ghost_cache) >= _GHOST_CACHE_SIZE:
+        npieces, stale, exclusions = flags
+        if npieces > 1:
+            if stale:
+                owned = _generate_point_masks(datasets, [masks[k] for k in points],
+                                              controller, exclusions)
+                if key not in _ghost_cache and len(_ghost_cache) >= _GHOST_CACHE_SIZE:
                     _ghost_cache.pop(next(iter(_ghost_cache)))
-                _ghost_cache[key] = cached
-            # The generator's marks replace the ghost values of the shared
-            # points, so the points that the pieces' own ghost arrays skip,
-            # such as hidden points, are skipped here.
-            for k, mask in zip(points, cached):
-                if mask is not None:
-                    masks[k] = mask if masks[k] is None else masks[k] & mask
+                _ghost_cache[key] = (signature, owned)
+            else:
+                owned = cached[1]
+            for k, mask in zip(points, owned):
+                masks[k] = mask
     return blocks, masks
 
 
@@ -1372,8 +1446,8 @@ def _global_per_block(impl, array, axis=None, controller=None):
     # that blocks share aren't marked here: which block counts such a point
     # is arbitrary, and a per-block value should describe the whole block.
     op2 = impl.op2()
-    blocks = [] if array is NoneArray else [
-        _skip_ghosts(a, axis, None, generate=False) for a in array.arrays]
+    blocks, masks = _ghost_masks(array, None, generate=False, per_block=True)
+    blocks = _apply_ghost_masks(blocks, masks)
     results = [op2(a, axis) if _has_data(a) else NoneArray for a in blocks]
     controller = _mpi_controller(controller)
     if controller is not None:

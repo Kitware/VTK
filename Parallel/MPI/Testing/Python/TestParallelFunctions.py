@@ -23,6 +23,7 @@ from vtkmodules.vtkCommonDataModel import (
     vtkImageData,
     vtkMultiBlockDataSet,
     vtkPartitionedDataSet,
+    vtkStructuredGrid,
 )
 from vtkmodules.vtkImagingCore import vtkRTAnalyticSource
 from vtkmodules.vtkParallelCore import (
@@ -105,6 +106,47 @@ threshold = numpy.median(whole)
 check("all, true on every rank", functions.all(rtdata > whole.min() - 1), 1)
 check("all, false on one rank", functions.all(rtdata > threshold),
       numpy.all(whole > threshold))
+
+# An MPI cache entry describes all participating pieces in this communicator.
+strip = vtkImageData()
+strip.SetExtent(2*rank, 2*rank + 2, 0, 2, 0, 2)
+strip.point_data["v"] = numpy.ones(27)
+a = strip.point_data["v"]
+check("strip across world", functions.sum(a), (2*nranks + 1)*9)
+group = controller.PartitionController(rank % 2, rank)
+check("disjoint strips in subgroup", functions.sum(a, controller=group),
+      27*group.GetNumberOfProcesses())
+check("world after subgroup", functions.sum(a), (2*nranks + 1)*9)
+
+# Mark the copy opposite to the generator's default choice on one face.
+# Boundary points on the remaining faces still need ownership discovery.
+ghosts = numpy.zeros(27, dtype=numpy.uint8)
+if rank == 0:
+    ghosts[2::3] = 1
+strip.point_data['vtkGhostType'] = ghosts
+strip.point_data['v'] = numpy.where(ghosts, 1000, 1)
+if nranks > 1:
+    check("partly marked MPI interfaces", functions.sum(strip.point_data['v']),
+          (2*nranks + 1)*9)
+
+# Mixed types must fail on every rank, including ranks with no local piece.
+if nranks >= 2:
+    if rank == 0:
+        mixed = strip.point_data["v"]
+    elif rank == 1:
+        grid = vtkStructuredGrid()
+        grid.SetExtent(strip.GetExtent())
+        grid.SetPoints(strip.GetPoints())
+        grid.point_data["v"] = numpy.ones(27)
+        mixed = grid.point_data["v"]
+    else:
+        mixed = NoneArray
+    try:
+        functions.sum(mixed)
+    except ValueError as exc:
+        check("mixed mesh exception", "same dataset type" in str(exc), True)
+    else:
+        check("mixed mesh must fail", False, True)
 
 # All the data on rank 0, none on the others.
 if rank == 0:

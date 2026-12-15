@@ -18,6 +18,7 @@ PRIVATE_DEPENDS
   VTK::CommonDataModel
 TEST_DEPENDS
   VTK::FiltersParallel
+  VTK::FiltersParallelDIY2
   VTK::FiltersSources
   VTK::IOParallel
   VTK::ImagingCore
