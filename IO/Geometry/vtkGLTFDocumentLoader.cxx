@@ -106,7 +106,17 @@ void PrepareGaussianSplattingArrays(vtkPointData* pointData)
       colorArray->SetTypedTuple(i, rgb);
     }
 
+    // COLOR_0 is glTF's standard per-vertex color. Splat files can include it as a fallback
+    // for viewers that draw the primitive as a plain point cloud. The splat colors, "color",
+    // derived from KHR_gaussian_splatting:SH_DEGREE_0_COEF_0, replace it as the active scalars,
+    // which removes it, so add it back as a named array.
+    vtkSmartPointer<vtkDataArray> fallbackColor = pointData->GetScalars();
     pointData->SetScalars(colorArray);
+    if (fallbackColor)
+    {
+      fallbackColor->SetName("COLOR_0");
+      pointData->AddArray(fallbackColor);
+    }
   }
 
   // glTF stores one RGB array per coefficient. Pack each complete degree into

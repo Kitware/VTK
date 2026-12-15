@@ -4,11 +4,13 @@
 #include "vtkGLTFDocumentLoader.h"
 #include "vtkGLTFReader.h"
 #include "vtkMath.h"
+#include "vtkMemoryResourceStream.h"
 #include "vtkMultiBlockDataSet.h"
 #include "vtkNew.h"
 #include "vtkPointData.h"
 #include "vtkPolyData.h"
 #include "vtkSmartPointer.h"
+#include "vtkURILoader.h"
 #include "vtkUnsignedCharArray.h"
 
 #include <algorithm>
@@ -27,6 +29,65 @@
       return EXIT_FAILURE;                                                                         \
     }                                                                                              \
   } while (false)
+
+namespace
+{
+// Check that COLOR_0 is kept when the SH-derived colors become the active scalars.
+int TestFallbackColor()
+{
+  // One splat: POSITION (0, 0, 0), SH_DEGREE_0_COEF_0 (0, 0, 0), COLOR_0 (1, 0.5, 0, 1)
+  const std::string gltf = R"({
+    "asset": { "version": "2.0" },
+    "extensionsUsed": ["KHR_gaussian_splatting"],
+    "scene": 0,
+    "scenes": [{ "nodes": [0] }],
+    "nodes": [{ "mesh": 0 }],
+    "meshes": [{ "primitives": [{
+      "mode": 0,
+      "attributes": {
+        "POSITION": 0, "KHR_gaussian_splatting:SH_DEGREE_0_COEF_0": 1, "COLOR_0": 2 },
+      "extensions": { "KHR_gaussian_splatting": {
+        "kernel": "ellipse", "colorSpace": "srgb_rec709_display" } }
+    }] }],
+    "accessors": [
+      { "bufferView": 0, "componentType": 5126, "count": 1, "type": "VEC3",
+        "min": [0, 0, 0], "max": [0, 0, 0] },
+      { "bufferView": 1, "componentType": 5126, "count": 1, "type": "VEC3" },
+      { "bufferView": 2, "componentType": 5126, "count": 1, "type": "VEC4" }
+    ],
+    "bufferViews": [
+      { "buffer": 0, "byteOffset": 0, "byteLength": 12 },
+      { "buffer": 0, "byteOffset": 12, "byteLength": 12 },
+      { "buffer": 0, "byteOffset": 24, "byteLength": 16 }
+    ],
+    "buffers": [{ "byteLength": 40, "uri": "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAPwAAAD8AAAAAAACAPw==" }]
+  })";
+  vtkNew<vtkMemoryResourceStream> stream;
+  stream->SetBuffer(gltf.data(), gltf.size());
+  vtkNew<vtkURILoader> uriLoader;
+  vtkNew<vtkGLTFReader> reader;
+  reader->SetStream(stream);
+  reader->SetURILoader(uriLoader);
+  reader->Update();
+
+  auto iterator =
+    vtkSmartPointer<vtkCompositeDataIterator>::Take(reader->GetOutput()->NewIterator());
+  iterator->InitTraversal();
+  CHECK(!iterator->IsDoneWithTraversal());
+  auto* data = vtkPolyData::SafeDownCast(iterator->GetCurrentDataObject());
+  CHECK(data && data->GetNumberOfPoints() == 1);
+  auto* scalars = data->GetPointData()->GetScalars();
+  CHECK(scalars && scalars->GetName() && std::string(scalars->GetName()) == "color");
+  auto* fallback = data->GetPointData()->GetArray("COLOR_0");
+  CHECK(fallback && fallback->GetNumberOfComponents() == 4);
+  const double expected[4] = { 1.0, 0.5, 0.0, 1.0 };
+  for (int component = 0; component < 4; ++component)
+  {
+    CHECK(fallback->GetComponent(0, component) == expected[component]);
+  }
+  return EXIT_SUCCESS;
+}
+}
 
 // Use the same degree-three horned-lizard GLB as the importer regression test.
 // Compare the reader's mapper-ready arrays against the unconverted glTF attributes.
@@ -123,5 +184,5 @@ int TestGLTFReaderGaussianSphericalHarmonics(int argc, char* argv[])
     iterator->GoToNextItem();
     CHECK(iterator->IsDoneWithTraversal());
   }
-  return EXIT_SUCCESS;
+  return TestFallbackColor();
 }
