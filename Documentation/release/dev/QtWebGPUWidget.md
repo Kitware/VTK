@@ -18,6 +18,13 @@ widget is a `QWidget` that reads every image back to the CPU.
 `vtkGUISupportQtWebGPUConfigure.h` defines `VTK_QTWEBGPU_USE_QRHIWIDGET` to 1
 or 0 accordingly. The `QVTKWebGPUWidget` class documentation has the details.
 
+On macOS and Windows, Qt draws a window that holds a `QRhiWidget` with Metal or
+Direct3D 11 by default, so a window that also holds an OpenGL widget, such as
+`QVTKOpenGLNativeWidget`, needs `setApi(QRhiWidget::Api::OpenGL)` on the
+`QVTKWebGPUWidget`. With the native surface gone, `QVTKWebGPUWidget.h` no longer
+declares the protected `createSurfaceDescriptor()` nor includes `vtk_wgpu.h`;
+include `vtk_wgpu.h` directly to use the WebGPU C API.
+
 ## WebGPU texture sharing
 
 - `vtkWebGPUConfiguration::RequestFeature()` asks for an optional device
