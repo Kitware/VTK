@@ -157,6 +157,11 @@ void UpdateTextureProducers(vtkWebGPURenderer* renderer)
   };
   for (auto* prop : ::GetProps(renderer))
   {
+    // A hidden prop draws nothing, and neither do the parts of a hidden assembly.
+    if (!prop->GetVisibility())
+    {
+      continue;
+    }
     if (::IsAssembly(prop))
     {
       ::ForEachPart(prop, [&](vtkProp* part, vtkMatrix4x4*) { update(part); });

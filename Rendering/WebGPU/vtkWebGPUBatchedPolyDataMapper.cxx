@@ -258,11 +258,18 @@ void vtkWebGPUBatchedPolyDataMapper::RenderPiece(vtkRenderer* renderer, vtkActor
       const bool opaqueShadowMap = vtkWebGPUPolyDataMapper::IsDrawingOpaqueShadowMap(renderer);
       const bool translucentShadowMap =
         vtkWebGPUPolyDataMapper::IsDrawingTranslucentShadowMap(renderer);
+      // An actor without translucent geometry, as one forced to be opaque is, which wins over
+      // ForceTranslucent in vtkWebGPUActor, casts through the opaque maps alone. The back faces of
+      // an opaque block keep the opacity of a back face property, so a translucent one sends the
+      // block to the maps of the translucent props, which draw the opacity of each fragment.
+      const bool translucentActor = actor->HasTranslucentPolygonalGeometry();
+      vtkProperty* backfaceProperty = actor->GetBackfaceProperty();
+      const bool translucentBackFaces =
+        backfaceProperty != nullptr && backfaceProperty->GetOpacity() < 1.0;
       auto skipsShadowMap = [&](const BatchElement& element)
       {
-        // ForceOpaque wins over ForceTranslucent, as in vtkWebGPUActor.
-        const bool opaque =
-          actor->GetForceOpaque() || (element.IsOpaque && !actor->GetForceTranslucent());
+        const bool opaque = !translucentActor ||
+          (element.IsOpaque && !translucentBackFaces && !actor->GetForceTranslucent());
         return (opaqueShadowMap && !opaque) || (translucentShadowMap && opaque);
       };
       auto drawBatch = [&](auto encoder)

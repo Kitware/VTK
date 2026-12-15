@@ -709,16 +709,25 @@ int TestShadowMaps(int, char*[])
     camera->SetViewUp(0.0, 1.0, 0.0);
     camera->SetClippingRange(1.0, 30.0);
     const std::vector<unsigned char> moved = captureFrame();
-    int difference = 0;
-    for (std::size_t i = 0; i < turned.size(); ++i)
+    // The two cameras have the same matrices up to rounding, which can move the edge of a shadow
+    // or of a prop by a pixel here and there: a headlight that ignores the transform moves whole
+    // shadows.
+    int differentPixels = 0;
+    for (std::size_t i = 0; i + 3 < turned.size(); i += 4)
     {
-      difference = std::max(difference, std::abs(int(turned[i]) - int(moved[i])));
+      int difference = 0;
+      for (std::size_t channel = 0; channel < 3; ++channel)
+      {
+        difference =
+          std::max(difference, std::abs(int(turned[i + channel]) - int(moved[i + channel])));
+      }
+      differentPixels += difference > 3 ? 1 : 0;
     }
-    if (difference > 3)
+    if (differentPixels > 30)
     {
-      std::cerr << "The shadow of a headlight ignores the model transform of the camera: the frame "
-                   "differs by "
-                << difference << " levels from the one of the moved camera." << std::endl;
+      std::cerr << "The shadow of a headlight ignores the model transform of the camera: "
+                << differentPixels
+                << " pixels of the frame differ from the one of the moved camera." << std::endl;
       success = false;
     }
     camera->SetPosition(0.0, 0.0, 10.0);
@@ -1012,6 +1021,68 @@ int TestShadowMaps(int, char*[])
     }
     wgpuRenderer->SetUseDeepFramebufferTransparency(true);
     renderer->RemoveActor(texturedActor);
+    // The filter of a texture is left alone while its actor is a part of a hidden assembly.
+    vtkNew<vtkAssembly> hiddenGroup;
+    hiddenGroup->AddPart(texturedActor);
+    hiddenGroup->VisibilityOff();
+    renderer->AddActor(hiddenGroup);
+    setBlockTextureAlpha(255);
+    const vtkMTimeType filtered = textureFilter->GetOutputDataObject(0)->GetMTime();
+    window->Render();
+    if (textureFilter->GetOutputDataObject(0)->GetMTime() != filtered)
+    {
+      std::cerr << "The filter of the texture of a part of a hidden assembly was updated."
+                << std::endl;
+      success = false;
+    }
+    renderer->RemoveActor(hiddenGroup);
+
+    // The back faces of a block keep the opacity of the back face property of the actor, whatever
+    // the opacity of the block: a plane that turns its back to the light, in a block of opacity 1
+    // of an actor of opacity 0, casts the shadow of its back face property, red and of opacity
+    // 0.5, or none when the property has an opacity of 0. Forced to be opaque, the actor casts a
+    // whole shadow. The plane, at z = 1, shadows the ground from x = -1 to x = 0.
+    vtkNew<vtkPlaneSource> backFacing;
+    backFacing->SetOrigin(-0.5, -0.5, 1.0);
+    backFacing->SetPoint1(-0.5, 0.5, 1.0);
+    backFacing->SetPoint2(0.5, -0.5, 1.0);
+    backFacing->Update();
+    vtkNew<vtkMultiBlockDataSet> backFacingBlocks;
+    backFacingBlocks->SetBlock(0, backFacing->GetOutput());
+    vtkNew<vtkCompositeDataDisplayAttributes> backFacingAttributes;
+    backFacingAttributes->SetBlockOpacity(backFacing->GetOutput(), 1.0);
+    vtkNew<vtkCompositePolyDataMapper> backFacingMapper;
+    backFacingMapper->SetInputDataObject(backFacingBlocks);
+    backFacingMapper->SetCompositeDataDisplayAttributes(backFacingAttributes);
+    vtkNew<vtkActor> backFacingActor;
+    backFacingActor->SetMapper(backFacingMapper);
+    backFacingActor->GetProperty()->SetOpacity(0.0);
+    // The composite mapper gives both faces the color of the block, which is the actor's.
+    backFacingActor->GetProperty()->SetColor(1.0, 0.0, 0.0);
+    vtkNew<vtkProperty> backFaces;
+    backFaces->SetColor(1.0, 0.0, 0.0);
+    backFacingActor->SetBackfaceProperty(backFaces);
+    renderer->AddActor(backFacingActor);
+    for (const bool deepFramebuffer : { true, false })
+    {
+      wgpuRenderer->SetUseDeepFramebufferTransparency(deepFramebuffer);
+      const std::string mode =
+        deepFramebuffer ? " with the deep framebuffer" : " without the deep framebuffer";
+      backFaces->SetOpacity(0.5);
+      window->Render();
+      checkColor("Shadow of the translucent back faces of an opaque block" + mode,
+        ::ProbeColor(window, renderer, -0.75, 0.0, 0.0), { 0.5, 0.25, 0.25 });
+      backFaces->SetOpacity(0.0);
+      window->Render();
+      checkColor("Shadow of the transparent back faces of an opaque block" + mode,
+        ::ProbeColor(window, renderer, -0.75, 0.0, 0.0), { 1.0, 1.0, 1.0 });
+    }
+    wgpuRenderer->SetUseDeepFramebufferTransparency(true);
+    backFacingActor->ForceOpaqueOn();
+    window->Render();
+    checkColor("Shadow of such a block forced to be opaque",
+      ::ProbeColor(window, renderer, -0.75, 0.0, 0.0), { 0.0, 0.0, 0.0 });
+    renderer->RemoveActor(backFacingActor);
     cube->VisibilityOn();
     check("Without the composite prop", lit);
 

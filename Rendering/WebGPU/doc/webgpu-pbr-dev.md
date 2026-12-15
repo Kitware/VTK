@@ -143,9 +143,11 @@ alpha of its shaded color, once its hooks have run. Neither writes to the deep f
 renderer tells the mappers which pass they draw with `DrawingShadowMap`. The batched mapper draws
 its opaque blocks into the opaque maps and its translucent ones into the maps of the translucent
 props, as the opaque and translucent passes of `vtkOpenGLBatchedPolyDataMapper` draw them: a block
-is opaque when the actor's `ForceOpaque` is on, or when `BatchElement::IsOpaque` (its opacity,
-texture and scalars) says so and the actor's `ForceTranslucent` is off: `ForceOpaque` wins over
-`ForceTranslucent`, as in `vtkWebGPUActor`. An actor that the frame draws
+is opaque when the actor has no translucent geometry, as one whose `ForceOpaque` is on, which
+wins over `ForceTranslucent` in `vtkWebGPUActor`, or when `BatchElement::IsOpaque` (its opacity,
+texture and scalars) says so, the actor's `ForceTranslucent` is off and it has no back face
+property of an opacity below 1: the back faces of a block keep the opacity of that property, and
+the maps of the translucent props draw the opacity of each fragment. An actor that the frame draws
 into the deep framebuffer still draws its opaque blocks into the opaque maps, with the pipelines of
 the shadow maps, which write depth. The maps of the translucent props depend on the colors of their
 occluders, so the textures of those occluders, their images and their lookup tables redraw them.
@@ -157,8 +159,8 @@ which a module or a specialization asks for as `UseSlangOn()` does
 the translucency of the actor are those of `vtkCompositePolyDataMapper`, which computes them again
 when its input is modified, or when the image of the actor's texture becomes opaque or translucent,
 not when a block of the input is modified in place; the frame uses the same ones to choose its
-passes. `Configure()` updates the producers of the actors' textures before it sorts the props
-into the maps, because `vtkTexture::IsTranslucent()` reads the image as its producer left it. The
+passes. `Configure()` updates the producers of the textures of the visible actors, and of the
+parts of the visible assemblies, before it sorts the props into the maps, because `vtkTexture::IsTranslucent()` reads the image as its producer left it. The
 helper of the glyph mapper always gets the pipelines of the maps of the translucent props: it
 draws the blocks of a composite dataset with an actor of its own, which has the opacity of the
 block, while the actor of the glyph mapper chooses the passes.
