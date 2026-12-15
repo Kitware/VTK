@@ -570,7 +570,26 @@ int PyVTKObject_Init(PyObject* obj, PyObject* /*args*/, PyObject* kwds)
     while (PyDict_Next(kwds, &ppos, &key, &value) && success)
     {
       // Check if the key is an existing property.
-      if (vtkPythonUtil::FindGetSetDescriptor(tp, key) != nullptr)
+      bool isProperty = vtkPythonUtil::FindGetSetDescriptor(tp, key) != nullptr;
+      if (!isProperty)
+      {
+        // Python modules can also install a property on a wrapped base type.
+        PyObject* descriptor = PyObject_GetAttr(reinterpret_cast<PyObject*>(tp), key);
+        if (descriptor)
+        {
+          isProperty = PyObject_TypeCheck(descriptor, &PyProperty_Type);
+          Py_DECREF(descriptor);
+        }
+        else if (PyErr_ExceptionMatches(PyExc_AttributeError))
+        {
+          PyErr_Clear();
+        }
+        else
+        {
+          return -1;
+        }
+      }
+      if (isProperty)
       {
         // If the setter failed, break.
         if (PyObject_SetAttr(obj, key, value) == -1)
