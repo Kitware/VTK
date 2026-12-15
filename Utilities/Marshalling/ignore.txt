@@ -750,7 +750,6 @@ Rendering/Volume/vtkUnstructuredGridVolumeRayCastIterator.h
 Rendering/Volume/vtkUnstructuredGridVolumeRayCastMapper.h
 Rendering/Volume/vtkUnstructuredGridVolumeRayIntegrator.h
 Rendering/Volume/vtkUnstructuredGridVolumeZSweepMapper.h
-Rendering/Volume/vtkVolumeOutlineSource.h
 Rendering/Volume/vtkVolumePicker.h
 Rendering/Volume/vtkVolumeRayCastSpaceLeapingImageFilter.h
 Rendering/VolumeOpenGL2/vtkOpenGLRayCastImageDisplayHelper.h

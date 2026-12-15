@@ -901,6 +901,7 @@ Rendering/Volume/vtkGPUVolumeRayCastMapper.h
 Rendering/Volume/vtkProjectedTetrahedraMapper.h
 Rendering/Volume/vtkUnstructuredGridVolumeMapper.h
 Rendering/Volume/vtkVolumeMapper.h
+Rendering/Volume/vtkVolumeOutlineSource.h
 Rendering/VolumeOpenGL2/vtkMultiBlockUnstructuredGridVolumeMapper.h
 Rendering/VolumeOpenGL2/vtkMultiBlockVolumeMapper.h
 Rendering/VolumeOpenGL2/vtkOpenGLGPUVolumeRayCastMapper.h
