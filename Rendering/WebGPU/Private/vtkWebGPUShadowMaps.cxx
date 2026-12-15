@@ -42,6 +42,7 @@
 #include "vtkSkybox.h"
 #include "vtkTexture.h"
 #include "vtkTransform.h"
+#include "vtkTrivialProducer.h"
 #include "vtkUniforms.h"
 #include "vtkVolume.h"
 #include "vtkWebGPUCamera.h"
@@ -134,6 +135,35 @@ void ForEachPart(vtkProp* assembly, Function fn)
     if (part != nullptr && part != assembly)
     {
       fn(part, node->GetMatrix());
+    }
+  }
+}
+
+// The translucency of an actor follows the image of its texture, which vtkTexture reads as its
+// producer left it. Bring the producers up to date before the props are sorted into the maps, as
+// the textures do when they are drawn: an image that a filter makes translucent would otherwise
+// cast the shadow of an opaque prop for a frame. A trivial producer has nothing to update.
+void UpdateTextureProducers(vtkWebGPURenderer* renderer)
+{
+  auto update = [](vtkProp* prop)
+  {
+    auto* actor = vtkActor::SafeDownCast(prop);
+    vtkTexture* texture = actor && actor->GetVisibility() ? actor->GetTexture() : nullptr;
+    vtkAlgorithm* producer = texture ? texture->GetInputAlgorithm() : nullptr;
+    if (producer != nullptr && !vtkTrivialProducer::SafeDownCast(producer))
+    {
+      producer->Update();
+    }
+  };
+  for (auto* prop : ::GetProps(renderer))
+  {
+    if (::IsAssembly(prop))
+    {
+      ::ForEachPart(prop, [&](vtkProp* part, vtkMatrix4x4*) { update(part); });
+    }
+    else
+    {
+      update(prop);
     }
   }
 }
@@ -776,6 +806,7 @@ bool vtkWebGPUShadowMaps::Configure(vtkWebGPURenderer* renderer)
     }
     if (castsShadows)
     {
+      ::UpdateTextureProducers(renderer);
       for (auto* prop : ::GetProps(renderer))
       {
         this->Active = this->Active || vtkWebGPUShadowMaps::IsOccluder(renderer, prop);

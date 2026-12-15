@@ -18,6 +18,7 @@
 #include "vtkDataArray.h"
 #include "vtkDataArrayRange.h"
 #include "vtkFloatArray.h"
+#include "vtkGlyph3DMapper.h"
 #include "vtkImageData.h"
 #include "vtkLogger.h"
 #include "vtkLookupTable.h"
@@ -2863,8 +2864,12 @@ void vtkWebGPUPolyDataMapper::SetupGraphicsPipelines(
   // ones leave shader replacements out, which its own shader code may need to compile.
   const bool buildShadowMapPipelines =
     wgpuRenderer->HasShadows() && vtkWebGPUShadowMaps::DrawsDepthOnly(actor);
-  const bool buildTransmittancePipelines =
-    buildShadowMapPipelines && actor->HasTranslucentPolygonalGeometry();
+  // The helper of a glyph mapper draws the blocks of a composite dataset with an actor of its own,
+  // which has the opacity of the block: the actor of the glyph mapper chooses the passes, and
+  // may be translucent when this one is not.
+  const bool buildTransmittancePipelines = buildShadowMapPipelines &&
+    (actor->HasTranslucentPolygonalGeometry() ||
+      vtkGlyph3DMapper::SafeDownCast(actor->GetMapper()) != nullptr);
 
   if (actor->GetProperty()->GetBackfaceCulling())
   {

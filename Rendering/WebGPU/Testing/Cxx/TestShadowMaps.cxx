@@ -30,6 +30,7 @@
 #include "vtkNew.h"
 #include "vtkObjectFactory.h"
 #include "vtkOpaquePass.h"
+#include "vtkPassThrough.h"
 #include "vtkPlane.h"
 #include "vtkPlaneSource.h"
 #include "vtkPointData.h"
@@ -989,6 +990,27 @@ int TestShadowMaps(int, char*[])
     window->Render();
     checkColor("Shadow of a block whose texture became translucent again",
       ::ProbeColor(window, renderer, -0.9, 0.0, 0.0), { 0.25, 0.25, 0.25 });
+    // So does the image that a filter makes for the texture, in the first frame: nothing else
+    // updates the filter before the props are sorted into the maps.
+    vtkNew<vtkPassThrough> textureFilter;
+    textureFilter->DeepCopyInputOn();
+    textureFilter->SetInputData(blockTextureImage);
+    blockTexture->SetInputConnection(textureFilter->GetOutputPort());
+    for (const bool deepFramebuffer : { true, false })
+    {
+      wgpuRenderer->SetUseDeepFramebufferTransparency(deepFramebuffer);
+      const std::string mode =
+        deepFramebuffer ? " with the deep framebuffer" : " without the deep framebuffer";
+      setBlockTextureAlpha(255);
+      window->Render();
+      checkColor("Shadow of a block whose texture a filter made opaque" + mode,
+        ::ProbeColor(window, renderer, -0.9, 0.0, 0.0), { 0.0, 0.0, 0.0 });
+      setBlockTextureAlpha(128);
+      window->Render();
+      checkColor("Shadow of a block whose texture a filter made translucent" + mode,
+        ::ProbeColor(window, renderer, -0.9, 0.0, 0.0), { 0.25, 0.25, 0.25 });
+    }
+    wgpuRenderer->SetUseDeepFramebufferTransparency(true);
     renderer->RemoveActor(texturedActor);
     cube->VisibilityOn();
     check("Without the composite prop", lit);
@@ -1171,6 +1193,54 @@ int TestShadowMaps(int, char*[])
     }
     wgpuRenderer->SetUseDeepFramebufferTransparency(true);
     renderer->RemoveActor(nearComposite);
+    // The glyph mapper draws the glyphs of a block with a helper mapper and an actor that has
+    // the opacity of the block, while its own actor chooses the passes: of opacity 0.5 or 0 with
+    // a block of opacity 1, it is drawn with the translucent geometry, and the helper needs the
+    // pipelines that draw the light that it lets through. The red glyph casts a shadow when the
+    // frame draws it, over the top of the cube that it stands for, and none when it does not.
+    vtkNew<vtkPolyData> blockPoint;
+    vtkNew<vtkPoints> blockPoints;
+    blockPoints->InsertNextPoint(0.0, 0.0, 0.0);
+    blockPoint->SetPoints(blockPoints);
+    vtkNew<vtkMultiBlockDataSet> glyphBlocks;
+    glyphBlocks->SetBlock(0, blockPoint);
+    vtkNew<vtkCompositeDataDisplayAttributes> glyphAttributes;
+    glyphAttributes->SetBlockOpacity(blockPoint, 1.0);
+    vtkNew<vtkGlyph3DMapper> blockGlyphMapper;
+    blockGlyphMapper->SetInputDataObject(glyphBlocks);
+    blockGlyphMapper->SetSourceConnection(cubeSource->GetOutputPort());
+    blockGlyphMapper->SetBlockAttributes(glyphAttributes);
+    vtkNew<vtkActor> blockGlyph;
+    blockGlyph->SetMapper(blockGlyphMapper);
+    blockGlyph->GetProperty()->SetColor(1.0, 0.0, 0.0);
+    renderer->AddActor(blockGlyph);
+    for (const double opacity : { 1.0, 0.5, 0.0 })
+    {
+      blockGlyph->GetProperty()->SetOpacity(opacity);
+      for (const bool deepFramebuffer : { true, false })
+      {
+        wgpuRenderer->SetUseDeepFramebufferTransparency(deepFramebuffer);
+        window->Render();
+        const bool drawn = ::ProbeColor(window, renderer, 0.0, 0.0, 1.5)[1] < 0.9 * lit;
+        const double green = ::ProbeColor(window, renderer, -0.9, 0.0, 0.0)[1];
+        if (drawn ? green > 0.5 * lit : std::abs(green - lit) > 3.0)
+        {
+          std::cerr << "Glyph of a block of opacity 1 whose actor has an opacity of " << opacity
+                    << (deepFramebuffer ? " with" : " without")
+                    << " the deep framebuffer: " << (drawn ? "drawn" : "not drawn") << ", with "
+                    << green << " of green in its shadow for " << lit << " without shadows."
+                    << std::endl;
+          success = false;
+        }
+        if (opacity > 0.0 && !drawn)
+        {
+          std::cerr << "The glyph of opacity " << opacity << " is not drawn." << std::endl;
+          success = false;
+        }
+      }
+    }
+    wgpuRenderer->SetUseDeepFramebufferTransparency(true);
+    renderer->RemoveActor(blockGlyph);
     cube->VisibilityOn();
   }
 

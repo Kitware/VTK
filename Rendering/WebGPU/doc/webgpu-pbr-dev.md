@@ -157,7 +157,11 @@ which a module or a specialization asks for as `UseSlangOn()` does
 the translucency of the actor are those of `vtkCompositePolyDataMapper`, which computes them again
 when its input is modified, or when the image of the actor's texture becomes opaque or translucent,
 not when a block of the input is modified in place; the frame uses the same ones to choose its
-passes.
+passes. `Configure()` updates the producers of the actors' textures before it sorts the props
+into the maps, because `vtkTexture::IsTranslucent()` reads the image as its producer left it. The
+helper of the glyph mapper always gets the pipelines of the maps of the translucent props: it
+draws the blocks of a composite dataset with an actor of its own, which has the opacity of the
+block, while the actor of the glyph mapper chooses the passes.
 
 A receiver multiplies the opaque factor of each light by
 `1 - attenuation + attenuation * mix(transmittance, 1, in_front)`, where `in_front` is the
