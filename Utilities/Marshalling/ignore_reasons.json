@@ -1546,10 +1546,6 @@
       "note": "Settable state the generator skips: DijkstraImageGeodesicPath",
       "reason": "needs-accessors"
     },
-    "Interaction/Widgets/vtkEvent.h": {
-      "note": "Generated code does not compile",
-      "reason": "generator-limitation"
-    },
     "Interaction/Widgets/vtkFixedSizeHandleRepresentation3D.h": {
       "note": "Settable state the generator skips: SphereSource",
       "reason": "needs-accessors"

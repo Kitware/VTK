@@ -550,7 +550,6 @@ Interaction/Widgets/vtkCurveRepresentation.h
 Interaction/Widgets/vtkDijkstraImageContourLineInterpolator.h
 Interaction/Widgets/vtkEllipsoidTensorProbeRepresentation.h
 Interaction/Widgets/vtkEqualizerContextItem.h
-Interaction/Widgets/vtkEvent.h
 Interaction/Widgets/vtkFixedSizeHandleRepresentation3D.h
 Interaction/Widgets/vtkImageActorPointPlacer.h
 Interaction/Widgets/vtkImageCroppingRegionsWidget.h

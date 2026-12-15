@@ -512,6 +512,7 @@ Interaction/Widgets/vtkDistanceRepresentation.h
 Interaction/Widgets/vtkDistanceRepresentation2D.h
 Interaction/Widgets/vtkDistanceRepresentation3D.h
 Interaction/Widgets/vtkDistanceWidget.h
+Interaction/Widgets/vtkEvent.h
 Interaction/Widgets/vtkFinitePlaneRepresentation.h
 Interaction/Widgets/vtkFinitePlaneWidget.h
 Interaction/Widgets/vtkFocalPlaneContourRepresentation.h
