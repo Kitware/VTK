@@ -153,6 +153,15 @@ int vtkWrapSerDes_IsAllowable(const HierarchyInfo* hinfo, const ClassInfo* class
     *reason = "Property does not have public getter and setter functions.";
     return UNALLOWABLE;
   }
+  /* Only a vtkCollection can traverse its items without GetNumberOfXs() and GetX(i). */
+  if ((vtkWrapSerDes_IsCollectionLike(methBitFlags) ||
+        vtkWrapSerDes_IsCollectionLikeNoDiscard(methBitFlags)) &&
+    !vtkWrapSerDes_MethodTypeMatches(methBitFlags, VTK_METHOD_GET_IDX) &&
+    !vtkWrap_IsTypeOf(hinfo, classInfo->Name, "vtkCollection"))
+  {
+    *reason = "Collection-like property without an indexed getter";
+    return UNALLOWABLE;
+  }
   /* these are allowable method types */
   if (vtkWrapSerDes_MethodTypeMatches(methBitFlags, VTK_METHOD_GET | VTK_METHOD_SET) ||
     vtkWrapSerDes_MethodTypeMatches(methBitFlags, VTK_METHOD_GET_MULTI | VTK_METHOD_SET_MULTI) ||
