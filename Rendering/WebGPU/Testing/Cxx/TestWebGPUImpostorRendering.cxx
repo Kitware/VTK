@@ -87,9 +87,9 @@ bool CheckRendering(bool useSlang)
   green->GetProperty()->RenderLinesAsTubesOn();
 
   vtkNew<vtkPoints> center;
-  center->InsertNextPoint(0, -0.55, 0);
+  const vtkIdType centerId = center->InsertNextPoint(0, -0.55, 0);
   vtkNew<vtkCellArray> vertex;
-  vertex->InsertNextCell({ 0 });
+  vertex->InsertNextCell(1, &centerId);
   vtkNew<vtkPolyData> blueData;
   blueData->SetPoints(center);
   blueData->SetVerts(vertex);
