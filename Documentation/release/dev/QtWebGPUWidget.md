@@ -32,6 +32,9 @@ or 0 accordingly. The `QVTKWebGPUWidget` class documentation has the details.
   Vulkan memory exported as a file descriptor (`ImportOpaqueFD()`), which comes
   with a semaphore to wait on (`TakeVkSemaphoreFD()`). With `OpaqueOn()`, the
   copy sets every alpha to 1.
+- Configuring with `VTK_USE_DAWN_WEBGPU` compares VTK's declarations of Dawn's
+  extensions with those of the Dawn found, and fails if they differ, as they do
+  across Dawn releases.
 - `vtkWebGPURenderWindow::Frame()` now invokes `vtkCommand::WindowFrameEvent`,
   as `vtkGenericOpenGLRenderWindow` does. The widget takes each image on that
   event, so an image drawn with `SetRGBACharPixelData()` and `Frame()`, such as

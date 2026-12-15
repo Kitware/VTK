@@ -154,9 +154,11 @@ that the above condition is always met on all supported platforms.
     platform other than Emscripten): Declare Dawn's WebGPU extensions, which go
     beyond the standard WebGPU API. Dawn must be findable — point `Dawn_DIR` at
     the directory holding its CMake package — and configuration fails if it is
-    not. The WebGPU backend itself does not need Dawn: it speaks the standard
-    API and resolves the entry points at runtime, so leave this `OFF` unless you
-    want those extensions. See the [`VTK::RenderingWebGPU`
+    not, or if its extensions differ from VTK's declarations of them, which
+    happens across Dawn releases. Load that same Dawn at runtime. The WebGPU
+    backend itself does not need Dawn: it speaks the standard API and resolves
+    the entry points at runtime, so leave this `OFF` unless you want those
+    extensions. See the [`VTK::RenderingWebGPU`
     README](https://gitlab.kitware.com/vtk/vtk/-/blob/master/Rendering/WebGPU/README.md)
     for how to obtain Dawn.
   * `VTK_USE_SLANG` (default `OFF`; requires `VTK_ENABLE_WEBGPU` and a

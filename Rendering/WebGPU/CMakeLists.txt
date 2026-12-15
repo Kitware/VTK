@@ -8,6 +8,31 @@
 # an error rather than a quietly reduced feature set.
 if(VTK_USE_DAWN_WEBGPU)
   vtk_module_find_package(PACKAGE Dawn PRIVATE)
+
+  # VTK declares the Dawn extensions it uses itself, and Dawn changes their
+  # values between releases. Compare them with this Dawn's own declarations.
+  # A static Dawn links Threads::Threads, which the module looks for later on
+  # anyway; the check needs it first.
+  find_package(Threads REQUIRED)
+  set(_vtk_webgpu_try_compile_target_type "${CMAKE_TRY_COMPILE_TARGET_TYPE}")
+  set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+  try_compile(_vtk_webgpu_dawn_extensions_match
+    "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/vtkWebGPUDawnExtensionsCheck"
+    SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/Private/vtkWebGPUDawnExtensionsCheck.cxx"
+    CMAKE_FLAGS "-DINCLUDE_DIRECTORIES=${CMAKE_CURRENT_SOURCE_DIR}/Private"
+    LINK_LIBRARIES dawn::webgpu_dawn
+    CXX_STANDARD 17
+    OUTPUT_VARIABLE _vtk_webgpu_dawn_extensions_output)
+  set(CMAKE_TRY_COMPILE_TARGET_TYPE "${_vtk_webgpu_try_compile_target_type}")
+  if(NOT _vtk_webgpu_dawn_extensions_match)
+    message(FATAL_ERROR
+      "VTK's declarations of the Dawn extensions it uses "
+      "(Rendering/WebGPU/Private/vtkWebGPUDawnExtensions.h) do not match those "
+      "of the Dawn found at ${Dawn_DIR}; Dawn changes them between releases. "
+      "Use a Dawn release that matches, such as the one VTK's CI uses "
+      "(.gitlab/ci/download_dawn.cmake), or update the declarations.\n"
+      "${_vtk_webgpu_dawn_extensions_output}")
+  endif()
 endif()
 
 set(classes
