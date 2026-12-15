@@ -85,6 +85,12 @@ ZE = load_level_zero()
 HANDLES = dlpack_support.level_zero_handles() if ZE else None
 RELEASE = ctypes.CFUNCTYPE(None, ctypes.c_void_p)
 
+# VTK gets only the address of a release callback, so nothing it holds keeps
+# the callback alive: in `DeviceBuffer(values).array()` the buffer, and with
+# it the callback, would be gone before the array calls it. Keep every
+# callback (and through it its buffer) for the whole run.
+RELEASE_CALLBACKS = []
+
 
 class Context:
     """A Level Zero context and a synchronous list to copy with in it."""
@@ -120,7 +126,8 @@ class DeviceBuffer:
                                    ctypes.byref(self.address)) == 0
         self.write(self.values)
         self.released = 0
-        self._release = RELEASE(self._free)    # kept: VTK calls it later
+        self._release = RELEASE(self._free)
+        RELEASE_CALLBACKS.append(self._release)    # VTK calls it later
 
     def write(self, values):
         values = numpy.ascontiguousarray(values, dtype=self.values.dtype)
