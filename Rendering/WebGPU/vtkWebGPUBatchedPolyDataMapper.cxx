@@ -254,6 +254,8 @@ bool vtkWebGPUBatchedPolyDataMapper::ShouldReleaseGraphicsResourcesOnSync()
 //------------------------------------------------------------------------------
 bool vtkWebGPUBatchedPolyDataMapper::EnsureInput()
 {
+  // Each batch element supplies its own CurrentInput during upload.
+  this->CurrentInput = nullptr;
   return !this->VTKPolyDataToBatchElement.empty();
 }
 
