@@ -216,11 +216,15 @@ class TestColorTransferFunctionNodeValues(Testing.vtkTest):
         nan_midpoint = list(NODES)
         nan_midpoint[4] = float("nan")
         ctf.node_values = nan_midpoint
+        nan_x = list(NODES)
+        nan_x[6] = float("nan")  # would break the sort by x
+        ctf.node_values = nan_x
 
         ctf.node_values = [(2, (0, 1, 0), 0.5, 1.5)]
 
-        self.assertEqual(errors.count, 5)
+        self.assertEqual(errors.count, 6)
         self.assertEqual(list(ctf.node_values), NODES)
+        self.assertEqual(ctf.GetRange(), (NODES[0], NODES[-6]))
         self.assertEqual(ctf.GetMTime(), mtime)
 
 

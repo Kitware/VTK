@@ -1528,6 +1528,12 @@ void vtkColorTransferFunction::SetNodeValues(const std::vector<double>& values)
   }
   for (std::size_t i = 0; i < values.size(); i += 6)
   {
+    // A NaN x would break the ordering of the sort below.
+    if (std::isnan(values[i]))
+    {
+      vtkErrorMacro("Node " << i / 6 << " has a NaN x; the nodes must be ordered by x.");
+      return;
+    }
     const double midpoint = values[i + 4];
     const double sharpness = values[i + 5];
     if (!(midpoint >= 0.0 && midpoint <= 1.0) || !(sharpness >= 0.0 && sharpness <= 1.0))
