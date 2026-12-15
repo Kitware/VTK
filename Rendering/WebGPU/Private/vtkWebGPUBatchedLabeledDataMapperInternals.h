@@ -51,6 +51,7 @@ protected:
   ~vtkWebGPUBatchedLabeledDataMapperInternals() override = default;
 
   bool IsPipelineSupported(GraphicsPipelineType pipelineType) override;
+  WGPUPrimitiveTopology GetPrimitiveTopologyForPipeline(GraphicsPipelineType pipelineType) override;
   std::vector<std::pair<std::string, std::string>> GetSlangDefines(
     vtkWebGPUActor* actor, GraphicsPipelineType pipelineType) override;
   const char* GetSlangProgramSource() override;

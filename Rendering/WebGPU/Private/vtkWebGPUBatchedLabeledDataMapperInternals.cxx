@@ -145,6 +145,14 @@ bool vtkWebGPUBatchedLabeledDataMapperInternals::IsPipelineSupported(
     pipelineType == GFX_PIPELINE_POINTS_SHAPED_HOMOGENEOUS_CELL_SIZE;
 }
 
+//------------------------------------------------------------------------------
+WGPUPrimitiveTopology vtkWebGPUBatchedLabeledDataMapperInternals::GetPrimitiveTopologyForPipeline(
+  GraphicsPipelineType vtkNotUsed(pipelineType))
+{
+  // Each label is three separate quads of two triangles each (see QUAD_C), not a strip.
+  return WGPUPrimitiveTopology_TriangleList;
+}
+
 //----------------------------------------------------------------------------
 std::vector<std::pair<std::string, std::string>>
 vtkWebGPUBatchedLabeledDataMapperInternals::GetSlangDefines(

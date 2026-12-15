@@ -1,5 +1,6 @@
 vtk_add_test_python(
   TestBackFaceNormals.py
+  TestBatchedLabelQuads.py
   TestDeepFramebufferConfiguration.py,NO_DATA,NO_VALID
   TestHardwareSelectorBeforeFirstRender.py,NO_DATA,NO_VALID
   TestComputePipeline.py,NO_VALID
