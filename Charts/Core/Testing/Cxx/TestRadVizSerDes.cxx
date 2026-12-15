@@ -11,17 +11,14 @@
 #include "vtkChartRadViz.h"
 #include "vtkContextMapper2D.h"
 #include "vtkDataSetAttributes.h"
-#include "vtkDeserializer.h"
 #include "vtkDoubleArray.h"
 #include "vtkInformation.h"
-#include "vtkInvoker.h"
-#include "vtkMarshalContext.h"
 #include "vtkNew.h"
 #include "vtkPlotRadViz.h"
-#include "vtkSerializer.h"
 #include "vtkSmartPointer.h"
 #include "vtkStringArray.h"
 #include "vtkTable.h"
+#include "vtkTestSerDesSession.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -38,55 +35,6 @@ namespace
   }
 
 using Names = std::vector<std::string>;
-
-/**
- * Serializes 'source' and deserializes its state into a new object.
- * Returns nullptr if either half fails. Stores the saved state in 'state'
- * if it is not null.
- */
-template <typename T>
-vtkSmartPointer<T> RoundTrip(T* source, nlohmann::json* state = nullptr)
-{
-  vtkNew<vtkMarshalContext> context;
-  vtkNew<vtkSerializer> serializer;
-  vtkNew<vtkDeserializer> deserializer;
-  vtkNew<vtkInvoker> invoker;
-  serializer->SetContext(context);
-  deserializer->SetContext(context);
-  if (const char* error = nullptr;
-      !context->CallRegistrars(serializer, deserializer, invoker, &error))
-  {
-    std::cerr << "Failed to call registrars: " << error << std::endl;
-    return nullptr;
-  }
-  const auto result = serializer->SerializeJSON(source);
-  auto idIt = result.find("Id");
-  if (idIt == result.end() || !idIt->is_number_unsigned())
-  {
-    std::cerr << "No 'Id' in serialized state." << std::endl;
-    return nullptr;
-  }
-  // a new id, so the deserializer builds a new object
-  auto newState = context->GetState(idIt->template get<vtkTypeUInt32>());
-  if (state)
-  {
-    *state = newState;
-  }
-  const vtkTypeUInt32 newId = context->MakeId();
-  newState["Id"] = newId;
-  if (!context->RegisterState(newState))
-  {
-    std::cerr << "Failed to register state." << std::endl;
-    return nullptr;
-  }
-  vtkSmartPointer<vtkObjectBase> restored;
-  if (!deserializer->DeserializeJSON(newId, restored))
-  {
-    std::cerr << "DeserializeJSON failed." << std::endl;
-    return nullptr;
-  }
-  return T::SafeDownCast(restored);
-}
 
 vtkSmartPointer<vtkTable> MakeTable()
 {
@@ -118,7 +66,7 @@ bool TestPlot()
   vtkNew<vtkPlotRadViz> plot;
   plot->SetInputData(MakeTable());
   plot->SetVariableVisibility("b", false);
-  auto restored = RoundTrip(plot.Get());
+  auto restored = vtkTestSerDesSession().Send(plot.Get());
   CHECK(restored);
   CHECK(restored->GetInput() && restored->GetInput()->GetNumberOfColumns() == 4);
   CHECK(ToNames(restored->GetVisibleVariables()) == Names({ "a", "c", "d" }));
@@ -134,14 +82,14 @@ bool TestPlot()
   // input: a plot without input shows the variables of a later input, and
   // a visibility set by index can still be changed by index
   vtkNew<vtkPlotRadViz> noInput;
-  restored = RoundTrip(noInput.Get());
+  restored = vtkTestSerDesSession().Send(noInput.Get());
   CHECK(restored);
   restored->SetInputData(MakeTable());
   CHECK(ToNames(restored->GetVisibleVariables()) == Names({ "a", "b", "c", "d" }));
   vtkNew<vtkPlotRadViz> byIndex;
   byIndex->SetInputData(MakeTable());
   byIndex->SetVariableVisibility(1, false);
-  restored = RoundTrip(byIndex.Get());
+  restored = vtkTestSerDesSession().Send(byIndex.Get());
   CHECK(restored);
   restored->SetVariableVisibility(2, false);
   CHECK(ToNames(restored->GetVisibleVariables()) == Names({ "a", "d" }));
@@ -153,13 +101,13 @@ bool TestPlot()
     labels->InsertNextValue(label);
   }
   plot->SetLabels(labels);
-  restored = RoundTrip(plot.Get());
+  restored = vtkTestSerDesSession().Send(plot.Get());
   CHECK(restored);
   CHECK(ToNames(restored->GetLabels()) == Names({ "A", "B", "C", "D" }));
 
   // an array selected by name
   plot->SetInputArray(0, "values");
-  restored = RoundTrip(plot.Get());
+  restored = vtkTestSerDesSession().Send(plot.Get());
   CHECK(restored);
   arrayInfo = restored->GetData()->GetInputArrayInformation(0);
   CHECK(arrayInfo->Get(vtkDataObject::FIELD_NAME()) == std::string("values"));
@@ -172,16 +120,16 @@ bool TestChart()
 {
   vtkNew<vtkChartRadViz> chart;
   vtkPlot* plot = chart->AddPlot(0);
-  nlohmann::json state;
-  auto restored = RoundTrip(chart.Get(), &state);
+  plot->SetLabel("saved");
+  vtkTestSerDesSession session;
+  auto restored = session.Send(chart.Get());
   CHECK(restored);
   // the plot saves its visibility, the chart does not save it again
-  CHECK(!state.contains("VisibleVariables"));
+  CHECK(!session.GetState(chart).contains("VisibleVariables"));
   CHECK(restored->GetNumberOfPlots() == 1);
+  // the saved plot is restored, not the plot a new chart starts with
   auto* restoredPlot = vtkPlotRadViz::SafeDownCast(restored->GetPlot(0));
-  // the context already holds the plot, so it is restored as is, not the
-  // plot a new chart starts with
-  CHECK(restoredPlot == plot);
+  CHECK(restoredPlot && ToNames(restoredPlot->GetLabels()) == Names({ "saved" }));
   CHECK(restored->GetNumberOfItems() == 1);
   return true;
 }

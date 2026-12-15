@@ -74,6 +74,16 @@ public:
                                                                      : nullptr;
   }
 
+  /**
+   * Get the state that the server saved for an object.
+   * @param object the vtkObjectBase* that was sent, or one that it refers to
+   * @return the nlohmann::json state, which is empty when the object was not serialized
+   */
+  nlohmann::json GetState(vtkObjectBase* object) const
+  {
+    return this->ServerContext->GetState(this->ServerContext->GetId(object));
+  }
+
 private:
   vtkNew<vtkMarshalContext> ServerContext;
   vtkNew<vtkMarshalContext> ClientContext;

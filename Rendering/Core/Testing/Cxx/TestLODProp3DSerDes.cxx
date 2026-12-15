@@ -3,17 +3,13 @@
 
 #include "vtkCommand.h"
 #include "vtkConeSource.h"
-#include "vtkDeserializer.h"
-#include "vtkInvoker.h"
 #include "vtkLODProp3D.h"
-#include "vtkMarshalContext.h"
 #include "vtkNew.h"
 #include "vtkPolyDataMapper.h"
 #include "vtkProp3D.h"
 #include "vtkPropCollection.h"
 #include "vtkProperty.h"
-#include "vtkSerializer.h"
-#include "vtkSmartPointer.h"
+#include "vtkTestSerDesSession.h"
 
 #include <iostream>
 
@@ -29,54 +25,6 @@ namespace
       success = false;                                                                             \
     }                                                                                              \
   } while (0)
-
-/**
- * Serialize `source`, then deserialize the resulting state into a fresh object.
- * Returns nullptr when either half of the round trip fails.
- */
-vtkSmartPointer<vtkLODProp3D> RoundTrip(vtkLODProp3D* source)
-{
-  vtkNew<vtkMarshalContext> context;
-  vtkNew<vtkSerializer> serializer;
-  vtkNew<vtkDeserializer> deserializer;
-  vtkNew<vtkInvoker> invoker;
-  serializer->SetContext(context);
-  deserializer->SetContext(context);
-
-  if (const char* error = nullptr;
-      !context->CallRegistrars(serializer, deserializer, invoker, &error))
-  {
-    std::cerr << "Failed to call registrars: " << error << std::endl;
-    return nullptr;
-  }
-
-  const auto result = serializer->SerializeJSON(source);
-  auto idIt = result.find("Id");
-  if (idIt == result.end() || !idIt->is_number_unsigned())
-  {
-    std::cerr << "No 'Id' in serialized state." << std::endl;
-    return nullptr;
-  }
-
-  // Hand the state back under a fresh identifier so the deserializer builds a new object
-  // instead of returning the one already registered against this id.
-  auto state = context->GetState(idIt->get<vtkTypeUInt32>());
-  const vtkTypeUInt32 newId = context->MakeId();
-  state["Id"] = newId;
-  if (!context->RegisterState(state))
-  {
-    std::cerr << "Failed to register state for deserialization." << std::endl;
-    return nullptr;
-  }
-
-  vtkSmartPointer<vtkObjectBase> restored;
-  if (!deserializer->DeserializeJSON(newId, restored))
-  {
-    std::cerr << "DeserializeJSON failed." << std::endl;
-    return nullptr;
-  }
-  return vtkLODProp3D::SafeDownCast(restored);
-}
 
 /**
  * Add an actor style LOD backed by a cone, so each LOD carries a distinguishable mapper.
@@ -101,7 +49,7 @@ bool TestNoLODs()
   source->SetAutomaticLODSelection(0);     // default is 1
   source->SetAutomaticPickLODSelection(0); // default is 1
 
-  auto restored = RoundTrip(source);
+  auto restored = vtkTestSerDesSession().Send(source.Get());
   if (!restored)
   {
     std::cerr << "FAIL: round trip of an empty vtkLODProp3D failed" << std::endl;
@@ -131,7 +79,7 @@ bool TestLODs()
   source->DisableLOD(idB);
   EXPECT(source->GetNumberOfLODs() == 3, "expected 3 LODs in the source");
 
-  auto restored = RoundTrip(source);
+  auto restored = vtkTestSerDesSession().Send(source.Get());
   if (!restored)
   {
     std::cerr << "FAIL: round trip of a populated vtkLODProp3D failed" << std::endl;
@@ -193,7 +141,7 @@ bool TestHoles()
   source->RemoveLOD(idB);
   EXPECT(source->GetNumberOfLODs() == 2, "expected 2 LODs after RemoveLOD");
 
-  auto restored = RoundTrip(source);
+  auto restored = vtkTestSerDesSession().Send(source.Get());
   if (!restored)
   {
     std::cerr << "FAIL: round trip with a removed LOD failed" << std::endl;
@@ -225,7 +173,7 @@ bool TestSelectedIDs()
   source->SetAutomaticPickLODSelection(0);
   source->SetSelectedPickLODID(idA);
 
-  auto restored = RoundTrip(source);
+  auto restored = vtkTestSerDesSession().Send(source.Get());
   if (!restored)
   {
     std::cerr << "FAIL: round trip with explicit selections failed" << std::endl;
@@ -254,7 +202,7 @@ bool TestIDsStayUniqueAfterRestore()
   const int idA = AddConeLOD(source, 0.5, 0.25);
   const int idB = AddConeLOD(source, 1.5, 0.50);
 
-  auto restored = RoundTrip(source);
+  auto restored = vtkTestSerDesSession().Send(source.Get());
   if (!restored)
   {
     std::cerr << "FAIL: round trip failed" << std::endl;
@@ -283,7 +231,7 @@ bool TestPropsAreReattached()
   AddConeLOD(source, 0.5, 0.25);
   AddConeLOD(source, 1.5, 0.50);
 
-  auto restored = RoundTrip(source);
+  auto restored = vtkTestSerDesSession().Send(source.Get());
   if (!restored)
   {
     std::cerr << "FAIL: round trip failed" << std::endl;
@@ -330,7 +278,7 @@ bool TestCurrentIndexPreserved()
   source->RemoveLOD(idC);
   EXPECT(source->GetNumberOfLODs() == 0, "expected every LOD to be removed");
 
-  auto restored = RoundTrip(source);
+  auto restored = vtkTestSerDesSession().Send(source.Get());
   if (!restored)
   {
     std::cerr << "FAIL: round trip with every LOD removed failed" << std::endl;
@@ -358,38 +306,20 @@ bool TestCurrentIndexPreserved()
 bool TestIdempotentDeserialize()
 {
   bool success = true;
-  vtkNew<vtkMarshalContext> context;
-  vtkNew<vtkSerializer> serializer;
-  vtkNew<vtkDeserializer> deserializer;
-  vtkNew<vtkInvoker> invoker;
-  serializer->SetContext(context);
-  deserializer->SetContext(context);
-  if (const char* error = nullptr;
-      !context->CallRegistrars(serializer, deserializer, invoker, &error))
-  {
-    std::cerr << "Failed to call registrars: " << error << std::endl;
-    return false;
-  }
-
   vtkNew<vtkLODProp3D> source;
   AddConeLOD(source, 0.5, 0.25);
   AddConeLOD(source, 1.5, 0.50);
 
-  const auto result = serializer->SerializeJSON(source);
-  const auto state = context->GetState(result.at("Id").get<vtkTypeUInt32>());
-
-  auto handler = deserializer->GetHandler(typeid(vtkLODProp3D));
-  if (!handler)
+  vtkTestSerDesSession session;
+  auto target = session.Send(source.Get());
+  if (!target)
   {
-    std::cerr << "FAIL: no deserialization handler registered for vtkLODProp3D" << std::endl;
+    std::cerr << "FAIL: first round trip failed" << std::endl;
     return false;
   }
-
-  vtkNew<vtkLODProp3D> target;
-  handler(state, target, deserializer);
   EXPECT(target->GetNumberOfLODs() == 2,
     "expected 2 LODs after the first deserialize, got " << target->GetNumberOfLODs());
-  handler(state, target, deserializer);
+  EXPECT(session.Send(source.Get()) == target, "the second deserialize must reuse the object");
   EXPECT(target->GetNumberOfLODs() == 2,
     "deserializing twice must not duplicate LODs, got " << target->GetNumberOfLODs());
   return success;
