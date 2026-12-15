@@ -689,6 +689,7 @@ Rendering/Core/vtkCameraActor.h
 Rendering/Core/vtkCameraInterpolator.h
 Rendering/Core/vtkCameraPass.h
 Rendering/Core/vtkCellCenterDepthSort.h
+Rendering/Core/vtkCellGridMapper.h
 Rendering/Core/vtkCellPicker.h
 Rendering/Core/vtkClearRGBPass.h
 Rendering/Core/vtkCompositePolyDataMapper.h
