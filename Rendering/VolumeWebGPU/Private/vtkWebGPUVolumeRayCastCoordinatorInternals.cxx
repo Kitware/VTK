@@ -26,9 +26,11 @@
 #include "vtkVolumeMapper.h"
 #include "vtkVolumeProperty.h"
 #include "vtkWebGPUConfiguration.h"
+#include "vtkWebGPURenderTextureDeviceResource.h"
 #include "vtkWebGPURenderWindow.h"
 #include "vtkWebGPURenderer.h"
 #include "vtkWebGPUShaderProperty.h"
+#include "vtkWebGPUTexture.h"
 #include "vtkWindow.h"
 
 #include "VolumeCellClassification.h"
@@ -37,11 +39,13 @@
 #include "vtkVolumeRayCastSlang.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <memory>
+#include <set>
 #include <utility>
 
 VTK_ABI_NAMESPACE_BEGIN
@@ -142,15 +146,27 @@ std::string SlangCustomization(vtkWebGPUShaderProperty* property)
   return customization;
 }
 
-/// When a shader property, or a texture of the fields of its Slang types, last changed.
-vtkMTimeType SlangBindingTime(vtkWebGPUShaderProperty* property)
+/// When a shader property, or what a texture of the fields of its Slang types binds, last
+/// changed. The textures are loaded as they are to be bound, which is how one finds that its
+/// input or its lookup table has changed, and the resource it binds changes with what it holds.
+vtkMTimeType SlangBindingTime(vtkRenderer* renderer, vtkWebGPUShaderProperty* property)
 {
   vtkMTimeType time = property->GetMTime();
   for (int i = 0; i < property->GetNumberOfSlangTextures(); ++i)
   {
-    if (vtkTexture* texture = property->GetSlangTexture(property->GetNthSlangTextureName(i)))
+    vtkTexture* texture = property->GetSlangTexture(property->GetNthSlangTextureName(i));
+    if (texture == nullptr)
     {
-      time = std::max(time, texture->GetMTime());
+      continue;
+    }
+    time = std::max(time, texture->GetMTime());
+    if (auto* loaded = vtkWebGPUTexture::SafeDownCast(texture))
+    {
+      loaded->Render(renderer);
+      if (auto resource = loaded->GetDeviceResource())
+      {
+        time = std::max(time, resource->GetMTime());
+      }
     }
   }
   return time;
@@ -164,9 +180,11 @@ constexpr int SlangVolumeInterfaceVersion = 3;
 /// WGSL, bindings or number of textures WebGPU does not.
 std::string PopValidationScope(vtkWebGPURenderWindow* window)
 {
+  // The configurations share one instance, so another thread that processes its events may be
+  // the one that runs the callback. The message is handed over with the flag.
   struct Outcome
   {
-    bool Done = false;
+    std::atomic<bool> Done{ false };
     std::string Message;
   } outcome;
   WGPUPopErrorScopeCallbackInfo callback = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
@@ -184,11 +202,11 @@ std::string PopValidationScope(vtkWebGPURenderWindow* window)
         result->Message = "what the program needs is not valid";
       }
     }
-    result->Done = true;
+    result->Done.store(true, std::memory_order_release);
   };
   wgpuDevicePopErrorScope(window->GetDevice(), callback);
   auto* configuration = window->GetWGPUConfiguration();
-  while (!outcome.Done)
+  while (!outcome.Done.load(std::memory_order_acquire))
   {
     configuration->ProcessEvents();
   }
@@ -1094,6 +1112,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::ReleaseDeviceResources()
   this->BindGroup = nullptr;
   this->Pipeline = nullptr;
   this->Pipelines.clear();
+  this->SlangRejectedPipelines.clear();
   this->ReleaseSlangHooks();
   this->SlangRayCastPrograms.clear();
   this->PipelineColorFormat = WGPUTextureFormat_Undefined;
@@ -2771,10 +2790,11 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateSlangRayCast(
   // One program draws every volume of the pass, so the types of the first volume that selects
   // one the ray caster takes shade all of them. A hook tells the volumes apart by
   // VolumeSample::volume. What goes wrong with those types is reported by that volume's mapper.
+  // A type for an interface that the ray caster does not take is ignored, which the mapper of
+  // the volume that selects it warns of: once for as long as the volume is drawn with it.
   vtkWebGPUShaderProperty* customized = nullptr;
   vtkObject* reporter = this->Self;
-  std::vector<std::string> ignoredSelections;
-  vtkObject* ignoringReporter = this->Self;
+  std::set<std::pair<const void*, std::string>> ignoredSelections;
   std::string customization;
   bool conflict = false;
   for (const auto& contribution : this->Contributions)
@@ -2782,6 +2802,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateSlangRayCast(
     auto* property = contribution.Volume
       ? vtkWebGPUShaderProperty::SafeDownCast(contribution.Volume->GetShaderProperty())
       : nullptr;
+    std::string ignored;
     for (int i = 0; property && i < property->GetNumberOfSlangSpecializations(); ++i)
     {
       const char* name = property->GetNthSlangSpecializationInterface(i);
@@ -2791,15 +2812,18 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateSlangRayCast(
       }
       const std::string selection =
         std::string(name) + " = " + property->GetNthSlangSpecializationType(i);
-      if (std::find(ignoredSelections.begin(), ignoredSelections.end(), selection) ==
-        ignoredSelections.end())
+      const std::pair<const void*, std::string> selecting(contribution.Mapper, selection);
+      if (ignoredSelections.insert(selecting).second &&
+        this->SlangIgnoredSelections.count(selecting) == 0)
       {
-        if (ignoredSelections.empty())
-        {
-          ignoringReporter = contribution.Mapper;
-        }
-        ignoredSelections.push_back(selection);
+        ignored += (ignored.empty() ? "" : ", ") + selection;
       }
+    }
+    if (!ignored.empty())
+    {
+      vtkWarningWithObjectMacro(contribution.Mapper,
+        << "Ignoring Slang specializations that the volume ray caster does not take: " << ignored
+        << ".");
     }
     const std::string selected = SlangCustomization(property);
     if (selected.empty())
@@ -2817,25 +2841,15 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateSlangRayCast(
       conflict = true;
     }
   }
-  if (conflict && !this->SlangConflictReported)
+  // The first volume's mapper warns, and another one does when its volume becomes the first.
+  if (conflict && reporter != this->SlangConflictReporter)
   {
     vtkWarningWithObjectMacro(reporter,
       << "The volumes drawn together select different Slang types. One program draws them all, "
          "so the types of the first volume are used for every one of them.");
   }
-  this->SlangConflictReported = conflict;
-  std::string ignored;
-  for (const std::string& selection : ignoredSelections)
-  {
-    ignored += (ignored.empty() ? "" : ", ") + selection;
-  }
-  if (ignored != this->SlangIgnoredSpecializations && !ignored.empty())
-  {
-    vtkWarningWithObjectMacro(ignoringReporter,
-      << "Ignoring Slang specializations that the volume ray caster does not take: " << ignored
-      << ".");
-  }
-  this->SlangIgnoredSpecializations = ignored;
+  this->SlangConflictReporter = conflict ? reporter : nullptr;
+  this->SlangIgnoredSelections = std::move(ignoredSelections);
 
   // Imported files are not watched, so a property with search paths compiles again whenever it
   // is modified.
@@ -2849,24 +2863,32 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateSlangRayCast(
     auto found = this->SlangRayCastPrograms.find(key);
     if (found == this->SlangRayCastPrograms.end())
     {
-      if (watched)
+      // What a property with search paths compiled to before it was modified is not asked for
+      // again, and neither is what one that is gone compiled to. Another property that selects
+      // the same keeps its own program.
+      for (auto it = this->SlangRayCastPrograms.begin(); it != this->SlangRayCastPrograms.end();)
       {
-        // What this selection compiled to before it was modified is not asked for again.
-        const std::string stale = kind + selection + modified;
-        for (auto it = this->SlangRayCastPrograms.begin(); it != this->SlangRayCastPrograms.end();)
+        const SlangRayCastProgram& other = it->second;
+        const bool stale = other.Watches &&
+          (other.Watched.GetPointer() == nullptr ||
+            (watched && other.Watched.GetPointer() == selecting &&
+              other.WatchedTime != selecting->GetMTime()));
+        if (!stale)
         {
-          if (it->first.compare(0, stale.size(), stale) != 0)
-          {
-            ++it;
-            continue;
-          }
-          for (auto pipeline = this->Pipelines.begin(); pipeline != this->Pipelines.end();)
-          {
-            pipeline = pipeline->first.SlangProgram == &it->second ? this->Pipelines.erase(pipeline)
-                                                                   : std::next(pipeline);
-          }
-          it = this->SlangRayCastPrograms.erase(it);
+          ++it;
+          continue;
         }
+        const auto retire = [&other](auto& pipelines)
+        {
+          for (auto pipeline = pipelines.begin(); pipeline != pipelines.end();)
+          {
+            pipeline = pipeline->first.SlangProgram == &other ? pipelines.erase(pipeline)
+                                                              : std::next(pipeline);
+          }
+        };
+        retire(this->Pipelines);
+        retire(this->SlangRejectedPipelines);
+        it = this->SlangRayCastPrograms.erase(it);
       }
       vtkSlangShaderManager::StringPairs defines;
       if (this->RenderToImage)
@@ -2878,6 +2900,12 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateSlangRayCast(
         defines.emplace_back("VTK_VOLUME_HOOKS_SELECTED", "1");
       }
       SlangRayCastProgram program;
+      if (watched)
+      {
+        program.Watches = true;
+        program.Watched = selecting;
+        program.WatchedTime = selecting->GetMTime();
+      }
       std::string error;
       std::string customizationError;
       if (!vtkWebGPUSlangInternals::Compile(SlangRayCastSource(), selecting, defines, program.WGSL,
@@ -2917,41 +2945,67 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateSlangRayCast(
   // textures has changed since.
   if (!this->SlangBindingRejection.empty() &&
     (customized == nullptr || customized != this->SlangBindingRejectedProperty ||
-      SlangBindingTime(customized) != this->SlangBindingRejectedTime))
+      SlangBindingTime(renderer, customized) != this->SlangBindingRejectedTime))
   {
     this->SlangBindingRejection.clear();
   }
   auto found = compile(customized, customization);
   std::string rejection;
-  if (customized != nullptr &&
-    (!found->second.Rejection.empty() || !this->SlangBindingRejection.empty()))
+  if (customized != nullptr && !found->second.WGSL.empty())
   {
-    // Slang took the types and WebGPU did not take the WGSL it wrote for them, or what the
-    // property binds to their fields.
-    rejection = found->second.Rejection.empty()
-      ? "WebGPU does not take what is bound to the fields of the selected types:\n" +
-        this->SlangBindingRejection
-      : "WebGPU does not take the WGSL of the selected types:\n" + found->second.Rejection;
-    rejection += "; using the program's default types.";
-    customized = nullptr;
-    found = compile(nullptr, std::string());
+    // Slang took the types and WebGPU did not take the WGSL it wrote for them, the pipeline of
+    // that WGSL with what the property binds to their fields, or the bind group of those.
+    const std::string* pipeline =
+      this->SlangPipelineRejection(window, renderer, found->second, customized);
+    if (!found->second.Rejection.empty())
+    {
+      rejection =
+        "WebGPU does not take the WGSL of the selected types:\n" + found->second.Rejection;
+    }
+    else if (pipeline != nullptr)
+    {
+      rejection = "WebGPU does not take the pipeline of the selected types:\n" + *pipeline;
+    }
+    else if (!this->SlangBindingRejection.empty())
+    {
+      rejection = "WebGPU does not take what is bound to the fields of the selected types:\n" +
+        this->SlangBindingRejection;
+    }
+    if (!rejection.empty())
+    {
+      rejection += "; using the program's default types.";
+      customized = nullptr;
+      found = compile(nullptr, std::string());
+    }
   }
   const SlangRayCastProgram& program = found->second;
-  const bool unusable = program.WGSL.empty() || !program.Rejection.empty();
+  std::string turnedDown = program.Rejection;
+  if (customized == nullptr && turnedDown.empty() && !program.WGSL.empty())
+  {
+    if (const std::string* pipeline =
+          this->SlangPipelineRejection(window, renderer, program, nullptr))
+    {
+      turnedDown = *pipeline;
+    }
+  }
+  const bool unusable = program.WGSL.empty() || !turnedDown.empty();
   if (rejection.empty())
   {
-    rejection = program.Rejection.empty()
-      ? program.Error
-      : "WebGPU does not take the WGSL of the Slang ray caster:\n" + program.Rejection +
-        "; using the WGSL shaders.";
+    rejection = turnedDown.empty() ? program.Error
+                                   : "WebGPU does not take the WGSL of the Slang ray caster:\n" +
+        turnedDown + "; using the WGSL shaders.";
   }
-  if (rejection != this->SlangRayCastError)
+  // The mapper of the volume whose types are used reports what goes wrong with them: once, and
+  // another mapper does again when its volume takes over with the same types.
+  if (rejection != this->SlangRayCastError ||
+    (!rejection.empty() && reporter != this->SlangRayCastErrorReporter))
   {
     if (!rejection.empty())
     {
       vtkErrorWithObjectMacro(reporter, << "Slang shading for VolumeRayCast: " << rejection);
     }
     this->SlangRayCastError = rejection;
+    this->SlangRayCastErrorReporter = reporter;
   }
   if (unusable)
   {
@@ -2997,20 +3051,20 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateSlangRayCast(
     descriptor.entries = entries.data();
     this->SlangHookBindGroup =
       vtkWebGPU::BindGroup::Acquire(wgpuDeviceCreateBindGroup(device, &descriptor));
-    const std::string turnedDown = PopValidationScope(window);
-    if (!turnedDown.empty())
+    const std::string unbound = PopValidationScope(window);
+    if (!unbound.empty())
     {
       // The types have more fields than WebGPU binds, or a texture is not of the kind its field
-      // declares: draw without the types until the property or its textures change.
+      // declares: draw without the types until the property or what its textures bind changes.
       if (customized != nullptr)
       {
-        this->SlangBindingRejection = turnedDown;
+        this->SlangBindingRejection = unbound;
         this->SlangBindingRejectedProperty = customized;
-        this->SlangBindingRejectedTime = SlangBindingTime(customized);
+        this->SlangBindingRejectedTime = SlangBindingTime(renderer, customized);
       }
       else
       {
-        program.Rejection = turnedDown;
+        program.Rejection = unbound;
       }
       this->ReleaseSlangHooks();
       this->UpdateSlangRayCast(window, renderer);
@@ -3029,25 +3083,55 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateSlangRayCast(
 }
 
 //------------------------------------------------------------------------------
-void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::EnsurePipeline(vtkWebGPURenderWindow* window)
+vtkWebGPUVolumeRayCastCoordinator::vtkInternals::PipelineKey
+vtkWebGPUVolumeRayCastCoordinator::vtkInternals::MakePipelineKey(vtkWebGPURenderWindow* window,
+  const SlangRayCastProgram* program, const std::string& hookLayout) const
 {
   // The pass draws into the renderer's offscreen attachment, not into the surface; the two
   // formats differ and a pipeline built for the wrong one invalidates the command buffer.
-  const WGPUTextureFormat colorFormat = window->GetOffscreenColorTextureFormat();
   PipelineKey key = this->Specialization;
-  key.ColorFormat = colorFormat;
+  key.ColorFormat = window->GetOffscreenColorTextureFormat();
   key.RenderToImage = this->RenderToImage;
-  key.SlangProgram = this->SlangRayCast;
-  if (this->SlangRayCast != nullptr && this->SlangHookBindGroup != nullptr)
+  key.SlangProgram = program;
+  if (program != nullptr)
   {
-    key.SlangHookLayout = this->SlangHooks.LayoutSignature;
+    key.SlangHookLayout = hookLayout;
   }
+  return key;
+}
+
+//------------------------------------------------------------------------------
+const std::string* vtkWebGPUVolumeRayCastCoordinator::vtkInternals::SlangPipelineRejection(
+  vtkWebGPURenderWindow* window, vtkRenderer* renderer, const SlangRayCastProgram& program,
+  vtkWebGPUShaderProperty* property)
+{
+  if (this->SlangRejectedPipelines.empty())
+  {
+    return nullptr;
+  }
+  // The layout of the fields is worked out as it is for the bind group, without making one.
+  vtkWebGPUSlangParameterBlocks fields;
+  fields.Plan = program.Parameters;
+  fields.UpdateTextures(renderer, property, nullptr, nullptr);
+  std::vector<WGPUBindGroupLayoutEntry> entries;
+  fields.AppendLayoutEntries(entries, WGPUShaderStage_Fragment);
+  const auto found = this->SlangRejectedPipelines.find(
+    this->MakePipelineKey(window, &program, fields.LayoutSignature));
+  return found == this->SlangRejectedPipelines.end() ? nullptr : &found->second;
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUVolumeRayCastCoordinator::vtkInternals::EnsurePipeline(vtkWebGPURenderWindow* window)
+{
+  const PipelineKey key = this->MakePipelineKey(window, this->SlangRayCast,
+    this->SlangHookBindGroup != nullptr ? this->SlangHooks.LayoutSignature : std::string());
+  const WGPUTextureFormat colorFormat = key.ColorFormat;
   this->PipelineColorFormat = colorFormat;
   const auto found = this->Pipelines.find(key);
   if (found != this->Pipelines.end())
   {
     this->Pipeline = found->second;
-    return;
+    return true;
   }
 
   auto device = window->GetDevice();
@@ -3076,14 +3160,26 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::EnsurePipeline(vtkWebGPURe
   WGPUShaderModuleDescriptor moduleDescriptor = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
   moduleDescriptor.label = WGPUStringView{ "VolumeRayCast", WGPU_STRLEN };
   moduleDescriptor.nextInChain = &wgsl.chain;
-  // A pipeline that WebGPU turns down draws nothing, so one built from Slang is created inside a
-  // validation error scope, and the caller draws with another program when it is turned down.
+  // A pipeline that WebGPU turns down draws nothing, so one built from Slang is created inside
+  // validation error scopes, and the caller draws with another program when it is turned down.
+  // WGSL that is turned down is so for every pipeline of the program. A pipeline is turned down
+  // for what is bound to the fields too, so another one of the same program is still tried.
   if (slangSource)
   {
     wgpuDevicePushErrorScope(device, WGPUErrorFilter_Validation);
   }
   auto shaderModule =
     vtkWebGPU::ShaderModule::Acquire(wgpuDeviceCreateShaderModule(device, &moduleDescriptor));
+  if (slangSource)
+  {
+    const std::string rejection = PopValidationScope(window);
+    if (!rejection.empty())
+    {
+      this->SlangRayCast->Rejection = rejection;
+      return false;
+    }
+    wgpuDevicePushErrorScope(device, WGPUErrorFilter_Validation);
+  }
   // The shader writes premultiplied color, so source over is a plain add.
   WGPUBlendComponent blend = WGPU_BLEND_COMPONENT_INIT;
   blend.srcFactor = WGPUBlendFactor_One;
@@ -3157,12 +3253,13 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::EnsurePipeline(vtkWebGPURe
     const std::string rejection = PopValidationScope(window);
     if (!rejection.empty())
     {
-      this->SlangRayCast->Rejection = rejection;
-      return;
+      this->SlangRejectedPipelines[key] = rejection;
+      return false;
     }
   }
   this->Pipeline = pipeline;
   this->Pipelines[key] = this->Pipeline;
+  return true;
 }
 
 //------------------------------------------------------------------------------
@@ -3474,14 +3571,10 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::Render(
   this->UpdateResidency(window, renderer);
   this->UpdateBindGroup(window);
   this->UpdateSlangRayCast(window, renderer);
-  this->EnsurePipeline(window);
   // Twice at most: the selected types fall back to the default ones, and those to the WGSL.
-  for (int attempt = 0;
-       attempt < 2 && this->SlangRayCast != nullptr && !this->SlangRayCast->Rejection.empty();
-       ++attempt)
+  for (int attempt = 0; !this->EnsurePipeline(window) && attempt < 2; ++attempt)
   {
     this->UpdateSlangRayCast(window, renderer);
-    this->EnsurePipeline(window);
   }
   this->RecordRenderPass(window);
 }

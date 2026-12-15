@@ -26,7 +26,9 @@
 #include "vtkUnsignedCharArray.h"
 #include "vtkVolume.h"
 #include "vtkVolumeProperty.h"
+#include "vtkWebGPURenderTextureDeviceResource.h"
 #include "vtkWebGPUShaderProperty.h"
+#include "vtkWebGPUTexture.h"
 #include "vtkWebGPUVolumeRayCastMapper.h"
 
 #include <algorithm>
@@ -111,6 +113,21 @@ public struct Derived : IVolumeShaderHooks
     public override void color(inout VolumeSample s)
     {
         s.color = ramp.Sample(rampSampler, float2(s.normalized, 0.5f)).rgb;
+    }
+};
+
+// Whether WebGPU takes the pipeline of this one depends on what is bound: a texture that cannot
+// be filtered is not sampled with a sampler that filters.
+public struct Crossed : IVolumeShaderHooks
+{
+    Texture2D    ramp;
+    SamplerState rampSampler;
+    Texture2D    other;
+
+    public override void color(inout VolumeSample s)
+    {
+        s.color = other.SampleLevel(rampSampler, float2(0.5f, 0.5f), 0.f).rgb +
+            0.f * ramp.SampleLevel(rampSampler, float2(0.5f, 0.5f), 0.f).rgb;
     }
 };
 
@@ -383,6 +400,14 @@ struct Scene
     this->Window->Render();
     return vtkWebGPUVolumeTest::Capture(this->Window);
   }
+
+  /// The first frame after a change to a scene that was drawn before. What covers for types
+  /// that fail does so in the frame that finds them failing, not in the one after.
+  vtkWebGPUVolumeTest::Frame DrawOnce()
+  {
+    this->Window->Render();
+    return vtkWebGPUVolumeTest::Capture(this->Window);
+  }
 };
 
 /// Pixels of the left or of the right half of the frame that are not background.
@@ -555,7 +580,7 @@ int TestSlangVolumeHooks(int argc, char* argv[])
       cube->SetInputDataObject(i, face);
     }
     scene.Shader->SetSlangTexture("hooks.ramp", cube);
-    const auto unbindable = scene.Draw();
+    const auto unbindable = scene.DrawOnce();
     check(scene.Messages->GetErrorMessage().find("WebGPU does not take what is bound") !=
           std::string::npos &&
         DifferingFraction(plain, unbindable) <= 0.001,
@@ -564,12 +589,40 @@ int TestSlangVolumeHooks(int argc, char* argv[])
         scene.Messages->GetErrorMessage());
     scene.Messages->Clear();
     scene.Shader->SetSlangTexture("hooks.ramp", Flat(0, 255, 0));
-    check(DifferingFraction(ramped, scene.Draw()) <= 0.001 && !scene.Messages->GetError(),
+    check(DifferingFraction(ramped, scene.DrawOnce()) <= 0.001 && !scene.Messages->GetError(),
       "the types are used again once the texture is one WebGPU binds");
+
+    // So are they when the texture stays and its image becomes one that WebGPU binds: integers
+    // are not bound to a field of floats, and only the image is modified when it is given bytes.
+    vtkNew<vtkImageData> texels;
+    texels->SetDimensions(2, 2, 1);
+    texels->AllocateScalars(VTK_UNSIGNED_SHORT, 4);
+    texels->GetPointData()->GetScalars()->Fill(65535.0);
+    vtkNew<vtkTexture> integers;
+    integers->SetColorModeToDirectScalars();
+    integers->SetInputData(texels);
+    scene.Shader->SetSlangTexture("hooks.ramp", integers);
+    const auto integral = scene.DrawOnce();
+    check(scene.Messages->GetErrorMessage().find("WebGPU does not take what is bound") !=
+          std::string::npos &&
+        DifferingFraction(plain, integral) <= 0.001,
+      "a texture of integers is not bound to a field of floats and the default types draw the "
+      "volume: " +
+        scene.Messages->GetErrorMessage());
+    scene.Messages->Clear();
+    texels->AllocateScalars(VTK_UNSIGNED_CHAR, 4);
+    for (vtkIdType i = 0; i < texels->GetNumberOfPoints(); ++i)
+    {
+      texels->GetPointData()->GetScalars()->SetTuple4(i, 0.0, 255.0, 0.0, 255.0);
+    }
+    texels->Modified();
+    check(DifferingFraction(ramped, scene.DrawOnce()) <= 0.001 && !scene.Messages->GetError(),
+      "the types are used again once the image of the texture is one WebGPU binds: " +
+        scene.Messages->GetErrorMessage());
 
     // Without the texture the frame is drawn by the WGSL shaders, which a warning says.
     scene.Shader->RemoveAllSlangTextures();
-    const auto unbound = scene.Draw();
+    const auto unbound = scene.DrawOnce();
     check(scene.Messages->GetWarningMessage().find("cannot be bound") != std::string::npos,
       "a texture field without a texture warns");
     check(DifferingFraction(plain, unbound) <= 0.001,
@@ -917,18 +970,37 @@ int TestSlangVolumeHooks(int argc, char* argv[])
         scene.Messages->GetErrorMessage());
   }
 
-  // Every type that the ray caster does not take is named, whichever volume selects it.
+  // Every type that the ray caster does not take is named by the mapper of the volume that
+  // selects it: once, whatever the other volumes come to select.
   {
     Scene scene(wavelet, true);
+    vtkNew<vtkTest::ErrorObserver> second;
+    scene.SecondMapper->AddObserver(vtkCommand::WarningEvent, second);
     scene.Shader->SetSlangSpecialization("IMaterial", "HostDrivenMaterial");
     scene.Shader->SetSlangSpecialization("ILightingModel", "LambertLightingModel");
-    scene.SecondShader->SetSlangSpecialization("ILightingModel", "LambertLighting");
     scene.Draw();
     const std::string warnings = scene.Messages->GetWarningMessage();
-    check(warnings.find("IMaterial = HostDrivenMaterial") != std::string::npos &&
-        warnings.find("ILightingModel = LambertLightingModel,") != std::string::npos &&
-        warnings.find("ILightingModel = LambertLighting.") != std::string::npos,
-      "the types that the ray caster does not take are named for every volume: " + warnings);
+    check(warnings.find("IMaterial = HostDrivenMaterial, ILightingModel = LambertLightingModel.") !=
+          std::string::npos &&
+        !second->GetWarning(),
+      "the types that the ray caster does not take are named for the volume that selects "
+      "them: " +
+        warnings + second->GetWarningMessage());
+    scene.Messages->Clear();
+    scene.SecondShader->SetSlangSpecialization("ILightingModel", "LambertLighting");
+    scene.Draw();
+    check(
+      second->GetWarningMessage().find("ILightingModel = LambertLighting.") != std::string::npos &&
+        !scene.Messages->GetWarning(),
+      "a type that another volume selects is named by its mapper and the others are not named "
+      "again: " +
+        second->GetWarningMessage() + scene.Messages->GetWarningMessage());
+    second->Clear();
+    scene.SecondShader->RemoveAllSlangSpecializations();
+    scene.Draw();
+    check(!scene.Messages->GetWarning() && !second->GetWarning(),
+      "the types still selected are not named again when another volume selects none: " +
+        scene.Messages->GetWarningMessage());
   }
 
   // Imported files are not watched, so a property with search paths compiles again when it is
@@ -952,14 +1024,17 @@ int TestSlangVolumeHooks(int argc, char* argv[])
   }
 
   // A module that does not compile says why, and the default types draw the volume.
+  const char* const brokenModule = "module broken; import slangkit_volume;\n"
+                                   "public struct Broken : IVolumeShaderHooks {\n"
+                                   "  public override void color(inout VolumeSample s) {"
+                                   " s.color = undefinedTint; } };";
   {
     Scene scene(wavelet);
-    scene.Shader->SetSlangModule("module broken; import slangkit_volume;\n"
-                                 "public struct Broken : IVolumeShaderHooks {\n"
-                                 "  public override void color(inout VolumeSample s) {"
-                                 " s.color = undefinedTint; } };");
+    scene.Shader->UseSlangOn();
+    scene.Draw();
+    scene.Shader->SetSlangModule(brokenModule);
     scene.Shader->SetSlangSpecialization("IVolumeShaderHooks", "Broken");
-    const auto drawn = scene.Draw();
+    const auto drawn = scene.DrawOnce();
     const std::string messages = scene.Messages->GetErrorMessage();
     check(messages.find("undefinedTint") != std::string::npos &&
         messages.find("default types") != std::string::npos,
@@ -968,14 +1043,67 @@ int TestSlangVolumeHooks(int argc, char* argv[])
       "a module that does not compile leaves the volume as the default types draw it");
   }
 
+  // The mapper of the volume whose types are used reports what is wrong with them. When that
+  // volume leaves the pass, the mapper of the next one reports it of the same types.
+  {
+    Scene scene(wavelet, true);
+    vtkNew<vtkTest::ErrorObserver> second;
+    scene.SecondMapper->AddObserver(vtkCommand::ErrorEvent, second);
+    for (vtkWebGPUShaderProperty* shader : { scene.Shader, scene.SecondShader })
+    {
+      shader->SetSlangModule(brokenModule);
+      shader->SetSlangSpecialization("IVolumeShaderHooks", "Broken");
+    }
+    scene.Draw();
+    check(scene.Messages->GetErrorMessage().find("undefinedTint") != std::string::npos &&
+        !second->GetError(),
+      "the mapper of the first volume reports a module that does not compile");
+    scene.Renderer->RemoveVolume(scene.Volume);
+    scene.Draw();
+    check(second->GetErrorMessage().find("undefinedTint") != std::string::npos,
+      "the mapper of the volume that takes over reports the module too: " +
+        second->GetErrorMessage());
+  }
+
+  // So with volumes that select different types: the first one's mapper warns, and the mapper of
+  // the one that is first once that volume leaves warns of the types that still differ.
+  {
+    Scene scene(wavelet, true);
+    vtkNew<vtkGPUVolumeRayCastMapper> mapper;
+    mapper->SetInputData(wavelet);
+    vtkNew<vtkVolume> third;
+    third->SetMapper(mapper);
+    third->SetProperty(scene.SecondVolume->GetProperty());
+    third->SetPosition(6.0 * Half, 0.0, 0.0);
+    scene.Renderer->AddVolume(third);
+    vtkNew<vtkTest::ErrorObserver> second;
+    scene.SecondMapper->AddObserver(vtkCommand::WarningEvent, second);
+    scene.SelectProbe();
+    scene.SecondShader->SetSlangModule(Hooks);
+    scene.SecondShader->SetSlangSpecialization("IVolumeShaderHooks", "Ramped");
+    scene.SecondShader->SetSlangTexture("hooks.ramp", Flat(0, 255, 0));
+    SelectProbe(vtkWebGPUShaderProperty::SafeDownCast(third->GetShaderProperty()));
+    scene.Draw();
+    check(scene.Messages->GetWarningMessage().find("select different Slang types") !=
+          std::string::npos &&
+        !second->GetWarning(),
+      "the mapper of the first volume warns of volumes that select different types");
+    scene.Renderer->RemoveVolume(scene.Volume);
+    scene.Draw();
+    check(second->GetWarningMessage().find("select different Slang types") != std::string::npos,
+      "the mapper of the volume that takes over warns of the types that still differ");
+  }
+
   // A module that Slang compiles into WGSL that WebGPU does not take says so, and the default
   // types draw the volume.
   {
     Scene scene(wavelet);
+    scene.Shader->UseSlangOn();
+    scene.Draw();
     scene.Shader->SetSlangModule(Hooks);
     scene.Shader->SetSlangSpecialization("IVolumeShaderHooks", "Derived");
     scene.Shader->SetSlangTexture("hooks.ramp", Flat(0, 255, 0));
-    const auto drawn = scene.Draw();
+    const auto drawn = scene.DrawOnce();
     const std::string messages = scene.Messages->GetErrorMessage();
     check(messages.find("WebGPU does not take the WGSL") != std::string::npos &&
         messages.find("default types") != std::string::npos,
@@ -985,17 +1113,55 @@ int TestSlangVolumeHooks(int argc, char* argv[])
   }
   {
     Scene scene(wavelet);
+    scene.Shader->UseSlangOn();
+    scene.Draw();
     scene.Shader->SetSlangModule(Hooks);
     scene.Shader->SetSlangSpecialization("IVolumeShaderHooks", "Counted");
     scene.Shader->SetSlangTexture("hooks.counts", Flat(0, 255, 0));
-    const auto drawn = scene.Draw();
+    const auto drawn = scene.DrawOnce();
     const std::string messages = scene.Messages->GetErrorMessage();
-    check(messages.find("WebGPU does not take the WGSL") != std::string::npos &&
+    check(messages.find("WebGPU does not take the pipeline") != std::string::npos &&
         messages.find("default types") != std::string::npos,
       "a module whose pipeline WebGPU does not take reports the error: " + messages);
     check(DifferingFraction(plain, drawn) <= 0.001,
       "a module whose pipeline WebGPU does not take leaves the volume as the default types draw "
       "it");
+  }
+
+  // A pipeline is turned down for what is bound to the fields, so the same types are used once
+  // the property binds what WebGPU takes. A device without float32-filterable does not filter a
+  // texture of floats, which the texture is marked as here.
+  {
+    Scene scene(wavelet);
+    scene.Shader->SetSlangModule(Hooks);
+    scene.Shader->SetSlangSpecialization("IVolumeShaderHooks", "Crossed");
+    auto ramp = Flat(255, 255, 255);
+    ramp->InterpolateOn();
+    auto other = Flat(0, 255, 0);
+    scene.Shader->SetSlangTexture("hooks.ramp", ramp);
+    scene.Shader->SetSlangTexture("hooks.other", other);
+    const auto crossed = scene.Draw();
+    check(crossed.CountLit(Background) > 0 && OnlyGreen(crossed) && !scene.Messages->GetError(),
+      "a hook samples a texture with the sampler of another: " + scene.Messages->GetErrorMessage());
+    auto* loaded = vtkWebGPUTexture::SafeDownCast(other);
+    if (loaded == nullptr || loaded->GetDeviceResource() == nullptr)
+    {
+      return Fail("the texture of a field is a vtkWebGPUTexture that is loaded once drawn");
+    }
+    loaded->GetDeviceResource()->SetSampleType(
+      vtkWebGPURenderTextureDeviceResource::TextureSampleType::UNFILTERABLE_FLOAT);
+    const auto unfiltered = scene.DrawOnce();
+    const std::string messages = scene.Messages->GetErrorMessage();
+    check(messages.find("WebGPU does not take the pipeline") != std::string::npos &&
+        DifferingFraction(plain, unfiltered) <= 0.001,
+      "a pipeline that WebGPU does not take with what is bound reports it and the default "
+      "types draw the volume: " +
+        messages);
+    scene.Messages->Clear();
+    ramp->InterpolateOff();
+    check(DifferingFraction(crossed, scene.DrawOnce()) <= 0.001 && !scene.Messages->GetError(),
+      "the types are used again once what is bound makes a pipeline that WebGPU takes: " +
+        scene.Messages->GetErrorMessage());
   }
 
   // A file that the module imports through a search path is read again when the property is
@@ -1027,7 +1193,7 @@ int TestSlangVolumeHooks(int argc, char* argv[])
       "a hook calls a module that a search path finds: " + scene.Messages->GetErrorMessage());
     write("undefinedTint");
     scene.Shader->Modified();
-    const auto broken = scene.Draw();
+    const auto broken = scene.DrawOnce();
     check(scene.Messages->GetErrorMessage().find("undefinedTint") != std::string::npos &&
         DifferingFraction(plain, broken) <= 0.001,
       "an imported file edited into an error reports it and the default types draw the volume");
@@ -1037,6 +1203,27 @@ int TestSlangVolumeHooks(int argc, char* argv[])
     check(blue.CountLit(Background) > 0 && DifferingFraction(plain, blue) > 0.01 &&
         DifferingFraction(green, blue) > 0.01,
       "an imported file edited again is read again");
+
+    // Two properties that select the same with the same search paths each keep what they
+    // compiled, so that drawing one and then the other compiles neither again. Compiling again
+    // would read the file, which is edited in between.
+    write("float3(0.f, 1.f, 0.f)");
+    Scene pair(wavelet, true);
+    for (vtkWebGPUShaderProperty* shader : { pair.Shader, pair.SecondShader })
+    {
+      shader->SetSlangModule(scene.Shader->GetSlangModule());
+      shader->SetSlangSpecialization("IVolumeShaderHooks", "Imported");
+      shader->AddSlangSearchPath(directory.string().c_str());
+    }
+    const auto both = pair.Draw();
+    pair.Volume->VisibilityOff();
+    pair.Draw();
+    write("float3(0.f, 0.f, 1.f)");
+    pair.Volume->VisibilityOn();
+    const auto back = pair.Draw();
+    check(
+      both.CountLit(Background) > 0 && OnlyGreen(both) && DifferingFraction(both, back) <= 0.001,
+      "a property with search paths keeps what it compiled while another one is drawn");
   }
 
   // The default types that cover for a module that does not compile are the program of a pass
@@ -1069,7 +1256,7 @@ int TestSlangVolumeHooks(int argc, char* argv[])
                                  "  public override void color(inout VolumeSample s) {"
                                  " s.color = undefinedTint; } };");
     scene.Shader->SetSlangSpecialization("IVolumeShaderHooks", "Broken");
-    const auto covered = scene.Draw();
+    const auto covered = scene.DrawOnce();
     check(scene.Messages->GetErrorMessage().find("undefinedTint") != std::string::npos &&
         ordinary.CountLit(Background) > 0 && DifferingFraction(ordinary, covered) <= 0.001,
       "a module that does not compile leaves overlapping volumes as the default types draw them");
