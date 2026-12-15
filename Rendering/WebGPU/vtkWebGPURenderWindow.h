@@ -687,6 +687,8 @@ private:
 
   bool RenderTexturesSetup = false;
   bool WarnedCrystalEyes = false;
+  // Set when WebGPU could not be initialized: the window does not render.
+  bool WGPUUnavailable = false;
 
   WGPUSurface Surface = nullptr;
   WGPUTexture SurfaceTexture = nullptr;

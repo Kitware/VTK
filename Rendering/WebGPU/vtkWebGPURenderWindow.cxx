@@ -306,6 +306,10 @@ bool vtkWebGPURenderWindow::RendersOffScreenOnly()
 //------------------------------------------------------------------------------
 void vtkWebGPURenderWindow::Initialize()
 {
+  if (this->WGPUUnavailable)
+  {
+    return;
+  }
   // Instantiating the hardware window acquires no OS resources and lets the
   // decision below ask it what kind of view it is. Released again when it turns
   // out nothing will be presented.
@@ -340,7 +344,13 @@ void vtkWebGPURenderWindow::Initialize()
     implementationLoad.wait();
   }
 #endif
-  if (this->WGPUInit() && !offScreenOnly)
+  if (!this->WGPUInit())
+  {
+    vtkErrorMacro(<< "WebGPU could not be initialized, so this render window does not render.");
+    this->WGPUUnavailable = true;
+    return;
+  }
+  if (!offScreenOnly)
   {
     this->CreateSurface();
   }
@@ -471,6 +481,10 @@ void vtkWebGPURenderWindow::WGPUFinalize()
 void vtkWebGPURenderWindow::Render()
 {
   vtkDebugMacro(<< __func__);
+  if (this->WGPUUnavailable)
+  {
+    return;
+  }
   if (this->HardwareWindow != nullptr)
   {
     this->SyncWithHardware();
@@ -1228,6 +1242,11 @@ TOutput* vtkWebGPURenderWindow::GetTextureDataInternal(WGPUTexture texture,
 
   WGPUExtent3D extent = { width, height, 1 };
 
+  if (this->GetDevice() == nullptr)
+  {
+    vtkErrorMacro(<< "Cannot read pixels because the WebGPU device is not ready.");
+    return new TOutput[width * height * componentMapping.OutComponents]();
+  }
   auto* result = new TOutput[width * height * componentMapping.OutComponents];
 
   bool mapped = false;
@@ -1584,6 +1603,10 @@ void vtkWebGPURenderWindow::Start()
   {
     this->Initialize();
   }
+  if (this->WGPUUnavailable)
+  {
+    return;
+  }
 
   if (this->Size[0] != this->SurfaceConfiguredSize[0] ||
     this->Size[1] != this->SurfaceConfiguredSize[1])
@@ -1628,6 +1651,10 @@ void vtkWebGPURenderWindow::SubmitCommandEncoder()
 //------------------------------------------------------------------------------
 void vtkWebGPURenderWindow::CompleteEye()
 {
+  if (this->WGPUUnavailable)
+  {
+    return;
+  }
   this->SubmitCommandEncoder();
   this->PostRenderComputePipelines();
   this->CreateCommandEncoder();
@@ -1637,6 +1664,10 @@ void vtkWebGPURenderWindow::CompleteEye()
 //------------------------------------------------------------------------------
 void vtkWebGPURenderWindow::Frame()
 {
+  if (this->WGPUUnavailable)
+  {
+    return;
+  }
   vtkDebugMacro(<< __func__);
   vtkWebGPUCheckUnconfigured(this);
   this->Superclass::Frame();
@@ -1988,6 +2019,10 @@ void vtkWebGPURenderWindow::StereoMidpoint()
 //------------------------------------------------------------------------------
 void vtkWebGPURenderWindow::StereoRenderComplete()
 {
+  if (this->WGPUUnavailable)
+  {
+    return;
+  }
   if (!this->IsCompositedStereo() || this->StereoCompositing.Eyes[0].Texture == nullptr)
   {
     return;
