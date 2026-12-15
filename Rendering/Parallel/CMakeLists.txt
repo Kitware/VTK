@@ -34,7 +34,7 @@ foreach (shader_file IN LISTS shader_files)
   list(APPEND sources ${source})
   list(APPEND private_headers ${header})
 endforeach ()
-set(headers)
+set(nowrap_headers)
 foreach (shader_file IN LISTS public_shader_files)
   vtk_encode_string(
     INPUT         "${shader_file}"
@@ -46,13 +46,13 @@ foreach (shader_file IN LISTS public_shader_files)
     ABI_MANGLE_SYMBOL_BEGIN "VTK_ABI_NAMESPACE_BEGIN"
     ABI_MANGLE_SYMBOL_END   "VTK_ABI_NAMESPACE_END")
   list(APPEND sources ${source})
-  list(APPEND headers ${header})
+  list(APPEND nowrap_headers ${header})
 endforeach ()
 
 vtk_module_add_module(VTK::RenderingParallel
   CLASSES ${classes}
   SOURCES ${sources}
-  HEADERS ${headers}
+  NOWRAP_HEADERS ${nowrap_headers}
   PRIVATE_HEADERS ${private_headers})
 
 vtk_module_definitions(VTK::RenderingParallel
