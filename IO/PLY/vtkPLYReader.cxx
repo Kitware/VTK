@@ -677,11 +677,30 @@ int vtkPLYReader::RequestData(vtkInformation* vtkNotUsed(request),
       {
         // grab and element from the file
         vtkPLY::ply_get_element(ply, (void*)&face);
+        bool validFace = true;
         for (int k = 0; k < face.nverts; k++)
         {
+          validFace = validFace && face.verts[k] >= 0 && face.verts[k] < numPts;
           vtkVerts[k] = face.verts[k];
         }
         free(face.verts); // allocated in vtkPLY::ascii/binary_get_element
+        if (!validFace)
+        {
+          vtkErrorMacro(<< "Face " << j << " uses a vertex index outside [0, " << numPts << ").");
+          if (texCoordsFaceAvailable)
+          {
+            free(face.texcoord);
+          }
+          for (int e = i; e < nelems; ++e)
+          {
+            free(elist[e]);
+          }
+          // NOLINTNEXTLINE(bugprone-multi-level-implicit-pointer-conversion)
+          free(elist);
+          vtkPLY::ply_close(ply);
+          output->Initialize();
+          return 0;
+        }
 
         cell->Initialize(face.nverts, vtkVerts, output->GetPoints());
         if (intensityAvailable)
