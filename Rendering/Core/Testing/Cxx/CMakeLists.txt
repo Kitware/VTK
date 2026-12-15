@@ -69,6 +69,7 @@ set(cxx_tests
   TestCompositePolyDataMapperSharedArray.cxx,NO_DATA
   TestCompositePolyDataMapperStaticBounds.cxx,NO_DATA,NO_VALID
   TestCompositePolyDataMapperSpheres.cxx,NO_DATA
+  TestCompositePolyDataMapperTextureAlpha.cxx,NO_DATA,NO_VALID
   TestCompositePolyDataMapperToggleScalarVisibilities.cxx,NO_DATA
   TestCompositePolyDataMapperVertices.cxx,NO_DATA
   TestDirectScalarsToColors.cxx
