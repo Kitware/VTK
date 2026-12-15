@@ -136,6 +136,9 @@ MODULE_MAPPER = {
     "vtkCommonExecutionModel": [
         "vtkmodules.util.execution_model",
     ],
+    "vtkRenderingCore": [
+        "vtkmodules.util.camera",
+    ],
     "vtkInteractionWidgets": [
         "vtkmodules.util.widgets",
     ],

@@ -155,6 +155,7 @@ set(python_files
   vtkmodules/tk/vtkTkRenderWidget.py
   vtkmodules/tk/vtkTkRenderWindowInteractor.py
   vtkmodules/util/__init__.py
+  vtkmodules/util/camera.py
   vtkmodules/util/colors.py
   vtkmodules/util/data_array_selection.py
   vtkmodules/util/data_model.py
