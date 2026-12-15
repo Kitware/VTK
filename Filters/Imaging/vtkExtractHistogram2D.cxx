@@ -2,12 +2,8 @@
 // SPDX-FileCopyrightText: Copyright 2011 Sandia Corporation
 // SPDX-License-Identifier: LicenseRef-BSD-3-Clause-Sandia-USGov
 #include "vtkExtractHistogram2D.h"
-//------------------------------------------------------------------------------
-#include "vtkArrayData.h"
 #include "vtkDataSetAttributes.h"
-#include "vtkIdTypeArray.h"
 #include "vtkImageData.h"
-#include "vtkImageMedian3D.h"
 #include "vtkInformation.h"
 #include "vtkInformationVector.h"
 #include "vtkObjectFactory.h"
@@ -16,8 +12,7 @@
 #include "vtkStatisticsAlgorithmPrivate.h"
 #include "vtkStreamingDemandDrivenPipeline.h"
 #include "vtkTable.h"
-#include "vtkTimerLog.h"
-#include "vtkUnsignedIntArray.h"
+
 //------------------------------------------------------------------------------
 VTK_ABI_NAMESPACE_BEGIN
 vtkStandardNewMacro(vtkExtractHistogram2D);
