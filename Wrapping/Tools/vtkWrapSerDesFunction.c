@@ -81,38 +81,16 @@ static int vtkWrapSerDes_HasTrivialCountExpression(
     !vtkWrapSerDes_HintNamesParameter(functionInfo, valInfo->CountHint));
 }
 
-/* Write the expression that gives the number of elements of an array value. A size hint is an
- * expression in terms of the members of the class, as in VTK_SIZEHINT(GetNumberOfComponents()). */
-static void vtkWrapSerDes_WriteCountExpression(
-  FILE* fp, const FunctionInfo* functionInfo, const ValueInfo* valInfo)
-{
-  assert(vtkWrapSerDes_HasTrivialCountExpression(functionInfo, valInfo));
-  (void)functionInfo;
-  if (valInfo->Count > 0)
-  {
-    fprintf(fp, "%d", valInfo->Count);
-    return;
-  }
-  const char* hint = valInfo->CountHint;
-  // we do not have 'this' here, replace with 'object'
-  if (!strncmp(hint, "this->", 6))
-  {
-    hint += 6;
-  }
-  fprintf(fp, "object->%s", hint);
-}
-
 /* -------------------------------------------------------------------- */
 /* Write out an expression that a header states about a method, as in
  * VTK_EXPECTS(0 <= i && i < GetNumberOfTuples()), in terms of the locals of the invoker. An
  * unqualified name is the object under the call, a parameter or a member of the class. */
 static void vtkWrapSerDes_SubstituteCode(
-  FILE* fp, const ClassInfo* classInfo, const FunctionInfo* functionInfo, const char* code)
+  FILE* fp, const FunctionInfo* functionInfo, const char* code)
 {
   StringTokenizer tokenizer;
   int qualified = 0;
   int j = 0;
-  (void)classInfo;
 
   vtkParse_InitTokenizer(&tokenizer, code, WS_DEFAULT);
   do
@@ -157,17 +135,31 @@ static void vtkWrapSerDes_SubstituteCode(
   } while (vtkParse_NextToken(&tokenizer));
 }
 
+/* Write the expression that gives the number of elements of an array value. A size hint is an
+ * expression in terms of the members of the class, as in VTK_SIZEHINT(GetNumberOfComponents())
+ * or VTK_SIZEHINT(3 * GetNumberOfPoints()). */
+static void vtkWrapSerDes_WriteCountExpression(
+  FILE* fp, const FunctionInfo* functionInfo, const ValueInfo* valInfo)
+{
+  assert(vtkWrapSerDes_HasTrivialCountExpression(functionInfo, valInfo));
+  if (valInfo->Count > 0)
+  {
+    fprintf(fp, "%d", valInfo->Count);
+    return;
+  }
+  vtkWrapSerDes_SubstituteCode(fp, functionInfo, valInfo->CountHint);
+}
+
 /* Write the checks that run the preconditions of a method. They guard against arguments that
  * would make the method read or write out of bounds. */
-static void vtkWrapSerDes_WritePreconditionCheck(
-  FILE* fp, const ClassInfo* classInfo, const FunctionInfo* functionInfo)
+static void vtkWrapSerDes_WritePreconditionCheck(FILE* fp, const FunctionInfo* functionInfo)
 {
   int i = 0;
   fprintf(fp, "    if (");
   for (i = 0; i < functionInfo->NumberOfPreconds; ++i)
   {
     fprintf(fp, "%s(", (i == 0 ? "" : "\n      && "));
-    vtkWrapSerDes_SubstituteCode(fp, classInfo, functionInfo, functionInfo->Preconds[i]);
+    vtkWrapSerDes_SubstituteCode(fp, functionInfo, functionInfo->Preconds[i]);
     fprintf(fp, ")");
   }
   fprintf(fp, ")\n    {\n");
@@ -357,6 +349,12 @@ int vtkWrapSerDes_IsFunctionAllowed(FunctionInfo* functionInfo, const ClassInfo*
   if (!functionInfo->IsPublic)
   {
     *rejectReason = "not-public";
+    return 0;
+  }
+  /* Ignore operators, whose names cannot be part of an invoker function name */
+  if (functionInfo->IsOperator)
+  {
+    *rejectReason = "operator";
     return 0;
   }
   /* Ignore template methods */
@@ -1016,7 +1014,7 @@ static int vtkWrapSerDes_WriteMemberFunctionCall(
   /* the arguments are valid to use with the method only when its preconditions are met. */
   if (functionInfo->NumberOfPreconds > 0)
   {
-    vtkWrapSerDes_WritePreconditionCheck(fp, classInfo, functionInfo);
+    vtkWrapSerDes_WritePreconditionCheck(fp, functionInfo);
   }
   fprintf(fp,
     "    vtkVLog(invoker->GetInvokerLogVerbosity(), \"Calling %s::%s with args\" << "
