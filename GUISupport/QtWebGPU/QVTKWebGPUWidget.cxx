@@ -826,9 +826,18 @@ bool QVTKWebGPUWidget::event(QEvent* evt)
     vtkRenderWindowInteractor* iren = this->RenderWindow->GetInteractor();
     if (iren && this->InteractorAdapter->ProcessEvent(evt, iren))
     {
-      return true;
+      // QWidget ignores touch events, with Qt 5 as with Qt 6, and Qt stops
+      // sending the rest of a touch sequence when its start is ignored.
+      const QEvent::Type type = evt->type();
+      if (type == QEvent::TouchBegin || type == QEvent::TouchUpdate || type == QEvent::TouchEnd)
+      {
+        return true;
+      }
     }
   }
+  // Events that VTK handled go on to QWidget too, as with
+  // QVTKOpenGLNativeWidget, so that Tab moves the focus, the context menu
+  // policy applies, and the event handlers of a subclass run.
   return this->Superclass::event(evt);
 }
 
