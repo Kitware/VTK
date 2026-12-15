@@ -83,7 +83,8 @@ void PrepareGaussianSplattingArrays(vtkPointData* pointData)
   // Create base colors from the degree-zero spherical harmonic coefficient.
   vtkFloatArray* sh0 =
     vtkFloatArray::SafeDownCast(pointData->GetArray("KHR_gaussian_splatting:SH_DEGREE_0_COEF_0"));
-  if (sh0)
+  if (sh0 && sh0->GetNumberOfComponents() == 3 &&
+    sh0->GetNumberOfTuples() == pointData->GetNumberOfTuples())
   {
     vtkNew<vtkUnsignedCharArray> colorArray;
     colorArray->SetName("color");
