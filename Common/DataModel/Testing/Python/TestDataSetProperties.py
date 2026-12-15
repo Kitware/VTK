@@ -605,6 +605,30 @@ class TestFromXarray(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.img.point_data.from_xarray(ds)
 
+    def test_grid_selection_refused(self):
+        """What isel() leaves of the grid is refused, and nothing changes."""
+        self.img.point_data = {"a": np.arange(self.npts, dtype=np.float64)}
+        ds = self.img.point_data.to_xarray().isel(z=0)
+        with self.assertRaises(ValueError):
+            self.img.point_data.from_xarray(ds)
+        a = self.img.point_data["a"]
+        self.assertEqual((a.GetNumberOfTuples(), a.GetNumberOfComponents()), (self.npts, 1))
+        np.testing.assert_array_equal(np.asarray(a), np.arange(self.npts))
+
+    def test_tuple_count_mismatch(self):
+        """A variable without one tuple per point is refused, and nothing changes."""
+        self.img.point_data = {"old": np.zeros(self.npts)}
+        for values in (np.zeros(self.npts - 1), np.zeros((6, 2))):
+            ds = xr.Dataset({"a": (("index", "component")[: values.ndim], values)})
+            with self.subTest(shape=values.shape), self.assertRaises(ValueError):
+                self.img.point_data.from_xarray(ds)
+            self.assertEqual(self.img.point_data.keys(), ("old",))
+
+    def test_scalar_fills(self):
+        """A scalar variable fills the array."""
+        self.img.point_data.from_xarray(xr.Dataset({"t": 3.0}))
+        np.testing.assert_array_equal(np.asarray(self.img.point_data["t"]), np.full(self.npts, 3.0))
+
 
 if __name__ == "__main__":
     vtkTesting.main([(TestImageDataProperties, "test"),

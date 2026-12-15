@@ -203,6 +203,26 @@ def _grid_layout(field_data):
     return dims, shape, coords
 
 
+def _number_of_tuples(field_data):
+    """The number of tuples that the arrays of ``field_data`` must have, or
+    None if it is not fixed by a dataset."""
+    dataset = field_data.dataset
+    if dataset is None:
+        return None
+    association = field_data.association
+    if association == vtkDataObject.POINT:
+        return dataset.GetNumberOfPoints()
+    if association == vtkDataObject.CELL:
+        return dataset.GetNumberOfCells()
+    if association == vtkDataObject.SIDE:
+        # Sides are shared, so this is the number of distinct sides rather
+        # than the number a cell-by-cell walk would see.
+        return dataset.GetNumberOfSides()
+    if association == vtkDataObject.ROW and dataset.GetNumberOfColumns() > 0:
+        return dataset.GetNumberOfRows()
+    return None
+
+
 def _xarray_layout(field_data, array_names):
     """The grid layout of ``field_data`` with names free of its arrays'.
 
@@ -412,20 +432,8 @@ class FieldDataBase(object):
         if not isinstance(narray, numpy.ndarray):
             narray = numpy.asarray(narray)
 
-        if self.association == vtkDataObject.POINT:
-            arrLength = dataset.GetNumberOfPoints()
-        elif self.association == vtkDataObject.CELL:
-            arrLength = dataset.GetNumberOfCells()
-        elif self.association == vtkDataObject.SIDE:
-            # Sides are shared, so this is the number of distinct sides rather
-            # than the number a cell-by-cell walk would see.
-            arrLength = dataset.GetNumberOfSides()
-        elif (
-            self.association == vtkDataObject.ROW
-            and dataset.GetNumberOfColumns() > 0
-        ):
-            arrLength = dataset.GetNumberOfRows()
-        else:
+        arrLength = _number_of_tuples(self)
+        if arrLength is None:
             arrLength = narray.shape[0] if narray.ndim > 0 else 1
 
         # Fixup input array length:
@@ -596,17 +604,32 @@ class FieldDataBase(object):
         the order of its dimensions; one more dimension holds the
         components. Other variables are taken as they are: one dimension
         for the tuples and an optional second one for the components.
-        Existing arrays are removed first.
+
+        The variables of point and cell data must have one tuple per point
+        or cell, or be a scalar, which fills the array. A variable with only
+        some of the grid dimensions, such as what ``isel()`` leaves of one,
+        is refused. Nothing is changed when a
+        variable is refused; otherwise the existing arrays are removed first.
         """
         if "xarray" not in sys.modules:
             raise RuntimeError("You must import xarray before calling from_xarray().")
 
         layout, _, _ = _xarray_layout(self, [str(name) for name in ds.data_vars])
-        self.Initialize()
+        ntuples = _number_of_tuples(self)
+        arrays = []
         for name in ds.data_vars:
             var = ds[name]
-            if layout is not None and set(layout[0]) <= set(var.dims):
-                grid_dims, grid_shape, _ = layout
+            grid_dims = layout[0] if layout is not None else ()
+            present = [d for d in grid_dims if d in var.dims]
+            if present and len(present) < len(grid_dims):
+                missing = tuple(d for d in grid_dims if d not in var.dims)
+                raise ValueError(
+                    "Cannot convert %r: it has the grid dimensions %s but not %s, "
+                    "so it does not cover the dataset's grid."
+                    % (name, tuple(present), missing)
+                )
+            if present:
+                grid_shape = layout[1]
                 rest = [d for d in var.dims if d not in grid_dims]
                 if len(rest) > 1:
                     raise ValueError(
@@ -621,13 +644,24 @@ class FieldDataBase(object):
                         "the dataset's have %s."
                         % (name, values.shape[: len(grid_dims)], grid_shape)
                     )
-                ntuples = 1
+                size = 1
                 for n in grid_shape:
-                    ntuples *= n
-                values = values.reshape((ntuples,) + values.shape[len(grid_dims) :])
-                self.set_array(str(name), values)
+                    size *= n
+                values = values.reshape((size,) + values.shape[len(grid_dims) :])
             else:
-                self.set_array(str(name), var.values)
+                values = var.values
+                # A scalar fills the array, as with set_array().
+                if ntuples is not None and values.ndim > 0 and values.shape[0] != ntuples:
+                    raise ValueError(
+                        "Cannot convert %r: its first dimension %r has %d values, "
+                        "but there are %d tuples."
+                        % (name, var.dims[0], values.shape[0], ntuples)
+                    )
+            arrays.append((str(name), values))
+
+        self.Initialize()
+        for name, values in arrays:
+            self.set_array(name, values)
 
 @vtkFieldData.override
 class FieldData(FieldDataBase, vtkFieldData):

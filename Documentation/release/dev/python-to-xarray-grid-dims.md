@@ -14,4 +14,7 @@ Multi-component arrays have a last `component` dimension. Arrays of other
 datasets keep the `index` dimension.
 
 `from_xarray()` takes these arrays back in VTK's order, whatever the order of
-their dimensions.
+their dimensions. It refuses a variable that has only some of the grid's
+dimensions, such as what `isel(z=0)` leaves, and one without a tuple for each
+point or cell, which it used to spread over every tuple. A refused variable
+leaves the arrays unchanged.
