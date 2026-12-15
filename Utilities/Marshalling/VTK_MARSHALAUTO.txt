@@ -807,8 +807,10 @@ Rendering/Label/vtkFreeTypeLabelRenderStrategy.h
 Rendering/Label/vtkLabeledDataMapper.h
 Rendering/Label/vtkLabeledTreeMapDataMapper.h
 Rendering/Label/vtkLabelHierarchy.h
+Rendering/Label/vtkLabelHierarchyAlgorithm.h
 Rendering/Label/vtkLabelPlacementMapper.h
 Rendering/Label/vtkLabelRenderStrategy.h
+Rendering/Label/vtkPointSetToLabelHierarchy.h
 Rendering/LICOpenGL2/vtkCompositeSurfaceLICMapper.h
 Rendering/LICOpenGL2/vtkSurfaceLICInterface.h
 Rendering/LICOpenGL2/vtkSurfaceLICMapper.h

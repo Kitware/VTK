@@ -19,11 +19,13 @@
 
 #include "vtkLabelHierarchyAlgorithm.h"
 #include "vtkRenderingLabelModule.h" // For export macro
+#include "vtkWrappingHints.h"        // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkTextProperty;
 
-class VTKRENDERINGLABEL_EXPORT vtkPointSetToLabelHierarchy : public vtkLabelHierarchyAlgorithm
+class VTKRENDERINGLABEL_EXPORT VTK_MARSHALAUTO vtkPointSetToLabelHierarchy
+  : public vtkLabelHierarchyAlgorithm
 {
 public:
   static vtkPointSetToLabelHierarchy* New();
