@@ -13,9 +13,10 @@
 
 #include "vtkImageReslice.h"
 #include "vtkImagingCoreModule.h" // For export macro
+#include "vtkWrappingHints.h"     // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
-class VTKIMAGINGCORE_EXPORT vtkImageFlip : public vtkImageReslice
+class VTKIMAGINGCORE_EXPORT VTK_MARSHALAUTO vtkImageFlip : public vtkImageReslice
 {
 public:
   static vtkImageFlip* New();

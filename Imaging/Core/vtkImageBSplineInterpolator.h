@@ -27,6 +27,7 @@
 
 #include "vtkAbstractImageInterpolator.h"
 #include "vtkImagingCoreModule.h" // For export macro
+#include "vtkWrappingHints.h"     // For VTK_MARSHALAUTO
 
 #define VTK_IMAGE_BSPLINE_DEGREE_MAX 9
 
@@ -34,7 +35,8 @@ VTK_ABI_NAMESPACE_BEGIN
 class vtkImageData;
 struct vtkInterpolationInfo;
 
-class VTKIMAGINGCORE_EXPORT vtkImageBSplineInterpolator : public vtkAbstractImageInterpolator
+class VTKIMAGINGCORE_EXPORT VTK_MARSHALAUTO vtkImageBSplineInterpolator
+  : public vtkAbstractImageInterpolator
 {
 public:
   static vtkImageBSplineInterpolator* New();

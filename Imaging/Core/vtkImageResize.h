@@ -21,11 +21,12 @@
 
 #include "vtkImagingCoreModule.h" // For export macro
 #include "vtkThreadedImageAlgorithm.h"
+#include "vtkWrappingHints.h" // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkAbstractImageInterpolator;
 
-class VTKIMAGINGCORE_EXPORT vtkImageResize : public vtkThreadedImageAlgorithm
+class VTKIMAGINGCORE_EXPORT VTK_MARSHALAUTO vtkImageResize : public vtkThreadedImageAlgorithm
 {
 public:
   static vtkImageResize* New();

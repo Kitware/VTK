@@ -21,6 +21,7 @@
 
 #include "vtkAbstractImageInterpolator.h"
 #include "vtkImagingCoreModule.h" // For export macro
+#include "vtkWrappingHints.h"     // For VTK_MARSHALAUTO
 
 #define VTK_LANCZOS_WINDOW 0
 #define VTK_KAISER_WINDOW 1
@@ -39,7 +40,8 @@ VTK_ABI_NAMESPACE_BEGIN
 class vtkImageData;
 struct vtkInterpolationInfo;
 
-class VTKIMAGINGCORE_EXPORT vtkImageSincInterpolator : public vtkAbstractImageInterpolator
+class VTKIMAGINGCORE_EXPORT VTK_MARSHALAUTO vtkImageSincInterpolator
+  : public vtkAbstractImageInterpolator
 {
 public:
   static vtkImageSincInterpolator* New();

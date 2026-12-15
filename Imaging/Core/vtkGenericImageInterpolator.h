@@ -18,9 +18,11 @@
 
 #include "vtkImageInterpolator.h"
 #include "vtkImagingCoreModule.h" // For export macro
+#include "vtkWrappingHints.h"     // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
-class VTKIMAGINGCORE_EXPORT vtkGenericImageInterpolator : public vtkImageInterpolator
+class VTKIMAGINGCORE_EXPORT VTK_MARSHALAUTO vtkGenericImageInterpolator
+  : public vtkImageInterpolator
 {
 public:
   static vtkGenericImageInterpolator* New();

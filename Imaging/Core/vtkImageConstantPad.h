@@ -17,11 +17,12 @@
 
 #include "vtkImagePadFilter.h"
 #include "vtkImagingCoreModule.h" // For export macro
+#include "vtkWrappingHints.h"     // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkDoubleArray;
 
-class VTKIMAGINGCORE_EXPORT vtkImageConstantPad : public vtkImagePadFilter
+class VTKIMAGINGCORE_EXPORT VTK_MARSHALAUTO vtkImageConstantPad : public vtkImagePadFilter
 {
 public:
   static vtkImageConstantPad* New();
