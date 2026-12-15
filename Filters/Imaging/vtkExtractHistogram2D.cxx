@@ -2,16 +2,24 @@
 // SPDX-FileCopyrightText: Copyright 2011 Sandia Corporation
 // SPDX-License-Identifier: LicenseRef-BSD-3-Clause-Sandia-USGov
 #include "vtkExtractHistogram2D.h"
+#include "vtkArrayDispatch.h"
+#include "vtkDataArrayRange.h"
 #include "vtkDataSetAttributes.h"
 #include "vtkImageData.h"
 #include "vtkInformation.h"
 #include "vtkInformationVector.h"
 #include "vtkObjectFactory.h"
 #include "vtkPointData.h"
+#include "vtkSMPThreadLocal.h"
+#include "vtkSMPTools.h"
 #include "vtkStatisticalModel.h"
 #include "vtkStatisticsAlgorithmPrivate.h"
 #include "vtkStreamingDemandDrivenPipeline.h"
 #include "vtkTable.h"
+
+#include <algorithm>
+#include <functional>
+#include <vector>
 
 //------------------------------------------------------------------------------
 VTK_ABI_NAMESPACE_BEGIN
@@ -31,6 +39,75 @@ static inline int vtkExtractHistogram2DComputeBin(
 
   bin2 = (v2 == exts[3]) ? nbins[1] - 1 : static_cast<vtkIdType>(floor((v2 - exts[2]) * bwi[1]));
   return 1;
+}
+//------------------------------------------------------------------------------
+namespace
+{
+// Count the rows of a pair of columns that fall into each histogram bin
+struct CountRowsWorker
+{
+  vtkExtractHistogram2D* Filter;
+  vtkDataArray* RowMask;
+  const int* Components;
+  double* Extents;
+  int* NumberOfBins;
+  double* InverseBinWidth;
+  std::vector<vtkIdType>& Counts;
+
+  template <typename Array1T, typename Array2T>
+  void operator()(Array1T* col1, Array2T* col2)
+  {
+    // Each thread counts into its own copy of the (zeroed) counts
+    vtkSMPThreadLocal<std::vector<vtkIdType>> threadCounts(this->Counts);
+    vtkSMPTools::For(0, col1->GetNumberOfTuples(),
+      [&](vtkIdType begin, vtkIdType end)
+      {
+        const auto tuples1 = vtk::DataArrayTupleRange(col1);
+        const auto tuples2 = vtk::DataArrayTupleRange(col2);
+        const int comp1 = this->Components[0];
+        const int comp2 = this->Components[1];
+        vtkIdType* localCounts = threadCounts.Local().data();
+        const bool isFirst = vtkSMPTools::GetSingleThread();
+        const vtkIdType checkAbortInterval =
+          std::min((end - begin) / 10 + 1, static_cast<vtkIdType>(1000));
+
+        vtkIdType bin1, bin2;
+        for (vtkIdType i = begin; i < end; i++)
+        {
+          if (i % checkAbortInterval == 0)
+          {
+            if (isFirst)
+            {
+              this->Filter->CheckAbort();
+            }
+            if (this->Filter->GetAbortOutput())
+            {
+              break;
+            }
+          }
+          if (this->RowMask && !this->RowMask->GetComponent(i, 0))
+          {
+            continue;
+          }
+
+          const double v1 = static_cast<double>(tuples1[i][comp1]);
+          const double v2 = static_cast<double>(tuples2[i][comp2]);
+          if (!::vtkExtractHistogram2DComputeBin(
+                bin1, bin2, v1, v2, this->Extents, this->NumberOfBins, this->InverseBinWidth))
+          {
+            continue;
+          }
+          localCounts[bin1 + this->NumberOfBins[0] * bin2]++;
+        }
+      });
+
+    for (const std::vector<vtkIdType>& perThread : threadCounts)
+    {
+      std::transform(perThread.begin(), perThread.end(), this->Counts.begin(), this->Counts.begin(),
+        std::plus<vtkIdType>());
+    }
+  }
+};
 }
 //------------------------------------------------------------------------------
 vtkExtractHistogram2D::vtkExtractHistogram2D()
@@ -113,8 +190,7 @@ void vtkExtractHistogram2D::Learn(
   // The primary statistics table
   vtkTable* primaryTab = vtkTable::New();
 
-  int numValues = col1->GetNumberOfTuples();
-  if (numValues != col2->GetNumberOfTuples())
+  if (col1->GetNumberOfTuples() != col2->GetNumberOfTuples())
   {
     vtkErrorMacro(<< "Error: columns must have same length.");
     return;
@@ -143,8 +219,6 @@ void vtkExtractHistogram2D::Learn(
     return;
   }
 
-  vtkIdType bin1, bin2, idx;
-  double v1, v2, ct;
   double bwi[2] = { 1.0 / binWidth[0], 1.0 / binWidth[1] };
 
   bool useRowMask =
@@ -152,32 +226,23 @@ void vtkExtractHistogram2D::Learn(
 
   // compute the histogram.
   this->MaximumBinCount = 0;
-  for (int i = 0; i < numValues; i++)
+  // Dispatch only on the input columns: accumulating into a separate buffer avoids
+  // instantiating the worker for every output scalar type too.
+  std::vector<vtkIdType> counts(histogram->GetNumberOfTuples(), 0);
+  CountRowsWorker worker{ this, useRowMask ? this->RowMask : nullptr, this->ComponentsToProcess,
+    this->GetHistogramExtents(), this->NumberOfBins, bwi, counts };
+  using Dispatcher =
+    vtkArrayDispatch::Dispatch2ByValueType<vtkArrayDispatch::AllTypes, vtkArrayDispatch::AllTypes>;
+  if (!Dispatcher::Execute(col1, col2, worker))
   {
-    if (this->CheckAbort())
-    {
-      break;
-    }
-    v1 = col1->GetComponent(i, this->ComponentsToProcess[0]);
-    v2 = col2->GetComponent(i, this->ComponentsToProcess[1]);
-
-    if (useRowMask && !this->RowMask->GetComponent(i, 0))
-      continue;
-
-    if (!::vtkExtractHistogram2DComputeBin(
-          bin1, bin2, v1, v2, this->GetHistogramExtents(), this->NumberOfBins, bwi))
-      continue;
-
-    idx = (bin1 + this->NumberOfBins[0] * bin2);
-
-    ct = histogram->GetComponent(idx, 0) + 1;
-    histogram->SetComponent(idx, 0, ct);
-
-    if (ct > this->MaximumBinCount)
-    {
-      this->MaximumBinCount = static_cast<vtkIdType>(ct);
-    }
+    worker(col1, col2); // fallback for array types that are not dispatched
   }
+
+  for (vtkIdType idx = 0; idx < histogram->GetNumberOfTuples(); idx++)
+  {
+    histogram->SetComponent(idx, 0, static_cast<double>(counts[idx]));
+  }
+  this->MaximumBinCount = static_cast<double>(*std::max_element(counts.begin(), counts.end()));
 
   primaryTab->Initialize();
   primaryTab->AddColumn(histogram);

@@ -28,3 +28,5 @@ PRIVATE_DEPENDS
   VTK::CommonDataModel
   VTK::CommonSystem
   VTK::ImagingGeneral
+TEST_DEPENDS
+  VTK::TestingCore
