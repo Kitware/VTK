@@ -135,6 +135,25 @@ int TestImplicitPolyDataDistanceCollapsedTriangles(int, char*[])
   }
   vtkSMPTools::SetBackend(defaultBackend.c_str());
 
+  // A surface with only a degenerate triangle has no closest point: the distance is not NaN.
+  vtkNew<vtkPoints> collinearPoints;
+  collinearPoints->InsertNextPoint(0.0, 0.0, 0.0);
+  collinearPoints->InsertNextPoint(1.0, 0.0, 0.0);
+  collinearPoints->InsertNextPoint(2.0, 0.0, 0.0);
+  vtkNew<vtkCellArray> collinearTriangle;
+  collinearTriangle->InsertNextCell({ 0, 1, 2 });
+  vtkNew<vtkPolyData> degenerateSurface;
+  degenerateSurface->SetPoints(collinearPoints);
+  degenerateSurface->SetPolys(collinearTriangle);
+  vtkNew<vtkImplicitPolyDataDistance> degenerateDistance;
+  degenerateDistance->SetInput(degenerateSurface);
+  double degenerateQuery[3] = { 1.0, 1.0, 0.0 };
+  if (std::isnan(degenerateDistance->EvaluateFunction(degenerateQuery)))
+  {
+    std::cerr << "The distance to a degenerate triangle is NaN" << std::endl;
+    ++numberOfErrors;
+  }
+
   if (numberOfErrors > 0)
   {
     std::cerr << numberOfErrors << " wrong distances" << std::endl;

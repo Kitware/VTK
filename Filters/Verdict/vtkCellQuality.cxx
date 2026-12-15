@@ -65,8 +65,11 @@ public:
     , Quality(quality)
   {
     // instantiate any data-structure that needs to be cached for parallel execution.
-    vtkNew<vtkGenericCell> cell;
-    this->Output->GetCell(0, cell);
+    if (this->Output->GetNumberOfCells() > 0)
+    {
+      vtkNew<vtkGenericCell> cell;
+      this->Output->GetCell(0, cell);
+    }
   }
 
   void operator()(vtkIdType begin, vtkIdType end)

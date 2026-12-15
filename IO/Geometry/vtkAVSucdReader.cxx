@@ -11,6 +11,7 @@
 #include "vtkByteSwap.h"
 #include "vtkCellArray.h"
 #include "vtkCellData.h"
+#include "vtkCommand.h"
 #include "vtkDataArraySelection.h"
 #include "vtkErrorCode.h"
 #include "vtkFieldData.h"
@@ -55,6 +56,8 @@ vtkAVSucdReader::vtkAVSucdReader()
   this->CellDataInfo = nullptr;
   this->PointDataArraySelection = vtkDataArraySelection::New();
   this->CellDataArraySelection = vtkDataArraySelection::New();
+  this->PointDataArraySelection->AddObserver(vtkCommand::ModifiedEvent, this, &vtkObject::Modified);
+  this->CellDataArraySelection->AddObserver(vtkCommand::ModifiedEvent, this, &vtkObject::Modified);
 
   this->SetNumberOfInputPorts(0);
 }

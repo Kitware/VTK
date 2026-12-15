@@ -6,6 +6,7 @@
 #include "vtkArrayDispatchDataSetArrayList.h"
 #include "vtkCellData.h"
 #include "vtkCharArray.h"
+#include "vtkCommand.h"
 #include "vtkDataArraySelection.h"
 #include "vtkDataObject.h"
 #include "vtkDoubleArray.h"
@@ -41,6 +42,8 @@ vtkNetCDFUGRIDReader::vtkNetCDFUGRIDReader()
 {
   this->SetNumberOfInputPorts(0);
   this->SetNumberOfOutputPorts(1);
+  this->PointDataArraySelection->AddObserver(vtkCommand::ModifiedEvent, this, &vtkObject::Modified);
+  this->CellDataArraySelection->AddObserver(vtkCommand::ModifiedEvent, this, &vtkObject::Modified);
 }
 
 //--------------------------------------------------------------------------------------------------
@@ -251,14 +254,12 @@ int vtkNetCDFUGRIDReader::GetCellArrayStatus(const char* name)
 void vtkNetCDFUGRIDReader::SetPointArrayStatus(const char* name, int status)
 {
   this->PointDataArraySelection->SetArraySetting(name, status);
-  this->Modified();
 }
 
 //--------------------------------------------------------------------------------------------------
 void vtkNetCDFUGRIDReader::SetCellArrayStatus(const char* name, int status)
 {
   this->CellDataArraySelection->SetArraySetting(name, status);
-  this->Modified();
 }
 
 //--------------------------------------------------------------------------------------------------

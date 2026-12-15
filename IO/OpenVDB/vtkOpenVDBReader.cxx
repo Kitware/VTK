@@ -4,6 +4,7 @@
 
 #include "vtkCellArray.h"
 #include "vtkCharArray.h"
+#include "vtkCommand.h"
 #include "vtkDataArrayRange.h"
 #include "vtkDoubleArray.h"
 #include "vtkFileResourceStream.h"
@@ -814,6 +815,7 @@ vtkOpenVDBReader::vtkOpenVDBReader()
 {
   this->SetNumberOfInputPorts(0);
   this->SetNumberOfOutputPorts(1);
+  this->GridSelection->AddObserver(vtkCommand::ModifiedEvent, this, &vtkObject::Modified);
   openvdb::initialize();
 }
 
@@ -1277,7 +1279,6 @@ int vtkOpenVDBReader::GetGridsSelectionArrayStatus(const char* name)
 //------------------------------------------------------------------------
 void vtkOpenVDBReader::SetGridsSelectionArrayStatus(const char* name, int status)
 {
-  int oldStatus = this->GetGridsSelectionArrayStatus(name);
   if (status)
   {
     this->GridSelection->EnableArray(name);
@@ -1285,10 +1286,6 @@ void vtkOpenVDBReader::SetGridsSelectionArrayStatus(const char* name, int status
   else
   {
     this->GridSelection->DisableArray(name);
-  }
-  if (status != oldStatus)
-  {
-    this->Modified();
   }
 }
 

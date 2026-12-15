@@ -4,6 +4,7 @@
 
 #include "vtkCellArray.h"
 #include "vtkCellData.h"
+#include "vtkCommand.h"
 #include "vtkDataArraySelection.h"
 #include "vtkDoubleArray.h"
 #include "vtkInformation.h"
@@ -724,6 +725,9 @@ vtkTRUCHASReader::vtkTRUCHASReader()
   this->BlockChoices = vtkDataArraySelection::New();
   this->PointArrayChoices = vtkDataArraySelection::New();
   this->CellArrayChoices = vtkDataArraySelection::New();
+  this->BlockChoices->AddObserver(vtkCommand::ModifiedEvent, this, &vtkObject::Modified);
+  this->PointArrayChoices->AddObserver(vtkCommand::ModifiedEvent, this, &vtkObject::Modified);
+  this->CellArrayChoices->AddObserver(vtkCommand::ModifiedEvent, this, &vtkObject::Modified);
 
   this->SetNumberOfInputPorts(0);
   this->SetNumberOfOutputPorts(1);
@@ -1261,7 +1265,6 @@ void vtkTRUCHASReader::SetBlockArrayStatus(const char* gridname, int status)
   {
     this->BlockChoices->DisableArray(gridname);
   }
-  this->Modified();
 }
 
 //------------------------------------------------------------------------------
@@ -1293,7 +1296,6 @@ void vtkTRUCHASReader::SetPointArrayStatus(const char* gridname, int status)
   {
     this->PointArrayChoices->DisableArray(gridname);
   }
-  this->Modified();
 }
 
 //------------------------------------------------------------------------------
@@ -1325,7 +1327,6 @@ void vtkTRUCHASReader::SetCellArrayStatus(const char* gridname, int status)
   {
     this->CellArrayChoices->DisableArray(gridname);
   }
-  this->Modified();
 }
 
 //------------------------------------------------------------------------------
