@@ -147,8 +147,10 @@ void UpdateTextureProducers(vtkWebGPURenderer* renderer)
 {
   auto update = [](vtkProp* prop)
   {
+    // An actor without a mapper draws nothing, and its texture is not loaded.
     auto* actor = vtkActor::SafeDownCast(prop);
-    vtkTexture* texture = actor && actor->GetVisibility() ? actor->GetTexture() : nullptr;
+    vtkTexture* texture =
+      actor && actor->GetVisibility() && actor->GetMapper() ? actor->GetTexture() : nullptr;
     vtkAlgorithm* producer = texture ? texture->GetInputAlgorithm() : nullptr;
     if (producer != nullptr && !vtkTrivialProducer::SafeDownCast(producer))
     {

@@ -1036,6 +1036,23 @@ int TestShadowMaps(int, char*[])
       success = false;
     }
     renderer->RemoveActor(hiddenGroup);
+    // So is the filter of the texture of an actor without a mapper, which draws nothing. The
+    // first frame of the actor asks the texture, which was released with the composite prop,
+    // whether it is translucent, which updates the filter once.
+    vtkNew<vtkActor> texturedWithoutMapper;
+    texturedWithoutMapper->SetTexture(blockTexture);
+    renderer->AddActor(texturedWithoutMapper);
+    window->Render();
+    setBlockTextureAlpha(128);
+    const vtkMTimeType unmapped = textureFilter->GetOutputDataObject(0)->GetMTime();
+    window->Render();
+    if (textureFilter->GetOutputDataObject(0)->GetMTime() != unmapped)
+    {
+      std::cerr << "The filter of the texture of an actor without a mapper was updated."
+                << std::endl;
+      success = false;
+    }
+    renderer->RemoveActor(texturedWithoutMapper);
 
     // The back faces of a block keep the opacity of the back face property of the actor, whatever
     // the opacity of the block: a plane that turns its back to the light, in a block of opacity 1
