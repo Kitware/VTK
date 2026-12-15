@@ -22,13 +22,14 @@
 
 #include "vtkCommonTransformsModule.h" // For export macro
 #include "vtkLinearTransform.h"
+#include "vtkWrappingHints.h" // For VTK_MARSHALAUTO
 
 #define VTK_LANDMARK_RIGIDBODY 6
 #define VTK_LANDMARK_SIMILARITY 7
 #define VTK_LANDMARK_AFFINE 12
 
 VTK_ABI_NAMESPACE_BEGIN
-class VTKCOMMONTRANSFORMS_EXPORT vtkLandmarkTransform : public vtkLinearTransform
+class VTKCOMMONTRANSFORMS_EXPORT VTK_MARSHALAUTO vtkLandmarkTransform : public vtkLinearTransform
 {
 public:
   static vtkLandmarkTransform* New();

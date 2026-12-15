@@ -17,11 +17,12 @@
 
 #include "vtkCollection.h"
 #include "vtkCommonTransformsModule.h" // For export macro
+#include "vtkWrappingHints.h"          // For VTK_MARSHALAUTO
 
 #include "vtkTransform.h" // Needed for inline methods
 
 VTK_ABI_NAMESPACE_BEGIN
-class VTKCOMMONTRANSFORMS_EXPORT vtkTransformCollection : public vtkCollection
+class VTKCOMMONTRANSFORMS_EXPORT VTK_MARSHALAUTO vtkTransformCollection : public vtkCollection
 {
 public:
   vtkTypeMacro(vtkTransformCollection, vtkCollection);

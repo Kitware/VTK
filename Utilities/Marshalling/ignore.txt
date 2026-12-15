@@ -489,14 +489,11 @@ Common/Math/vtkRungeKutta45.h
 Common/Math/vtkTuple.h
 Common/Transforms/vtkCylindricalTransform.h
 Common/Transforms/vtkGeneralTransform.h
-Common/Transforms/vtkIdentityTransform.h
-Common/Transforms/vtkLandmarkTransform.h
 Common/Transforms/vtkMatrixToHomogeneousTransform.h
 Common/Transforms/vtkMatrixToLinearTransform.h
 Common/Transforms/vtkPerspectiveTransform.h
 Common/Transforms/vtkSphericalTransform.h
 Common/Transforms/vtkThinPlateSplineTransform.h
-Common/Transforms/vtkTransformCollection.h
 Common/Transforms/vtkWarpTransform.h
 Filters/Core/vtkExternalDataToDataObject.h
 Filters/Core/vtkFiltersCorePCH.h

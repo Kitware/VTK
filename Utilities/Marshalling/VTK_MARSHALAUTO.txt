@@ -199,9 +199,12 @@ Common/Math/vtkMatrix4x4.h
 Common/Math/vtkQuaternionInterpolator.h
 Common/Transforms/vtkAbstractTransform.h
 Common/Transforms/vtkHomogeneousTransform.h
+Common/Transforms/vtkIdentityTransform.h
+Common/Transforms/vtkLandmarkTransform.h
 Common/Transforms/vtkLinearTransform.h
 Common/Transforms/vtkTransform.h
 Common/Transforms/vtkTransform2D.h
+Common/Transforms/vtkTransformCollection.h
 Filters/Core/vtk3DLinearGridCrinkleExtractor.h
 Filters/Core/vtk3DLinearGridPlaneCutter.h
 Filters/Core/vtkAppendArcLength.h
