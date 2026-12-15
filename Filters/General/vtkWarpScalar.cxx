@@ -49,8 +49,8 @@ vtkWarpScalar::vtkWarpScalar()
   this->OutputPointsPrecision = vtkAlgorithm::DEFAULT_PRECISION;
 
   // by default process active point scalars
-  this->SetInputArrayToProcess(
-    0, 0, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS, vtkDataSetAttributes::SCALARS);
+  this->DeclareInputArray(0, "scalars", "The scalars that displace the points along the normals",
+    vtkDataSetAttributes::SCALARS, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS);
 }
 
 //------------------------------------------------------------------------------

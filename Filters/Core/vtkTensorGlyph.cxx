@@ -39,12 +39,13 @@ vtkTensorGlyph::vtkTensorGlyph()
   this->SetNumberOfInputPorts(2);
 
   // by default, process active point tensors
-  this->SetInputArrayToProcess(
-    0, 0, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS, vtkDataSetAttributes::TENSORS);
+  this->DeclareInputArray(0, "tensors",
+    "The tensors whose eigenvectors orient and scale the glyphs", vtkDataSetAttributes::TENSORS, 0,
+    vtkDataObject::FIELD_ASSOCIATION_POINTS);
 
   // by default, process active point scalars
-  this->SetInputArrayToProcess(
-    1, 0, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS, vtkDataSetAttributes::SCALARS);
+  this->DeclareInputArray(1, "scalars", "The scalars that color the glyphs (ColorModeToScalars)",
+    vtkDataSetAttributes::SCALARS, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS);
 }
 
 //------------------------------------------------------------------------------

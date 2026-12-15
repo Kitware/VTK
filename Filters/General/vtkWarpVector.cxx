@@ -33,8 +33,8 @@ vtkWarpVector::vtkWarpVector()
   this->OutputPointsPrecision = vtkAlgorithm::DEFAULT_PRECISION;
 
   // by default process active point vectors
-  this->SetInputArrayToProcess(
-    0, 0, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS, vtkDataSetAttributes::VECTORS);
+  this->DeclareInputArray(0, "vectors", "The vectors that displace the points",
+    vtkDataSetAttributes::VECTORS, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS);
 }
 
 //------------------------------------------------------------------------------

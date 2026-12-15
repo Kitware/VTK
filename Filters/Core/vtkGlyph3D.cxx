@@ -58,17 +58,21 @@ vtkGlyph3D::vtkGlyph3D()
   this->OutputPointsPrecision = vtkAlgorithm::DEFAULT_PRECISION;
 
   // by default process active point scalars
-  this->SetInputArrayToProcess(
-    0, 0, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS, vtkDataSetAttributes::SCALARS);
+  this->DeclareInputArray(0, "scale",
+    "The scalars that scale the glyphs (ScaleModeToScaleByScalar)", vtkDataSetAttributes::SCALARS,
+    0, vtkDataObject::FIELD_ASSOCIATION_POINTS);
   // by default process active point vectors
-  this->SetInputArrayToProcess(
-    1, 0, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS, vtkDataSetAttributes::VECTORS);
+  this->DeclareInputArray(1, "orientation",
+    "The vectors that orient the glyphs, and scale them with ScaleModeToScaleByVector",
+    vtkDataSetAttributes::VECTORS, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS);
   // by default process active point normals
-  this->SetInputArrayToProcess(
-    2, 0, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS, vtkDataSetAttributes::NORMALS);
+  this->DeclareInputArray(2, "normals",
+    "The normals that orient the glyphs (VectorModeToUseNormal)", vtkDataSetAttributes::NORMALS, 0,
+    vtkDataObject::FIELD_ASSOCIATION_POINTS);
   // by default process active point scalars
-  this->SetInputArrayToProcess(
-    3, 0, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS, vtkDataSetAttributes::SCALARS);
+  this->DeclareInputArray(3, "color",
+    "The scalars that color the glyphs (ColorModeToColorByScalar)", vtkDataSetAttributes::SCALARS,
+    0, vtkDataObject::FIELD_ASSOCIATION_POINTS);
 }
 
 //------------------------------------------------------------------------------

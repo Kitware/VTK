@@ -35,12 +35,12 @@ vtkRibbonFilter::vtkRibbonFilter()
   this->TextureLength = 1.0;
 
   // by default process active point scalars
-  this->SetInputArrayToProcess(
-    0, 0, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS, vtkDataSetAttributes::SCALARS);
+  this->DeclareInputArray(0, "scalars", "The scalars that vary the width (VaryWidth)",
+    vtkDataSetAttributes::SCALARS, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS);
 
   // by default process active point vectors
-  this->SetInputArrayToProcess(
-    1, 0, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS, vtkDataSetAttributes::NORMALS);
+  this->DeclareInputArray(1, "normals", "The normals that orient the ribbon (UseDefaultNormal off)",
+    vtkDataSetAttributes::NORMALS, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS);
 }
 
 vtkRibbonFilter::~vtkRibbonFilter() = default;

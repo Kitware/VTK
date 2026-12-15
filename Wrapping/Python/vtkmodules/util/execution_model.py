@@ -1,7 +1,9 @@
 """Utility classes to help with the simpler Python interface
 for connecting and executing pipelines."""
 
-__all__ = ['select_ports', 'Pipeline', 'Output']
+__all__ = ['select_ports', 'Pipeline', 'Output', 'InputArrays']
+
+from collections.abc import MutableMapping
 
 def _call(first, last, inp=None, port=0):
     """Set the input of the first filter, update the pipeline
@@ -293,3 +295,145 @@ class Output(object):
             for i in range(nOutputs):
                 outputs.append(self.algorithm.GetOutputDataObject(i))
         return tuple(outputs)
+
+
+# Associations by name, for input_arrays values given as (name, association).
+_ASSOCIATIONS = {
+    "points": 0,             # vtkDataObject.FIELD_ASSOCIATION_POINTS
+    "cells": 1,              # FIELD_ASSOCIATION_CELLS
+    "none": 2,               # FIELD_ASSOCIATION_NONE (field data)
+    "points_then_cells": 3,  # FIELD_ASSOCIATION_POINTS_THEN_CELLS
+    "vertices": 4,
+    "edges": 5,
+    "rows": 6,
+}
+_POINTS_THEN_CELLS = 3
+
+
+class InputArrays(MutableMapping):
+    """The arrays an algorithm reads from its input, by role.
+
+    ``algorithm.input_arrays`` is one of these.  A filter declares a role for
+    each array it reads (``vtkGlyph3D``: "scale", "orientation", "normals",
+    "color"), and the mapping reads and sets them::
+
+        glyph.input_arrays                        # {"scale": None, "orientation": "velocity", ...}
+        glyph.input_arrays["orientation"] = "velocity"
+        glyph.input_arrays["orientation"] = ("velocity", "cells")
+        del glyph.input_arrays["orientation"]     # back to the role's default
+        glyph.input_arrays = {"scale": "Pres"}    # set these, reset the rest
+        vtkGlyph3D(input_arrays={"orientation": "velocity"})
+
+    A value is the array's name, or ``(name, association)`` when it was set
+    with an association other than "points_then_cells" (the default, which
+    looks in the point data and then in the cell data); ``None`` means the
+    role's default applies, usually an active attribute of the input.
+    ``describe()`` gives each role's description.
+
+    A filter that declares no roles still takes integer keys, the indices
+    ``SetInputArrayToProcess()`` uses: ``filter.input_arrays[0] = "Temp"``.
+    """
+
+    def __init__(self, algorithm):
+        self._algorithm = algorithm
+
+    # -- roles ------------------------------------------------------------------
+    def roles(self):
+        """The roles this algorithm declares, in order."""
+        a = self._algorithm
+        return [a.GetInputArrayRole(i) for i in range(a.GetNumberOfInputArrayRoles())]
+
+    def describe(self):
+        """Each role's description."""
+        return {role: self._algorithm.GetInputArrayRoleDescription(role) for role in self.roles()}
+
+    def _role(self, key):
+        roles = self.roles()
+        if key in roles:
+            return key
+        if isinstance(key, str):
+            listing = ", ".join(roles) if roles else "none (use integer indices)"
+            raise KeyError(f"{self._algorithm.GetClassName()} has no input array role {key!r}; "
+                           f"its roles: {listing}")
+        return None
+
+    @staticmethod
+    def _index(key):
+        if isinstance(key, bool) or not isinstance(key, int) or key < 0:
+            raise KeyError(f"input array keys are role names or non-negative indices, not {key!r}")
+        return key
+
+    # -- mapping ----------------------------------------------------------------
+    def __getitem__(self, key):
+        a = self._algorithm
+        role = self._role(key)
+        if role is not None:
+            name = a.GetInputArrayName(role)
+            association = a.GetInputArrayAssociation(role)
+        else:
+            from vtkmodules.vtkCommonDataModel import vtkDataObject
+            info = a.GetInputArrayInformation(self._index(key))
+            if not info.Has(vtkDataObject.FIELD_NAME()):
+                return None
+            name = info.Get(vtkDataObject.FIELD_NAME())
+            association = info.Get(vtkDataObject.FIELD_ASSOCIATION())
+        if name is None:
+            return None
+        if association in (_POINTS_THEN_CELLS, -1):
+            return name
+        names = {v: k for k, v in _ASSOCIATIONS.items()}
+        return (name, names.get(association, association))
+
+    def __setitem__(self, key, value):
+        if value is None:
+            self.__delitem__(key)
+            return
+        if isinstance(value, str):
+            name, association = value, _POINTS_THEN_CELLS
+        else:
+            try:
+                name, association = value
+            except (TypeError, ValueError):
+                raise ValueError("an input array is a name or (name, association), "
+                                 f"not {value!r}") from None
+            if isinstance(association, str):
+                if association.lower() not in _ASSOCIATIONS:
+                    raise ValueError(f"association is one of {list(_ASSOCIATIONS)}, "
+                                     f"not {association!r}")
+                association = _ASSOCIATIONS[association.lower()]
+        role = self._role(key)
+        if role is not None:
+            self._algorithm.SetInputArray(role, name, association)
+        else:
+            self._algorithm.SetInputArrayToProcess(self._index(key), 0, 0, association, name)
+
+    def __delitem__(self, key):
+        role = self._role(key)
+        if role is None:
+            raise KeyError(f"{self._algorithm.GetClassName()} declares no default for input array "
+                           f"{key!r}: set it, or declare the role")
+        self._algorithm.ResetInputArray(role)
+
+    def __iter__(self):
+        return iter(self.roles())
+
+    def __len__(self):
+        return self._algorithm.GetNumberOfInputArrayRoles()
+
+    def clear(self):
+        """Every role back to its default."""
+        for role in self.roles():
+            self._algorithm.ResetInputArray(role)
+
+    def assign(self, values):
+        """Set the roles in *values* and reset the rest (what assigning to
+        ``algorithm.input_arrays`` does)."""
+        values = dict(values)
+        for key in self.roles():
+            if key not in values:
+                self._algorithm.ResetInputArray(key)
+        for key, value in values.items():
+            self[key] = value
+
+    def __repr__(self):
+        return f"{dict(self)!r}"

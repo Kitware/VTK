@@ -92,8 +92,8 @@ VTK_ABI_NAMESPACE_BEGIN
 vtkParticleTracerBase::vtkParticleTracerBase()
 {
   // by default process active point vectors
-  this->SetInputArrayToProcess(
-    0, 0, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS, vtkDataSetAttributes::VECTORS);
+  this->DeclareInputArray(0, "vectors", "The vector field the particles follow",
+    vtkDataSetAttributes::VECTORS, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS);
 
   this->ForceReinjectionEveryNSteps = 0;
   this->ReinjectionCounter = 0;

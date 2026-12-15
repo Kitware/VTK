@@ -212,8 +212,10 @@ public:
   /**
    * Sets the name of the input array to be used for generating
    * the isosurfaces. This is a convenience method and it calls
-   * SetInputArrayToProcess().
+   * SetInputArrayToProcess().  The role versions (SetInputArray("scalars",
+   * name)) are vtkAlgorithm's.
    */
+  using vtkAlgorithm::SetInputArray;
   void SetInputArray(const std::string& name)
   {
     this->SetInputArrayToProcess(0, 0, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS, name.c_str());

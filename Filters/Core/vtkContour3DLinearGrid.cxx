@@ -1395,8 +1395,8 @@ vtkContour3DLinearGrid::vtkContour3DLinearGrid()
   this->OutputPointsPrecision = DEFAULT_PRECISION;
 
   // By default process active point scalars
-  this->SetInputArrayToProcess(
-    0, 0, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS, vtkDataSetAttributes::SCALARS);
+  this->DeclareInputArray(0, "scalars", "The scalars contoured at the contour values",
+    vtkDataSetAttributes::SCALARS, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS);
 
   this->MergePoints = false;
   this->InterpolateAttributes = false;

@@ -73,6 +73,7 @@ VTK_ABI_NAMESPACE_END
 extern VTKWRAPPINGPYTHONCORE_EXPORT PyGetSetDef PyVTKObject_GetSet[];
 // Member table carrying __dictoffset__/__weaklistoffset__ to PyType_FromSpec.
 extern VTKWRAPPINGPYTHONCORE_EXPORT PyMemberDef PyVTKObject_Members[];
+extern VTKWRAPPINGPYTHONCORE_EXPORT PyGetSetDef PyVTKObject_InputArraysGetSet;
 
 extern "C"
 {

@@ -1391,8 +1391,8 @@ vtkDiscreteFlyingEdges3D::vtkDiscreteFlyingEdges3D()
   this->ArrayComponent = 0;
 
   // by default process active point scalars
-  this->SetInputArrayToProcess(
-    0, 0, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS, vtkDataSetAttributes::SCALARS);
+  this->DeclareInputArray(0, "scalars", "The label map contoured at the label values",
+    vtkDataSetAttributes::SCALARS, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS);
 }
 
 //------------------------------------------------------------------------------

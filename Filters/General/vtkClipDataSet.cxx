@@ -50,8 +50,9 @@ vtkClipDataSet::vtkClipDataSet(vtkImplicitFunction* cf)
   output2->Delete();
 
   // by default process active point scalars
-  this->SetInputArrayToProcess(
-    0, 0, 0, vtkDataObject::FIELD_ASSOCIATION_POINTS, vtkDataSetAttributes::SCALARS);
+  this->DeclareInputArray(0, "scalars",
+    "The scalars clipped at Value when there is no clip function", vtkDataSetAttributes::SCALARS, 0,
+    vtkDataObject::FIELD_ASSOCIATION_POINTS);
 
   // Setup a callback for the internal readers to report progress.
   this->InternalProgressObserver = vtkCallbackCommand::New();
