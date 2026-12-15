@@ -43,7 +43,6 @@ Common/Core/vtkCompositeImplicitBackend.h
 Common/Core/vtkConstantArray.h
 Common/Core/vtkConstantImplicitBackend.h
 Common/Core/vtkDataArrayAccessor.h
-Common/Core/vtkDataArrayCollection.h
 Common/Core/vtkDataArrayCollectionIterator.h
 Common/Core/vtkDataArrayIteratorMacro.h
 Common/Core/vtkDataArrayMeta.h
@@ -74,7 +73,6 @@ Common/Core/vtkGenericDataArrayLookupHelper.h
 Common/Core/vtkHashCombiner.h
 Common/Core/vtkIOStream.h
 Common/Core/vtkIOStreamFwd.h
-Common/Core/vtkIdListCollection.h
 Common/Core/vtkImplicitArray.h
 Common/Core/vtkImplicitArrayTraits.h
 Common/Core/vtkIndent.h

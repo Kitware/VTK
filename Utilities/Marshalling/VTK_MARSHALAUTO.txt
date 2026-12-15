@@ -81,8 +81,10 @@ Common/Core/vtkInformationVector.h
 Common/Core/vtkLookupTable.h
 Common/Core/vtkBitArray.h
 Common/Core/vtkCharArray.h
+Common/Core/vtkDataArrayCollection.h
 Common/Core/vtkDoubleArray.h
 Common/Core/vtkFloatArray.h
+Common/Core/vtkIdListCollection.h
 Common/Core/vtkIdTypeArray.h
 Common/Core/vtkIntArray.h
 Common/Core/vtkLongArray.h
