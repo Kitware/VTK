@@ -88,6 +88,24 @@ class TestPolyDataConnectivity(Testing.vtkTest):
         mixed = vtkCellArray(offsets=[0, 3, 7], connectivity=[0, 1, 2, 1, 2, 3, 4])
         self.assertIs(vtkPolyData(polys=mixed).polys, mixed)
 
+    def test_storage_width(self):
+        # A copied table gets 32-bit ids when they fit, whatever its type.
+        for ids in ([[0, 1, 2], [1, 3, 2]],
+                    np.arange(12, dtype=np.int64).reshape(4, 3)[::2],
+                    np.arange(6, dtype=np.uint64).reshape(2, 3)):
+            with self.subTest(ids=ids):
+                self.assertTrue(vtkPolyData(polys=ids).polys.IsStorageFixedSize32Bit())
+        for ids in ([[0, 1, 2**31]], np.array([[0, 1, 2**31]], dtype=np.uint64)):
+            with self.subTest(ids=ids):
+                cells = vtkPolyData(polys=ids).polys
+                self.assertTrue(cells.IsStorageFixedSize64Bit())
+                np.testing.assert_array_equal(cells.GetConnectivityArray(), [0, 1, 2**31])
+        # A contiguous table of 64-bit ids is used without a copy.
+        ids = np.arange(6, dtype=np.int64).reshape(2, 3)
+        cells = vtkPolyData(polys=ids).polys
+        self.assertTrue(cells.IsStorageFixedSize64Bit())
+        self.assertTrue(np.shares_memory(np.asarray(cells.GetConnectivityArray()), ids))
+
     def test_invalid_assignment_preserves_cells(self):
         mesh = vtkPolyData(polys=[[0, 1, 2]])
         saved = mesh.polys

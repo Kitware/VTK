@@ -910,13 +910,21 @@ def _regular_cell_array(value, min_size, name):
         raise ValueError(f"{name}: point IDs must be nonnegative")
 
     # Both point IDs and the final implicit offset must fit the storage type.
-    dtype = numpy_support.get_numpy_array_type(numpy_support.VTK_ID_TYPE)
-    limit = numpy.iinfo(dtype).max
-    if table.size > limit or (table.size and not numpy.can_cast(table.dtype, dtype)
-                              and int(table.max()) > limit):
-        raise OverflowError(f"{name}: connectivity exceeds the vtkIdType range")
-    if numpy.can_cast(table.dtype, numpy.int32) and table.size <= numpy.iinfo(numpy.int32).max:
-        dtype = numpy.int32
+    id_dtype = numpy.dtype(numpy_support.get_numpy_array_type(numpy_support.VTK_ID_TYPE))
+    int32 = numpy.dtype(numpy.int32)
+    if (isinstance(value, numpy.ndarray) and table.flags.c_contiguous
+            and table.dtype in (int32, id_dtype)
+            and table.size <= numpy.iinfo(table.dtype).max):
+        # A NumPy table of a storage type is used without a copy, so the
+        # cells share its memory.
+        dtype = table.dtype
+    else:
+        # The table is copied anyway: 32-bit ids when they fit.
+        largest = int(table.max()) if table.size else 0
+        if table.size > numpy.iinfo(id_dtype).max or largest > numpy.iinfo(id_dtype).max:
+            raise OverflowError(f"{name}: connectivity exceeds the vtkIdType range")
+        int32_max = numpy.iinfo(int32).max
+        dtype = int32 if table.size <= int32_max and largest <= int32_max else id_dtype
     ids = numpy.ascontiguousarray(table, dtype=dtype).reshape(-1)
     cells = vtkCellArray()
     vtk_type = VTK_TYPE_INT32 if ids.dtype.itemsize == 4 else VTK_TYPE_INT64
