@@ -1,6 +1,6 @@
 # SPZ and SPLAT Gaussian splatting readers
 
-The new `VTK::IOGaussianSplatting` module in `IO/gaussian-splatting` provides
+The new `VTK::IOGaussianSplatting` module in `IO/GaussianSplatting` provides
 `vtkSPZReader` and `vtkSplatReader`, adapted from F3D's readers.
 
 `vtkSplatReader` reads binary, little-endian 32-byte SPLAT records.
