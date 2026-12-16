@@ -5,9 +5,9 @@ with flat, Gouraud, Phong and physically based shading.
 
 Each light that casts shadows gets a shadow map: the depth of the props that cast shadows, seen
 from the light, in a view fitted to the bounds of those props. The maps do not depend on the
-camera, so they are only drawn again when a light or a prop is modified. A fragment compares its
-depth with the map through a 5x5 percentage closer filter, which gives shadows that are dark up to
-where a prop touches the surface it shadows, on the prop itself too, with an edge a few texels
+camera, so they are only drawn again when a light moves or a prop is modified. A fragment compares
+its depth with the map through a 5x5 percentage closer filter, which gives shadows that are dark up
+to where a prop touches the surface it shadows, on the prop itself too, with an edge a few texels
 wide. `vtkLight::SetShadowAttenuation()` tells how much of the light a shadow removes.
 
 - Directional lights and spot lights with a cone angle below 90 degrees cast shadows. A headlight

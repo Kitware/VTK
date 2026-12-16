@@ -7,7 +7,7 @@
  * A light that casts shadows gets one layer of a depth texture array. The layer holds the depth of
  * the occluders seen from the light, in a view fitted to the bounds of all the occluders. That
  * view does not depend on the camera of the renderer, so the maps are only drawn again when a
- * light or a prop is modified.
+ * light moves or a prop is modified.
  *
  * While translucent props cast shadows, the light also gets a layer of two more arrays: the depth
  * of the nearest translucent occluder, and the light that the translucent occluders in front of the
@@ -173,6 +173,8 @@ private:
     std::array<double, 3> Direction = {};
     // The half angle of the cone of a spot light, in degrees.
     double ConeAngle = 0.0;
+    // Whether the map was drawn with a perspective projection, as for a spot light.
+    bool Perspective = false;
   };
 
   bool NeedsDrawing(vtkWebGPURenderer* renderer) const;

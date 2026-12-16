@@ -614,6 +614,13 @@ void GetLightGeometry(vtkRenderer* renderer, vtkLight* light, double position[3]
   }
 }
 
+// Whether the map of a light has a perspective projection, which it has for a spot light. A
+// headlight shines along the view direction, as a directional light, positional or not.
+bool HasPerspectiveMap(vtkLight* light)
+{
+  return light->GetPositional() && !light->LightTypeIsHeadlight();
+}
+
 void FitLightCamera(const double position[3], const double lightDirection[3], double coneAngle,
   vtkLight* light, const double bounds[6], std::uint32_t resolution, vtkWebGPUCamera* camera)
 {
@@ -629,8 +636,7 @@ void FitLightCamera(const double position[3], const double lightDirection[3], do
   vtkMath::Perpendiculars(direction, right, up, 0.0);
   camera->SetViewUp(up);
 
-  // A headlight shines along the view direction, as a directional light, positional or not.
-  if (light->GetPositional() && !light->LightTypeIsHeadlight())
+  if (::HasPerspectiveMap(light))
   {
     double nearest = 0.0;
     double farthest = 0.0;
@@ -936,6 +942,7 @@ bool vtkWebGPUShadowMaps::Allocate(vtkWebGPURenderer* renderer)
       lights[i].Position = this->Lights[i].Position;
       lights[i].Direction = this->Lights[i].Direction;
       lights[i].ConeAngle = this->Lights[i].ConeAngle;
+      lights[i].Perspective = this->Lights[i].Perspective;
     }
   }
   this->Lights = std::move(lights);
@@ -1069,14 +1076,15 @@ bool vtkWebGPUShadowMaps::NeedsDrawing(vtkWebGPURenderer* renderer) const
     {
       continue;
     }
-    // A light that follows the camera keeps its time stamp, unlike its transform.
-    vtkMatrix4x4* transform = shadowLight.Light->GetTransformMatrix();
-    if (shadowLight.Light->GetMTime() > drawTime || (transform && transform->GetMTime() > drawTime))
+    // The maps depend on where the light is and where it shines, not on its color, its intensity
+    // or its shadow attenuation, which the shaders read from the buffers of each frame. A light
+    // that follows the camera keeps its time stamp, unlike its transform, and the user light
+    // transform moves the lights that are neither scene lights nor headlights, which setting
+    // another transform, or none, does not modify.
+    if (::HasPerspectiveMap(shadowLight.Light) != shadowLight.Perspective)
     {
       return true;
     }
-    // The user light transform moves the lights that are neither scene lights nor headlights,
-    // and setting another transform, or none, modifies neither the light nor the transform.
     std::array<double, 3> position;
     std::array<double, 3> direction;
     double coneAngle = 0.0;
@@ -1168,6 +1176,7 @@ void vtkWebGPUShadowMaps::FitLightCameras(vtkWebGPURenderer* renderer)
     }
     ::GetLightGeometry(renderer, shadowLight.Light, shadowLight.Position.data(),
       shadowLight.Direction.data(), shadowLight.ConeAngle);
+    shadowLight.Perspective = ::HasPerspectiveMap(shadowLight.Light);
     ::FitLightCamera(shadowLight.Position.data(), shadowLight.Direction.data(),
       shadowLight.ConeAngle, shadowLight.Light, bounds, this->Resolution, camera);
   }

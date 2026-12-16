@@ -22,6 +22,7 @@
 #include "vtkImageProperty.h"
 #include "vtkInformation.h"
 #include "vtkLight.h"
+#include "vtkLightCollection.h"
 #include "vtkLightsPass.h"
 #include "vtkLookupTable.h"
 #include "vtkMapper.h"
@@ -1743,7 +1744,7 @@ int TestShadowMaps(int, char*[])
   capture();
   const std::vector<unsigned char> firstFrame = capture();
   // The maps are drawn again in the next frame, and not in the one after.
-  light->Modified();
+  renderer->GetLights()->Modified();
   if (capture() != firstFrame || capture() != firstFrame)
   {
     std::cerr << "The frame changes while a prop with a translucent block is in the scene."
