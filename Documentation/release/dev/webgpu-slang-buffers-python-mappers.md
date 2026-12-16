@@ -48,8 +48,6 @@ LIC's parameters are serialized.
 
 Fixes in the WebGPU renderer:
 
-- A mapper given new data with `SetInputData` drew its old input, freed once nothing else
-  held it, when no culler asked for its bounds every frame.
 - A renderer on a layer above another (an overlay with orientation axes or annotations)
   replaced the selection ids below it with its background's, so hardware selection found
   nothing under it.
