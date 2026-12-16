@@ -138,6 +138,39 @@ int TestLightAmongVolumes()
   return scene.Result;
 }
 
+/// A block that fills its volume, so that the light meets it where its light volume begins.
+/// Nothing stands between the light and that face, which is then as bright when the light is
+/// followed all the way as when it is followed for one step.
+int TestLitFace()
+{
+  ShadowScene scene;
+  const int low[3] = { 0, 0, 0 };
+  const int high[3] = { 63, 63, 63 };
+  scene.Mapper->SetInputData(Block(low, high, 60));
+  scene.Mapper->SetVolumetricScatteringBlending(2.0);
+  // Dense, so that what is seen is the face and little of what is under it, which a light that
+  // is followed further does leave darker.
+  scene.Opacity->RemoveAllPoints();
+  scene.Opacity->AddPoint(0.0, 0.0);
+  scene.Opacity->AddPoint(20.0, 0.0);
+  scene.Opacity->AddPoint(50.0, 0.9);
+  scene.Opacity->AddPoint(255.0, 0.9);
+  // Straight down on the face that the camera looks at.
+  scene.Light->SetPosition(31.5, 163.0, 31.5);
+  scene.Light->SetFocalPoint(31.5, 63.0, 31.5);
+  scene.Renderer->ResetCameraClippingRange();
+
+  const double face[3] = { 31.5, 63.0, 31.5 };
+  scene.Mapper->SetGlobalIlluminationReach(0.0);
+  const double oneStep = scene.Brightness(face);
+  scene.Mapper->SetGlobalIlluminationReach(1.0);
+  const double allTheWay = scene.Brightness(face);
+  scene.Expect(oneStep > 20.0, "a face that the light comes straight down on is lit", oneStep);
+  scene.Expect(std::abs(allTheWay / oneStep - 1.0) < 0.1,
+    "a face where the light volume begins is not behind any of it", allTheWay / oneStep);
+  return scene.Result;
+}
+
 int TestWebGPUVolumeScattering(int argc, char* argv[])
 {
   ShadowScene scene;
@@ -335,6 +368,29 @@ int TestWebGPUVolumeScattering(int argc, char* argv[])
   ball->VisibilityOn();
   scene.ExpectShadow(Left, "a ball that is shown again");
 
+  // What the camera does not see casts its shadow all the same, and turning the camera away from
+  // it follows no light again. The bricks of the ball are out of sight here.
+  const double inSightShare = scene.Share(Left);
+  const vtkTypeUInt64 inSight = coordinator->GetNumberOfLightPasses();
+  camera->SetFocalPoint(Left[0], Left[1], Left[2]);
+  camera->SetPosition(Left[0], 250.0, Left[2]);
+  camera->SetViewAngle(2.0);
+  scene.Renderer->ResetCameraClippingRange();
+  const double underBall = scene.Brightness(Left);
+  scene.Expect(coordinator->GetNumberOfLightPasses() == inSight,
+    "looking away from the ball does not follow the lights again",
+    coordinator->GetNumberOfLightPasses() - inSight);
+  ball->VisibilityOff();
+  const double underNothing = scene.Brightness(Left);
+  ball->VisibilityOn();
+  scene.Expect(underBall / underNothing < inSightShare + 0.1,
+    "a ball that is out of sight shadows the slab as much as one in sight",
+    underBall / underNothing);
+  camera->SetFocalPoint(31.5, 11.0, 31.5);
+  camera->SetPosition(31.5, 250.0, 31.5);
+  camera->SetViewAngle(30.0);
+  scene.Renderer->ResetCameraClippingRange();
+
   // The model and how far it reaches are each mapper's own to ask for, whichever of them the
   // renderer comes to first. A volume casts a shadow whether or not it asks for the model.
   const auto unequal = [&](const std::string& order)
@@ -432,7 +488,7 @@ int TestWebGPUVolumeScattering(int argc, char* argv[])
   scene.Renderer->RemoveAllLights();
   scene.Renderer->AddLight(scene.Light);
 
-  if (TestLightAmongVolumes() != EXIT_SUCCESS)
+  if (TestLightAmongVolumes() != EXIT_SUCCESS || TestLitFace() != EXIT_SUCCESS)
   {
     scene.Result = EXIT_FAILURE;
   }
