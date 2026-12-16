@@ -94,6 +94,7 @@ nothing, is used otherwise. Both marches call the type at the same points of a s
 | `clip()`    | Before a sample is read, in every blend mode; `false` skips it    |
 | `opacity()` | After the opacity transfer function, before the step correction  |
 | `color()`   | After the color transfer function, on samples that are not clear |
+| `scatter()` | For each light that the volumetric model lights a sample by      |
 | `lit()`     | After lighting                                                    |
 | `output()`  | Once per ray that the volumes cover, on its composited color      |
 
@@ -157,7 +158,25 @@ There `VolumeSample::t` is the distance of the sample from where the camera's ra
 `step` is the length the sample stands for along the light's ray, and `values` and `normalized`
 are filled; `color` is not, and neither is `gradient`, which the march has not filled in either
 when it calls `opacity()`. `lit()` runs after the volumetric model, so it has the last word on a
-sample's color. The fields are bound to the compute stage too. A type may make a shadow of
+sample's color.
+
+`scatter()` has a say in the volumetric model itself. The march builds a `VolumeScatter` with
+SlangKit's `volumeScatter()` and hands it to `scatterLight()`, which calls `scatter()`, once for
+each light and each of the four octaves a sample is lit by. `sample` is the sample as `color()`
+left it, `lightIndex` the light, `lightDirection` and `viewDirection` the ways from the sample to
+the light and to the eye, `cosine` the cosine of the angle the light turns by to get to the eye,
+1 for light that goes straight on, and `order` the octave, 0 for the light that comes straight
+from the light. `anisotropy` is the `ScatteringAnisotropy` of the volume's property as the octave
+has it, `phase` what SlangKit's Henyey-Greenstein function makes of it, 1 for a volume that
+scatters evenly, and `transmittance` how much of the light gets to the sample in that octave.
+What `scatter()` leaves in `phase` and `transmittance` is multiplied into the light, `phase` no
+less than 0 and `transmittance` from 0 to 1. So a type can put another phase function in place
+of the mapper's, or deepen or lift the shadows, per light and per octave. `scatter()` runs in
+the fragment stage only: the light volume holds what `clip()` and `opacity()` made of the way to
+the light, and `scatter()` sees it once it is read. The WGSL ray caster has its own copy of the
+phase function, which draws what the default types do.
+
+The fields are bound to the compute stage too. A type may make a shadow of
 anything it is handed, the camera and its own fields included, so with a selected type the lights
 are followed again for every frame. A pass that scatters is drawn by the WGSL-shaped march, since
 `marchVolume` hands its shading no opacity to weigh the two models by.
