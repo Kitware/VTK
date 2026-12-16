@@ -486,7 +486,7 @@ void vtkOpenGLShadowMapBakerPass::Render(const vtkRenderState* s)
       this->CurrentLightIndex = 0;
 
       // Setup property keys for actors:
-      this->ShaderHooks->Register(s);
+      this->ShaderHooks->Attach(s);
 
       while (l != nullptr)
       {
@@ -565,7 +565,7 @@ void vtkOpenGLShadowMapBakerPass::Render(const vtkRenderState* s)
         }
         l = lights->GetNextItem();
       }
-      this->ShaderHooks->Unregister(s);
+      this->ShaderHooks->Detach(s);
       this->LastRenderTime.Modified(); // was a BUG
 
       // back to the original frame buffer.

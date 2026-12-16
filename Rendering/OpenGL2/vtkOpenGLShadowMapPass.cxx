@@ -240,7 +240,7 @@ void vtkOpenGLShadowMapPass::Render(const vtkRenderState* s)
     this->BuildShaderCode();
 
     // Setup property keys for actors:
-    this->ShaderHooks->Register(s);
+    this->ShaderHooks->Attach(s);
 
     // render with shadows
     // note this time we use the list of props after culling.
@@ -261,7 +261,7 @@ void vtkOpenGLShadowMapPass::Render(const vtkRenderState* s)
       }
     }
 
-    this->ShaderHooks->Unregister(s);
+    this->ShaderHooks->Detach(s);
   }
   else
   {

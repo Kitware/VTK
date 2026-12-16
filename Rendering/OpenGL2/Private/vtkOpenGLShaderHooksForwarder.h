@@ -6,7 +6,7 @@
  *
  * The OpenGL mappers call the shader hooks of the vtkOpenGLRenderPass instances that are in the
  * vtkOpenGLRenderPass::RenderPasses() key of a prop. A pass of RenderingOpenGL2 that derives from
- * a RenderingCore class cannot be one: it owns this helper, registers it with the props from
+ * a RenderingCore class cannot be one: it owns this helper, attaches it to the props from
  * PreRender() to PostRender(), and gives it the functions that implement its hooks.
  */
 
@@ -68,10 +68,10 @@ public:
   vtkMTimeType GetShaderStageMTime() override { return this->StageTime ? this->StageTime() : 0; }
 
   /**
-   * Register this helper with the props of the render state, and unregister it.
+   * Add this helper to the render passes of the props of the render state, and remove it.
    */
-  void Register(const vtkRenderState* s) { this->PreRender(s); }
-  void Unregister(const vtkRenderState* s) { this->PostRender(s); }
+  void Attach(const vtkRenderState* s) { this->PreRender(s); }
+  void Detach(const vtkRenderState* s) { this->PostRender(s); }
 
   void Clear()
   {
