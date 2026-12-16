@@ -1303,11 +1303,21 @@ int vtkImageReslice::RequestInformationBase(
   this->UsePermuteExecute = 0;
   if (this->Optimization)
   {
-    if (this->OptimizedTransform == nullptr && this->SlabSliceSpacingFraction == 1.0 &&
-      interpolator->IsSeparable() && vtkIsPermutationMatrix(this->IndexMatrix))
+    // the "PermuteExecute" optimization is available if
+    // 1) the IndexMatrix is used (i.e. OptimizedTransform is null)
+    // 2) the IndexMatrix is a permutation matrix
+    // 3) the interpolator is separable along x, y, and z directions
+    // 4) if slab is enabled, slab sample spacing is equal to slice spacing
+    if (this->OptimizedTransform == nullptr && vtkIsPermutationMatrix(this->IndexMatrix) &&
+      interpolator->IsSeparable() &&
+      (this->SlabNumberOfSlices <= 1 || this->SlabSliceSpacingFraction == 1.0))
     {
       this->UsePermuteExecute = 1;
-      if (vtkCanUseNearestNeighbor(this->IndexMatrix, outWholeExt))
+      // we can further optimize to nearest-neighbor if
+      // 1) the matrix places the samples exactly at input sample positions
+      // 2) if slab is enabled, slab slice count must be odd
+      if (vtkCanUseNearestNeighbor(this->IndexMatrix, outWholeExt) &&
+        (this->SlabNumberOfSlices <= 1 || this->SlabNumberOfSlices % 2 == 1))
       {
         interpolationMode = VTK_NEAREST_INTERPOLATION;
       }
