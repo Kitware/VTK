@@ -14,9 +14,10 @@
 
 #include "vtkContextActor.h"
 #include "vtkRenderingWebGPUModule.h" // for export macro
+#include "vtkWrappingHints.h"         // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
-class VTKRENDERINGWEBGPU_EXPORT vtkWebGPUContextActor : public vtkContextActor
+class VTKRENDERINGWEBGPU_EXPORT VTK_MARSHALAUTO vtkWebGPUContextActor : public vtkContextActor
 {
 public:
   void PrintSelf(ostream& os, vtkIndent indent) override;

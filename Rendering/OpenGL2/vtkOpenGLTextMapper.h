@@ -11,12 +11,13 @@
 
 #include "vtkRenderingOpenGL2Module.h" // For export macro
 #include "vtkTextMapper.h"
+#include "vtkWrappingHints.h" // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkOpenGLGL2PSHelper;
 class vtkOverrideAttribute;
 
-class VTKRENDERINGOPENGL2_EXPORT vtkOpenGLTextMapper : public vtkTextMapper
+class VTKRENDERINGOPENGL2_EXPORT VTK_MARSHALAUTO vtkOpenGLTextMapper : public vtkTextMapper
 {
 public:
   static vtkOpenGLTextMapper* New();

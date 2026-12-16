@@ -797,7 +797,6 @@ Rendering/OpenGL2/vtkOpenGLShaderCache.h
 Rendering/OpenGL2/vtkOpenGLShaderDeclaration.h
 Rendering/OpenGL2/vtkOpenGLState.h
 Rendering/OpenGL2/vtkOpenGLStickMapper.h
-Rendering/OpenGL2/vtkOpenGLTextMapper.h
 Rendering/OpenGL2/vtkOpenGLUniforms.h
 Rendering/OpenGL2/vtkOpenGLVertexArrayObject.h
 Rendering/OpenGL2/vtkOpenGLVertexBufferObject.h
@@ -859,6 +858,7 @@ Rendering/VolumeOpenGL2/vtkVolumeMask.h
 Rendering/VolumeOpenGL2/vtkVolumeShaderComposer.h
 Rendering/VolumeOpenGL2/vtkVolumeStateRAII.h
 Rendering/VolumeOpenGL2/vtkVolumeTexture.h
+Rendering/VRModels/vtkVRRay.h
 Rendering/WebGPU/vtkWebGPUAMRMapper.h
 Rendering/WebGPU/vtkWebGPUBatchedPolyDataMapper.h
 Rendering/WebGPU/vtkWebGPUCellToPrimitiveConverter.h
@@ -871,7 +871,6 @@ Rendering/WebGPU/vtkWebGPUComputeRenderBuffer.h
 Rendering/WebGPU/vtkWebGPUComputeRenderTexture.h
 Rendering/WebGPU/vtkWebGPUComputeTexture.h
 Rendering/WebGPU/vtkWebGPUComputeTextureView.h
-Rendering/WebGPU/vtkWebGPUContextActor.h
 Rendering/WebGPU/vtkWebGPUContextDevice2D.h
 Rendering/WebGPU/vtkWebGPUDeepFramebuffer.h
 Rendering/WebGPU/vtkWebGPUHelpers.h

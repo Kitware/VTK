@@ -40,6 +40,7 @@ OPTIONAL_DEPENDS
   VTK::RenderingVolume
   VTK::RenderingVolumeOpenGL2
   VTK::RenderingVR
+  VTK::RenderingVRModels
   VTK::RenderingWebGPU
   VTK::RenderingWebXR
   VTK::ViewsCore

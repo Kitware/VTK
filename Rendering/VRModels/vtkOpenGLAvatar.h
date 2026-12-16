@@ -14,6 +14,7 @@
 #include "vtkAvatar.h"
 #include "vtkNew.h"                     // for ivars
 #include "vtkRenderingVRModelsModule.h" // For export macro
+#include "vtkWrappingHints.h"           // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkOpenGLActor;
@@ -23,7 +24,7 @@ class vtkVRRay;
 class vtkFlagpoleLabel;
 class vtkTextProperty;
 
-class VTKRENDERINGVRMODELS_EXPORT vtkOpenGLAvatar : public vtkAvatar
+class VTKRENDERINGVRMODELS_EXPORT VTK_MARSHALAUTO vtkOpenGLAvatar : public vtkAvatar
 {
 public:
   static vtkOpenGLAvatar* New();

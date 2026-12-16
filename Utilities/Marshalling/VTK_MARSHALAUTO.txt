@@ -767,6 +767,7 @@ Rendering/OpenGL2/vtkOpenGLSphereMapper.h
 Rendering/OpenGL2/vtkOpenGLSSAAPass.h
 Rendering/OpenGL2/vtkOpenGLTextActor.h
 Rendering/OpenGL2/vtkOpenGLTextActor3D.h
+Rendering/OpenGL2/vtkOpenGLTextMapper.h
 Rendering/OpenGL2/vtkOpenGLTexture.h
 Rendering/OpenGL2/vtkOpenGLTextureComputeShaderNormalization.h
 Rendering/OpenGL2/vtkOpenGLTextureCPUNormalization.h
@@ -815,6 +816,7 @@ Rendering/VolumeOpenGL2/vtkOpenGLGPUVolumeRayCastMapper.h
 Rendering/VolumeOpenGL2/vtkOpenGLProjectedTetrahedraMapper.h
 Rendering/VolumeOpenGL2/vtkOpenGLSurfaceProbeVolumeMapper.h
 Rendering/VolumeOpenGL2/vtkSmartVolumeMapper.h
+Rendering/VRModels/vtkOpenGLAvatar.h
 Rendering/WebGPU/vtkWebGPUActor.h
 Rendering/WebGPU/vtkWebGPUBatchedLabeledDataMapper.h
 Rendering/WebGPU/vtkWebGPUCamera.h
@@ -824,6 +826,7 @@ Rendering/WebGPU/vtkWebGPUComputeFrustumCuller.h
 Rendering/WebGPU/vtkWebGPUComputeOcclusionCuller.h
 Rendering/WebGPU/vtkWebGPUComputePointCloudMapper.h
 Rendering/WebGPU/vtkWebGPUConfiguration.h
+Rendering/WebGPU/vtkWebGPUContextActor.h
 Rendering/WebGPU/vtkWebGPUGlyph3DMapper.h
 Rendering/WebGPU/vtkWebGPUHardwareSelector.h
 Rendering/WebGPU/vtkWebGPUHexagonalBokehBlurPass.h
