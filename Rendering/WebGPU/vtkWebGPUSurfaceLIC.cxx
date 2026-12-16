@@ -364,8 +364,10 @@ void vtkWebGPUSurfaceLIC::Execute(vtkWebGPURenderWindow* window, vtkRenderer* re
     }
   }
 
-  // The intermediate images, at the window's size.
-  const int* size = window->GetSize();
+  // The intermediate images, at the size of the attachments they read: the tile's pixels,
+  // not the window's size, which a TileScale multiplies.
+  int size[2];
+  window->GetOffscreenColorAttachmentSize(size);
   const int width = size[0], height = size[1];
   if (width <= 0 || height <= 0)
   {

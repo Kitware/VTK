@@ -3,12 +3,15 @@
 // vtkWebGPUSurfaceLIC convolves what Slang hooks wrote into the ids target: a plane whose
 // hook writes a constant screen direction and a noise fixed to the surface comes out
 // streaked along that direction (neighbouring pixels alike along it, unlike across it),
-// the background is left alone, and so is another renderer's viewport.
+// the background is left alone, and so is another renderer's viewport. A picture rendered
+// in tiles (vtkWindowToImageFilter's scale) is convolved too.
 
 #include "vtkActor.h"
 #include "vtkCamera.h"
+#include "vtkImageData.h"
 #include "vtkNew.h"
 #include "vtkPlaneSource.h"
+#include "vtkPointData.h"
 #include "vtkPolyDataMapper.h"
 #include "vtkRenderWindow.h"
 #include "vtkRenderer.h"
@@ -20,6 +23,7 @@
 #include "vtkWebGPURenderer.h"
 #include "vtkWebGPUShaderProperty.h"
 #include "vtkWebGPUSurfaceLIC.h"
+#include "vtkWindowToImageFilter.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -173,6 +177,28 @@ int TestWebGPUSurfaceLIC(int, char*[])
   if (!(vertical.AlongX > 4.0 && vertical.AlongY < 0.5 * vertical.AlongX))
   {
     return Fail("the LIC is not streaked along y");
+  }
+
+  // In tiles: each tile is the window's size, the picture twice as wide and high.
+  vtkNew<vtkWindowToImageFilter> tiles;
+  tiles->SetInput(window);
+  tiles->SetScale(2);
+  tiles->SetInputBufferTypeToRGB();
+  tiles->ReadFrontBufferOff();
+  tiles->Update();
+  auto* picture =
+    vtkUnsignedCharArray::SafeDownCast(tiles->GetOutput()->GetPointData()->GetScalars());
+  if (!picture || picture->GetNumberOfTuples() != 4 * Size * Size)
+  {
+    return Fail("vtkWindowToImageFilter made no picture twice the window's size");
+  }
+  // The measured square is in the first tile, inside the plane (twice as big).
+  const Differences tiled = Measure(picture, 2 * Size, 0);
+  std::cout << "in tiles: mean neighbour difference along x " << tiled.AlongX << ", along y "
+            << tiled.AlongY << "\n";
+  if (!(tiled.AlongX > 4.0 && tiled.AlongY < 0.5 * tiled.AlongX))
+  {
+    return Fail("the LIC does not run on a picture rendered in tiles");
   }
 
   // Without the LIC, the plain colour again.
