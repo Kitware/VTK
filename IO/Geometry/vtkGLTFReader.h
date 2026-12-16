@@ -37,8 +37,12 @@
  * scalars named "color" are derived from SH degree zero. Complete SH degrees 1 through 3
  * are also packed into unsigned-char arrays "sh_degree_1", "sh_degree_2", and "sh_degree_3"
  * for use with vtkPointGaussianMapper. The original SH coefficient arrays are retained.
- * When applying node transforms, callers must also account for their effect on splat
- * rotations and scales; these attributes are not transformed by this reader.
+ * When ApplyDeformationsToGeometry is true (the default), node transforms are applied to the
+ * points but not to the splat rotations, scales, and SH coefficients of degrees 1 through 3.
+ * These stay in the node's local frame, so a rotated node gets wrong splat orientations and
+ * view-dependent colors. To render splats correctly, set ApplyDeformationsToGeometry to false
+ * and use the node's "globalTransform" field data array (a row-major 4x4 matrix) as the user
+ * matrix of the actor. vtkPointGaussianMapper then accounts for the transform.
  *
  * This reader only supports assets that use the 2.x version of the glTF specification.
  *
