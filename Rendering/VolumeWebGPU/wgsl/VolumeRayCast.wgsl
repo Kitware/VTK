@@ -135,10 +135,11 @@ struct GlobalUniforms {
   // a value; WGSL pads an array of scalars out to this anyway.
   iso_values: array<vec4<f32>, MAX_ISO_VALUES>,
   lights: array<Light, MAX_LIGHTS>,
-  // Half of vtkGPUVolumeRayCastMapper's VolumetricScatteringBlending, as the OpenGL mapper hands
-  // it to its shader.
-  scattering_blend: f32,
-  // How far back towards a light what lies in the way still shadows a sample, in the world.
+  // The least of the way to a sample that the march follows itself: the reach of a
+  // GlobalIlluminationReach of zero, which is one sample distance.
+  near_light_least: f32,
+  // How far back towards a light what lies in the way still shadows a sample, in the world: the
+  // furthest any volume of the pass reaches, which is what the light volume holds.
   scattering_reach: f32,
   // Slices each slab of the light volume has along its third axis.
   light_volume_slices: f32,
@@ -201,7 +202,16 @@ struct VolumeParams {
   // vtkVolumeProperty's ScatteringAnisotropy: which way light is thrown on from a sample, from
   // straight back at minus one to straight on at one.
   scattering_anisotropy: f32,
-  padding3: u32,
+  // Half of the VolumetricScatteringBlending of the volume's mapper, as the OpenGL mapper hands
+  // it to its shader. Zero leaves the volume to the surface model alone.
+  scattering_blend: f32,
+  // How far back towards a light what lies in the way still shadows a sample of this volume, in
+  // the world. The light volume holds the furthest reach of the pass, so a volume that reaches
+  // less far and still further than the march follows gets the furthest one.
+  scattering_reach: f32,
+  padding3: f32,
+  padding4: f32,
+  padding5: f32,
   clip_planes: array<vec4<f32>, MAX_CLIP_PLANES>,
 }
 
@@ -228,8 +238,9 @@ struct Page {
 @group(0) @binding(1) var<uniform> volumes: array<VolumeParams, MAX_VOLUMES>;
 @group(0) @binding(2) var<storage, read> pages: array<Page>;
 @group(0) @binding(3) var color_transfer_functions: texture_2d_array<f32>;
+// The scalar opacity in the red channel and the gradient opacity in the green one, each over the
+// range of its own.
 @group(0) @binding(4) var opacity_transfer_functions: texture_2d_array<f32>;
-@group(0) @binding(5) var gradient_transfer_functions: texture_2d_array<f32>;
 // Linear and clamped, shared by the transfer functions and by the brick pools.
 @group(0) @binding(6) var transfer_function_sampler: sampler;
 @group(0) @binding(7) var opaque_depth: texture_depth_2d;
@@ -257,8 +268,8 @@ struct Page {
 // texture holds four lights, one to a channel. The light pass at the end of this file fills it
 // and the march reads it, each through a binding of its own because no pass may read a texture
 // that it writes.
-@group(0) @binding(18) var light_volume: texture_3d<f32>;
-@group(0) @binding(19) var light_store: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(5) var light_volume: texture_3d<f32>;
+@group(0) @binding(18) var light_store: texture_storage_3d<rgba16float, write>;
 
 // What the pass draws, fixed when the pipeline is built so that the compiler can leave out what
 // the scene does not use. Deciding these per sample from the uniforms costs several times the
@@ -594,8 +605,8 @@ fn gradientOpacityOf(volume_index: u32, component: u32, gradient: vec3<f32>,
   let physical = length(gradient / aspect);
   let position = clamp((physical - params.gradient_opacity_min[component]) *
     params.gradient_opacity_scale[component], 0.0, 1.0);
-  return textureSampleLevel(gradient_transfer_functions, transfer_function_sampler,
-    vec2<f32>(position, 0.5), transferLayer(volume_index, component), 0.0).r;
+  return textureSampleLevel(opacity_transfer_functions, transfer_function_sampler,
+    vec2<f32>(position, 0.5), transferLayer(volume_index, component), 0.0).g;
 }
 
 // What the scalar opacity function makes of a point beside the given page, before any gradient
@@ -802,8 +813,29 @@ const SPENT_OPTICAL_DEPTH: f32 = 60.0;
 // this many steps.
 const NEAR_LIGHT_SAMPLES: u32 = 3u;
 const NEAR_LIGHT_SLICES: f32 = 1.5;
+// A light in among the volumes has some of them beside it and behind it, where its light volume
+// does not look. The rest of the way to a sample there is gone over in this many steps.
+const FAR_LIGHT_SAMPLES: u32 = 8u;
 // The share of a light below which what is right in front of a sample is not worth asking about.
 const SPENT_LIGHT: f32 = 0.002;
+
+// What lightReaching answers where the light volume of a light does not look.
+const LIGHT_NOT_FOLLOWED: f32 = -1.0;
+
+// What the march knows of the ray a sample is on.
+struct Ray {
+  // The way it goes, away from the eye.
+  direction: vec3<f32>,
+  // How much of it is left when it gets to the sample.
+  seen: f32,
+}
+
+// How much of the way to a sample from the given light the march follows itself, before a reach
+// or the light cuts it short. The light pass leaves that much out of what it stores.
+fn nearLight(index: u32) -> f32 {
+  return max(NEAR_LIGHT_SLICES * globals.light_volumes[index].slice_length,
+    globals.near_light_least);
+}
 
 // Henyey and Greenstein's phase function, out of one rather than out of four pi so that light
 // thrown evenly every way is the light itself, as it is in vtkVolumeShaderComposer.
@@ -820,11 +852,11 @@ fn phaseFunction(anisotropy: f32, cos_angle: f32) -> f32 {
 fn lightReaching(index: u32, world: vec3<f32>) -> f32 {
   let l = globals.light_volumes[index].world_to_light * vec4<f32>(world, 1.0);
   if (l.w <= 0.0) {
-    return 1.0;
+    return LIGHT_NOT_FOLLOWED;
   }
   let uv = l.xy / l.w;
   if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0))) {
-    return 1.0;
+    return LIGHT_NOT_FOLLOWED;
   }
   // Kept to the slab of the light, so that it is not filtered into the next one.
   let slices = globals.light_volume_slices;
@@ -840,16 +872,21 @@ fn lightReaching(index: u32, world: vec3<f32>) -> f32 {
 // sample looks like a surface, which is where the gradient is steep and the sample opaque, and
 // the mapper's VolumetricScatteringBlending says how readily it gives way.
 fn scatter(volume_index: u32, lit: vec3<f32>, color: vec3<f32>, world: vec3<f32>,
-           view: vec3<f32>, steepness: f32, opacity: f32, seen: f32) -> vec3<f32> {
+           steepness: f32, opacity: f32, ray: Ray) -> vec3<f32> {
   let params = &volumes[volume_index];
+  // Towards the eye, the way the ray came. A vector to the camera would turn with the sample
+  // under a parallel projection, whose rays all go one way.
+  let view = -ray.direction;
   var scattered = vec3<f32>(0.0);
   for (var i = 0u; i < globals.num_lights; i++) {
     let light = globals.lights[i];
-    // The way the light is going when it reaches the sample.
+    // The way the light is going when it reaches the sample, and how far off it starts.
     var away = light.direction;
+    var room = FAR_AWAY;
     if (globals.light_volumes[i].radial != 0.0) {
       let from_origin = world - globals.light_volumes[i].origin;
-      away = from_origin / max(length(from_origin), 1.0e-9);
+      room = length(from_origin);
+      away = from_origin / max(room, 1.0e-9);
     }
     var attenuation = 1.0;
     if (light.positional != 0u) {
@@ -864,33 +901,43 @@ fn scatter(volume_index: u32, lit: vec3<f32>, color: vec3<f32>, world: vec3<f32>
       }
     }
 
-    // Read a slice nearer the light than the sample, so that what the sample is in the middle
-    // of does not shadow it.
     // A sample does not shadow itself. vtkVolumeShaderComposer takes its first sample of what
     // stands in the way a step towards the light and has it stand for a step, so what counts
     // begins half a step off. From there the last of the way is followed here, and the light
     // volume says how much gets that far. It is asked half a slice further off, to keep what it
-    // mixes in from the slices either side clear of what is followed here.
+    // mixes in from the slices either side clear of what is followed here. Nothing counts from
+    // further off than the volume reaches, or from the other side of the light.
     let first = 0.5 * params.base_step;
     let slice = globals.light_volumes[i].slice_length;
-    let near = min(NEAR_LIGHT_SLICES * slice, globals.scattering_reach);
-    // There is no light volume when the reach ends within what is followed here.
+    let limit = max(min(params.scattering_reach, room - first), 0.0);
+    let near = min(nearLight(i), limit);
     var through = 1.0;
-    if (globals.light_volume_slices > 0.0) {
-      through = lightReaching(i, world - away * (first + near + 0.5 * slice));
-    }
     if (passHas(FLAG_SCATTER_ALONG_RAY)) {
       // The light has come the way the ray has, through the samples the ray took before this one.
-      through = seen;
-    } else if (through > SPENT_LIGHT) {
-      // As many samples as it takes to have one every half a slice.
-      let samples = clamp(u32(ceil(2.0 * near / slice)), 1u, NEAR_LIGHT_SAMPLES);
-      let span = near / f32(samples);
-      var depth = 0.0;
-      for (var j = 0u; j < samples; j++) {
-        depth += opticalDepthAt(world - away * (first + (f32(j) + 0.5) * span), span);
+      through = ray.seen;
+    } else {
+      // There is no light volume when no reach ends beyond what is followed here.
+      if (limit > near && globals.light_volume_slices > 0.0) {
+        through = lightReaching(i, world - away * (first + near + 0.5 * slice));
+        if (through == LIGHT_NOT_FOLLOWED) {
+          let span = (limit - near) / f32(FAR_LIGHT_SAMPLES);
+          var depth = 0.0;
+          for (var j = 0u; j < FAR_LIGHT_SAMPLES; j++) {
+            depth += opticalDepthAt(world - away * (first + near + (f32(j) + 0.5) * span), span);
+          }
+          through = exp(-depth);
+        }
       }
-      through *= exp(-depth);
+      if (through > SPENT_LIGHT && near > 0.0) {
+        // As many samples as it takes to have one every half a slice.
+        let samples = clamp(u32(ceil(2.0 * near / slice)), 1u, NEAR_LIGHT_SAMPLES);
+        let span = near / f32(samples);
+        var depth = 0.0;
+        for (var j = 0u; j < samples; j++) {
+          depth += opticalDepthAt(world - away * (first + (f32(j) + 0.5) * span), span);
+        }
+        through *= exp(-depth);
+      }
     }
     // The angle the light is turned through to reach the eye.
     let cos_angle = dot(away, view);
@@ -908,7 +955,7 @@ fn scatter(volume_index: u32, lit: vec3<f32>, color: vec3<f32>, world: vec3<f32>
 
   // vtkVolumeShaderComposer's blend, in which the first half of the range brings the volumetric
   // model in where there is no surface and the second half brings it in everywhere.
-  let blend = globals.scattering_blend;
+  let blend = params.scattering_blend;
   let surface = exp(-2.0 * blend * steepness * opacity);
   let share = select(2.0 * (1.0 - blend) * surface + 2.0 * blend - 1.0, 2.0 * blend * surface,
     blend < 0.5);
@@ -916,25 +963,23 @@ fn scatter(volume_index: u32, lit: vec3<f32>, color: vec3<f32>, world: vec3<f32>
 }
 
 // What the lights make of a sample. `opacity` is the sample's own, which the volumetric model
-// weighs the surface model by, and `seen` is how much of the ray is left when it gets to the
-// sample.
+// weighs the surface model by, and `ray` is what the march knows of the ray the sample is on.
 fn shade(volume_index: u32, color: vec3<f32>, tex_coord: vec3<f32>, gradient: vec3<f32>,
-         opacity: f32, seen: f32) -> vec3<f32> {
+         opacity: f32, ray: Ray) -> vec3<f32> {
   let lit = shadeSurface(volume_index, color, tex_coord, gradient);
-  if (!passHas(FLAG_SCATTERING)) {
+  let params = &volumes[volume_index];
+  // The volumetric model is each mapper's own to ask for.
+  if (!passHas(FLAG_SCATTERING) || params.scattering_blend <= 0.0) {
     return lit;
   }
-  let params = &volumes[volume_index];
   let world = (params.volume_matrix * vec4<f32>(tex_coord, 1.0)).xyz;
-  // Towards the camera.
-  let view = normalize(globals.camera_position - world);
   // How steep the sample is: the difference vtkVolumeShaderComposer takes across two voxels, as
   // a share of the range of the scalars, over the spacing. The opacity is its own range.
   var slope = gradient / params.spacing;
   if (!volumeHas(params.flags, VOLUME_FLAG_NORMAL_FROM_OPACITY)) {
     slope *= params.scalar_range_scale[params.primary_component];
   }
-  return scatter(volume_index, lit, color, world, view, length(slope), opacity, seen);
+  return scatter(volume_index, lit, color, world, length(slope), opacity, ray);
 }
 
 // The surface model, in which the gradient stands in for the normal of a surface.
@@ -1102,7 +1147,7 @@ fn findIsoInterval(value: f32) -> i32 {
 }
 
 // Colour of one volume at a normalized scalar, shaded if the property asks for it.
-fn classify(volume_index: u32, normalized: f32, tex_coord: vec3<f32>, seen: f32) -> vec4<f32> {
+fn classify(volume_index: u32, normalized: f32, tex_coord: vec3<f32>, ray: Ray) -> vec4<f32> {
   let params = &volumes[volume_index];
   let component = params.primary_component;
   let value = clamp(normalized, 0.0, 1.0);
@@ -1115,7 +1160,7 @@ fn classify(volume_index: u32, normalized: f32, tex_coord: vec3<f32>, seen: f32)
     if (volumeHas(params.flags, VOLUME_FLAG_NORMAL_FROM_OPACITY)) {
       gradient = computeOpacityGradient(volume_index, tex_coord, brick, page);
     }
-    color = shade(volume_index, color, tex_coord, gradient, opacity, seen);
+    color = shade(volume_index, color, tex_coord, gradient, opacity, ray);
   }
   return vec4<f32>(color, opacity);
 }
@@ -1282,7 +1327,7 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
       let params = &volumes[chosen];
       let scalar = sampleScalar(chosen, tex_coord);
       let normalized = normalizeComponent(chosen, params.primary_component, scalar);
-      let sample = classify(chosen, normalized, tex_coord, 1.0 - slice_alpha);
+      let sample = classify(chosen, normalized, tex_coord, Ray(ray_direction, 1.0 - slice_alpha));
       let remaining = 1.0 - slice_alpha;
       slice_color += remaining * sample.a * sample.rgb;
       slice_alpha += remaining * sample.a;
@@ -1497,7 +1542,7 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
         iso_interval[i] = interval;
         if (crossed) {
           let sample = classify(i, normalizeComponent(i, primary, crossing), tex_coord,
-            1.0 - state.alpha);
+            Ray(ray_direction, 1.0 - state.alpha));
           let remaining = 1.0 - state.alpha;
           state.color += remaining * sample.a * sample.rgb;
           state.alpha += remaining * sample.a;
@@ -1674,7 +1719,8 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
 
       var sample_color = color;
       if (volumeHas(params.flags, VOLUME_FLAG_SHADE)) {
-        sample_color = shade(i, color, tex_coord, shading_gradient, opacity, 1.0 - state.alpha);
+        sample_color = shade(i, color, tex_coord, shading_gradient, opacity,
+          Ray(ray_direction, 1.0 - state.alpha));
       }
 
       if (!seen_any) {
@@ -1925,8 +1971,7 @@ fn lightMain(@builtin(global_invocation_id) id: vec3<u32>) {
     let light = first_light + channel;
     if (light < globals.num_lights) {
       let ray = distance(lightVolumePoint(light, uv, 0.0), lightVolumePoint(light, uv, 1.0));
-      let near = min(NEAR_LIGHT_SLICES * globals.light_volumes[light].slice_length,
-        globals.scattering_reach);
+      let near = min(nearLight(light), globals.scattering_reach);
       window[channel] = (globals.scattering_reach - near) * f32(slices) / max(ray, 1.0e-12);
     }
   }
@@ -1952,7 +1997,8 @@ fn lightMain(@builtin(global_invocation_id) id: vec3<u32>) {
       // out how much of it to leave out.
       var before = 0.0;
       let begins = f32(slice) + 0.5 - window[channel];
-      if (begins > 0.0) {
+      // From the very start of the ray on, so that the first slice is left behind as well.
+      if (begins >= 0.0) {
         let left = sliceDepth(light, uv, floor(begins));
         before = behind[channel] + fract(begins) * left;
         behind[channel] += left;

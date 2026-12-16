@@ -239,8 +239,6 @@ private:
   vtkWebGPU::TextureView ColorTransferFunctionsView;
   vtkWebGPU::Texture OpacityTransferFunctions;
   vtkWebGPU::TextureView OpacityTransferFunctionsView;
-  vtkWebGPU::Texture GradientTransferFunctions;
-  vtkWebGPU::TextureView GradientTransferFunctionsView;
   /// Two dimensional transfer functions, created only if some volume of the pass asks for one.
   vtkWebGPU::Texture Transfer2DFunctions;
   vtkWebGPU::TextureView Transfer2DFunctionsView;
@@ -305,8 +303,11 @@ private:
   /// Kept once built, so that going back to a combination does not compile it again.
   std::map<PipelineKey, vtkWebGPU::RenderPipeline> Pipelines;
   /// The modules the pipelines were made from, by Slang program and by whether the volume is
-  /// drawn into an image. The light pass is another entry point of the same module.
+  /// drawn into an image. The light pass of the WGSL shaders is another entry point of theirs.
   std::map<std::pair<const void*, bool>, vtkWebGPU::ShaderModule> ShaderModules;
+  /// The modules of the light passes of Slang programs, each a program of its own. One that
+  /// WebGPU did not take is kept as nullptr, so that it is not made again.
+  std::map<const void*, vtkWebGPU::ShaderModule> LightModules;
 
   ///@{
   /// Volumetric scattering. The light volume holds how much of each light reaches every point
@@ -328,6 +329,16 @@ private:
   std::map<PipelineKey, vtkWebGPU::ComputePipeline> LightPipelines;
   std::vector<unsigned char> LightVolumeState;
   std::vector<unsigned char> LightVolumeBuilt;
+  /// What the tables of a volume that hold an opacity came to when its content was last new, so
+  /// that a change to its colours or to how it scatters does not follow the lights again.
+  struct ExtinctionState
+  {
+    const void* Mapper = nullptr;
+    int Port = 0;
+    vtkMTimeType ContentTime = 0;
+    std::uint64_t Digest = 0;
+  };
+  std::vector<ExtinctionState> Extinctions;
   std::string LightPassRejection;
   vtkTypeUInt64 LightPasses = 0;
   ///@}
@@ -349,6 +360,14 @@ private:
     /// of the default types. Slang accepts modules whose WGSL is not valid, such as one that
     /// samples a texture with derivatives in a branch.
     mutable std::string Rejection;
+    /// Whether it was compiled with the types of a shader property rather than the default ones.
+    bool Selected = false;
+    /// The light pass of the same types is a program of its own, so that types which do what only
+    /// a fragment stage can, such as discard, still draw. It is compiled when a frame first has a
+    /// light to follow: to WGSL, or to what Slang said when it would not compile.
+    mutable bool LightTried = false;
+    mutable std::string LightWGSL;
+    mutable std::string LightError;
     /// A program compiled with search paths is that of one shader property at the time it was
     /// last modified. It is kept until that property is modified again or is gone.
     bool Watches = false;
