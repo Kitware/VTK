@@ -78,7 +78,7 @@ bool vtkWebGPUBoundaryEdges::InputState::operator==(const InputState& other) con
 bool vtkWebGPUBoundaryEdges::UpdateTopology(const std::vector<vtkPolyData*>& meshes)
 {
   std::vector<InputState> inputs;
-  this->PointsTime = 0;
+  this->PointsTimes.clear();
   for (auto* mesh : meshes)
   {
     auto* flags = vtkWebGPUGetEdgeFlags(mesh);
@@ -90,10 +90,7 @@ bool vtkWebGPUBoundaryEdges::UpdateTopology(const std::vector<vtkPolyData*>& mes
         originalPoints ? originalPoints->GetMTime() : 0 },
       mesh->GetNumberOfPoints(), mesh->GetNumberOfCells(),
       mesh->GetNumberOfVerts() + mesh->GetNumberOfLines() });
-    if (mesh->GetPoints())
-    {
-      this->PointsTime = std::max(this->PointsTime, mesh->GetPoints()->GetMTime());
-    }
+    this->PointsTimes.push_back(mesh->GetPoints() ? mesh->GetPoints()->GetMTime() : 0);
   }
   if (inputs == this->Inputs)
   {
@@ -511,7 +508,7 @@ bool vtkWebGPUBoundaryEdges::Update(vtkRenderer* renderer, vtkActor* actor, WGPU
   {
     return resourcesChanged;
   }
-  if (!positionsComputedOnGPU && view.ProjectedValid && view.LastPointsTime == this->PointsTime &&
+  if (!positionsComputedOnGPU && view.ProjectedValid && view.LastPointsTimes == this->PointsTimes &&
     std::memcmp(&parameters, &view.LastParameters, sizeof(parameters)) == 0)
   {
     return resourcesChanged;
@@ -538,7 +535,7 @@ bool vtkWebGPUBoundaryEdges::Update(vtkRenderer* renderer, vtkActor* actor, WGPU
   dispatch(this->SegmentCount);
   wgpuComputePassEncoderEnd(pass);
   view.LastParameters = parameters;
-  view.LastPointsTime = this->PointsTime;
+  view.LastPointsTimes = this->PointsTimes;
   view.ProjectedValid = true;
   return resourcesChanged;
 }
