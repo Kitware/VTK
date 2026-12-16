@@ -44,6 +44,9 @@ static const uint FLAG_TWO_SIDED_LIGHTING = 64u;
 static const uint FLAG_PER_VOLUME_BLEND = 128u;
 static const uint FLAG_CLAMP_DEPTH_TO_BACKFACE = 256u;
 static const uint FLAG_SCATTERING = 512u;
+// The only light is the camera's and is followed all the way, so what gets to a sample from it is
+// what the ray has left when it gets there.
+static const uint FLAG_SCATTER_ALONG_RAY = 1024u;
 
 static const uint VOLUME_FLAG_SHADE = 1u;
 static const uint VOLUME_FLAG_GRADIENT_OPACITY = 2u;
@@ -733,7 +736,7 @@ float lightReaching(uint index, float3 world)
 
 // The volumetric model, blended with the surface model's `lit` as vtkVolumeShaderComposer has it.
 float3 scatter(uint volume_index, float3 lit, float3 color, float3 world, float3 view, float steepness,
-               float opacity)
+               float opacity, float seen)
 {
     float3 scattered = float3(0.f);
     for (uint i = 0u; i < globals.num_lights; i++)
@@ -773,7 +776,12 @@ float3 scatter(uint volume_index, float3 lit, float3 color, float3 world, float3
         float through   = 1.f;
         if (globals.light_volume_slices > 0.f)
             through = lightReaching(i, world - away * (first + near + 0.5f * slice));
-        if (through > SPENT_LIGHT)
+        if (passHas(FLAG_SCATTER_ALONG_RAY))
+        {
+            // The light has come the way the ray has, through the samples the ray took before this one.
+            through = seen;
+        }
+        else if (through > SPENT_LIGHT)
         {
             // As many samples as it takes to have one every half a slice.
             uint  samples = clamp(uint(ceil(2.f * near / slice)), 1u, NEAR_LIGHT_SAMPLES);
@@ -805,8 +813,9 @@ float3 scatter(uint volume_index, float3 lit, float3 color, float3 world, float3
 }
 
 // What the lights make of a sample. `opacity` is the sample's own, which the volumetric model
-// weighs the surface model by.
-float3 shadeSample(uint volume_index, float3 color, float3 tex_coord, float3 gradient, float opacity)
+// weighs the surface model by, and `seen` is how much of the ray is left when it gets to the sample.
+float3 shadeSample(uint volume_index, float3 color, float3 tex_coord, float3 gradient, float opacity,
+                   float seen)
 {
     float3 lit = shadeSurface(volume_index, color, tex_coord, gradient);
     if (!passHas(FLAG_SCATTERING))
@@ -816,7 +825,7 @@ float3 shadeSample(uint volume_index, float3 color, float3 tex_coord, float3 gra
     float3 slope = gradient / volumes.entries[volume_index].spacing;
     if (!volumeHas(volumes.entries[volume_index].flags, VOLUME_FLAG_NORMAL_FROM_OPACITY))
         slope *= volumes.entries[volume_index].scalar_range_scale[volumes.entries[volume_index].primary_component];
-    return scatter(volume_index, lit, color, world, view, length(slope), opacity);
+    return scatter(volume_index, lit, color, world, view, length(slope), opacity, seen);
 }
 
 //------------------------------------------------------------------------------
@@ -877,7 +886,7 @@ float hookOpacity(inout VolumeSample s, uint component, float normalized, float 
     return s.opacity;
 }
 
-float4 classify(VolumeSample s, float normalized)
+float4 classify(VolumeSample s, float normalized, float seen)
 {
     uint volume_index = s.volume;
     uint component    = volumes.entries[volume_index].primary_component;
@@ -905,7 +914,7 @@ float4 classify(VolumeSample s, float normalized)
         }
         hookBlock.hooks.color(s);
         if (shades)
-            s.color = shadeSample(volume_index, s.color, s.texCoord, normal, opacity);
+            s.color = shadeSample(volume_index, s.color, s.texCoord, normal, opacity, seen);
         hookBlock.hooks.lit(s);
     }
     return float4(s.color, opacity);
@@ -1202,7 +1211,7 @@ FragmentOutput fragmentMain(float4 frag_coord : SV_Position)
             hooked.values     = sampleVector(chosen, tex_coord);
             float  scalar     = hooked.values[volumes.entries[chosen].primary_component];
             float  normalized = normalizeComponent(chosen, volumes.entries[chosen].primary_component, scalar);
-            float4 s          = classify(hooked, normalized);
+            float4 s          = classify(hooked, normalized, 1.f - slice_alpha);
             compositeFrontToBack(slice_color, slice_alpha, s.rgb, s.a);
             if (!seen_any)
             {
@@ -1454,7 +1463,7 @@ FragmentOutput fragmentMain(float4 frag_coord : SV_Position)
                     iso_interval[i] = interval;
                     if (crossed)
                     {
-                        float4 s = classify(hooked, normalizeComponent(i, primary, crossing));
+                        float4 s = classify(hooked, normalizeComponent(i, primary, crossing), 1.f - state.alpha);
                         compositeFrontToBack(state.color, state.alpha, s.rgb, s.a);
                     }
                     continue;
@@ -1634,7 +1643,8 @@ FragmentOutput fragmentMain(float4 frag_coord : SV_Position)
                 hooked.opacity    = opacity;
                 hookBlock.hooks.color(hooked);
                 if (volumeHas(flags, VOLUME_FLAG_SHADE))
-                    hooked.color = shadeSample(i, hooked.color, tex_coord, shading_gradient, opacity);
+                    hooked.color = shadeSample(i, hooked.color, tex_coord, shading_gradient, opacity,
+                                               1.f - state.alpha);
                 hookBlock.hooks.lit(hooked);
                 float3 sample_color = hooked.color;
 

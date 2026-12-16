@@ -76,7 +76,8 @@ enum GlobalFlag : std::uint32_t
   FlagTwoSidedLighting = 64u,
   FlagPerVolumeBlend = 128u,
   FlagClampDepthToBackface = 256u,
-  FlagScattering = 512u
+  FlagScattering = 512u,
+  FlagScatterAlongRay = 1024u
 };
 
 /// The lights a slab of the light volume holds, one to a channel.
@@ -2793,13 +2794,15 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateUniforms(
   // once for the frame and not once for every sample.
   const double scattering = primary->GetVolumetricScatteringBlending();
   bool scatters = false;
+  bool allComposited = true;
   for (std::size_t index = 0; index < this->Contributions.size(); ++index)
   {
     const std::uint32_t blendMode =
       usePerVolumeBlend ? parameters[index].BlendMode : globals.BlendMode;
-    scatters = scatters ||
-      ((parameters[index].Flags & VolumeFlagShade) != 0u &&
-        blendMode == static_cast<std::uint32_t>(vtkVolumeMapper::COMPOSITE_BLEND));
+    const bool composited =
+      blendMode == static_cast<std::uint32_t>(vtkVolumeMapper::COMPOSITE_BLEND);
+    scatters = scatters || ((parameters[index].Flags & VolumeFlagShade) != 0u && composited);
+    allComposited = allComposited && composited;
   }
   scatters = scatters && scattering > 0.0;
   this->LightVolumeSize = 0;
@@ -2816,10 +2819,22 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateUniforms(
     globals.ScatteringReach = static_cast<float>(reach);
     const std::uint32_t size = SetLightVolumes(renderer, box, finestVoxel, globals);
     globals.LightVolumeStep = static_cast<float>(finestVoxel);
+    // The default lighting shades from the camera, so its light gets to a sample the way the ray
+    // does. Followed all the way, what is left of it there is what is left of the ray, which the
+    // march knows without a light volume. A reach that stops short forgets what the ray went
+    // through longer ago, which the march does not keep. And a ray is also stopped by what is not
+    // composited, an isosurface say, which casts no shadow, so every volume has to be composited
+    // for the two to be the same.
+    const bool alongRay = (globals.Flags & FlagDefaultLighting) != 0u && allComposited &&
+      primary->GetGlobalIlluminationReach() >= 1.0f;
+    if (alongRay)
+    {
+      globals.Flags |= FlagScatterAlongRay;
+    }
     // The march follows the last of the way to a sample itself. A reach that ends within that,
-    // as the one step of the default does, leaves nothing for a light volume to hold.
+    // as the one step of the default does, leaves nothing for a light volume to hold either.
     bool beyond = false;
-    for (std::uint32_t index = 0; index < globals.NumberOfLights; ++index)
+    for (std::uint32_t index = 0; !alongRay && index < globals.NumberOfLights; ++index)
     {
       beyond = beyond || reach > NearLightSlices * globals.LightVolumes[index].SliceLength;
     }

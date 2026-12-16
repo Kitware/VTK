@@ -31,6 +31,9 @@ const FLAG_TWO_SIDED_LIGHTING: u32 = 64u;
 const FLAG_PER_VOLUME_BLEND: u32 = 128u;
 const FLAG_CLAMP_DEPTH_TO_BACKFACE: u32 = 256u;
 const FLAG_SCATTERING: u32 = 512u;
+// The only light is the camera's and is followed all the way, so what gets to a sample from it is
+// what the ray has left when it gets there.
+const FLAG_SCATTER_ALONG_RAY: u32 = 1024u;
 
 // VolumeParams.flags
 const VOLUME_FLAG_SHADE: u32 = 1u;
@@ -837,7 +840,7 @@ fn lightReaching(index: u32, world: vec3<f32>) -> f32 {
 // sample looks like a surface, which is where the gradient is steep and the sample opaque, and
 // the mapper's VolumetricScatteringBlending says how readily it gives way.
 fn scatter(volume_index: u32, lit: vec3<f32>, color: vec3<f32>, world: vec3<f32>,
-           view: vec3<f32>, steepness: f32, opacity: f32) -> vec3<f32> {
+           view: vec3<f32>, steepness: f32, opacity: f32, seen: f32) -> vec3<f32> {
   let params = &volumes[volume_index];
   var scattered = vec3<f32>(0.0);
   for (var i = 0u; i < globals.num_lights; i++) {
@@ -876,7 +879,10 @@ fn scatter(volume_index: u32, lit: vec3<f32>, color: vec3<f32>, world: vec3<f32>
     if (globals.light_volume_slices > 0.0) {
       through = lightReaching(i, world - away * (first + near + 0.5 * slice));
     }
-    if (through > SPENT_LIGHT) {
+    if (passHas(FLAG_SCATTER_ALONG_RAY)) {
+      // The light has come the way the ray has, through the samples the ray took before this one.
+      through = seen;
+    } else if (through > SPENT_LIGHT) {
       // As many samples as it takes to have one every half a slice.
       let samples = clamp(u32(ceil(2.0 * near / slice)), 1u, NEAR_LIGHT_SAMPLES);
       let span = near / f32(samples);
@@ -910,9 +916,10 @@ fn scatter(volume_index: u32, lit: vec3<f32>, color: vec3<f32>, world: vec3<f32>
 }
 
 // What the lights make of a sample. `opacity` is the sample's own, which the volumetric model
-// weighs the surface model by.
+// weighs the surface model by, and `seen` is how much of the ray is left when it gets to the
+// sample.
 fn shade(volume_index: u32, color: vec3<f32>, tex_coord: vec3<f32>, gradient: vec3<f32>,
-         opacity: f32) -> vec3<f32> {
+         opacity: f32, seen: f32) -> vec3<f32> {
   let lit = shadeSurface(volume_index, color, tex_coord, gradient);
   if (!passHas(FLAG_SCATTERING)) {
     return lit;
@@ -927,7 +934,7 @@ fn shade(volume_index: u32, color: vec3<f32>, tex_coord: vec3<f32>, gradient: ve
   if (!volumeHas(params.flags, VOLUME_FLAG_NORMAL_FROM_OPACITY)) {
     slope *= params.scalar_range_scale[params.primary_component];
   }
-  return scatter(volume_index, lit, color, world, view, length(slope), opacity);
+  return scatter(volume_index, lit, color, world, view, length(slope), opacity, seen);
 }
 
 // The surface model, in which the gradient stands in for the normal of a surface.
@@ -1095,7 +1102,7 @@ fn findIsoInterval(value: f32) -> i32 {
 }
 
 // Colour of one volume at a normalized scalar, shaded if the property asks for it.
-fn classify(volume_index: u32, normalized: f32, tex_coord: vec3<f32>) -> vec4<f32> {
+fn classify(volume_index: u32, normalized: f32, tex_coord: vec3<f32>, seen: f32) -> vec4<f32> {
   let params = &volumes[volume_index];
   let component = params.primary_component;
   let value = clamp(normalized, 0.0, 1.0);
@@ -1108,7 +1115,7 @@ fn classify(volume_index: u32, normalized: f32, tex_coord: vec3<f32>) -> vec4<f3
     if (volumeHas(params.flags, VOLUME_FLAG_NORMAL_FROM_OPACITY)) {
       gradient = computeOpacityGradient(volume_index, tex_coord, brick, page);
     }
-    color = shade(volume_index, color, tex_coord, gradient, opacity);
+    color = shade(volume_index, color, tex_coord, gradient, opacity, seen);
   }
   return vec4<f32>(color, opacity);
 }
@@ -1275,7 +1282,7 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
       let params = &volumes[chosen];
       let scalar = sampleScalar(chosen, tex_coord);
       let normalized = normalizeComponent(chosen, params.primary_component, scalar);
-      let sample = classify(chosen, normalized, tex_coord);
+      let sample = classify(chosen, normalized, tex_coord, 1.0 - slice_alpha);
       let remaining = 1.0 - slice_alpha;
       slice_color += remaining * sample.a * sample.rgb;
       slice_alpha += remaining * sample.a;
@@ -1489,7 +1496,8 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
         }
         iso_interval[i] = interval;
         if (crossed) {
-          let sample = classify(i, normalizeComponent(i, primary, crossing), tex_coord);
+          let sample = classify(i, normalizeComponent(i, primary, crossing), tex_coord,
+            1.0 - state.alpha);
           let remaining = 1.0 - state.alpha;
           state.color += remaining * sample.a * sample.rgb;
           state.alpha += remaining * sample.a;
@@ -1666,7 +1674,7 @@ fn fragmentMain(@builtin(position) frag_coord: vec4<f32>) -> FragmentOutput {
 
       var sample_color = color;
       if (volumeHas(params.flags, VOLUME_FLAG_SHADE)) {
-        sample_color = shade(i, color, tex_coord, shading_gradient, opacity);
+        sample_color = shade(i, color, tex_coord, shading_gradient, opacity, 1.0 - state.alpha);
       }
 
       if (!seen_any) {
