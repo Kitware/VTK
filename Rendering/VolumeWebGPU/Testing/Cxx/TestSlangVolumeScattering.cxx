@@ -7,6 +7,11 @@
 
 #include "vtkWebGPUVolumeTestHelpers.h"
 
+#include "vtkCommand.h"
+#include "vtkPiecewiseFunction.h"
+#include "vtkTestErrorObserver.h"
+#include "vtkVolumeProperty.h"
+
 #include "vtkSlangShaderManager.h"
 #include "vtkTesting.h"
 #include "vtkUniforms.h"
@@ -31,6 +36,7 @@ public struct Shadows : IVolumeShaderHooks
     float ceiling;
     float thin;
     int   mark;
+    int   flat;
 
     public override bool clip(VolumeSample s)
     {
@@ -40,11 +46,33 @@ public struct Shadows : IVolumeShaderHooks
     {
         if (s.normalized > 0.3f)
             s.opacity *= thin;
+        // The march hands this a sample whose gradient it has not filled in yet.
+        if (flat == 1 && s.normalized > 0.3f && length(s.gradient) == 0.f)
+            s.opacity = 0.f;
     }
     public override void lit(inout VolumeSample s)
     {
         if (mark == 1)
             s.color = float3(0.f, 1.f, 0.f);
+    }
+};
+)";
+
+/// Types that do what only a fragment stage can: a light pass cannot be made of them.
+const char* const FragmentOnly = R"(
+module test_volume_fragment_only_hooks;
+import slangkit_volume;
+
+public struct FragmentOnly : IVolumeShaderHooks
+{
+    public override void opacity(inout VolumeSample s)
+    {
+        if (s.normalized > 2.f)
+            discard;
+    }
+    public override void lit(inout VolumeSample s)
+    {
+        s.color = float3(0.f, 1.f, 0.f);
     }
 };
 )";
@@ -107,6 +135,7 @@ int TestSlangVolumeScattering(int, char*[])
   values->SetUniformf("hooks.ceiling", 1.0e9f);
   values->SetUniformf("hooks.thin", 1.0f);
   values->SetUniformi("hooks.mark", 0);
+  values->SetUniformi("hooks.flat", 0);
   scene.ExpectShadow(Left, "types that change nothing");
   const auto hooked = vtkWebGPUVolumeTest::Capture(scene.Window);
   scene.Expect(vtkWebGPUVolumeTest::MeanDifference(plain, hooked) < 1.0,
@@ -135,6 +164,20 @@ int TestSlangVolumeScattering(int, char*[])
   values->SetUniformf("hooks.thin", 1.0f);
   scene.ExpectShadow(Left, "a ball that opacity() leaves alone again");
 
+  // opacity() is handed the same sample where a light goes as where a ray does: one whose
+  // gradient is not filled in yet, whether or not the volume has a use for the gradient. So what
+  // it makes of that gradient hides the ball from the light as it hides it from the camera.
+  vtkNew<vtkPiecewiseFunction> gradientOpacity;
+  gradientOpacity->AddPoint(0.0, 1.0);
+  gradientOpacity->AddPoint(255.0, 1.0);
+  scene.Volume->GetProperty()->SetGradientOpacity(gradientOpacity);
+  scene.Volume->GetProperty()->DisableGradientOpacityOff();
+  values->SetUniformi("hooks.flat", 1);
+  scene.ExpectNoShadow(Left, "a ball that opacity() hides by a gradient it is not handed");
+  values->SetUniformi("hooks.flat", 0);
+  scene.Volume->GetProperty()->DisableGradientOpacityOn();
+  scene.ExpectShadow(Left, "a ball that opacity() shows again");
+
   // lit() comes after the volumetric model, so the color it gives a sample is the one drawn, in
   // the shadow as out of it.
   values->SetUniformi("hooks.mark", 1);
@@ -157,6 +200,29 @@ int TestSlangVolumeScattering(int, char*[])
   scene.Expect(vtkWebGPUVolumeTest::MeanDifference(alongRay, lightVolume) < 2.0,
     "the light volume draws what following the ray does",
     vtkWebGPUVolumeTest::MeanDifference(alongRay, lightVolume));
+  scene.Mapper->SetGlobalIlluminationReach(1.0);
+  scene.Renderer->RemoveAllLights();
+  scene.Renderer->AddLight(scene.Light);
+
+  // Types that do what only a fragment stage can draw as they did before there was a light pass.
+  // No light pass can be made of them, so with the volumetric model they still draw, without it,
+  // and the coordinator says so once.
+  vtkNew<vtkTest::ErrorObserver> said;
+  coordinator->AddObserver(vtkCommand::ErrorEvent, said);
+  scene.Mapper->SetVolumetricScatteringBlending(0.0);
+  shader->SetSlangModule(FragmentOnly);
+  shader->SetSlangSpecialization("IVolumeShaderHooks", "FragmentOnly");
+  scene.Expect(Green(scene, Right), "types that discard draw", 1.0);
+  scene.Expect(!said->GetError(), "and nothing is said of them without the volumetric model", 0.0);
+  scene.Mapper->SetVolumetricScatteringBlending(2.0);
+  followed = coordinator->GetNumberOfLightPasses();
+  scene.Expect(
+    Green(scene, Right), "types that discard draw with the volumetric model asked for", 1.0);
+  scene.Expect(said->GetError(), "which the coordinator says it draws them without", 1.0);
+  said->Clear();
+  scene.Window->Render();
+  scene.Expect(!said->GetError() && coordinator->GetNumberOfLightPasses() == followed,
+    "once, and without a light pass", coordinator->GetNumberOfLightPasses() - followed);
 
   return scene.Result;
 }

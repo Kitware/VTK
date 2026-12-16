@@ -18,6 +18,8 @@
 #include "vtkWebGPUVolumeRayCastCoordinator.h"
 #include "vtkWebGPUVolumeRayCastMapper.h"
 
+#include <algorithm>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -27,6 +29,113 @@ using vtkWebGPUVolumeTest::ShadowScene;
 const double* const Ball = ShadowScene::Ball;
 const double* const Left = ShadowScene::Left;
 const double* const Right = ShadowScene::Right;
+}
+
+/// A volume of 64 voxels each way that holds \a value in the given block of them and nothing
+/// anywhere else.
+vtkSmartPointer<vtkImageData> Block(const int low[3], const int high[3], unsigned char value)
+{
+  vtkSmartPointer<vtkImageData> image = vtkSmartPointer<vtkImageData>::New();
+  image->SetDimensions(64, 64, 64);
+  image->AllocateScalars(VTK_UNSIGNED_CHAR, 1);
+  auto* scalars = vtkUnsignedCharArray::SafeDownCast(image->GetPointData()->GetScalars());
+  vtkIdType index = 0;
+  for (int z = 0; z < 64; ++z)
+  {
+    for (int y = 0; y < 64; ++y)
+    {
+      for (int x = 0; x < 64; ++x, ++index)
+      {
+        const bool inside =
+          x >= low[0] && x <= high[0] && y >= low[1] && y <= high[1] && z >= low[2] && z <= high[2];
+        scalars->SetValue(index, inside ? value : 0);
+      }
+    }
+  }
+  return image;
+}
+
+/// A light in among the volumes: a plate that is seen from above, a point light, and a block of
+/// something black and dense that is put where it should or should not shadow the plate.
+int TestLightAmongVolumes()
+{
+  ShadowScene scene;
+  const int plateLow[3] = { 2, 12, 2 };
+  const int plateHigh[3] = { 61, 14, 61 };
+  scene.Mapper->SetInputData(Block(plateLow, plateHigh, 60));
+  scene.Mapper->SetVolumetricScatteringBlending(2.0);
+  // Nothing of the background shows through, so that what is behind the plate changes nothing
+  // of what is drawn of it.
+  scene.Renderer->SetBackground(0.0, 0.0, 0.0);
+  scene.Light->SetPositional(true);
+  scene.Light->SetConeAngle(180.0);
+
+  vtkNew<vtkColorTransferFunction> black;
+  black->AddRGBPoint(0.0, 0.0, 0.0, 0.0);
+  black->AddRGBPoint(255.0, 0.0, 0.0, 0.0);
+  vtkNew<vtkPiecewiseFunction> dense;
+  dense->AddPoint(0.0, 0.0);
+  dense->AddPoint(100.0, 0.0);
+  dense->AddPoint(200.0, 0.9);
+  dense->AddPoint(255.0, 0.9);
+  vtkNew<vtkVolumeProperty> property;
+  property->SetColor(black);
+  property->SetScalarOpacity(dense);
+  property->SetScalarOpacityUnitDistance(1.0);
+  property->SetInterpolationTypeToLinear();
+  property->ShadeOff();
+  vtkNew<vtkGPUVolumeRayCastMapper> blockMapper;
+  blockMapper->UseJitteringOff();
+  vtkNew<vtkVolume> block;
+  block->SetMapper(blockMapper);
+  block->SetProperty(property);
+  scene.Renderer->AddVolume(block);
+
+  // The light is under the plate and the block is under the light. The light that reaches the
+  // plate has not been through the block, however close to the plate the light is: what is
+  // followed towards a light ends at the light. The samples are two apart here, so that what the
+  // march follows of the way to a sample would go on through the light.
+  const int underLow[3] = { 2, 2, 2 };
+  const int underHigh[3] = { 61, 8, 61 };
+  blockMapper->SetInputData(Block(underLow, underHigh, 255));
+  for (vtkGPUVolumeRayCastMapper* mapper : { scene.Mapper.Get(), blockMapper.Get() })
+  {
+    mapper->AutoAdjustSampleDistancesOff();
+    mapper->SetSampleDistance(2.0);
+  }
+  scene.Light->SetPosition(32.0, 10.5, 32.0);
+  scene.Light->SetFocalPoint(32.0, 14.0, 32.0);
+  const double middle[3] = { 32.0, 14.0, 32.0 };
+  const double over = scene.Brightness(middle);
+  block->VisibilityOff();
+  const double alone = scene.Brightness(middle);
+  block->VisibilityOn();
+  scene.Expect(alone > 20.0, "a light under the plate lights it", alone);
+  scene.Expect(over > 0.9 * alone && over < 1.1 * alone,
+    "what is on the other side of a light does not shadow", over / alone);
+  for (vtkGPUVolumeRayCastMapper* mapper : { scene.Mapper.Get(), blockMapper.Get() })
+  {
+    mapper->AutoAdjustSampleDistancesOn();
+  }
+
+  // The light is over the plate and under the middle of the volumes, which is the way its light
+  // volume looks: up, and not at the plate. A block between the light and the plate shadows the
+  // plate all the same, where the light that goes by the block does not reach.
+  const int betweenLow[3] = { 36, 20, 24 };
+  const int betweenHigh[3] = { 44, 22, 40 };
+  blockMapper->SetInputData(Block(betweenLow, betweenHigh, 255));
+  scene.Light->SetPosition(32.0, 28.0, 32.0);
+  scene.Light->SetFocalPoint(32.0, 14.0, 32.0);
+  const double shadowed[3] = { 48.0, 14.0, 32.0 };
+  const double clear[3] = { 16.0, 14.0, 32.0 };
+  scene.Window->Render();
+  const auto frame = vtkWebGPUVolumeTest::Capture(scene.Window);
+  const double dark = vtkWebGPUVolumeTest::BrightnessAt(frame, scene.Renderer, shadowed);
+  const double bright = vtkWebGPUVolumeTest::BrightnessAt(frame, scene.Renderer, clear);
+  scene.Expect(bright > 20.0, "a light over the plate lights it", bright);
+  scene.Expect(dark < ShadowScene::Dark * bright,
+    "a block shadows the plate where the light volume does not look", dark / bright);
+  return scene.Result;
 }
 
 int TestWebGPUVolumeScattering(int argc, char* argv[])
@@ -225,6 +334,108 @@ int TestWebGPUVolumeScattering(int argc, char* argv[])
   scene.ExpectNoShadow(Left, "a hidden ball");
   ball->VisibilityOn();
   scene.ExpectShadow(Left, "a ball that is shown again");
+
+  // The model and how far it reaches are each mapper's own to ask for, whichever of them the
+  // renderer comes to first. A volume casts a shadow whether or not it asks for the model.
+  const auto unequal = [&](const std::string& order)
+  {
+    ballMapper->SetVolumetricScatteringBlending(0.0);
+    scene.ExpectShadow(Left, order + ", a ball that does not scatter over a slab that does");
+    mapper->SetVolumetricScatteringBlending(0.0);
+    ballMapper->SetVolumetricScatteringBlending(2.0);
+    scene.ExpectNoShadow(Left, order + ", a ball that scatters over a slab that does not");
+    mapper->SetVolumetricScatteringBlending(2.0);
+    mapper->SetGlobalIlluminationReach(0.0);
+    scene.ExpectNoShadow(
+      Left, order + ", a slab that reaches one step under a ball that reaches far");
+    mapper->SetGlobalIlluminationReach(1.0);
+    ballMapper->SetGlobalIlluminationReach(0.0);
+    scene.ExpectShadow(
+      Left, order + ", a slab that reaches far under a ball that reaches one step");
+    ballMapper->SetGlobalIlluminationReach(1.0);
+  };
+  unequal("the slab first");
+  scene.Renderer->RemoveVolume(scene.Volume);
+  scene.Renderer->AddVolume(scene.Volume);
+  unequal("the ball first");
+
+  // What a volume makes of the light that reaches it casts no shadow, so it does not follow the
+  // lights again. What it lets through does.
+  scene.Window->Render();
+  const vtkTypeUInt64 cast = coordinator->GetNumberOfLightPasses();
+  property->SetScatteringAnisotropy(0.5);
+  scene.Window->Render();
+  property->SetDiffuse(0.8);
+  scene.Window->Render();
+  property->GetRGBTransferFunction()->AddRGBPoint(128.0, 0.8, 0.8, 0.8);
+  scene.Window->Render();
+  scene.Expect(coordinator->GetNumberOfLightPasses() == cast,
+    "how a volume scatters and what color it is do not follow the lights again",
+    coordinator->GetNumberOfLightPasses() - cast);
+  scene.Opacity->AddPoint(255.0, 0.35);
+  scene.Window->Render();
+  scene.Expect(coordinator->GetNumberOfLightPasses() == cast + 1,
+    "what a volume lets through follows the lights again, once",
+    coordinator->GetNumberOfLightPasses() - cast);
+  scene.SolidBall();
+  property->SetScatteringAnisotropy(0.0);
+  property->SetDiffuse(1.0);
+
+  // A ray starts at the near plane and the light of the camera at the camera. With the ball
+  // nearer than that plane the ray has not been through what the light has, so the light is
+  // followed through the light volume, and the ball that is not drawn shadows the slab under it
+  // as it does for a reach that stops just short.
+  scene.Renderer->RemoveAllLights();
+  vtkNew<vtkLight> ownLight;
+  ownLight->SetLightTypeToHeadlight();
+  scene.Renderer->AddLight(ownLight);
+  camera->SetClippingRange(230.0, 300.0);
+  const double under[3] = { 32.0, 14.0, 32.0 };
+  const auto shareUnder = [&]()
+  {
+    scene.Window->Render();
+    const auto frame = vtkWebGPUVolumeTest::Capture(scene.Window);
+    return vtkWebGPUVolumeTest::BrightnessAt(frame, scene.Renderer, under) /
+      std::max(vtkWebGPUVolumeTest::BrightnessAt(frame, scene.Renderer, Right), 1.0);
+  };
+  const vtkTypeUInt64 clipped = coordinator->GetNumberOfLightPasses();
+  const double allTheWay = shareUnder();
+  scene.Expect(coordinator->GetNumberOfLightPasses() == clipped + 1,
+    "a headlight whose light starts nearer than the rays do is followed through the light volume",
+    coordinator->GetNumberOfLightPasses() - clipped);
+  mapper->SetGlobalIlluminationReach(0.999);
+  ballMapper->SetGlobalIlluminationReach(0.999);
+  const double justShort = shareUnder();
+  mapper->SetGlobalIlluminationReach(1.0);
+  ballMapper->SetGlobalIlluminationReach(1.0);
+  scene.Expect(
+    allTheWay < ShadowScene::Dark, "a ball nearer than the near plane shadows the slab", allTheWay);
+  scene.Expect(std::abs(allTheWay - justShort) < 0.1,
+    "and as much as it does for a reach that stops just short", allTheWay - justShort);
+  scene.Renderer->ResetCameraClippingRange();
+
+  // The rays of a parallel projection all go one way, so how far off the camera is changes
+  // nothing of the angle that light is turned through to follow them.
+  camera->ParallelProjectionOn();
+  camera->SetParallelScale(40.0);
+  property->SetScatteringAnisotropy(-0.7);
+  const double farOff = scene.Brightness(Right);
+  camera->SetPosition(31.5, 80.0, 31.5);
+  scene.Renderer->ResetCameraClippingRange();
+  const double nearBy = scene.Brightness(Right);
+  scene.Expect(farOff > 20.0 && std::abs(nearBy / farOff - 1.0) < 0.05,
+    "a parallel projection scatters the same from any distance", nearBy / farOff);
+  camera->ParallelProjectionOff();
+  camera->SetPosition(31.5, 250.0, 31.5);
+  scene.Renderer->ResetCameraClippingRange();
+  property->SetScatteringAnisotropy(0.0);
+  scene.Renderer->RemoveAllLights();
+  scene.Renderer->AddLight(scene.Light);
+
+  if (TestLightAmongVolumes() != EXIT_SUCCESS)
+  {
+    scene.Result = EXIT_FAILURE;
+  }
 
   if (scene.Result != EXIT_SUCCESS)
   {
