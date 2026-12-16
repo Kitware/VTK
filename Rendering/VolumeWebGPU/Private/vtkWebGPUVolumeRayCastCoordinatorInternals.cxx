@@ -205,7 +205,7 @@ vtkMTimeType SlangBindingTime(vtkRenderer* renderer, vtkWebGPUShaderProperty* pr
 }
 
 /// The version of slangkit_volume that has what the ray caster uses.
-constexpr int SlangVolumeInterfaceVersion = 3;
+constexpr int SlangVolumeInterfaceVersion = 4;
 
 /// End the validation error scope that the caller pushed, and return what WebGPU found wrong
 /// with what was created inside it: nothing when it took everything. Slang accepts modules whose

@@ -126,9 +126,9 @@ watched: the program it compiled before is dropped and SlangKit reads the import
 Another property that selects the same keeps its own program.
 `VolumeSample::volume` is the index of the volume in the pass. A module or type that does not
 compile reports an error through that volume's mapper and the default types are used. A
-SlangKit whose `slangkit_volume` is older than `kVolumeInterfaceVersion` 3 has no
-`IVolumeShaderHooks`, or draws an isosurface across the samples that `clip()` rejects: the ray
-caster then fails to compile, the error says so, and the WGSL shaders draw the frame. A module
+SlangKit whose `slangkit_volume` is older than `kVolumeInterfaceVersion` 4 has no `scatter()`,
+no `IVolumeShaderHooks` at all, or draws an isosurface across the samples that `clip()` rejects:
+the ray caster then fails to compile, the error says so, and the WGSL shaders draw the frame. A module
 that Slang compiles into WGSL that WebGPU does not take, such as one that samples a texture with
 `Sample()` where only `SampleLevel()` is allowed, declares an integer texture, or has more
 textures than the adapter binds, is found when the bind group of its fields and its pipeline are
