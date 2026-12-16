@@ -106,7 +106,8 @@ struct LightVolume
     float    radial;
     float2   depth_range;
     float    slice_length;
-    float    padding;
+    // Not zero for a light in among the volumes, whose slab begins short of what it goes through.
+    float    among;
 };
 
 struct GlobalUniforms
@@ -755,11 +756,19 @@ float lightReaching(uint index, float3 world)
     uint width, height, depth;
     light_volume.GetDimensions(width, height, depth);
     float slices = globals.light_volume_slices;
-    float slice  = clamp(l.z * slices, 0.5f, slices - 0.5f);
-    float slab   = float(index / LIGHTS_PER_SLAB);
-    return light_volume
+    float at     = l.z * slices;
+    // Nearer the light than its slab begins. Nothing is there to stand in the way, unless the light
+    // is in among the volumes.
+    if (at <= 0.f && globals.light_volumes[index].among != 0.f)
+        return LIGHT_NOT_FOLLOWED;
+    float slice    = clamp(at, 0.5f, slices - 0.5f);
+    float slab     = float(index / LIGHTS_PER_SLAB);
+    float reaching = light_volume
         .SampleLevel(transfer_function_sampler, float3(uv, (slab * slices + slice) / float(depth)), 0.f)
         [index % LIGHTS_PER_SLAB];
+    // The first slice holds what gets to the middle of it, and all of the light gets to where the
+    // slab begins.
+    return lerp(1.f, reaching, clamp(2.f * at, 0.f, 1.f));
 }
 
 // The volumetric model, blended with the surface model's `lit` as vtkVolumeShaderComposer has it.

@@ -98,7 +98,9 @@ struct LightVolume {
   depth_range: vec2<f32>,
   // How much of the world one slice of the slab is, along the axis of the light.
   slice_length: f32,
-  padding: f32,
+  // Not zero when the slab begins short of what the light goes through, which is a light in among
+  // the volumes: that one is followed from just in front of it.
+  among: f32,
 }
 
 struct GlobalUniforms {
@@ -858,13 +860,23 @@ fn lightReaching(index: u32, world: vec3<f32>) -> f32 {
   if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0))) {
     return LIGHT_NOT_FOLLOWED;
   }
-  // Kept to the slab of the light, so that it is not filtered into the next one.
   let slices = globals.light_volume_slices;
-  let slice = clamp(l.z * slices, 0.5, slices - 0.5);
+  let at = l.z * slices;
+  // Nearer the light than its slab begins. Nothing is there to stand in the way, unless the light
+  // is in among the volumes.
+  if (at <= 0.0 && globals.light_volumes[index].among != 0.0) {
+    return LIGHT_NOT_FOLLOWED;
+  }
+  // Kept to the slab of the light, so that it is not filtered into the next one.
+  let slice = clamp(at, 0.5, slices - 0.5);
   let slab = f32(index / LIGHTS_PER_SLAB);
   let depth = f32(textureDimensions(light_volume).z);
-  return textureSampleLevel(light_volume, transfer_function_sampler,
+  let reaching = textureSampleLevel(light_volume, transfer_function_sampler,
     vec3<f32>(uv, (slab * slices + slice) / depth), 0.0)[index % LIGHTS_PER_SLAB];
+  // The first slice holds what gets to the middle of it, and all of the light gets to where the
+  // slab begins. Without this a face that the light meets first would be taken to stand behind
+  // half a slice of itself.
+  return mix(1.0, reaching, clamp(2.0 * at, 0.0, 1.0));
 }
 
 // The volumetric model: a sample is lit by what reaches it through the volumes, whichever way

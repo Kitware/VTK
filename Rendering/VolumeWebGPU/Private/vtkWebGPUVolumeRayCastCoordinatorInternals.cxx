@@ -332,7 +332,7 @@ struct LightVolumeData
   float Radial;
   float DepthRange[2];
   float SliceLength;
-  float Padding;
+  float Among;
 };
 static_assert(sizeof(LightVolumeData) == 160, "LightVolumeData must match the WGSL layout");
 
@@ -1120,6 +1120,7 @@ std::uint32_t SetLightVolumes(
     double nearest = 1.0;
     double farthest = 1.0;
     double length = 0.0;
+    bool among = false;
     if (!radial)
     {
       // A shear: the box between the planes that hold it, across the rays and along them.
@@ -1164,6 +1165,7 @@ std::uint32_t SetLightVolumes(
       // A light in among the volumes has some of them beside it and behind it. It is followed
       // from just in front of it, and no further off its axis than the widest angle.
       nearest = std::max(least, 0.01 * farthest);
+      among = least < nearest;
       double low[2] = { -LightVolumeWidest, -LightVolumeWidest };
       double high[2] = { LightVolumeWidest, LightVolumeWidest };
       if (least >= nearest)
@@ -1218,6 +1220,7 @@ std::uint32_t SetLightVolumes(
     volume.DepthRange[0] = static_cast<float>(nearest);
     volume.DepthRange[1] = static_cast<float>(farthest);
     volume.SliceLength = static_cast<float>(length / size);
+    volume.Among = among ? 1.0f : 0.0f;
   }
   return size;
 }
