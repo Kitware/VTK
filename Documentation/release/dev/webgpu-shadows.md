@@ -43,9 +43,10 @@ wide. `vtkLight::SetShadowAttenuation()` tells how much of the light a shadow re
   of these mappers, which can add shader code of their own, are drawn into the maps afterwards
   with the pipelines of the frame. Translucent actors add two more maps for each
   light: the depth of the nearest one, and the light that they let through.
-- `vtkWebGPURenderer::SetShadowMapResolution()` sets the size of the maps, 1024 texels by default.
-  A map covers every prop that casts shadows, so a larger scene needs larger maps for shadows that
-  are as sharp.
+- `vtkWebGPURenderer::SetShadowMapResolution()` sets the size of the maps, 1024 texels by default,
+  up to the largest texture of the device. A map covers every prop that casts shadows, so a larger
+  scene needs larger maps for shadows that are as sharp. The maps are released when shadows are
+  turned off.
 - Image based lighting is not shadowed.
 
 These cases are not supported yet:

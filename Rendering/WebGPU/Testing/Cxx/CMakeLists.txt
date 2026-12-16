@@ -35,6 +35,7 @@ vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   TestSelectorPropIds.cxx,NO_DATA,NO_VALID
   TestComputeAMR3DVolume.cxx
   TestSharedCompositeMapperSelection.cxx,NO_DATA,NO_VALID
+  TestShadowMapResources.cxx,NO_DATA,NO_SERDES,NO_VALID
   TestShadowMaps.cxx,NO_DATA,NO_VALID
   TestSharedMapperPipelines.cxx,NO_DATA,NO_VALID
   TestShaderCompilationMessages.cxx,NO_DATA,NO_VALID,WASM_ALLOW_ERROR_OUTPUT
@@ -138,6 +139,10 @@ if (NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten" AND TARGET VTK::RenderingOpenGL2
 endif ()
 
 vtk_test_cxx_executable(vtkRenderingWebGPUCxxTests tests)
+# Some tests include private headers of the module, which an installed VTK does not have.
+target_include_directories(vtkRenderingWebGPUCxxTests
+  PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 
 target_link_libraries(vtkRenderingWebGPUCxxTests
   PRIVATE

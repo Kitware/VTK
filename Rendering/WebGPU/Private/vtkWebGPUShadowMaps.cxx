@@ -849,10 +849,18 @@ bool vtkWebGPUShadowMaps::Allocate(vtkWebGPURenderer* renderer)
   {
     return false;
   }
-  // A renderer that draws no shadows needs no resources; the ones it has are kept for later.
+  // A renderer that draws no shadows in this frame needs no resources. While it uses shadows, it
+  // keeps the ones it has for the frames that draw them again; the maps of four lights at 2048
+  // texels take 64 MiB, three times as much while translucent props cast shadows. Once it stops
+  // using shadows, it releases them.
   if (!this->Active)
   {
     this->Lights.clear();
+    if (!renderer->GetUseShadows() && renderer->RequestedShadowMapResolution <= 0 &&
+      (this->Maps || this->Color || this->TranslucentMaps))
+    {
+      this->ReleaseGraphicsResources();
+    }
     return false;
   }
   bool changed = false;
@@ -961,7 +969,15 @@ bool vtkWebGPUShadowMaps::Allocate(vtkWebGPURenderer* renderer)
     const int requested = renderer->RequestedShadowMapResolution > 0
       ? renderer->RequestedShadowMapResolution
       : renderer->GetShadowMapResolution();
-    const auto resolution = static_cast<std::uint32_t>(std::clamp(requested, 1, 8192));
+    // The device may not have textures as large as the renderer allows.
+    WGPULimits limits = WGPU_LIMITS_INIT;
+    std::uint32_t largest = 8192;
+    if (wgpuDeviceGetLimits(configuration->GetDevice(), &limits) == WGPUStatus_Success)
+    {
+      largest = std::min(largest, limits.maxTextureDimension2D);
+    }
+    const auto resolution =
+      std::clamp(static_cast<std::uint32_t>(std::max(requested, 1)), 1u, largest);
     const bool resized = this->Resolution != resolution;
     if (!this->Maps || resized || this->Layers != layers || this->DepthFormat != depthFormat)
     {

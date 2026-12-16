@@ -158,6 +158,11 @@ public:
    * Set/Get the width and height, in texels, of the shadow map of each light that casts shadows
    * when UseShadows is on. A shadow map covers every prop that casts shadows, so a larger scene
    * needs a larger map for shadows that are as sharp. Default is 1024.
+   *
+   * Each light that casts shadows takes about resolution x resolution x 4 bytes, three times as
+   * much while translucent props cast shadows: 64 MiB for four lights at 2048, 1 GiB for four
+   * lights at 8192. The maps are kept while UseShadows is on and released when it is turned off.
+   * The resolution is clamped to the largest texture of the device.
    */
   vtkSetClampMacro(ShadowMapResolution, int, 1, 8192);
   vtkGetMacro(ShadowMapResolution, int);
