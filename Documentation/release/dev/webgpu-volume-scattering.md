@@ -40,14 +40,21 @@ Compared with the OpenGL mapper:
 - Shadow edges are as sharp as the light texture, which has one texel per voxel along the
   diagonal of the volumes up to a 64 MB budget (203 texels a side). Shadows of large volumes, and
   shadows cast far from a point light close to the volume, are softer than in OpenGL.
-- A positional light with a cone angle of 90 degrees or more is treated as a point light, as the
-  surface model treats it. The OpenGL volumetric model applies the spot exponent to it.
+- A positional light with a cone angle of more than 90 degrees is treated as a point light, as
+  the surface model treats it. The OpenGL volumetric model applies the spot exponent to it.
+- `VolumetricScatteringBlending` and `GlobalIlluminationReach` are read from each mapper in the
+  renderer. A volume whose mapper leaves the blending at 0 still casts shadows on the others.
+  The light texture is built for the largest reach, so a mapper with a shorter reach that still
+  extends past the near march gets the largest one.
 
 The Slang version of the ray caster implements the same model, and the `IVolumeShaderHooks` type
 a volume's `vtkWebGPUShaderProperty` selects shapes the shadows too: `clip()` and `opacity()` are
 called on every sample a light passes through, so samples they reject or make transparent cast no
 shadow, and `lit()` runs after the volumetric model. With a selected type the light texture is
-rebuilt every frame, since a hook may depend on the camera or on its own uniforms.
+rebuilt every frame, since a hook may depend on the camera or on its own uniforms. The light pass
+is compiled as a separate program, so a hook that is only valid in a fragment stage, for example
+one that uses `discard`, keeps drawing; such a volume is drawn without scattering and the
+coordinator reports it once.
 
 `vtkWebGPUVolumeRayCastCoordinator::GetNumberOfLightPasses()` reports how many times the light
 texture has been built.
