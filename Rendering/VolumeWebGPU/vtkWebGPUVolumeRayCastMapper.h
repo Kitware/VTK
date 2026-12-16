@@ -41,6 +41,7 @@
 #include "vtkGPUVolumeRayCastMapper.h"
 #include "vtkRenderingVolumeWebGPUModule.h" // for export macro
 #include "vtkWeakPointer.h"                 // for vtkWeakPointer
+#include "vtkWrappingHints.h"               // for VTK_MARSHALMANUAL
 
 #include <memory> // for std::unique_ptr
 
@@ -50,7 +51,7 @@ class vtkImageData;
 class vtkOverrideAttribute;
 class vtkVolumeProperty;
 
-class VTKRENDERINGVOLUMEWEBGPU_EXPORT vtkWebGPUVolumeRayCastMapper
+class VTKRENDERINGVOLUMEWEBGPU_EXPORT VTK_MARSHALMANUAL vtkWebGPUVolumeRayCastMapper
   : public vtkGPUVolumeRayCastMapper
 {
 public:

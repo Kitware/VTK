@@ -27,4 +27,5 @@ Rendering/Core/vtkDiscretizableColorTransferFunction.h
 Rendering/Core/vtkShaderProperty.h
 Rendering/Core/vtkTexture.h
 Rendering/Volume/vtkMultiVolume.h
+Rendering/VolumeWebGPU/vtkWebGPUVolumeRayCastMapper.h
 Rendering/Core/vtkLODProp3D.h
