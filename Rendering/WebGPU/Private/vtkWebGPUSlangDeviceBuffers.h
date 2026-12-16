@@ -47,13 +47,13 @@ public:
     std::vector<vtkWebGPU::BindGroupLayout> Layouts;
     struct Input
     {
-      enum RoleType
+      enum class RoleType
       {
         Output,  // the buffer computed
         Threads, // vtk_compute's thread count
         Buffer   // a buffer of the property, by name
       };
-      RoleType Role = Output;
+      RoleType Role = RoleType::Output;
       std::uint32_t Group = 0;
       std::uint32_t Index = 0;
       std::string Name;
@@ -64,6 +64,10 @@ public:
     std::vector<std::uint64_t> InputGenerations;
     /// The thread count of the last computation (-1: none yet).
     vtkIdType Threads = -1;
+    /// Whether the buffer must be computed again: set when what it is computed with
+    /// changes, cleared once a computation is submitted. An input that is missing then
+    /// returns before the computation, which keeps it set.
+    bool Stale = true;
     /// vtk_compute's buffer: the thread count and the threads per row.
     vtkWebGPU::Buffer ThreadsBuffer;
     /// What stops the entry point from compiling into a pipeline, until the module or the

@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Arrays bound to a Slang customization's StructuredBuffer parameters
 // (vtkWebGPUShaderProperty::SetSlangBuffer): float and unsigned int arrays are read by
-// the hooks, a modified array is uploaded again, and an array of another size replaces
-// the buffer.
+// the hooks, a modified array is uploaded again, an array of another size replaces the
+// buffer, and an implicit array is uploaded value by value.
 
 #include "vtkActor.h"
 #include "vtkCamera.h"
+#include "vtkCommand.h"
+#include "vtkConstantArray.h"
 #include "vtkFloatArray.h"
 #include "vtkNew.h"
 #include "vtkPlaneSource.h"
@@ -14,6 +16,7 @@
 #include "vtkRenderWindow.h"
 #include "vtkRenderer.h"
 #include "vtkSlangShaderManager.h"
+#include "vtkTestErrorObserver.h"
 #include "vtkTesting.h"
 #include "vtkTypeUInt32Array.h"
 #include "vtkUnsignedCharArray.h"
@@ -153,6 +156,26 @@ int TestSlangStorageBuffers(int, char*[])
   {
     return Fail("a replaced array of another size was not bound: left " +
       Text(Pixel(window, left, middle)) + ", right " + Text(Pixel(window, right, middle)));
+  }
+
+  // An array that does not keep its values in one block (here an implicit one) is copied
+  // value by value, without asking it for a pointer to them.
+  vtkNew<vtkConstantArray<float>> constant;
+  constant->ConstructBackend(0.5f);
+  constant->SetNumberOfValues(12);
+  vtkNew<vtkTest::ErrorObserver> observer;
+  constant->AddObserver(vtkCommand::WarningEvent, observer);
+  property->SetSlangBuffer("hooks.palette", constant);
+  window->Render();
+  if (observer->GetWarning())
+  {
+    return Fail("the implicit array warned: " + observer->GetWarningMessage());
+  }
+  if (!Is(Pixel(window, left, middle), 128, 128, 128) ||
+    !Is(Pixel(window, right, middle), 128, 128, 128))
+  {
+    return Fail("an implicit array was not uploaded: left " + Text(Pixel(window, left, middle)) +
+      ", right " + Text(Pixel(window, right, middle)) + " (expected grey)");
   }
   return EXIT_SUCCESS;
 }

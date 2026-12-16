@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // A storage buffer a compute entry point of the Slang module fills
 // (vtkWebGPUShaderProperty::SetSlangComputedBuffer) from an array's buffer, read by the
-// hooks: computed before the draw, and again when its input is modified.
+// hooks: computed before the draw, and again when its input is modified, when what it is
+// computed with changed while an input was missing, and when a search path is replaced.
 
 #include "vtkActor.h"
 #include "vtkCamera.h"
@@ -22,6 +23,8 @@
 
 #include <array>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 
@@ -51,6 +54,43 @@ void invert(uint3 id : SV_DispatchThreadID)
   for (uint k = 0; k < 3; ++k)
   {
     inverted[3 * c + k] = 1.f - source[3 * c + k];
+  }
+}
+
+public struct ComputedColors : IShaderHooks {
+  StructuredBuffer<float> inverted;
+  public override void color(inout FragmentContext f) {
+    uint c = f.cellId;
+    f.diffuseColor = float3(inverted[3 * c], inverted[3 * c + 1], inverted[3 * c + 2]);
+  }
+  public override void lit(inout FragmentContext f) {
+    f.color = float4(f.diffuseColor, 1.f);
+  }
+};
+)";
+
+// The same, `inverted` being gain() - `source`, gain() from a module of a search path.
+const char* GainModule = R"(
+module computed_gain_colors;
+import slangkit_hooks;
+import vtk_compute;
+import compute_gain;
+
+StructuredBuffer<float> source;
+RWStructuredBuffer<float> inverted;
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void invert(uint3 id : SV_DispatchThreadID)
+{
+  const uint c = vtkComputeThreadIndex(id);
+  if (c >= vtkComputeThreadCount())
+  {
+    return;
+  }
+  for (uint k = 0; k < 3; ++k)
+  {
+    inverted[3 * c + k] = gain() - source[3 * c + k];
   }
 }
 
@@ -182,6 +222,66 @@ int TestSlangComputedBuffers(int, char*[])
     return Fail("the buffer was not computed again after its input changed: left " +
       Text(Pixel(window, left, middle)));
   }
+
+  // A new size (a new buffer, of zeros) and one thread: the second cell is left black.
+  property->SetSlangComputedBuffer("hooks.inverted", "invert", 9, 1);
+  window->Render();
+  if (!Is(Pixel(window, left, middle), 0, 0, 255) || !Is(Pixel(window, right, middle), 0, 0, 0))
+  {
+    return Fail("a new size with one thread: left " + Text(Pixel(window, left, middle)) +
+      ", right " + Text(Pixel(window, right, middle)) + " (expected blue, black)");
+  }
+  // Two threads asked for while the input is missing: nothing is computed then, so it is
+  // once the input is back, although the input itself did not change.
+  property->SetSlangBuffer("hooks.source", nullptr);
+  property->SetSlangComputedBuffer("hooks.inverted", "invert", 9, 2);
+  window->Render();
+  if (!observer->GetWarning())
+  {
+    return Fail("a removed input was not reported");
+  }
+  observer->Clear();
+  property->SetSlangBuffer("hooks.source", source);
+  window->Render();
+  if (!Is(Pixel(window, left, middle), 0, 0, 255) || !Is(Pixel(window, right, middle), 255, 255, 0))
+  {
+    return Fail("the thread count changed while the input was missing is not computed once "
+                "it is back: left " +
+      Text(Pixel(window, left, middle)) + ", right " + Text(Pixel(window, right, middle)) +
+      " (expected blue, yellow)");
+  }
+
+  // One search path replaced by another, as many as before: the entry point is compiled
+  // against the new one. gain() is 1 in the first and 0.5 in the second.
+  const auto temp = std::filesystem::temp_directory_path() / "TestSlangComputedBuffers";
+  std::filesystem::remove_all(temp);
+  std::filesystem::create_directories(temp / "one");
+  std::filesystem::create_directories(temp / "half");
+  std::ofstream(temp / "one" / "compute_gain.slang")
+    << "module compute_gain;\npublic float gain() { return 1.f; }\n";
+  std::ofstream(temp / "half" / "compute_gain.slang")
+    << "module compute_gain;\npublic float gain() { return 0.5f; }\n";
+  property->SetSlangModule(GainModule);
+  property->AddSlangSearchPath((temp / "one").string().c_str());
+  property->SetSlangComputedBuffer("hooks.inverted", "invert", 6, 2);
+  window->Render();
+  if (!Is(Pixel(window, left, middle), 0, 0, 255) || !Is(Pixel(window, right, middle), 255, 255, 0))
+  {
+    return Fail("a gain of 1 from a search path: left " + Text(Pixel(window, left, middle)) +
+      ", right " + Text(Pixel(window, right, middle)) + " (expected blue, yellow)");
+  }
+  property->RemoveAllSlangSearchPaths();
+  property->AddSlangSearchPath((temp / "half").string().c_str());
+  window->Render();
+  if (!Is(Pixel(window, left, middle), 0, 0, 128) || !Is(Pixel(window, right, middle), 128, 128, 0))
+  {
+    return Fail("a replaced search path is not compiled against: left " +
+      Text(Pixel(window, left, middle)) + ", right " + Text(Pixel(window, right, middle)) +
+      " (expected half blue, half yellow)");
+  }
+  property->RemoveAllSlangSearchPaths();
+  property->SetSlangModule(Module);
+  std::filesystem::remove_all(temp);
 
   // Removed: the hooks' buffer is then an ordinary array again.
   property->SetSlangComputedBuffer("hooks.inverted", nullptr, 0, 0);

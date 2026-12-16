@@ -6,11 +6,14 @@
 #include "Private/vtkWebGPUBindGroupLayoutInternals.h"
 #include "Private/vtkWebGPUHelpersPrivate.h"
 #include "Private/vtkWebGPUShaderModuleInternals.h"
+#include "vtkArrayDispatch.h"
+#include "vtkDataArrayRange.h"
 #include "vtkStringFormatter.h"
 #include "vtkWebGPUConfiguration.h"
 #include "vtkWebGPUShaderProperty.h"
 
 #include <algorithm>
+#include <cstring>
 #include <functional>
 #include <set>
 
@@ -30,6 +33,67 @@ std::uint64_t BufferBytes(vtkDataArray* array)
     default:
       return 0;
   }
+}
+
+/// The values of an array that does not keep them in one block (an implicit or a struct of
+/// arrays), in its own 32-bit type, as a buffer takes them.
+struct CopyValues
+{
+  template <typename ArrayT>
+  void operator()(ArrayT* array, std::vector<std::uint32_t>& words)
+  {
+    using ValueT = vtk::GetAPIType<ArrayT>;
+    const auto values = vtk::DataArrayValueRange(array);
+    words.resize(values.size());
+    std::size_t i = 0;
+    for (const auto value : values)
+    {
+      const ValueT word = static_cast<ValueT>(value);
+      std::memcpy(&words[i++], &word, sizeof(word));
+    }
+  }
+};
+
+template <typename ValueT>
+void CopyComponents(vtkDataArray* array, std::vector<std::uint32_t>& words)
+{
+  const int components = std::max(array->GetNumberOfComponents(), 1);
+  words.resize(static_cast<std::size_t>(array->GetNumberOfValues()));
+  for (std::size_t i = 0; i < words.size(); ++i)
+  {
+    const ValueT word = static_cast<ValueT>(array->GetComponent(
+      static_cast<vtkIdType>(i) / components, static_cast<int>(i % components)));
+    std::memcpy(&words[i], &word, sizeof(word));
+  }
+}
+
+void Upload(vtkWebGPUConfiguration* configuration, WGPUBuffer buffer, vtkDataArray* array,
+  std::uint64_t bytes)
+{
+  if (array->HasStandardMemoryLayout())
+  {
+    configuration->WriteBuffer(buffer, 0, array->GetVoidPointer(0), bytes, "SlangBufferUpdate");
+    return;
+  }
+  std::vector<std::uint32_t> words;
+  using ValueTypes = vtkTypeList::Create<float, int, unsigned int>;
+  CopyValues copy;
+  if (!vtkArrayDispatch::DispatchByValueType<ValueTypes>::Execute(array, copy, words))
+  {
+    switch (array->GetDataType())
+    {
+      case VTK_FLOAT:
+        CopyComponents<float>(array, words);
+        break;
+      case VTK_INT:
+        CopyComponents<int>(array, words);
+        break;
+      default:
+        CopyComponents<unsigned int>(array, words);
+        break;
+    }
+  }
+  configuration->WriteBuffer(buffer, 0, words.data(), bytes, "SlangBufferUpdate");
 }
 
 /// A path's last part: "placed" of "hooks.placed".
@@ -123,8 +187,7 @@ const vtkWebGPUSlangDeviceBuffers::Entry* vtkWebGPUSlangDeviceBuffers::Acquire(
     }
     if (bytes && (entry.Source != array || array->GetMTime() > entry.Uploaded))
     {
-      configuration->WriteBuffer(
-        entry.Buffer.Get(), 0, array->GetVoidPointer(0), bytes, "SlangBufferUpdate");
+      Upload(configuration, entry.Buffer.Get(), array, bytes);
       entry.Uploaded = array->GetMTime();
       entry.Generation = this->NextGeneration++;
     }
@@ -165,10 +228,15 @@ bool vtkWebGPUSlangDeviceBuffers::Compute(vtkWebGPUConfiguration* configuration,
     return false;
   }
   const char* module = property->GetSlangModule();
-  const std::string key = entryPoint + '\n' +
-    vtk::to_string(std::hash<std::string>()(module ? module : "")) + '\n' +
-    vtk::to_string(property->GetNumberOfSlangSearchPaths());
-  const std::uint64_t size = std::max<std::uint64_t>(static_cast<std::uint64_t>(values) * 4, 4);
+  std::string key =
+    entryPoint + '\n' + vtk::to_string(std::hash<std::string>()(module ? module : ""));
+  for (int i = 0; i < property->GetNumberOfSlangSearchPaths(); ++i)
+  {
+    key += '\n';
+    key += property->GetNthSlangSearchPath(i);
+  }
+  const std::uint64_t size =
+    std::max<std::uint64_t>(static_cast<std::uint64_t>(std::max<vtkIdType>(values, 0)) * 4, 4);
   WGPUDevice device = configuration->GetDevice();
   bool again = false;
 
@@ -201,17 +269,18 @@ bool vtkWebGPUSlangDeviceBuffers::Compute(vtkWebGPUConfiguration* configuration,
       }
       Entry::Input input;
       input.Role = binding.Name == output
-        ? Entry::Input::Output
-        : (binding.Name == vtkWebGPUSlangInternals::ComputeThreadsBuffer ? Entry::Input::Threads
-                                                                         : Entry::Input::Buffer);
+        ? Entry::Input::RoleType::Output
+        : (binding.Name == vtkWebGPUSlangInternals::ComputeThreadsBuffer
+              ? Entry::Input::RoleType::Threads
+              : Entry::Input::RoleType::Buffer);
       input.Group = binding.Group;
       input.Index = binding.Index;
       input.Name = binding.Name;
       layoutEntries[binding.Group].push_back(
         vtkWebGPUBindGroupLayoutInternals::LayoutEntryInitializationHelper(binding.Index,
           WGPUShaderStage_Compute,
-          input.Role == Entry::Input::Output ? WGPUBufferBindingType_Storage
-                                             : WGPUBufferBindingType_ReadOnlyStorage));
+          input.Role == Entry::Input::RoleType::Output ? WGPUBufferBindingType_Storage
+                                                       : WGPUBufferBindingType_ReadOnlyStorage));
       entry.Inputs.push_back(std::move(input));
     }
     if (entry.Problem.empty())
@@ -268,7 +337,7 @@ bool vtkWebGPUSlangDeviceBuffers::Compute(vtkWebGPUConfiguration* configuration,
     again = true;
   }
   const bool countsThreads = std::any_of(entry.Inputs.begin(), entry.Inputs.end(),
-    [](const Entry::Input& input) { return input.Role == Entry::Input::Threads; });
+    [](const Entry::Input& input) { return input.Role == Entry::Input::RoleType::Threads; });
   if (countsThreads && (!entry.ThreadsBuffer || again))
   {
     if (!entry.ThreadsBuffer)
@@ -284,6 +353,11 @@ bool vtkWebGPUSlangDeviceBuffers::Compute(vtkWebGPUConfiguration* configuration,
       entry.ThreadsBuffer.Get(), 0, counts, sizeof(counts), "SlangComputeThreadsUpdate");
   }
 
+  if (again)
+  {
+    entry.Stale = true;
+  }
+
   // The inputs, found by name every time (a buffer set after a first try is found), and
   // uploaded or computed first.
   std::vector<std::string> paths;
@@ -291,12 +365,12 @@ bool vtkWebGPUSlangDeviceBuffers::Compute(vtkWebGPUConfiguration* configuration,
   std::vector<std::pair<WGPUBuffer, std::uint64_t>> bound;
   for (const auto& input : entry.Inputs)
   {
-    if (input.Role == Entry::Input::Output)
+    if (input.Role == Entry::Input::RoleType::Output)
     {
       bound.emplace_back(entry.Buffer.Get(), entry.SizeBytes);
       continue;
     }
-    if (input.Role == Entry::Input::Threads)
+    if (input.Role == Entry::Input::RoleType::Threads)
     {
       bound.emplace_back(entry.ThreadsBuffer.Get(), 2 * 4);
       continue;
@@ -317,7 +391,7 @@ bool vtkWebGPUSlangDeviceBuffers::Compute(vtkWebGPUConfiguration* configuration,
     generations.push_back(source->Generation);
     bound.emplace_back(source->Buffer.Get(), source->SizeBytes);
   }
-  if (!again && paths == entry.InputPaths && generations == entry.InputGenerations)
+  if (!entry.Stale && paths == entry.InputPaths && generations == entry.InputGenerations)
   {
     return true;
   }
@@ -362,6 +436,7 @@ bool vtkWebGPUSlangDeviceBuffers::Compute(vtkWebGPUConfiguration* configuration,
   vtkWebGPU::Queue queue = vtkWebGPU::Queue::Acquire(wgpuDeviceGetQueue(device));
   WGPUCommandBuffer raw = commands;
   wgpuQueueSubmit(queue, 1, &raw);
+  entry.Stale = false;
   entry.Generation = this->NextGeneration++;
   ++this->Computations;
   return true;
