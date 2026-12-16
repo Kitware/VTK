@@ -3,6 +3,7 @@
 #include "vtkDataArray.h"
 #include "vtkFieldData.h"
 #include "vtkGLTFReader.h"
+#include "vtkMemoryResourceStream.h"
 #include "vtkMultiBlockDataSet.h"
 #include "vtkNew.h"
 #include "vtkPolyData.h"
@@ -22,6 +23,45 @@
       return EXIT_FAILURE;                                                                         \
     }                                                                                              \
   } while (false)
+
+namespace
+{
+// Check each primitive at two time steps, with and without applying the node transform.
+int CheckAnimatedOutput(vtkGLTFReader* reader)
+{
+  reader->UpdateInformation();
+  CHECK(reader->GetNumberOfAnimations() == 1);
+  reader->EnableAnimation(0);
+
+  for (bool applyDeformations : { false, true })
+  {
+    reader->SetApplyDeformationsToGeometry(applyDeformations);
+    for (double time : { 0.0, 1.0 })
+    {
+      std::cout << "Apply deformations: " << applyDeformations << ", time: " << time << std::endl;
+      reader->UpdateTimeStep(time);
+      auto* node = vtkMultiBlockDataSet::SafeDownCast(reader->GetOutput()->GetBlock(0));
+      CHECK(node);
+      auto* mesh = vtkMultiBlockDataSet::SafeDownCast(node->GetBlock(0));
+      CHECK(mesh && mesh->GetNumberOfBlocks() == 2);
+      for (unsigned int primitive = 0; primitive < 2; ++primitive)
+      {
+        auto* data = vtkPolyData::SafeDownCast(mesh->GetBlock(primitive));
+        CHECK(data && data->GetNumberOfPoints() == 1);
+        double point[3];
+        data->GetPoint(0, point);
+        CHECK(point[0] == primitive + 1.0);
+        CHECK(point[1] == (applyDeformations ? time : 0.0));
+        // The y translation is element (1, 3) of the row-major matrix.
+        auto* transform = data->GetFieldData()->GetArray("globalTransform");
+        CHECK(transform && transform->GetNumberOfValues() == 16);
+        CHECK(transform->GetVariantValue(7).ToDouble() == time);
+      }
+    }
+  }
+  return EXIT_SUCCESS;
+}
+}
 
 // Check that every primitive of a mesh gets its own geometry and field data, both when the output
 // is first built and when it is updated for another time step.
@@ -74,35 +114,13 @@ int TestGLTFReaderMultiplePrimitives(int argc, char* argv[])
 
   vtkNew<vtkGLTFReader> reader;
   reader->SetFileName(fileName.c_str());
-  reader->UpdateInformation();
-  CHECK(reader->GetNumberOfAnimations() == 1);
-  reader->EnableAnimation(0);
+  CHECK(CheckAnimatedOutput(reader) == EXIT_SUCCESS);
 
-  for (bool applyDeformations : { false, true })
-  {
-    reader->SetApplyDeformationsToGeometry(applyDeformations);
-    for (double time : { 0.0, 1.0 })
-    {
-      std::cout << "Apply deformations: " << applyDeformations << ", time: " << time << std::endl;
-      reader->UpdateTimeStep(time);
-      auto* node = vtkMultiBlockDataSet::SafeDownCast(reader->GetOutput()->GetBlock(0));
-      CHECK(node);
-      auto* mesh = vtkMultiBlockDataSet::SafeDownCast(node->GetBlock(0));
-      CHECK(mesh && mesh->GetNumberOfBlocks() == 2);
-      for (unsigned int primitive = 0; primitive < 2; ++primitive)
-      {
-        auto* data = vtkPolyData::SafeDownCast(mesh->GetBlock(primitive));
-        CHECK(data && data->GetNumberOfPoints() == 1);
-        double point[3];
-        data->GetPoint(0, point);
-        CHECK(point[0] == primitive + 1.0);
-        CHECK(point[1] == (applyDeformations ? time : 0.0));
-        // The y translation is element (1, 3) of the row-major matrix.
-        auto* transform = data->GetFieldData()->GetArray("globalTransform");
-        CHECK(transform && transform->GetNumberOfValues() == 16);
-        CHECK(transform->GetVariantValue(7).ToDouble() == time);
-      }
-    }
-  }
+  // Reading from a stream must keep the enabled animation and the loaded model between updates.
+  vtkNew<vtkMemoryResourceStream> stream;
+  stream->SetBuffer(gltf.data(), gltf.size());
+  vtkNew<vtkGLTFReader> streamReader;
+  streamReader->SetStream(stream);
+  CHECK(CheckAnimatedOutput(streamReader) == EXIT_SUCCESS);
   return EXIT_SUCCESS;
 }
