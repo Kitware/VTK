@@ -765,11 +765,11 @@ float lightReaching(uint index, float3 world)
 
 // The volumetric model, blended with the surface model's `lit` as vtkVolumeShaderComposer has it.
 // `hooked` is the sample as the types of a shader property see it, whose scatter() has a say in
-// how much of each light the sample turns towards the eye.
-float3 scatter(VolumeSample hooked, float3 lit, float3 color, float3 world, float steepness, float opacity,
-               Ray ray)
+// how much of each light the sample turns towards the eye. The volume is not taken from it: the
+// types have had it to write to.
+float3 scatter(uint volume_index, VolumeSample hooked, float3 lit, float3 color, float3 world, float steepness,
+               float opacity, Ray ray)
 {
-    uint volume_index = hooked.volume;
     // Towards the eye, the way the ray came. A vector to the camera would turn with the sample
     // under a parallel projection, whose rays all go one way.
     float3 view      = -ray.direction;
@@ -873,10 +873,10 @@ float3 scatter(VolumeSample hooked, float3 lit, float3 color, float3 world, floa
 // What the lights make of a sample, which is `hooked` as the types of a shader property see it.
 // `opacity` is the sample's own, which the volumetric model weighs the surface model by, and `ray`
 // is what the march knows of the ray the sample is on.
-float3 shadeSample(VolumeSample hooked, float3 color, float3 tex_coord, float3 gradient, float opacity, Ray ray)
+float3 shadeSample(uint volume_index, VolumeSample hooked, float3 color, float3 tex_coord, float3 gradient,
+                   float opacity, Ray ray)
 {
-    uint   volume_index = hooked.volume;
-    float3 lit          = shadeSurface(volume_index, color, tex_coord, gradient);
+    float3 lit = shadeSurface(volume_index, color, tex_coord, gradient);
     // The volumetric model is each mapper's own to ask for.
     if (!passHas(FLAG_SCATTERING) || volumes.entries[volume_index].scattering_blend <= 0.f)
         return lit;
@@ -884,7 +884,7 @@ float3 shadeSample(VolumeSample hooked, float3 color, float3 tex_coord, float3 g
     float3 slope = gradient / volumes.entries[volume_index].spacing;
     if (!volumeHas(volumes.entries[volume_index].flags, VOLUME_FLAG_NORMAL_FROM_OPACITY))
         slope *= volumes.entries[volume_index].scalar_range_scale[volumes.entries[volume_index].primary_component];
-    return scatter(hooked, lit, color, world, length(slope), opacity, ray);
+    return scatter(volume_index, hooked, lit, color, world, length(slope), opacity, ray);
 }
 
 //------------------------------------------------------------------------------
@@ -973,7 +973,7 @@ float4 classify(VolumeSample s, float normalized, Ray ray)
         }
         hookBlock.hooks.color(s);
         if (shades)
-            s.color = shadeSample(s, s.color, s.texCoord, normal, opacity, ray);
+            s.color = shadeSample(volume_index, s, s.color, s.texCoord, normal, opacity, ray);
         hookBlock.hooks.lit(s);
     }
     return float4(s.color, opacity);
@@ -1704,7 +1704,7 @@ FragmentOutput fragmentMain(float4 frag_coord : SV_Position)
                 hooked.opacity    = opacity;
                 hookBlock.hooks.color(hooked);
                 if (volumeHas(flags, VOLUME_FLAG_SHADE))
-                    hooked.color = shadeSample(hooked, hooked.color, tex_coord, shading_gradient, opacity,
+                    hooked.color = shadeSample(i, hooked, hooked.color, tex_coord, shading_gradient, opacity,
                                                Ray(ray_direction, 1.f - state.alpha));
                 hookBlock.hooks.lit(hooked);
                 float3 sample_color = hooked.color;
