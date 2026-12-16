@@ -6,11 +6,13 @@
 #include "Private/vtkWebGPUHelpersPrivate.h"
 #include "vtkColorTransferFunction.h"
 #include "vtkCompositePolyDataMapper.h"
+#include "vtkDataArray.h"
 #include "vtkFloatArray.h"
 #include "vtkImageData.h"
 #include "vtkLookupTable.h"
 #include "vtkObjectFactory.h"
 #include "vtkPointData.h"
+#include "vtkPoints.h"
 #include "vtkPolyData.h"
 #include "vtkProperty.h"
 #include "vtkRenderer.h"
@@ -27,6 +29,8 @@
 
 #include <cstddef>
 #include <sstream>
+#include <utility>
+#include <vector>
 
 namespace
 {
@@ -46,6 +50,20 @@ private:
   T* Pointer = nullptr;
   T Value;
 };
+
+// The coordinate array of each mesh and its MTime.
+std::vector<std::pair<vtkDataArray*, vtkMTimeType>> GetPointsSources(
+  const std::vector<vtkPolyData*>& meshes)
+{
+  std::vector<std::pair<vtkDataArray*, vtkMTimeType>> sources;
+  sources.reserve(meshes.size());
+  for (auto* mesh : meshes)
+  {
+    auto* points = mesh->GetPoints() ? mesh->GetPoints()->GetData() : nullptr;
+    sources.emplace_back(points, points ? points->GetMTime() : 0);
+  }
+  return sources;
+}
 
 } // end anonymous namespace
 
@@ -170,7 +188,10 @@ void vtkWebGPUBatchedPolyDataMapper::RenderPiece(vtkRenderer* renderer, vtkActor
         [this](const auto& entry) {
           return entry.second->PolyData->GetPointData()->GetMTime() > this->ResourcesSyncTimeStamp;
         });
-      if (this->GetMTime() > this->ResourcesSyncTimeStamp || pointDataChanged ||
+      // Points can move, or be replaced by another array, without modifying the point data.
+      const auto points = ::GetPointsSources(this->GetVisibleMeshes());
+      const bool pointsChanged = points != this->SyncedPoints;
+      if (this->GetMTime() > this->ResourcesSyncTimeStamp || pointDataChanged || pointsChanged ||
         this->SyncedForPointSelection != this->SelectingPoints ||
         this->SyncedForTranslucentGeometry != translucent)
       {
@@ -178,6 +199,7 @@ void vtkWebGPUBatchedPolyDataMapper::RenderPiece(vtkRenderer* renderer, vtkActor
         // See the override methods - UpdateMeshGeometryBuffers and UpdateMeshTopologyBuffers
         this->Superclass::RenderPiece(renderer, actor);
         this->ResourcesSyncTimeStamp.Modified();
+        this->SyncedPoints = points;
         this->SyncedForPointSelection = this->SelectingPoints;
         this->SyncedForTranslucentGeometry = translucent;
       }
@@ -476,6 +498,12 @@ void vtkWebGPUBatchedPolyDataMapper::UpdateMeshGeometryBuffers(
 //------------------------------------------------------------------------------
 std::vector<vtkPolyData*> vtkWebGPUBatchedPolyDataMapper::GetBoundaryEdgeInputs()
 {
+  return this->GetVisibleMeshes();
+}
+
+//------------------------------------------------------------------------------
+std::vector<vtkPolyData*> vtkWebGPUBatchedPolyDataMapper::GetVisibleMeshes() const
+{
   std::vector<vtkPolyData*> meshes;
   for (const auto& entry : this->VTKPolyDataToBatchElement)
   {
@@ -494,17 +522,7 @@ void vtkWebGPUBatchedPolyDataMapper::UpdateMeshTopologyBuffers(
   vtkLogScopeFunction(TRACE);
   this->TopologyRepresentation = displayProperty->GetRepresentation();
   this->TopologyVertexVisibility = displayProperty->GetVertexVisibility() != 0;
-  const auto batchSize = this->VTKPolyDataToBatchElement.size();
-  std::vector<vtkPolyData*> meshes;
-  meshes.reserve(batchSize);
-  for (const auto& iter : this->VTKPolyDataToBatchElement)
-  {
-    if (!iter.second->Visibility)
-    {
-      continue;
-    }
-    meshes.emplace_back(iter.second->PolyData);
-  }
+  const auto meshes = this->GetVisibleMeshes();
   std::vector<std::pair<vtkTypeUInt32, vtkTypeUInt32>>*
     vertexOffsetsAndCounts[vtkWebGPUCellToPrimitiveConverter::NUM_TOPOLOGY_SOURCE_TYPES];
   std::array<WGPUBuffer*, vtkWebGPUCellToPrimitiveConverter::NUM_TOPOLOGY_SOURCE_TYPES>
@@ -1151,6 +1169,7 @@ bool vtkWebGPUBatchedPolyDataMapper::AllocateCompositeDataPropertyStorageBuffer(
     this->CompositeDataPropertyStorage.Size = bufferSize;
     this->CompositeDataPropertyStorage.BindingSize = static_cast<std::uint32_t>(bindingSize);
     this->ResourcesSyncTimeStamp = vtkTimeStamp();
+    this->SyncedPoints.clear();
     this->RebuildGraphicsPipelines = true;
   }
   return (this->CompositeDataPropertyStorage.Buffer != nullptr);
@@ -1202,6 +1221,7 @@ void vtkWebGPUBatchedPolyDataMapper::ReleaseGraphicsResources(vtkWindow* w)
 {
   this->CompositeDataPropertyStorage = {};
   this->ResourcesSyncTimeStamp = vtkTimeStamp();
+  this->SyncedPoints.clear();
   this->TopologyRepresentation = -1;
   this->MinStorageBufferOffsetAlignment = 0;
   this->Superclass::ReleaseGraphicsResources(w);

@@ -270,6 +270,9 @@ private:
 
   // Includes zero entries so removing an edge-flag attribute also rebuilds topology.
   std::vector<vtkMTimeType> EdgeFlagsBuildState[NUM_TOPOLOGY_SOURCE_TYPES];
+  // The number of points of each mesh of a batch, which sets the point offsets that the
+  // connectivity of the meshes after it includes.
+  std::vector<vtkIdType> NumberOfPointsBuildState[NUM_TOPOLOGY_SOURCE_TYPES];
 
   // Timestamps help reuse previous resources as much as possible.
   vtkTimeStamp TopologyBuildTimestamp[vtkWebGPUCellToPrimitiveConverter::NUM_TOPOLOGY_SOURCE_TYPES];

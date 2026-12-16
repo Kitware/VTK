@@ -249,6 +249,7 @@ void vtkWebGPUCellToPrimitiveConverter::ReleaseGraphicsResources(vtkWindow*)
     this->TopologyBuildTimestamp[i] = vtkTimeStamp();
     this->CellIdOffsets[i] = 0;
     this->CellIdOffsetsValid[i] = false;
+    this->NumberOfPointsBuildState[i].clear();
     this->ComputePipelines[i] = nullptr;
     this->ComputePasses[i] = nullptr;
   }
@@ -639,7 +640,8 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArraysToPrimitiveComputePipe
     edgeFlagsState.push_back(flags ? flags->GetMTime() : 0);
     hasEdgeFlags |= flags != nullptr;
   }
-  bool needToRebuild = edgeFlagsState != this->EdgeFlagsBuildState[idx];
+  bool needToRebuild = edgeFlagsState != this->EdgeFlagsBuildState[idx] ||
+    numberOfPoints != this->NumberOfPointsBuildState[idx];
   vtkIdType fixedCellSize = 0, lastHomogenousCellSize = 0;
   bool hasHomogeneousCellSize = true;
   vtkIdType totalNumberOfIndices = 0;
@@ -664,6 +666,7 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArraysToPrimitiveComputePipe
   }
   if (totalNumberOfCells == 0)
   {
+    this->NumberOfPointsBuildState[idx].clear();
     bool changed = false;
     for (auto& count : *vertexOffsetAndCounts)
     {
@@ -807,6 +810,7 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArraysToPrimitiveComputePipe
     if (numberOfPrimitives == 0)
     {
       this->EdgeFlagsBuildState[idx] = std::move(edgeFlagsState);
+      this->NumberOfPointsBuildState[idx] = numberOfPoints;
       this->UpdateCellToPrimitiveComputePipelineTimestamp(idx);
       return true;
     }
@@ -997,6 +1001,7 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArraysToPrimitiveComputePipe
   }
 
   this->EdgeFlagsBuildState[idx] = std::move(edgeFlagsState);
+  this->NumberOfPointsBuildState[idx] = numberOfPoints;
   // update build timestamp
   this->UpdateCellToPrimitiveComputePipelineTimestamp(idx);
 
