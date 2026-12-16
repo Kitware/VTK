@@ -894,6 +894,7 @@ void vtkWebGPUPolyDataMapper::SynchronizeActorPipelines(vtkRenderer* renderer, v
     std::copy(std::begin(this->PointSelectionDepthKeys), std::end(this->PointSelectionDepthKeys),
       state.PointSelectionDepthKeys.begin());
     state.LastPipelineGeneration = this->PipelineGeneration;
+    state.LastIndexedTriangles = this->IndexedTriangles;
   }
   state.SyncTime.Modified();
 }
@@ -1030,8 +1031,8 @@ bool vtkWebGPUPolyDataMapper::CacheActorRendererProperties(vtkActor* actor, vtkR
 }
 
 //------------------------------------------------------------------------------
-const std::string* vtkWebGPUPolyDataMapper::GetActorPipelineKeys(
-  vtkRenderer* renderer, vtkActor* actor, bool pointSelectionDepth) const
+const vtkWebGPUPolyDataMapper::ActorState* vtkWebGPUPolyDataMapper::GetCurrentActorState(
+  vtkRenderer* renderer, vtkActor* actor) const
 {
   // Another actor that synchronizes later in the same pass may add pipelines for its own
   // topology, which leaves the pipelines already built for this actor valid.
@@ -1040,10 +1041,28 @@ const std::string* vtkWebGPUPolyDataMapper::GetActorPipelineKeys(
   if (it != this->CachedActorRendererProperties.end() && wgpuRenderer &&
     it->second.SyncTime > wgpuRenderer->DeviceResourcesSyncTime)
   {
-    return pointSelectionDepth ? it->second.PointSelectionDepthKeys.data()
-                               : it->second.GraphicsPipelineKeys.data();
+    return &it->second;
+  }
+  return nullptr;
+}
+
+//------------------------------------------------------------------------------
+const std::string* vtkWebGPUPolyDataMapper::GetActorPipelineKeys(
+  vtkRenderer* renderer, vtkActor* actor, bool pointSelectionDepth) const
+{
+  if (const auto* state = this->GetCurrentActorState(renderer, actor))
+  {
+    return pointSelectionDepth ? state->PointSelectionDepthKeys.data()
+                               : state->GraphicsPipelineKeys.data();
   }
   return pointSelectionDepth ? this->PointSelectionDepthKeys : this->GraphicsPipelineKeys;
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUPolyDataMapper::GetActorIndexedTriangles(vtkRenderer* renderer, vtkActor* actor) const
+{
+  const auto* state = this->GetCurrentActorState(renderer, actor);
+  return state ? state->LastIndexedTriangles : this->IndexedTriangles;
 }
 
 //------------------------------------------------------------------------------
@@ -1390,6 +1409,8 @@ void vtkWebGPUPolyDataMapper::RecordDrawCommands(
   auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(renderer->GetRenderWindow());
   auto* wgpuPipelineCache = wgpuRenderWindow->GetWGPUPipelineCache();
 
+  // Draw indexed only with the triangle pipeline built for it, whatever the actor's state now.
+  const bool indexedTriangles = this->GetActorIndexedTriangles(renderer, actor);
   for (const auto& activePipeline : this->CollectActivePipelines(actor, representation))
   {
     const auto& pipelineKey = this->GetActorPipelineKeys(renderer, actor)[activePipeline.Type];
@@ -1414,8 +1435,19 @@ void vtkWebGPUPolyDataMapper::RecordDrawCommands(
       const auto args = activePipeline.DrawAsVertices
         ? this->GetDrawCallArgsForDrawingVertices(bindGroupType)
         : this->GetDrawCallArgs(activePipeline.Type, bindGroupType);
-      wgpuRenderPassEncoderDraw(
-        encoder, args.VertexCount, args.InstanceCount, args.VertexOffset, args.InstanceOffset);
+      if (!activePipeline.DrawAsVertices &&
+        activePipeline.Type == GFX_PIPELINE_TRIANGLES_HOMOGENEOUS_CELL_SIZE && indexedTriangles)
+      {
+        wgpuRenderPassEncoderSetIndexBuffer(
+          encoder, bgInfo.ConnectivityBuffer, WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
+        wgpuRenderPassEncoderDrawIndexed(
+          encoder, args.VertexCount, args.InstanceCount, args.VertexOffset, 0, args.InstanceOffset);
+      }
+      else
+      {
+        wgpuRenderPassEncoderDraw(
+          encoder, args.VertexCount, args.InstanceCount, args.VertexOffset, args.InstanceOffset);
+      }
     }
   }
 }
@@ -1441,6 +1473,8 @@ void vtkWebGPUPolyDataMapper::RecordDrawCommands(
   const int representation =
     this->SelectingPoints ? VTK_POINTS : actor->GetProperty()->GetRepresentation();
 
+  // Draw indexed only with the triangle pipeline built for it, whatever the actor's state now.
+  const bool indexedTriangles = this->GetActorIndexedTriangles(renderer, actor);
   for (const auto& activePipeline : this->CollectActivePipelines(actor, representation))
   {
     const auto& pipelineKey = this->GetActorPipelineKeys(renderer, actor)[activePipeline.Type];
@@ -1465,8 +1499,19 @@ void vtkWebGPUPolyDataMapper::RecordDrawCommands(
       const auto args = activePipeline.DrawAsVertices
         ? this->GetDrawCallArgsForDrawingVertices(bindGroupType)
         : this->GetDrawCallArgs(activePipeline.Type, bindGroupType);
-      wgpuRenderBundleEncoderDraw(
-        encoder, args.VertexCount, args.InstanceCount, args.VertexOffset, args.InstanceOffset);
+      if (!activePipeline.DrawAsVertices &&
+        activePipeline.Type == GFX_PIPELINE_TRIANGLES_HOMOGENEOUS_CELL_SIZE && indexedTriangles)
+      {
+        wgpuRenderBundleEncoderSetIndexBuffer(
+          encoder, bgInfo.ConnectivityBuffer, WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
+        wgpuRenderBundleEncoderDrawIndexed(
+          encoder, args.VertexCount, args.InstanceCount, args.VertexOffset, 0, args.InstanceOffset);
+      }
+      else
+      {
+        wgpuRenderBundleEncoderDraw(
+          encoder, args.VertexCount, args.InstanceCount, args.VertexOffset, args.InstanceOffset);
+      }
     }
   }
 }
@@ -1553,7 +1598,7 @@ std::vector<WGPUBindGroupLayoutEntry> vtkWebGPUPolyDataMapper::GetTopologyBindGr
     // cell_id_offset
     addBufferEntry({
       bindingId++,
-      WGPUShaderStage_Vertex,
+      WGPUShaderStage_Vertex | WGPUShaderStage_Fragment,
       WGPUBufferBindingType_Uniform,
     });
   }
@@ -2641,6 +2686,8 @@ void vtkWebGPUPolyDataMapper::SetupGraphicsPipelines(
     this->GraphicsPipelineKeys[i].clear();
     this->PointSelectionDepthKeys[i].clear();
   }
+  this->IndexedTriangles = this->UsesIndexedTriangles(
+    GFX_PIPELINE_TRIANGLES_HOMOGENEOUS_CELL_SIZE, wgpuRenderer, wgpuActor);
 
   vtkWebGPURenderPipelineDescriptorInternals descriptor;
   descriptor.vertex.buffers =
@@ -3677,9 +3724,13 @@ void vtkWebGPUPolyDataMapper::ReplaceShaderCustomBindings(
 
 //------------------------------------------------------------------------------
 void vtkWebGPUPolyDataMapper::ReplaceShaderTopologyBindings(GraphicsPipelineType pipelineType,
-  vtkWebGPURenderer* vtkNotUsed(wgpuRenderer), vtkWebGPUActor* vtkNotUsed(wgpuActor),
-  std::string& vss, std::string& vtkNotUsed(fss))
+  vtkWebGPURenderer* wgpuRenderer, vtkWebGPUActor* wgpuActor, std::string& vss, std::string& fss)
 {
+  if (this->UsesIndexedTriangles(pipelineType, wgpuRenderer, wgpuActor))
+  {
+    vtkWebGPURenderPipelineCache::Substitute(fss, "//VTK::Topology::Bindings",
+      "@group(3) @binding(1) var<uniform> cell_id_offset: u32;", true);
+  }
   switch (pipelineType)
   {
     case GFX_PIPELINE_POINTS:
@@ -3964,8 +4015,7 @@ void vtkWebGPUPolyDataMapper::ReplaceVertexShaderCellId(GraphicsPipelineType pip
 
 //------------------------------------------------------------------------------
 void vtkWebGPUPolyDataMapper::ReplaceVertexShaderPosition(GraphicsPipelineType pipelineType,
-  vtkWebGPURenderer* vtkNotUsed(wgpuRenderer), vtkWebGPUActor* vtkNotUsed(wgpuActor),
-  std::string& vss)
+  vtkWebGPURenderer* wgpuRenderer, vtkWebGPUActor* wgpuActor, std::string& vss)
 {
   switch (pipelineType)
   {
@@ -4293,6 +4343,11 @@ void vtkWebGPUPolyDataMapper::ReplaceVertexShaderPosition(GraphicsPipelineType p
     case GFX_PIPELINE_NB_TYPES:
       break;
   }
+  if (this->UsesIndexedTriangles(pipelineType, wgpuRenderer, wgpuActor))
+  {
+    vtkWebGPURenderPipelineCache::Substitute(vss, "let point_id = connectivity[pull_vertex_id];",
+      "let point_id = vertex.vertex_id;", true);
+  }
 }
 
 void vtkWebGPUPolyDataMapper::ReplaceVertexShaderClippingPlanes(
@@ -4612,6 +4667,34 @@ bool vtkWebGPUPolyDataMapper::IsSelectingPoints(vtkWebGPURenderer* wgpuRenderer)
 }
 
 //------------------------------------------------------------------------------
+bool vtkWebGPUPolyDataMapper::UsesIndexedTriangles(
+  GraphicsPipelineType pipelineType, vtkWebGPURenderer* wgpuRenderer, vtkWebGPUActor* wgpuActor)
+{
+  if (pipelineType != GFX_PIPELINE_TRIANGLES_HOMOGENEOUS_CELL_SIZE ||
+    this->BuildingPointSelectionDepthPass || this->SelectingPoints ||
+    !this->HasPointAttributes[POINT_NORMALS] || this->HasCellAttributes[CELL_NORMALS] ||
+    this->HasCellAttributes[CELL_COLORS] || this->GetNumberOfClippingPlanes() != 0 ||
+    wgpuRenderer == nullptr || wgpuActor == nullptr || wgpuRenderer->GetSelector() != nullptr)
+  {
+    return false;
+  }
+  auto* property = wgpuActor->GetProperty();
+  if (property->GetRepresentation() != VTK_SURFACE || property->GetEdgeVisibility() ||
+    property->GetVertexVisibility() || wgpuActor->HasTranslucentPolygonalGeometry())
+  {
+    return false;
+  }
+  // The Slang shaders pull every vertex through the connectivity buffer.
+  if (vtkWebGPUSlangInternals::IsRequested(wgpuActor->GetShaderProperty()))
+  {
+    return false;
+  }
+  auto* window = vtkWebGPURenderWindow::SafeDownCast(wgpuRenderer->GetRenderWindow());
+  return window != nullptr && window->GetDevice() != nullptr &&
+    wgpuDeviceHasFeature(window->GetDevice(), WGPUFeatureName_PrimitiveIndex);
+}
+
+//------------------------------------------------------------------------------
 bool vtkWebGPUPolyDataMapper::UsesFragmentDepth(
   GraphicsPipelineType pipelineType, vtkWebGPURenderer* wgpuRenderer, vtkWebGPUActor* wgpuActor)
 {
@@ -4674,15 +4757,21 @@ void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderMainStart(GraphicsPipelineTyp
     this->UsesFragmentDepth(pipelineType, wgpuRenderer, wgpuActor)
     ? "\n  output.frag_depth = vertex.position.z;"
     : "";
+  const bool indexedTriangles = this->UsesIndexedTriangles(pipelineType, wgpuRenderer, wgpuActor);
+  const std::string primitiveIndexInput =
+    indexedTriangles ? "  @builtin(primitive_index) primitive_id: u32,\n" : "";
+  if (indexedTriangles)
+  {
+    fss.insert(0, "enable primitive_index;\n");
+  }
   const std::string basicCode = R"(@fragment
 fn fragmentMain(
   vertex: VertexOutput) -> FragmentOutput {
   var output: FragmentOutput;)" +
     depthInitialization + R"(
   var color_options = actor.color_options;)";
-  const std::string frontFacingCode = R"(@fragment
-fn fragmentMain(
-  @builtin(front_facing) is_front_facing: bool,
+  const std::string frontFacingCode = "@fragment\nfn fragmentMain(\n" + primitiveIndexInput +
+    R"(  @builtin(front_facing) is_front_facing: bool,
   vertex: VertexOutput) -> FragmentOutput {
   var output: FragmentOutput;)" +
     depthInitialization + R"(
@@ -5241,9 +5330,8 @@ else
 }
 
 //------------------------------------------------------------------------------
-void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderPicking(
-  GraphicsPipelineType vtkNotUsed(pipelineType), vtkWebGPURenderer* wgpuRenderer,
-  vtkWebGPUActor* vtkNotUsed(wgpuActor), std::string& fss)
+void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderPicking(GraphicsPipelineType pipelineType,
+  vtkWebGPURenderer* wgpuRenderer, vtkWebGPUActor* wgpuActor, std::string& fss)
 {
   if (this->BuildingPointSelectionDepthPass)
   {
@@ -5256,8 +5344,12 @@ void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderPicking(
   }
   const std::string attributeId =
     vtkWebGPUPolyDataMapper::IsSelectingPoints(wgpuRenderer) ? "point_id" : "cell_id";
+  const std::string attributeExpression =
+    this->UsesIndexedTriangles(pipelineType, wgpuRenderer, wgpuActor)
+    ? "primitive_id + cell_id_offset"
+    : "vertex." + attributeId;
   vtkWebGPURenderPipelineCache::Substitute(fss, "//VTK::Picking::Impl",
-    "\n    output.ids.x = vertex." + attributeId +
+    "\n    output.ids.x = " + attributeExpression +
       R"( + 1;
     output.ids.y = vertex.prop_id + 1;
     output.ids.z = vertex.composite_id + 1;
@@ -5464,7 +5556,10 @@ bool vtkWebGPUPolyDataMapper::GetNeedToRebuildGraphicsPipelines(vtkActor* actor,
   {
     return true;
   }
-  if (it->second.LastPipelineGeneration != this->PipelineGeneration)
+  if (it->second.LastPipelineGeneration != this->PipelineGeneration ||
+    it->second.LastIndexedTriangles !=
+      this->UsesIndexedTriangles(GFX_PIPELINE_TRIANGLES_HOMOGENEOUS_CELL_SIZE,
+        vtkWebGPURenderer::SafeDownCast(renderer), vtkWebGPUActor::SafeDownCast(actor)))
   {
     return true;
   }

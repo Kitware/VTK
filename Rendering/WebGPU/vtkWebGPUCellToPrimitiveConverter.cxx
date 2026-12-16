@@ -1097,9 +1097,13 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArrayToPrimitiveComputePipel
 
     auto label = std::string("Connectivity-") + primitiveTypeAsString + "@" +
       cellArray->GetObjectDescription();
-    *connectivityBuffer =
-      wgpuConfiguration->CreateBuffer(ids->GetDataSize() * ids->GetDataTypeSize(),
-        WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst, false, label.c_str());
+    WGPUBufferUsage usage = WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst;
+    if (idx == TOPOLOGY_SOURCE_POLYGONS)
+    {
+      usage |= WGPUBufferUsage_Index;
+    }
+    *connectivityBuffer = wgpuConfiguration->CreateBuffer(
+      ids->GetDataSize() * ids->GetDataTypeSize(), usage, false, label.c_str());
 
     label = std::string("CellIdOffsetUniform-") + primitiveTypeAsString + "@" +
       cellArray->GetObjectDescription();
