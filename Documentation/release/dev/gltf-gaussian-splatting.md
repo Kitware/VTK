@@ -13,6 +13,14 @@ The original glTF coefficient arrays remain available in point data.
 The SH array selectors are available on `vtkPointGaussianMapper`, allowing
 importers to configure these colors without depending on the OpenGL backend.
 
+`vtkGLTFReader` provides the same arrays, ready to use with `vtkPointGaussianMapper`.
+The base colors are the active scalars, named `color`. If the file also has a
+`COLOR_0` attribute, it is kept as a separate array.
+By default, the reader applies node transforms to the points but not to the splat
+rotations, scales, and SH coefficients. To render splats correctly, turn
+`ApplyDeformationsToGeometry` off and use the `globalTransform` field data array as
+the user matrix of the actor.
+
 A rendering test imports `hornedlizard_small_d3.glb`, converted from the SPZ
 sample with splat-transform, and verifies that each higher SH degree affects
 the rendered colors.
