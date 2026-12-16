@@ -3,12 +3,12 @@
 #include "Private/vtkWebGPUVolumeRayCastCoordinatorInternals.h"
 
 #include "Private/vtkWebGPUHelpersPrivate.h"
+#include "Private/vtkWebGPUSlangInternals.h"
 #include "Private/vtkWebGPUVolumeOpacityExtremes.h"
 
 #include "vtkWebGPUVolumeRayCastMapper.h"
 
 #include "vtkBoundingBox.h"
-#include "vtkCallbackCommand.h"
 #include "vtkCamera.h"
 #include "vtkContourValues.h"
 #include "vtkImageData.h"
@@ -40,7 +40,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
-#include <mutex>
 #include <utility>
 
 VTK_ABI_NAMESPACE_BEGIN
@@ -94,53 +93,21 @@ void vtkWebGPUVolumeReplace(
   }
 }
 
-/// A volume program compiled from Slang, once per source and set of defines. A failed compile
-/// leaves the WGSL empty and keeps the diagnostics.
-struct SlangVolumeProgram
+/// The two volume shaders as vtkWebGPUSlangInternals compiles them.
+const vtkWebGPUSlangInternals::Program& SlangCellClassificationSource()
 {
-  std::string WGSL;
-  std::string Error;
-};
+  static const vtkWebGPUSlangInternals::Program program{
+    reinterpret_cast<const char*>(vtkVolumeCellClassificationSlang), { "classify" }
+  };
+  return program;
+}
 
-/// Returns a pointer, never null: a reference returned from a call that takes a temporary list
-/// of entry points reads to GCC as one that may dangle.
-const SlangVolumeProgram* GetSlangVolumeProgram(const char* label, const char* source,
-  const std::vector<std::string>& entryPoints, bool renderToImage)
+const vtkWebGPUSlangInternals::Program& SlangRayCastSource()
 {
-  static std::mutex mutex;
-  static std::map<std::pair<std::string, bool>, SlangVolumeProgram> programs;
-  std::lock_guard<std::mutex> lock(mutex);
-  auto found = programs.find({ label, renderToImage });
-  if (found == programs.end())
-  {
-    // Failures are reported once by the coordinator that asked, not by the manager.
-    static vtkNew<vtkSlangShaderManager> manager;
-    static const bool quiet = []()
-    {
-      vtkNew<vtkCallbackCommand> ignore;
-      manager->AddObserver(vtkCommand::ErrorEvent, ignore);
-      if (const char* directory = std::getenv("VTK_SLANG_CACHE_DIR"))
-      {
-        manager->SetCacheDirectory(directory);
-      }
-      return true;
-    }();
-    (void)quiet;
-    vtkSlangShaderManager::StringPairs defines;
-    if (renderToImage)
-    {
-      defines.emplace_back("VTK_RENDER_TO_IMAGE", "1");
-    }
-    SlangVolumeProgram program;
-    program.WGSL = manager->CompileSourceToWGSL(source, entryPoints, defines, {}, {}, {}, label);
-    if (program.WGSL.empty())
-    {
-      program.Error = "the Slang shaders failed to compile:\n" + manager->GetLastDiagnostics();
-    }
-    found =
-      programs.emplace(std::make_pair(std::string(label), renderToImage), std::move(program)).first;
-  }
-  return &found->second;
+  static const vtkWebGPUSlangInternals::Program program{
+    reinterpret_cast<const char*>(vtkVolumeRayCastSlang), { "vertexMain", "fragmentMain" }
+  };
+  return program;
 }
 
 /// A pipeline constant, named for the WGSL shaders and by its id for the Slang ones, whose
@@ -1554,19 +1521,13 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::ClassifyCells(
     bool slangSource = false;
     if (useSlang)
     {
-      const SlangVolumeProgram& program = *GetSlangVolumeProgram("VolumeCellClassification",
-        reinterpret_cast<const char*>(vtkVolumeCellClassificationSlang), { "classify" }, false);
-      if (!program.WGSL.empty())
+      // Null when the compile fails, which this reports once.
+      if (const char* compiled =
+            vtkWebGPUSlangInternals::GetPassSource(this->Self, SlangCellClassificationSource(), {},
+              nullptr, true, this->SlangError, "VolumeCellClassification"))
       {
-        source = program.WGSL;
+        source = compiled;
         slangSource = true;
-        this->SlangError.clear();
-      }
-      else if (program.Error != this->SlangError)
-      {
-        vtkErrorWithObjectMacro(this->Self, << "Slang shading for VolumeCellClassification: "
-                                            << program.Error << "; using the WGSL shaders.");
-        this->SlangError = program.Error;
       }
     }
     WGPUShaderSourceWGSL wgsl = WGPU_SHADER_SOURCE_WGSL_INIT;
@@ -2715,20 +2676,17 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::EnsurePipeline(vtkWebGPURe
   bool slangSource = false;
   if (useSlang)
   {
-    const SlangVolumeProgram& program =
-      *GetSlangVolumeProgram("VolumeRayCast", reinterpret_cast<const char*>(vtkVolumeRayCastSlang),
-        { "vertexMain", "fragmentMain" }, this->RenderToImage);
-    if (!program.WGSL.empty())
+    vtkSlangShaderManager::StringPairs defines;
+    if (this->RenderToImage)
     {
-      source = program.WGSL;
-      slangSource = true;
-      this->SlangError.clear();
+      defines.emplace_back("VTK_RENDER_TO_IMAGE", "1");
     }
-    else if (program.Error != this->SlangError)
+    // Null when the compile fails, which this reports once.
+    if (const char* compiled = vtkWebGPUSlangInternals::GetPassSource(this->Self,
+          SlangRayCastSource(), defines, nullptr, true, this->SlangError, "VolumeRayCast"))
     {
-      vtkErrorWithObjectMacro(this->Self,
-        << "Slang shading for VolumeRayCast: " << program.Error << "; using the WGSL shaders.");
-      this->SlangError = program.Error;
+      source = compiled;
+      slangSource = true;
     }
   }
 
