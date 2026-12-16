@@ -1998,6 +1998,10 @@ void lightMain(uint3 id : SV_DispatchThreadID)
 
     // How many slices of each ray the reach is.
     float4 window = float4(0.f);
+    // The slice the reach begins in, counted from the slice a ray is at, and how far into it,
+    // worked out once so that no slice is stepped over by rounding.
+    int4   leaves = int4(0);
+    float4 partly = float4(0.f);
     for (uint channel = 0u; channel < LIGHTS_PER_SLAB; channel++)
     {
         uint light = first_light + channel;
@@ -2007,6 +2011,9 @@ void lightMain(uint3 id : SV_DispatchThreadID)
             float ray       = distance(lightVolumePoint(light, uv, 0.f), lightVolumePoint(light, uv, 1.f));
             float near      = min(nearLight(light), globals.scattering_reach);
             window[channel] = (globals.scattering_reach - near) * float(slices) / max(ray, 1.0e-12f);
+            float begins    = max(0.5f - window[channel], -float(slices) - 1.f);
+            leaves[channel] = int(floor(begins));
+            partly[channel] = begins - floor(begins);
         }
     }
 
@@ -2027,13 +2034,13 @@ void lightMain(uint3 id : SV_DispatchThreadID)
             if (window[channel] < float(slices) || ahead[channel] < SPENT_OPTICAL_DEPTH)
                 within = sliceDepth(light, uv, float(slice));
             // A slice holds what gets through to its middle from as far back as the reach.
-            float before = 0.f;
-            float begins = float(slice) + 0.5f - window[channel];
+            float before  = 0.f;
+            int   leaving = int(slice) + leaves[channel];
             // From the very start of the ray on, so that the first slice is left behind as well.
-            if (begins >= 0.f)
+            if (leaving >= 0)
             {
-                float left = sliceDepth(light, uv, floor(begins));
-                before     = behind[channel] + frac(begins) * left;
+                float left = sliceDepth(light, uv, float(leaving));
+                before     = behind[channel] + partly[channel] * left;
                 behind[channel] += left;
             }
             stored[channel] = exp(-max(ahead[channel] + 0.5f * within - before, 0.f));

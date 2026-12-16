@@ -1979,12 +1979,20 @@ fn lightMain(@builtin(global_invocation_id) id: vec3<u32>) {
 
   // How many slices of each ray the reach is, less the last of it that the march follows itself.
   var window = vec4<f32>(0.0);
+  // The slice the reach begins in, counted from the slice a ray is at, and how far into it. They
+  // are worked out once: a sum that is rounded again for every slice may step over a whole number
+  // and leave a slice out of what is left behind for good.
+  var leaves = vec4<i32>(0);
+  var partly = vec4<f32>(0.0);
   for (var channel = 0u; channel < LIGHTS_PER_SLAB; channel++) {
     let light = first_light + channel;
     if (light < globals.num_lights) {
       let ray = distance(lightVolumePoint(light, uv, 0.0), lightVolumePoint(light, uv, 1.0));
       let near = min(nearLight(light), globals.scattering_reach);
       window[channel] = (globals.scattering_reach - near) * f32(slices) / max(ray, 1.0e-12);
+      let begins = max(0.5 - window[channel], -f32(slices) - 1.0);
+      leaves[channel] = i32(floor(begins));
+      partly[channel] = begins - floor(begins);
     }
   }
 
@@ -2008,11 +2016,11 @@ fn lightMain(@builtin(global_invocation_id) id: vec3<u32>) {
       // part of the way through a slice the ray left earlier, which is gone through again to find
       // out how much of it to leave out.
       var before = 0.0;
-      let begins = f32(slice) + 0.5 - window[channel];
+      let leaving = i32(slice) + leaves[channel];
       // From the very start of the ray on, so that the first slice is left behind as well.
-      if (begins >= 0.0) {
-        let left = sliceDepth(light, uv, floor(begins));
-        before = behind[channel] + fract(begins) * left;
+      if (leaving >= 0) {
+        let left = sliceDepth(light, uv, f32(leaving));
+        before = behind[channel] + partly[channel] * left;
         behind[channel] += left;
       }
       stored[channel] = exp(-max(ahead[channel] + 0.5 * within - before, 0.0));
