@@ -1504,6 +1504,103 @@ int vtkColorTransferFunction::SetNodeValue(int index, double val[6])
 }
 
 //------------------------------------------------------------------------------
+std::vector<double> vtkColorTransferFunction::GetNodeValues() const
+{
+  std::vector<double> values;
+  values.reserve(this->Internal->Nodes.size() * 6);
+  for (const vtkCTFNode* node : this->Internal->Nodes)
+  {
+    values.insert(
+      values.end(), { node->X, node->R, node->G, node->B, node->Midpoint, node->Sharpness });
+  }
+  return values;
+}
+
+//------------------------------------------------------------------------------
+void vtkColorTransferFunction::SetNodeValues(const std::vector<double>& values)
+{
+  if (values.size() % 6 != 0)
+  {
+    vtkErrorMacro("The number of node values, "
+      << values.size()
+      << ", is not a multiple of 6. Expected x, r, g, b, midpoint, sharpness for each node.");
+    return;
+  }
+  for (std::size_t i = 0; i < values.size(); i += 6)
+  {
+    // A NaN x would break the ordering of the sort below.
+    if (std::isnan(values[i]))
+    {
+      vtkErrorMacro("Node " << i / 6 << " has a NaN x; the nodes must be ordered by x.");
+      return;
+    }
+    const double midpoint = values[i + 4];
+    const double sharpness = values[i + 5];
+    if (!(midpoint >= 0.0 && midpoint <= 1.0) || !(sharpness >= 0.0 && sharpness <= 1.0))
+    {
+      vtkErrorMacro("Node " << i / 6 << " has midpoint " << midpoint << " and sharpness "
+                            << sharpness << "; both must be in [0.0, 1.0].");
+      return;
+    }
+  }
+
+  // Nodes in the order they will be stored: sorted by x, keeping the given
+  // order among equal x (as AddRGBPoint() does with a stable sort).
+  std::vector<std::size_t> order(values.size() / 6);
+  for (std::size_t i = 0; i < order.size(); ++i)
+  {
+    order[i] = i;
+  }
+  std::stable_sort(order.begin(), order.end(),
+    [&values](std::size_t a, std::size_t b) { return values[6 * a] < values[6 * b]; });
+  if (!this->AllowDuplicateScalars)
+  {
+    // Of the nodes at the same x, AddRGBPoint() keeps the one added last.
+    std::vector<std::size_t> kept;
+    kept.reserve(order.size());
+    for (std::size_t i = 0; i < order.size(); ++i)
+    {
+      if (i + 1 < order.size() && values[6 * order[i]] == values[6 * order[i + 1]])
+      {
+        continue;
+      }
+      kept.push_back(order[i]);
+    }
+    order.swap(kept);
+  }
+
+  std::vector<double> sorted;
+  sorted.reserve(order.size() * 6);
+  for (std::size_t index : order)
+  {
+    sorted.insert(sorted.end(), values.begin() + 6 * index, values.begin() + 6 * index + 6);
+  }
+  if (sorted == this->GetNodeValues())
+  {
+    return;
+  }
+
+  for (vtkCTFNode* node : this->Internal->Nodes)
+  {
+    delete node;
+  }
+  this->Internal->Nodes.clear();
+  this->Internal->Nodes.reserve(order.size());
+  for (std::size_t i = 0; i < sorted.size(); i += 6)
+  {
+    vtkCTFNode* node = new vtkCTFNode;
+    node->X = sorted[i];
+    node->R = sorted[i + 1];
+    node->G = sorted[i + 2];
+    node->B = sorted[i + 3];
+    node->Midpoint = sorted[i + 4];
+    node->Sharpness = sorted[i + 5];
+    this->Internal->Nodes.push_back(node);
+  }
+  this->SortAndUpdateRange();
+}
+
+//------------------------------------------------------------------------------
 void vtkColorTransferFunction::DeepCopy(vtkScalarsToColors* o)
 {
   vtkColorTransferFunction* f = nullptr;

@@ -157,6 +157,8 @@ set(python_files
   vtkmodules/util/__init__.py
   vtkmodules/util/camera.py
   vtkmodules/util/colors.py
+  vtkmodules/util/color_transfer_function.py
+  vtkmodules/util/rendering_colors.py
   vtkmodules/util/data_array_selection.py
   vtkmodules/util/data_model.py
   vtkmodules/util/dlpack_support.py
@@ -166,6 +168,7 @@ set(python_files
   vtkmodules/util/implicit_functions.py
   vtkmodules/util/information.py
   vtkmodules/util/keys.py
+  vtkmodules/util/lookup_table.py
   vtkmodules/util/matrix.py
   vtkmodules/util/misc.py
   vtkmodules/util/molecule.py

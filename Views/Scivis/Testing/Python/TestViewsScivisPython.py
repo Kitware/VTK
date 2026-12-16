@@ -90,6 +90,38 @@ class TestNamedColors(unittest.TestCase):
         axes.title_color = (0.0, 0.0, 1.0)
         self.assertEqual(tuple(axes.title_color), (0.0, 0.0, 1.0))
 
+    def test_views_and_materials_use_the_vtk_catalog(self):
+        from vtkmodules.util import colors
+        from vtkmodules.vtkCommonColor import vtkNamedColors
+        from vtkmodules.vtkCommonDataModel import vtkColor3ub
+        from vtkmodules.vtkRenderingCore import vtkLight, vtkTextProperty
+
+        green = tuple(vtkNamedColors().GetColor3d("Green"))
+        byte_color = vtkColor3ub(16, 128, 255)
+        rgb = tuple(byte_color.ToDouble())
+        view = offscreen_view(background="gReEn", background2=byte_color,
+                              scalar_bars={"text_color": "Lime"})
+        self.assertEqual(view.GetRenderer().GetBackground(), green)
+        self.assertEqual(view.GetRenderer().GetBackground2(), rgb)
+        self.assertEqual(view.scalar_bars.GetTextColor(), (0, 1, 0))
+        view.scalar_bars.text_color = byte_color
+        self.assertEqual(view.scalar_bars.GetTextColor(), rgb)
+        surface = view.show(vtkSphereSource(), color="green", specular_color=byte_color)
+        self.assertEqual(surface.GetColor(), green)
+        self.assertEqual(surface.GetProperty().GetSpecularColor(), rgb)
+        surface.GetProperty().diffuse_color = "GREEN"
+        self.assertEqual(surface.diffuse_color, green)
+        surface.edge_color = colors.green
+        self.assertEqual(surface.edge_color, (0, 1, 0))
+        surface.blocks[3].color = "green"
+        self.assertEqual(surface.blocks[3].color, green)
+        axes = GridAxesRepresentation(title_color=byte_color, label_color="green")
+        self.assertEqual(axes.GetTitleColor(), rgb)
+        self.assertEqual(axes.GetLabelColor(), green)
+        self.assertEqual(TextOverlayRepresentation(color="green").GetColor(), green)
+        self.assertEqual(vtkTextProperty(frame_color="green").GetFrameColor(), green)
+        self.assertEqual(vtkLight(color="green").GetDiffuseColor(), green)
+
     def test_a_name_nothing_knows_is_refused(self):
         with self.assertRaises(ValueError):
             SurfaceRepresentation().color = "not_a_color"
