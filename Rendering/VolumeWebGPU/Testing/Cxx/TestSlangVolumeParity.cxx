@@ -480,6 +480,33 @@ int TestSlangVolumeParity(int, char*[])
 
   int result = EXIT_SUCCESS;
   bool checkedClass = false;
+
+  // A shader property that carries a Slang module asks for the Slang ray caster without the
+  // switch, as it does for a polydata mapper. This comes first: the program is compiled once in
+  // a process, and its dump is how the test sees that it was.
+  {
+    vtkNew<vtkRenderWindow> window;
+    window->SetSize(Size, Size);
+    window->SetShowWindow(false);
+    window->SetUseOffScreenBuffers(true);
+    vtkNew<vtkRenderer> renderer;
+    window->AddRenderer(renderer);
+    AddVolume(renderer, wavelet);
+    auto* volume = vtkVolume::SafeDownCast(renderer->GetVolumes()->GetItemAsObject(0));
+    auto* shader = vtkWebGPUShaderProperty::SafeDownCast(volume->GetShaderProperty());
+    if (shader == nullptr)
+    {
+      return Fail("this test needs the WebGPU shader property");
+    }
+    shader->SetSlangModule("module parity_request;");
+    vtkWebGPUShaderProperty::GlobalUseSlangOff();
+    window->Render();
+    if (!std::filesystem::exists(dump / "VolumeRayCast"))
+    {
+      result = Fail("a volume whose shader property has a Slang module was not drawn from Slang");
+    }
+  }
+
   // A lone volume that fits is kept whole, as one texture; the second round makes it bricks.
   for (const bool bricks : { false, true })
   {

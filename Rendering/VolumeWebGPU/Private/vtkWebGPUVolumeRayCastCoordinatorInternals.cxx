@@ -2673,7 +2673,7 @@ bool vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UsesSlang() const
     auto* property = contribution.Volume
       ? vtkWebGPUShaderProperty::SafeDownCast(contribution.Volume->GetShaderProperty())
       : nullptr;
-    useSlang = useSlang || (property && property->GetUseSlang());
+    useSlang = useSlang || (property && property->HasSlang());
   }
   return useSlang;
 }

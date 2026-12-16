@@ -78,9 +78,9 @@ by id on the Slang programs.
 
 The pass compiles them through SlangKit when the global switch
 (`vtkWebGPUShaderProperty::SetGlobalUseSlang`, or `VTK_WEBGPU_SLANG=1`) or the shader property of
-any volume in the pass (`UseSlang`) asks for it, since one pipeline draws every volume. They
-render like the WGSL programs and take no customization yet; if one fails to compile, the pass
-reports the error once and uses the WGSL.
+any volume in the pass (`UseSlang`, a Slang module or a specialization) asks for it, since one
+pipeline draws every volume. They render like the WGSL programs and take no customization yet; if
+one fails to compile, the pass reports the error once and uses the WGSL.
 
 The vertex stage draws the world space box that bounds every input, keeping the
 faces that point away from the camera so that one ray is cast per covered pixel
