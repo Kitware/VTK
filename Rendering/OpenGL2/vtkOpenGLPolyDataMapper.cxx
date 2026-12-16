@@ -4451,6 +4451,13 @@ void vtkOpenGLPolyDataMapper::BuildIBO(vtkRenderer* ren, vtkActor* act, vtkPolyD
   this->TempState.Append(representation, "representation");
   this->TempState.Append(vertexVisibility, "vertex visibility");
   this->TempState.Append(ef ? ef->GetMTime() : 0, "edge flags mtime");
+  // Ear clipping drops coincident points, and the flag of the edge after them depends on which
+  // ones coincide, so the edges of flagged polygons follow the point coordinates. Edge values
+  // exist only while edges are drawn; checking that first skips the cell scan otherwise.
+  const bool flagsFollowPoints = ef && draw_surface_with_edges && prims[2]->GetNumberOfCells() &&
+    prims[2]->GetMaxCellSize() >= 5;
+  this->TempState.Append(
+    flagsFollowPoints ? poly->GetPoints()->GetMTime() : 0, "flagged polygon points mtime");
   this->TempState.Append(draw_surface_with_edges, "draw surface with edges");
 
   if (this->IBOBuildState != this->TempState)

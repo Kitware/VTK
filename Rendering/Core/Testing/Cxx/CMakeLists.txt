@@ -76,6 +76,7 @@ set(cxx_tests
   TestDiscretizableColorTransferFunctionStringArray.cxx,NO_VALID
   TestDragEvent.cxx,NO_SERDES
   TestEdgeFlags.cxx
+  TestEdgeFlagsCoincidentPoints.cxx,NO_DATA,NO_VALID
   TestEdgeOpacity.cxx
   TestEdgeThickness.cxx
   TestEnableOpacityMapping.cxx,NO_VALID
@@ -355,6 +356,10 @@ if (TARGET VTK::RenderingWebGPU)
   set_property(TEST VTK::RenderingCoreCxx-WebGPU-TestSkyboxBlurLayers
     APPEND PROPERTY FAIL_REGULAR_EXPRESSION "Validation error")
 endif ()
+
+# Tests that do not render are registered once rather than per rendering backend.
+vtk_add_test_cxx(vtkRenderingCoreCxxTests tests
+  TestCellGraphicsPrimitiveMapEdgeFlags.cxx,NO_DATA,NO_VALID,NO_SERDES)
 
 # Serialization tests do not need a render window, so they are registered once rather than
 # per rendering backend.

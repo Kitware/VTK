@@ -183,9 +183,29 @@ struct AppendTrianglesFunctor
                 {
                   if (this->EdgeFlags)
                   {
-                    int mask =
-                      this->EdgeFlags[idA] + this->EdgeFlags[idB] * 2 + this->EdgeFlags[idC] * 4;
-                    *edgeArray++ = static_cast<unsigned char>(boundaryMask & mask);
+                    // A boundary edge runs forward to its end vertex and takes its flag from
+                    // the point it starts at. The ear clip drops vertices coincident with the
+                    // one before them, so that is the last point not coincident with the end.
+                    const auto edgeVisible = [&](int end)
+                    {
+                      const auto last = points[cell[end]];
+                      const auto coincident = [&](int i)
+                      {
+                        const auto p = points[cell[i]];
+                        return p[0] == last[0] && p[1] == last[1] && p[2] == last[2];
+                      };
+                      const int size = static_cast<int>(cellSize);
+                      int start = (end + size - 1) % size;
+                      while (start != end && coincident(start))
+                      {
+                        start = (start + size - 1) % size;
+                      }
+                      return this->EdgeFlags[cell[start]] != 0;
+                    };
+                    const int mask = ((boundaryMask & 1) && edgeVisible(b) ? 1 : 0) |
+                      ((boundaryMask & 2) && edgeVisible(c) ? 2 : 0) |
+                      ((boundaryMask & 4) && edgeVisible(a) ? 4 : 0);
+                    *edgeArray++ = static_cast<unsigned char>(mask);
                   }
                   else
                   {
