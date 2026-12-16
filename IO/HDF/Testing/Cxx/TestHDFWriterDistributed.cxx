@@ -21,9 +21,9 @@
 #include "vtkNew.h"
 #include "vtkPartitionedDataSet.h"
 #include "vtkPartitionedDataSetCollection.h"
-#include "vtkPartitionedDataSetCollectionAlgorithm.h"
 #include "vtkPointData.h"
 #include "vtkPointSet.h"
+#include "vtkPoints.h"
 #include "vtkPolyData.h"
 #include "vtkRedistributeDataSetFilter.h"
 #include "vtkSetGet.h"
@@ -45,6 +45,50 @@
 
 namespace
 {
+//------------------------------------------------------------------------------
+bool TestDistributedMetadata(vtkMPIController* controller, const std::string& tempDir)
+{
+  // Create enough blocks to try and trigger HDF5 metadata cache desync
+  // between ranks, causing a deadlock if we don't flush before writing
+
+  vtkNew<vtkPoints> points;
+  points->InsertNextPoint(0, 0, 0);
+  vtkNew<vtkUnstructuredGrid> grid;
+  grid->SetPoints(points);
+  grid->Allocate(1);
+  const vtkIdType id = 0;
+  grid->InsertNextCell(VTK_VERTEX, 1, &id);
+
+  vtkNew<vtkPartitionedDataSetCollection> input;
+  for (unsigned int block = 0; block < 129; ++block)
+  {
+    vtkNew<vtkPartitionedDataSet> part;
+    part->SetNumberOfPartitions(1);
+    if (block % controller->GetNumberOfProcesses() ==
+      static_cast<unsigned int>(controller->GetLocalProcessId()))
+    {
+      part->SetPartition(0, grid);
+    }
+    input->SetPartitionedDataSet(block, part);
+  }
+
+  vtkNew<vtkGenerateTimeSteps> generateTimeSteps;
+  generateTimeSteps->SetInputData(input);
+  generateTimeSteps->AddTimeStepValue(0.0);
+  generateTimeSteps->AddTimeStepValue(1.0);
+
+  const std::string filename = tempDir + "/distributed_metadata.vtkhdf";
+  vtkNew<vtkHDFWriter> writer;
+  writer->SetController(controller);
+  writer->SetInputConnection(generateTimeSteps->GetOutputPort());
+  writer->SetWriteAllTimeSteps(true);
+  writer->SetFileName(filename.c_str());
+  writer->SetCompressionLevel(0);
+  const bool success = writer->Write() != 0;
+  return success;
+}
+
+//------------------------------------------------------------------------------
 vtkSmartPointer<vtkAlgorithm> SetupCompositePipeline(const vtkIdType compositeType)
 {
   // Create a sphere source
@@ -121,9 +165,6 @@ bool TestDistributedObject(vtkMPIController* controller, const std::string& temp
   writer->SetFileName(filePath.c_str());
   writer->SetUseExternalDistributed(external == ExternalDistributed::Enabled);
   writer->Write();
-
-  // Wait for all processes to be done writing
-  controller->Barrier();
 
   // Reopen file and compare it to the source
   vtkNew<vtkHDFReader> reader;
@@ -243,7 +284,6 @@ bool TestDistributedArrayNames(vtkMPIController* controller, const std::string& 
     writer->SetFileName(filename.c_str());
     writer->SetUseExternalDistributed(external == ExternalDistributed::Enabled);
     writer->Write();
-    controller->Barrier();
 
     if (external == ExternalDistributed::Enabled)
     {
@@ -337,9 +377,6 @@ bool TestCompositeDistributedObject(vtkMPIController* controller, const std::str
   writer->SetFileName(filePath.c_str());
   writer->SetUseExternalDistributed(external == ExternalDistributed::Enabled);
   writer->Write();
-
-  // Wait for all processes to be done writing
-  controller->Barrier();
 
   // Reopen file and compare it to the source
   vtkNew<vtkHDFReader> reader;
@@ -516,9 +553,6 @@ bool TestDistributedTemporal(vtkMPIController* controller, const std::string& te
   writer->SetFileName(filePath.c_str());
   writer->Write();
 
-  // All processes have written their pieces to disk
-  controller->Barrier();
-
   vtkNew<vtkHDFReader> reader;
   reader->SetFileName(filePath.c_str());
   reader->UpdatePiece(myRank, nbRanks, 0);
@@ -640,9 +674,6 @@ bool TestCompositeTemporalDistributedObject(vtkMPIController* controller,
   writer->SetInputConnection(harmonics->GetOutputPort());
   writer->SetUseExternalDistributed(external == ExternalDistributed::Enabled);
   writer->Write();
-
-  // All processes have written their pieces to disk
-  controller->Barrier();
 
   vtkNew<vtkHDFReader> reader;
   reader->SetFileName(filePath.c_str());
@@ -793,8 +824,6 @@ bool TestDistributedMultiBlockMissingBlocks(vtkMPIController* controller,
   writer->SetInputConnection(reader->GetOutputPort());
   writer->Write();
 
-  controller->Barrier();
-
   vtkNew<vtkHDFReader> readerHDF;
   readerHDF->SetFileName(writtenFile.c_str());
   readerHDF->UpdatePiece(myRank, nbRanks, 0);
@@ -843,8 +872,6 @@ bool TestDistributedTemporalStaticMultiBlockMissingBlocks(vtkMPIController* cont
   writer->SetFileName(writtenFile.c_str());
   writer->SetInputConnection(forceStatic->GetOutputPort());
   writer->Write();
-
-  controller->Barrier();
 
   vtkNew<vtkHDFReader> readerHDF;
   readerHDF->SetFileName(writtenFile.c_str());
@@ -1021,8 +1048,6 @@ bool Test4PartMultiBlock(vtkMPIController* controller, const std::string& tempDi
   writer->SetInputConnection(baselineReader->GetOutputPort());
   writer->Write();
 
-  controller->Barrier();
-
   vtkNew<vtkHDFReader> reader;
   reader->SetPieceDistribution(vtkHDFReader::Block);
   reader->SetFileName(writtenFile.c_str());
@@ -1081,8 +1106,6 @@ bool Test4PartMultiBlockTemporal(vtkMPIController* controller, const std::string
   writer->SetFileName(writtenFile.c_str());
   writer->SetInputConnection(warp->GetOutputPort());
   writer->Write();
-
-  controller->Barrier();
 
   vtkNew<vtkHDFReader> reader;
   reader->SetPieceDistribution(vtkHDFReader::Block);
@@ -1156,6 +1179,7 @@ int TestHDFWriterDistributed(int argc, char* argv[])
   std::string dataRoot = testHelper->GetDataRoot();
 
   bool res = true;
+  res &= ::TestDistributedMetadata(controller, tempDir);
   for (auto external : { ExternalDistributed::Disabled, ExternalDistributed::Enabled })
   {
     res &= ::TestDistributedArrayNames(controller, tempDir, external);

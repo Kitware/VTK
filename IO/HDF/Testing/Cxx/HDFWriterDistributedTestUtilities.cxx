@@ -361,7 +361,6 @@ bool RunTestConfig(const Configuration& config, std::size_t id, vtkMPIController
   {
     return false;
   }
-  controller->Barrier();
 
   return ReadAndCompareAllSteps(source, config, controller, filebase);
 }
