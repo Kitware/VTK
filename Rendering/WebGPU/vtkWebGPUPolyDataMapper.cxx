@@ -3338,7 +3338,10 @@ bool vtkWebGPUPolyDataMapper::BuildSlangShaders(vtkWebGPURenderer* wgpuRenderer,
     defines.emplace_back("VTK_POINT_SELECTION_DEPTH_PASS", "1");
   }
   // Only the pipelines that light their primitives look the shadow maps up. The others, such as
-  // thin lines without normals, keep the Slang program whatever the SlangKit library.
+  // thin lines without normals, keep the Slang program whatever the SlangKit library. Without the
+  // shadow() hook, the lit pipelines use the WGSL shaders, and so do the pipelines that draw them
+  // into the shadow maps: the hooks of a Slang program can clip or move what it draws, which the
+  // maps must follow. Those pipelines do not look the maps up, as their fragments are not lit.
   if (::ReceivesShadows(wgpuRenderer->HasShadows(), wgpuActor) &&
     this->LightsPrimitives(pipelineType, wgpuActor->GetProperty()))
   {
@@ -3353,7 +3356,10 @@ bool vtkWebGPUPolyDataMapper::BuildSlangShaders(vtkWebGPURenderer* wgpuRenderer,
       }
       return false;
     }
-    defines.emplace_back("VTK_SHADOWS", "1");
+    if (this->BuildingShadowMapShaders == ShadowMapShaders::None)
+    {
+      defines.emplace_back("VTK_SHADOWS", "1");
+    }
   }
   auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(wgpuRenderer->GetRenderWindow());
   const bool depth16 =

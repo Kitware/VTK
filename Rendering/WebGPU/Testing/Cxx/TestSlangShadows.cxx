@@ -390,6 +390,21 @@ int TestSlangShadows(int, char*[])
     other->SetPropertyKeys(nullptr);
     cube->VisibilityOn();
     renderer->RemoveActor(other);
+
+    // The lit pipelines of the cube use the WGSL shaders, which have no hooks, and so do the
+    // pipelines that draw it into the shadow maps: a clip() hook that would remove the cube
+    // removes neither the cube nor its shadow.
+    cubeProperty->SetSlangModule(VanishHooks);
+    cubeProperty->SetSlangSpecialization("IShaderHooks", "Vanish");
+    cubeProperty->GetFragmentCustomUniforms()->SetUniformf("hooks.cut", 1.0f);
+    const double withoutHook = ::Probe(window, renderer, -0.9, 0.0, 0.0);
+    if (withoutHook > 0.25 * lit)
+    {
+      std::cerr << "With the WGSL shaders, a cube that its clip() hook would remove lost its "
+                   "shadow: "
+                << withoutHook << " of " << lit << ".\n";
+      success = false;
+    }
     std::cout << "This SlangKit library has no shadow() hook; skipping the hook checks.\n";
     return success ? EXIT_SUCCESS : EXIT_FAILURE;
   }
