@@ -17,7 +17,6 @@
 #include "vtkPen.h"
 #include "vtkPlaneSource.h"
 #include "vtkPointData.h"
-#include "vtkPointSource.h"
 #include "vtkPoints.h"
 #include "vtkPolyData.h"
 #include "vtkPolyDataMapper.h"
@@ -141,12 +140,27 @@ void TranslucentSpheresAroundOpaque(vtkRenderer* renderer)
 
 void PointCloud(vtkRenderer* renderer)
 {
-  vtkNew<vtkPointSource> points;
-  points->SetNumberOfPoints(1500);
-  points->SetRadius(0.8);
-  points->SetDistributionToShell();
+  // The mapper tests a point's depth and stores its color in two steps, so which of two points
+  // of one pixel is kept differs from frame to frame, with either shader. This lattice puts each
+  // point on a pixel of its own. It tilts through the sphere, which hides part of it.
+  constexpr int side = 30;
+  vtkNew<vtkPoints> points;
+  vtkNew<vtkCellArray> verts;
+  for (int j = 0; j < side; ++j)
+  {
+    for (int i = 0; i < side; ++i)
+    {
+      const double x = -0.8 + 1.6 * i / (side - 1);
+      const double y = -0.8 + 1.6 * j / (side - 1);
+      const vtkIdType id = points->InsertNextPoint(x, y, 0.6 * x);
+      verts->InsertNextCell(1, &id);
+    }
+  }
+  vtkNew<vtkPolyData> lattice;
+  lattice->SetPoints(points);
+  lattice->SetVerts(verts);
   vtkNew<vtkElevationFilter> elevation;
-  elevation->SetInputConnection(points->GetOutputPort());
+  elevation->SetInputData(lattice);
   elevation->SetLowPoint(0, -1, 0);
   elevation->SetHighPoint(0, 1, 0);
   vtkNew<vtkWebGPUComputePointCloudMapper> mapper;
