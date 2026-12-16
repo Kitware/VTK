@@ -4,11 +4,13 @@
 // a user's module changes them through the shadow() hook of IShaderHooks.
 
 #include "vtkActor.h"
+#include "vtkAssembly.h"
 #include "vtkCamera.h"
 #include "vtkCommand.h"
 #include "vtkCompositeDataDisplayAttributes.h"
 #include "vtkCompositePolyDataMapper.h"
 #include "vtkCubeSource.h"
+#include "vtkImageActor.h"
 #include "vtkImageData.h"
 #include "vtkInformation.h"
 #include "vtkLight.h"
@@ -18,6 +20,7 @@
 #include "vtkPlaneSource.h"
 #include "vtkPolyDataMapper.h"
 #include "vtkProp.h"
+#include "vtkPropAssembly.h"
 #include "vtkProperty.h"
 #include "vtkRenderWindow.h"
 #include "vtkRenderer.h"
@@ -594,5 +597,67 @@ int TestSlangShadows(int, char*[])
     std::cerr << "The cube with a white mask again casts no shadow.\n";
     success = false;
   }
+
+  // The mapper of an image slice draws it with the shader property of the slice, in an assembly
+  // too: a clip() hook that removes the image removes its shadow, whether it comes with another
+  // property, unmodified since the maps were drawn, or with a uniform modified in place. The image
+  // floats at z = 2 over the center of the plane, which it shadows around x = -1, with the cube
+  // hidden.
+  cube->VisibilityOff();
+  vtkNew<vtkImageData> sliceImage;
+  sliceImage->SetDimensions(11, 11, 1);
+  sliceImage->SetSpacing(0.1, 0.1, 1.0);
+  sliceImage->SetOrigin(-0.5, -0.5, 2.0);
+  sliceImage->AllocateScalars(VTK_UNSIGNED_CHAR, 1);
+  std::fill_n(static_cast<unsigned char*>(sliceImage->GetScalarPointer()), 121, 255);
+  vtkNew<vtkImageActor> slice;
+  slice->SetInputData(sliceImage);
+  for (const bool propAssembly : { false, true })
+  {
+    const std::string group = propAssembly ? "vtkPropAssembly" : "vtkAssembly";
+    vtkSmartPointer<vtkProp> assembly;
+    if (propAssembly)
+    {
+      auto props = vtkSmartPointer<vtkPropAssembly>::New();
+      props->AddPart(slice);
+      assembly = props;
+    }
+    else
+    {
+      auto parts = vtkSmartPointer<vtkAssembly>::New();
+      parts->AddPart(slice);
+      assembly = parts;
+    }
+    vtkNew<vtkWebGPUShaderProperty> vanish;
+    vanish->UseSlangOn();
+    vanish->SetSlangModule(VanishHooks);
+    vanish->SetSlangSpecialization("IShaderHooks", "Vanish");
+    vanish->GetFragmentCustomUniforms()->SetUniformf("hooks.cut", 1.0f);
+    slice->SetShaderProperty(nullptr);
+    renderer->AddViewProp(assembly);
+    if (::Probe(window, renderer, -1.0, 0.0, 0.0) > 0.25 * lit)
+    {
+      std::cerr << "An image in a " << group << " casts no shadow.\n";
+      success = false;
+    }
+    slice->SetShaderProperty(vanish);
+    if (std::abs(::Probe(window, renderer, -1.0, 0.0, 0.0) - lit) > 3.0)
+    {
+      std::cerr << "An image in a " << group
+                << " that the clip() hook of its other shader property "
+                << "removes still casts its shadow: " << ::Probe(window, renderer, -1.0, 0.0, 0.0)
+                << " of " << lit << ".\n";
+      success = false;
+    }
+    vanish->GetFragmentCustomUniforms()->SetUniformf("hooks.cut", 0.0f);
+    if (::Probe(window, renderer, -1.0, 0.0, 0.0) > 0.25 * lit)
+    {
+      std::cerr << "An image in a " << group << " that its clip() hook keeps again casts no "
+                << "shadow.\n";
+      success = false;
+    }
+    renderer->RemoveViewProp(assembly);
+  }
+  cube->VisibilityOn();
   return success ? EXIT_SUCCESS : EXIT_FAILURE;
 }

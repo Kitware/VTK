@@ -95,5 +95,9 @@ shadows, and primitives that are not lit, such as thin lines, keep their Slang s
 A renderer that draws no shadows binds no more resources than before: the shadow maps and their
 parameters are only bound while shadows are drawn. The maps are drawn again when the Slang shaders,
 the custom uniforms, the Slang textures or the information keys of a prop that casts shadows
-change, as they can clip or move it. While the renderer has compute pipelines, which can move
-geometry on the device, the maps are drawn in every frame, from the frame a pipeline is added in.
+change, as they can clip or move it. While a compute pass of the renderer can write the buffers of a
+prop that casts shadows, through a compute render buffer of its polydata mapper, the maps are drawn
+in every frame: from the frame its pipeline is added in, until the pipeline releases its passes,
+and in one more frame after a pass that runs after the renderer draws. The parts of an assembly
+that cast shadows, other than actors and image slices, such as a `vtkAxesActor`, draw the maps
+again in every frame, as the assembly modifies them whenever it places them.

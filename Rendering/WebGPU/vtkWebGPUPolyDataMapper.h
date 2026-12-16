@@ -745,6 +745,8 @@ private:
   friend class vtkWebGPURenderer;
   // For the batched mapper to synchronize the pipelines of every actor that shares it
   friend class vtkWebGPUBatchedPolyDataMapper;
+  // For the shadow maps to follow the buffers that compute passes write
+  friend class vtkWebGPUShadowMaps;
 
   /**
    * Whether the pipeline lights its primitives with the current property: the lighting condition

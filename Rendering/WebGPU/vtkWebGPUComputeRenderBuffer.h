@@ -34,6 +34,7 @@ private:
   friend class vtkWebGPUComputePassBufferStorageInternals;
   friend class vtkWebGPUPolyDataMapper;
   friend class vtkWebGPURenderer;
+  friend class vtkWebGPUShadowMaps;
 
   vtkWebGPUComputeRenderBuffer(const vtkWebGPUComputeRenderBuffer&) = delete;
   void operator=(const vtkWebGPUComputeRenderBuffer&) = delete;

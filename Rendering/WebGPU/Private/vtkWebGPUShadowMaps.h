@@ -31,14 +31,17 @@
 #include "vtkSmartPointer.h"         // for vtkSmartPointer
 #include "vtkTimeStamp.h"            // for vtkTimeStamp
 
-#include <array>   // for std::array
-#include <cstdint> // for std::uint32_t
-#include <vector>  // for std::vector
+#include <array>         // for std::array
+#include <cstdint>       // for std::uint32_t
+#include <unordered_set> // for std::unordered_set
+#include <vector>        // for std::vector
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkLight;
+class vtkObject;
 class vtkProp;
 class vtkWebGPUCamera;
+class vtkWebGPUComputePass;
 class vtkWebGPUConfiguration;
 class vtkWebGPURenderer;
 
@@ -177,6 +180,33 @@ private:
     bool Perspective = false;
   };
 
+  // What places a part of an assembly that casts shadows, and what the part draws with, as the maps
+  // were drawn. An assembly modifies its parts whenever it places them, to draw them or to compute
+  // its bounds, so their time stamps cannot tell whether they changed.
+  struct PartState
+  {
+    vtkProp* Part = nullptr;
+    bool Translucent = false;
+    std::array<double, 16> Matrix = {};
+    // The mapper, the property, the back face property, the texture and the shader property.
+    std::array<vtkObject*, 5> Objects = {};
+    // ForceOpaque and ForceTranslucent.
+    std::array<bool, 2> Forced = {};
+    bool operator==(const PartState& other) const;
+    bool operator!=(const PartState& other) const { return !(*this == other); }
+  };
+  std::vector<PartState> GetPartStates(vtkWebGPURenderer* renderer) const;
+
+  // Whether one of the compute passes can write the buffers of what a prop that casts shadows
+  // draws: its polydata mapper, or that of a part of an assembly that casts shadows, shares them
+  // with the pass through compute render buffers.
+  // The passes of the compute pipelines of the renderer that run before or after it draws, set up
+  // or not.
+  static std::unordered_set<vtkWebGPUComputePass*> GetComputePasses(
+    vtkWebGPURenderer* renderer, bool preRender, bool postRender);
+  static bool SharesBuffersWithCompute(const std::unordered_set<vtkWebGPUComputePass*>& passes,
+    vtkWebGPURenderer* renderer, vtkProp* prop, bool translucent);
+
   bool NeedsDrawing(vtkWebGPURenderer* renderer) const;
   void FitLightCameras(vtkWebGPURenderer* renderer);
   void DrawMaps(vtkWebGPURenderer* renderer);
@@ -201,9 +231,14 @@ private:
   std::vector<vtkSmartPointer<vtkWebGPUCamera>> LightCameras;
   std::vector<vtkProp*> Occluders;
   std::vector<vtkProp*> TranslucentOccluders;
+  std::vector<PartState> PartStates;
   // When the maps were last drawn, and whether they have to be drawn whatever the time stamps.
   vtkTimeStamp DrawTime;
   bool Outdated = true;
+  // Whether a compute pass that runs after the renderer draws could write the buffers of an
+  // occluder when the maps were last drawn: it moves the occluder after them, and the next frame
+  // draws them again, even once the pass is released.
+  bool PostRenderComputeWrites = false;
 
   vtkWebGPU::Texture Maps;
   vtkWebGPU::TextureView MapsView;

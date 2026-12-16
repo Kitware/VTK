@@ -21,6 +21,9 @@
 #include "vtkCompositePolyDataMapper.h"
 #include "vtkDataObject.h"
 #include "vtkGlyph3DMapper.h"
+#include "vtkImageData.h"
+#include "vtkImageMapper3D.h"
+#include "vtkImageProperty.h"
 #include "vtkImageSlice.h"
 #include "vtkInformation.h"
 #include "vtkInformationIntegerKey.h"
@@ -46,7 +49,10 @@
 #include "vtkUniforms.h"
 #include "vtkVolume.h"
 #include "vtkWebGPUCamera.h"
+#include "vtkWebGPUComputePass.h"
+#include "vtkWebGPUComputePipeline.h"
 #include "vtkWebGPUComputePointCloudMapper.h"
+#include "vtkWebGPUComputeRenderBuffer.h"
 #include "vtkWebGPUConfiguration.h"
 #include "vtkWebGPUGlyph3DMapper.h"
 #include "vtkWebGPUImageSliceMapper.h"
@@ -324,6 +330,24 @@ bool IsPartCaster(
                      : ::IsPartOccluder(renderer, prop, keys);
 }
 
+// Calls fn(part, matrix) for the parts of an assembly that cast shadows into the opaque maps, or
+// into either maps when translucent is true, without placing them.
+template <typename Function>
+void ForEachCastingPart(
+  vtkWebGPURenderer* renderer, vtkProp* assembly, bool translucent, Function fn)
+{
+  vtkInformation* keys = assembly->GetPropertyKeys();
+  ::ForEachPart(assembly,
+    [&](vtkProp* part, vtkMatrix4x4* matrix)
+    {
+      if (::IsPartCaster(renderer, part, keys, false) ||
+        (translucent && ::IsPartCaster(renderer, part, keys, true)))
+      {
+        fn(part, matrix);
+      }
+    });
+}
+
 // Call fn with each part of an assembly that casts a shadow, opaque or translucent, placed and
 // given the keys as the assembly places it and gives them when it draws it. The part keeps them
 // after fn.
@@ -408,33 +432,85 @@ vtkMTimeType GetTextureMTime(vtkTexture* texture)
   return time;
 }
 
+// When what a part of an assembly draws was last modified, without the part itself: the assembly
+// modifies it whenever it places it, to draw it or to compute its bounds. The shadow maps compare
+// where the assembly places it and what it draws with instead, see GetPartStates(). The inputs of
+// the mapper of an actor are left to GetOccluderMTime().
+vtkMTimeType GetPartContentMTime(vtkProp* part)
+{
+  vtkMTimeType time = 0;
+  auto add = [&](vtkObject* object)
+  {
+    if (object != nullptr)
+    {
+      time = std::max(time, object->GetMTime());
+    }
+  };
+  if (auto* actor = vtkActor::SafeDownCast(part))
+  {
+    add(actor->GetMapper());
+    add(actor->GetProperty());
+    add(actor->GetBackfaceProperty());
+    add(actor->GetTexture());
+    return time;
+  }
+  if (auto* image = vtkImageSlice::SafeDownCast(part))
+  {
+    // As vtkImageSlice::GetRedrawMTime(), without the slice.
+    vtkImageMapper3D* mapper = image->GetMapper();
+    add(mapper);
+    if (mapper != nullptr && mapper->GetInputAlgorithm() != nullptr)
+    {
+      mapper->GetInputAlgorithm()->Update();
+      add(mapper->GetInput());
+    }
+    vtkImageProperty* property = image->GetProperty();
+    add(property);
+    add(property ? property->GetLookupTable() : nullptr);
+    return time;
+  }
+  return part->GetRedrawMTime();
+}
+
 // When what a prop draws was last modified. The redraw time of an actor covers the first input of
 // its mapper, but neither its other inputs, like the source of a glyph mapper, nor its clipping
 // planes. The maps of the translucent props also hold the colors of the occluders, which their
 // textures change.
-vtkMTimeType GetOccluderMTime(vtkProp* prop, bool translucent)
+vtkMTimeType GetOccluderMTime(
+  vtkWebGPURenderer* renderer, vtkProp* prop, bool translucent, bool part = false)
 {
-  vtkMTimeType time = prop->GetRedrawMTime();
   if (::IsAssembly(prop))
   {
-    ::ForEachPart(prop, [&](vtkProp* part, vtkMatrix4x4*)
-      { time = std::max(time, ::GetOccluderMTime(part, translucent)); });
+    // The time stamp of an assembly follows those of its parts, which it modifies whenever it
+    // places them: count the assembly alone, and what its parts that cast shadows draw. The parts
+    // that start or stop casting change the part states, see GetPartStates().
+    vtkMTimeType time = prop->vtkObject::GetMTime();
+    ::ForEachCastingPart(renderer, prop, translucent,
+      [&](vtkProp* assemblyPart, vtkMatrix4x4*) {
+        time =
+          std::max(time, ::GetOccluderMTime(renderer, assemblyPart, translucent, /*part=*/true));
+      });
     // The assembly gives its keys to its parts as it draws them, which can be modified in place.
     if (vtkInformation* keys = prop->GetPropertyKeys())
     {
       time = std::max(time, keys->GetMTime());
     }
-    return std::max(time, prop->GetMTime());
+    return time;
   }
+  vtkMTimeType time = part ? ::GetPartContentMTime(prop) : prop->GetRedrawMTime();
   auto* actor = vtkActor::SafeDownCast(prop);
+  // The mapper of an image slice draws it with an actor that takes the shader property of the
+  // slice.
+  vtkShaderProperty* shaderProperty =
+    (actor != nullptr || vtkImageSlice::SafeDownCast(prop) != nullptr) ? prop->GetShaderProperty()
+                                                                       : nullptr;
   // The keys of the prop select its shaders, and they can be modified in place.
   if (vtkInformation* keys = prop->GetPropertyKeys())
   {
     time = std::max(time, keys->GetMTime());
   }
   // The shaders of the prop can move, clip or discard what it draws, with their textures too.
-  if (auto* wgpuProperty =
-        vtkWebGPUShaderProperty::SafeDownCast(actor ? actor->GetShaderProperty() : nullptr))
+  if (auto* wgpuProperty = vtkWebGPUShaderProperty::SafeDownCast(shaderProperty))
   {
     for (int i = 0; i < wgpuProperty->GetNumberOfSlangTextures(); ++i)
     {
@@ -450,7 +526,7 @@ vtkMTimeType GetOccluderMTime(vtkProp* prop, bool translucent)
       time = std::max(time, ::GetTextureMTime(texture.second));
     }
   }
-  if (vtkShaderProperty* shaderProperty = actor ? actor->GetShaderProperty() : nullptr)
+  if (shaderProperty != nullptr)
   {
     time = std::max({ time, shaderProperty->GetMTime(), shaderProperty->GetShaderMTime() });
     for (vtkUniforms* uniforms : { shaderProperty->GetFragmentCustomUniforms(),
@@ -1059,6 +1135,17 @@ void vtkWebGPUShadowMaps::Update(vtkWebGPURenderer* renderer)
   {
     this->FitLightCameras(renderer);
     this->DrawMaps(renderer);
+    const std::unordered_set<vtkWebGPUComputePass*> postPasses =
+      vtkWebGPUShadowMaps::GetComputePasses(renderer, /*preRender=*/false, /*postRender=*/true);
+    this->PostRenderComputeWrites = false;
+    for (const bool translucent : { false, true })
+    {
+      for (auto* prop : translucent ? this->TranslucentOccluders : this->Occluders)
+      {
+        this->PostRenderComputeWrites = this->PostRenderComputeWrites ||
+          vtkWebGPUShadowMaps::SharesBuffersWithCompute(postPasses, renderer, prop, translucent);
+      }
+    }
   }
   this->WriteParameters(renderer);
 }
@@ -1066,17 +1153,7 @@ void vtkWebGPUShadowMaps::Update(vtkWebGPURenderer* renderer)
 //------------------------------------------------------------------------------
 bool vtkWebGPUShadowMaps::NeedsDrawing(vtkWebGPURenderer* renderer) const
 {
-  if (this->Outdated)
-  {
-    return true;
-  }
-  // A compute pipeline can change the geometry of the occluders on the device, which no time
-  // stamp tells: draw the maps in every frame while the renderer has one, from the frame it is
-  // added in, before it is set up.
-  if (!renderer->GetSetupPreRenderComputePipelines().empty() ||
-    !renderer->GetSetupPostRenderComputePipelines().empty() ||
-    !renderer->NotSetupPreRenderComputePipelines.empty() ||
-    !renderer->NotSetupPostRenderComputePipelines.empty())
+  if (this->Outdated || this->PostRenderComputeWrites)
   {
     return true;
   }
@@ -1122,33 +1199,176 @@ bool vtkWebGPUShadowMaps::NeedsDrawing(vtkWebGPURenderer* renderer) const
       }
     }
   }
-  // The occluders, opaque and translucent, and what they draw.
-  const std::vector<vtkProp*> props = ::GetProps(renderer);
-  auto sameCasters = [&](const std::vector<vtkProp*>& casters, bool translucent)
+  // A compute pass can change on the device the geometry of a prop whose polydata mapper shares
+  // its buffers with it, which no time stamp tells: draw the maps in every frame while such a prop
+  // casts shadows and a pipeline of the renderer has the pass, from the frame the pipeline is added
+  // in, before it is set up, until it releases its passes. A pass that runs after the renderer
+  // draws moves the prop once more after the last of these frames, see PostRenderComputeWrites.
+  const std::unordered_set<vtkWebGPUComputePass*> passes =
+    vtkWebGPUShadowMaps::GetComputePasses(renderer, /*preRender=*/true, /*postRender=*/true);
+  // The occluders, opaque and translucent, in the order the maps were drawn with, and what they
+  // draw. The bounds of the translucent occluders that the maps were fitted to count until the maps
+  // are drawn without them.
+  std::size_t opaqueIndex = 0;
+  std::size_t translucentIndex = 0;
+  for (auto* prop : ::GetProps(renderer))
   {
-    std::size_t index = 0;
-    for (auto* prop : props)
+    const bool opaque = vtkWebGPUShadowMaps::IsOccluder(renderer, prop);
+    const bool translucent =
+      this->HasTranslucentOccluders && vtkWebGPUShadowMaps::IsTranslucentOccluder(prop);
+    if (!opaque && !translucent)
     {
-      const bool casts = translucent ? vtkWebGPUShadowMaps::IsTranslucentOccluder(prop)
-                                     : vtkWebGPUShadowMaps::IsOccluder(renderer, prop);
-      if (!casts)
+      continue;
+    }
+    if (opaque && (opaqueIndex >= this->Occluders.size() || this->Occluders[opaqueIndex++] != prop))
+    {
+      return true;
+    }
+    if (translucent &&
+      (translucentIndex >= this->TranslucentOccluders.size() ||
+        this->TranslucentOccluders[translucentIndex++] != prop))
+    {
+      return true;
+    }
+    if (vtkWebGPUShadowMaps::SharesBuffersWithCompute(passes, renderer, prop, translucent) ||
+      ::GetOccluderMTime(renderer, prop, translucent) > drawTime)
+    {
+      return true;
+    }
+  }
+  if (opaqueIndex != this->Occluders.size() ||
+    translucentIndex != this->TranslucentOccluders.size())
+  {
+    return true;
+  }
+  return this->GetPartStates(renderer) != this->PartStates;
+}
+
+//------------------------------------------------------------------------------
+std::unordered_set<vtkWebGPUComputePass*> vtkWebGPUShadowMaps::GetComputePasses(
+  vtkWebGPURenderer* renderer, bool preRender, bool postRender)
+{
+  std::unordered_set<vtkWebGPUComputePass*> passes;
+  const auto addPasses = [&](
+                           const std::vector<vtkSmartPointer<vtkWebGPUComputePipeline>>& pipelines)
+  {
+    for (const auto& pipeline : pipelines)
+    {
+      for (const auto& pass : pipeline->GetComputePasses())
+      {
+        passes.insert(pass);
+      }
+    }
+  };
+  if (preRender)
+  {
+    addPasses(renderer->GetSetupPreRenderComputePipelines());
+    addPasses(renderer->NotSetupPreRenderComputePipelines);
+  }
+  if (postRender)
+  {
+    addPasses(renderer->GetSetupPostRenderComputePipelines());
+    addPasses(renderer->NotSetupPostRenderComputePipelines);
+  }
+  return passes;
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUShadowMaps::SharesBuffersWithCompute(
+  const std::unordered_set<vtkWebGPUComputePass*>& passes, vtkWebGPURenderer* renderer,
+  vtkProp* prop, bool translucent)
+{
+  if (passes.empty())
+  {
+    return false;
+  }
+  if (::IsAssembly(prop))
+  {
+    bool shares = false;
+    ::ForEachCastingPart(renderer, prop, translucent,
+      [&](vtkProp* part, vtkMatrix4x4*)
+      {
+        shares =
+          shares || vtkWebGPUShadowMaps::SharesBuffersWithCompute(passes, renderer, part, false);
+      });
+    return shares;
+  }
+  auto* actor = vtkActor::SafeDownCast(prop);
+  auto* mapper = vtkWebGPUPolyDataMapper::SafeDownCast(actor ? actor->GetMapper() : nullptr);
+  if (mapper == nullptr)
+  {
+    return false;
+  }
+  // The pass of a buffer is only compared: a released pass may no longer exist.
+  const auto written = [&](vtkWebGPUComputeRenderBuffer* buffer)
+  { return buffer != nullptr && passes.count(buffer->GetAssociatedComputePass()) != 0; };
+  return std::any_of(mapper->SetupComputeRenderBuffers.begin(),
+           mapper->SetupComputeRenderBuffers.end(),
+           [&](const auto& buffer) { return written(buffer); }) ||
+    std::any_of(mapper->NotSetupComputeRenderBuffers.begin(),
+      mapper->NotSetupComputeRenderBuffers.end(),
+      [&](const auto& buffer) { return written(buffer); });
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUShadowMaps::PartState::operator==(const PartState& other) const
+{
+  return this->Part == other.Part && this->Translucent == other.Translucent &&
+    this->Matrix == other.Matrix && this->Objects == other.Objects && this->Forced == other.Forced;
+}
+
+//------------------------------------------------------------------------------
+std::vector<vtkWebGPUShadowMaps::PartState> vtkWebGPUShadowMaps::GetPartStates(
+  vtkWebGPURenderer* renderer) const
+{
+  std::vector<PartState> states;
+  for (const bool translucent : { false, true })
+  {
+    for (auto* prop : translucent ? this->TranslucentOccluders : this->Occluders)
+    {
+      if (!::IsAssembly(prop))
       {
         continue;
       }
-      if (index >= casters.size() || casters[index] != prop ||
-        ::GetOccluderMTime(prop, translucent) > drawTime)
-      {
-        return false;
-      }
-      ++index;
+      vtkInformation* keys = prop->GetPropertyKeys();
+      ::ForEachPart(prop,
+        [&](vtkProp* part, vtkMatrix4x4* matrix)
+        {
+          if (!::IsPartCaster(renderer, part, keys, translucent))
+          {
+            return;
+          }
+          PartState state;
+          state.Part = part;
+          state.Translucent = translucent;
+          // A vtkPropAssembly in another one places its parts with no matrix of the path: they
+          // keep their own.
+          auto* prop3D = vtkProp3D::SafeDownCast(part);
+          if (matrix == nullptr && prop3D != nullptr)
+          {
+            matrix = prop3D->GetMatrix();
+          }
+          if (matrix != nullptr)
+          {
+            std::copy_n(matrix->GetData(), 16, state.Matrix.begin());
+          }
+          if (auto* actor = vtkActor::SafeDownCast(part))
+          {
+            state.Objects = { actor->GetMapper(), actor->GetProperty(),
+              actor->GetBackfaceProperty(), actor->GetTexture(), actor->GetShaderProperty() };
+            state.Forced = { actor->GetForceOpaque(), actor->GetForceTranslucent() };
+          }
+          else if (auto* image = vtkImageSlice::SafeDownCast(part))
+          {
+            state.Objects = { image->GetMapper(), image->GetProperty(), nullptr, nullptr,
+              image->GetShaderProperty() };
+            state.Forced = { false, image->GetForceTranslucent() };
+          }
+          states.push_back(state);
+        });
     }
-    return index == casters.size();
-  };
-  // The bounds of the translucent occluders that the maps were fitted to count until the maps are
-  // drawn without them.
-  return !sameCasters(this->Occluders, false) ||
-    (this->HasTranslucentOccluders ? !sameCasters(this->TranslucentOccluders, true)
-                                   : !this->TranslucentOccluders.empty());
+  }
+  return states;
 }
 
 //------------------------------------------------------------------------------
@@ -1171,6 +1391,7 @@ void vtkWebGPUShadowMaps::FitLightCameras(vtkWebGPURenderer* renderer)
       ::AddOccluderBounds(renderer, prop, /*translucent=*/true, box);
     }
   }
+  this->PartStates = this->GetPartStates(renderer);
   double bounds[6];
   box.GetBounds(bounds);
   for (auto& shadowLight : this->Lights)
@@ -1591,6 +1812,8 @@ void vtkWebGPUShadowMaps::ReleaseGraphicsResources()
   this->LightCameras.clear();
   this->Lights.clear();
   this->Occluders.clear();
+  this->PartStates.clear();
+  this->PostRenderComputeWrites = false;
   this->Resolution = 0;
   this->Layers = 0;
   this->Outdated = true;

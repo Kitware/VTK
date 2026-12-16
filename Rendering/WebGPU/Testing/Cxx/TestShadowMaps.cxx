@@ -15,6 +15,7 @@
 #include "vtkCompositeDataDisplayAttributes.h"
 #include "vtkCompositePolyDataMapper.h"
 #include "vtkCubeSource.h"
+#include "vtkCullerCollection.h"
 #include "vtkGlyph3DMapper.h"
 #include "vtkHardwareSelector.h"
 #include "vtkImageActor.h"
@@ -54,12 +55,16 @@
 #include "vtkTransform.h"
 #include "vtkUnsignedCharArray.h"
 #include "vtkVolume.h"
+#include "vtkWeakPointer.h"
+#include "vtkWebGPUActor.h"
+#include "vtkWebGPUComputeOcclusionCuller.h"
 #include "vtkWebGPUComputePass.h"
 #include "vtkWebGPUComputePipeline.h"
 #include "vtkWebGPUComputePointCloudMapper.h"
 #include "vtkWebGPUComputeRenderBuffer.h"
 #include "vtkWebGPUPolyDataMapper.h"
 #include "vtkWebGPURenderPipelineCache.h"
+#include "vtkWebGPURenderWindow.h"
 #include "vtkWebGPURenderer.h"
 
 #include <algorithm>
@@ -203,6 +208,22 @@ protected:
 };
 vtkStandardNewMacro(DependentMapper);
 
+// An actor that counts how often it draws its opaque geometry: as many times in each frame, and
+// once more for each shadow map that is drawn.
+class CountingActor : public vtkWebGPUActor
+{
+public:
+  static CountingActor* New();
+  vtkTypeMacro(CountingActor, vtkWebGPUActor);
+  int RenderOpaqueGeometry(vtkViewport* viewport) override
+  {
+    ++this->Draws;
+    return this->Superclass::RenderOpaqueGeometry(viewport);
+  }
+  int Draws = 0;
+};
+vtkStandardNewMacro(CountingActor);
+
 // A translucent 2x2 image, far away along x.
 vtkSmartPointer<vtkImageActor> MakeFarImage()
 {
@@ -217,7 +238,8 @@ vtkSmartPointer<vtkImageActor> MakeFarImage()
   return image;
 }
 
-// Moves the points of the cube by 1.2 along y, once: a point that has moved is not moved again.
+// Moves the points of the cube by 1.2 along y and back, in turns: up in the first dispatch, down in
+// the second, and so on.
 const char* MoveCubeShader = R"(
 struct RenderBufferInfos
 {
@@ -239,8 +261,109 @@ fn moveCube(@builtin(global_invocation_id) id: vec3<u32>)
   {
     positions[y] = positions[y] + 1.2;
   }
+  else
+  {
+    positions[y] = positions[y] - 1.2;
+  }
 }
 )";
+}
+
+namespace
+{
+// The occlusion culler runs a compute pipeline in every frame, which moves nothing that casts
+// shadows: the maps are not drawn again when only the camera moves. It has a window of its own,
+// whose renderer keeps the pipeline.
+bool CheckOcclusionCuller()
+{
+  vtkNew<vtkRenderWindow> window;
+  window->SetSize(300, 300);
+  window->SetMultiSamples(0);
+  // The culler uses the device of the window.
+  window->Initialize();
+  vtkNew<vtkRenderer> renderer;
+  window->AddRenderer(renderer);
+  renderer->GetCullers()->RemoveAllItems();
+  vtkNew<vtkWebGPUComputeOcclusionCuller> culler;
+  culler->SetRenderWindow(vtkWebGPURenderWindow::SafeDownCast(window));
+  renderer->GetCullers()->AddItem(culler);
+  // Render bundles replay the props they recorded, which leaves nothing to cull.
+  vtkWebGPURenderer::SafeDownCast(renderer)->UseRenderBundlesOff();
+
+  vtkNew<vtkPlaneSource> plane;
+  plane->SetOrigin(-2.0, -2.0, 0.0);
+  plane->SetPoint1(2.0, -2.0, 0.0);
+  plane->SetPoint2(-2.0, 2.0, 0.0);
+  vtkNew<vtkPolyDataMapper> planeMapper;
+  planeMapper->SetInputConnection(plane->GetOutputPort());
+  vtkNew<vtkActor> ground;
+  ground->SetMapper(planeMapper);
+  vtkNew<vtkCubeSource> cubeSource;
+  cubeSource->SetCenter(0.0, 0.0, 1.0);
+  vtkNew<vtkPolyDataMapper> cubeMapper;
+  cubeMapper->SetInputConnection(cubeSource->GetOutputPort());
+  vtkNew<CountingActor> cube;
+  cube->SetMapper(cubeMapper);
+  vtkNew<vtkLight> light;
+  light->SetPosition(1.0, 0.0, 2.0);
+  light->SetFocalPoint(0.0, 0.0, 0.0);
+  renderer->AddActor(ground);
+  renderer->AddActor(cube);
+  renderer->AddLight(light);
+  renderer->UseShadowsOn();
+  vtkCamera* camera = renderer->GetActiveCamera();
+  camera->SetPosition(-6.0, 6.0, 8.0);
+  camera->SetFocalPoint(0.0, 0.0, 0.0);
+  camera->SetViewUp(0.0, 0.0, 1.0);
+  renderer->ResetCameraClippingRange();
+  window->Render();
+
+  auto drawsInFrame = [&](bool redrawMaps)
+  {
+    camera->Azimuth(2.0);
+    if (redrawMaps)
+    {
+      renderer->GetLights()->Modified();
+    }
+    const int before = cube->Draws;
+    window->Render();
+    return cube->Draws - before;
+  };
+  auto checkCameraOnly = [&](const std::string& name)
+  {
+    drawsInFrame(false);
+    const int moved = drawsInFrame(false);
+    const int redrawn = drawsInFrame(true);
+    if (redrawn <= moved)
+    {
+      std::cerr << name << ", the maps are drawn again when only the camera moves (" << moved
+                << " draws, " << redrawn << " when the light is modified)." << std::endl;
+      return false;
+    }
+    return true;
+  };
+  bool success = checkCameraOnly("With the occlusion culler");
+
+  // Nor are they once a pipeline that moved the cube releases its passes, though the application
+  // keeps its render buffer and the passes of the culler still run.
+  auto* wgpuCubeMapper = vtkWebGPUPolyDataMapper::SafeDownCast(cubeMapper);
+  vtkSmartPointer<vtkWebGPUComputeRenderBuffer> positions =
+    wgpuCubeMapper->AcquirePointAttributeComputeRenderBuffer(
+      vtkWebGPUPolyDataMapper::PointDataAttributes::POINT_POSITIONS, 0, 0, 0, 1);
+  vtkNew<vtkWebGPUComputePipeline> movePipeline;
+  vtkSmartPointer<vtkWebGPUComputePass> movePass = movePipeline->CreateComputePass();
+  movePass->SetShaderSource(::MoveCubeShader);
+  movePass->SetShaderEntryPoint("moveCube");
+  movePass->AddRenderBuffer(positions);
+  movePass->SetWorkgroups(1, 1, 1);
+  vtkWebGPURenderer::SafeDownCast(renderer)->AddPreRenderComputePipeline(movePipeline);
+  window->Render();
+  movePipeline->ReleaseResources();
+  success =
+    checkCameraOnly("With the occlusion culler and a compute pipeline that released its passes") &&
+    success;
+  return success;
+}
 }
 
 int TestShadowMaps(int, char*[])
@@ -1037,6 +1160,26 @@ int TestShadowMaps(int, char*[])
       success = false;
     }
     renderer->RemoveActor(hiddenGroup);
+    // And while it is a hidden part of an assembly whose other part casts shadows.
+    vtkNew<vtkActor> castingSibling;
+    castingSibling->SetMapper(cubeMapper);
+    hiddenGroup->AddPart(castingSibling);
+    hiddenGroup->VisibilityOn();
+    texturedActor->VisibilityOff();
+    renderer->AddActor(hiddenGroup);
+    window->Render();
+    setBlockTextureAlpha(128);
+    const vtkMTimeType hiddenPart = textureFilter->GetOutputDataObject(0)->GetMTime();
+    window->Render();
+    if (textureFilter->GetOutputDataObject(0)->GetMTime() != hiddenPart)
+    {
+      std::cerr << "The filter of the texture of a hidden part of an assembly was updated."
+                << std::endl;
+      success = false;
+    }
+    renderer->RemoveActor(hiddenGroup);
+    hiddenGroup->RemovePart(castingSibling);
+    texturedActor->VisibilityOn();
     // So is the filter of the texture of an actor without a mapper, which draws nothing. The
     // first frame of the actor asks the texture, which was released with the composite prop,
     // whether it is translucent, which updates the filter once.
@@ -2055,6 +2198,132 @@ int TestShadowMaps(int, char*[])
     check("Without the mapper whose shader replacements depend on one another", lit);
   }
 
+  // The maps are drawn again when what casts shadows changes, not when only the camera moves, nor
+  // when the light changes its color, its intensity or its shadow attenuation. That holds for the
+  // parts of an assembly too, which the assembly modifies whenever it places them.
+  auto counted = vtkSmartPointer<CountingActor>::New();
+  counted->SetMapper(cubeMapper);
+  double cameraPosition[3];
+  camera->GetPosition(cameraPosition);
+  // The draws of the counted cube in a frame in which the camera turns.
+  auto drawsInFrame = [&](bool redrawMaps)
+  {
+    camera->Azimuth(2.0);
+    if (redrawMaps)
+    {
+      renderer->GetLights()->Modified();
+    }
+    const int before = counted->Draws;
+    window->Render();
+    return counted->Draws - before;
+  };
+  // The draws in a frame in which only the camera moves, which must be fewer than in a frame that
+  // draws the maps again.
+  auto checkCameraOnly = [&](const std::string& name)
+  {
+    drawsInFrame(false);
+    const int moved = drawsInFrame(false);
+    const int redrawn = drawsInFrame(true);
+    if (redrawn <= moved)
+    {
+      std::cerr << name << ": the maps are drawn again when only the camera moves (" << moved
+                << " draws, " << redrawn << " when the light is modified)." << std::endl;
+      success = false;
+    }
+    return moved;
+  };
+  // A change that has to draw the maps again.
+  auto checkRedraws = [&](const std::string& name, int moved)
+  {
+    if (drawsInFrame(false) <= moved)
+    {
+      std::cerr << name << ": the maps are not drawn again." << std::endl;
+      success = false;
+    }
+  };
+  {
+    cube->VisibilityOff();
+    renderer->AddActor(counted);
+    const int moved = checkCameraOnly("A prop");
+    light->SetIntensity(0.5);
+    light->SetColor(1.0, 0.5, 0.5);
+    light->SetShadowAttenuation(0.5);
+    if (drawsInFrame(false) != moved)
+    {
+      std::cerr << "The maps are drawn again when the color, the intensity or the shadow "
+                   "attenuation of the light changes."
+                << std::endl;
+      success = false;
+    }
+    light->SetIntensity(1.0);
+    light->SetColor(1.0, 1.0, 1.0);
+    light->SetShadowAttenuation(1.0);
+    renderer->RemoveActor(counted);
+
+    vtkNew<vtkAssembly> group;
+    group->AddPart(counted);
+    renderer->AddActor(group);
+    const int movedInGroup = checkCameraOnly("A part of a vtkAssembly");
+    counted->SetPosition(0.1, 0.0, 0.0);
+    checkRedraws("A part of a vtkAssembly that moves", movedInGroup);
+    counted->SetPosition(0.0, 0.0, 0.0);
+    drawsInFrame(false);
+    group->SetPosition(0.1, 0.0, 0.0);
+    checkRedraws("A vtkAssembly that moves", movedInGroup);
+    group->SetPosition(0.0, 0.0, 0.0);
+    drawsInFrame(false);
+    counted->GetProperty()->SetRepresentationToWireframe();
+    checkRedraws("A part of a vtkAssembly drawn as a wireframe", movedInGroup);
+    counted->GetProperty()->SetRepresentationToSurface();
+    renderer->RemoveActor(group);
+    group->RemovePart(counted);
+
+    vtkNew<vtkPropAssembly> props;
+    props->AddPart(counted);
+    renderer->AddActor(props);
+    const int movedInProps = checkCameraOnly("A part of a vtkPropAssembly");
+    counted->SetPosition(0.1, 0.0, 0.0);
+    checkRedraws("A part of a vtkPropAssembly that moves", movedInProps);
+    counted->SetPosition(0.0, 0.0, 0.0);
+    renderer->RemoveActor(props);
+    props->RemovePart(counted);
+
+    // A vtkPropAssembly in another one places its parts with their own matrices. The actor is a
+    // new one: an actor that an assembly placed with a matrix goes back to the place it had then
+    // whenever an assembly places it with none.
+    counted = vtkSmartPointer<CountingActor>::New();
+    counted->SetMapper(cubeMapper);
+    vtkNew<vtkPropAssembly> outerProps;
+    vtkNew<vtkPropAssembly> innerProps;
+    innerProps->AddPart(counted);
+    outerProps->AddPart(innerProps);
+    renderer->AddActor(outerProps);
+    const int movedNested = checkCameraOnly("A part of nested vtkPropAssembly objects");
+    counted->SetPosition(0.1, 0.0, 0.0);
+    checkRedraws("A part of nested vtkPropAssembly objects that moves", movedNested);
+    counted->SetPosition(0.0, 0.0, 0.0);
+    renderer->RemoveActor(outerProps);
+    innerProps->RemovePart(counted);
+
+    // The parts that cast no shadows, such as a volume, do not draw the maps again either, though
+    // the assembly modifies them too.
+    vtkNew<FarVolumeMapper> partVolumeMapper;
+    vtkNew<vtkVolume> partVolume;
+    partVolume->SetMapper(partVolumeMapper);
+    vtkNew<vtkAssembly> mixedGroup;
+    mixedGroup->AddPart(counted);
+    mixedGroup->AddPart(partVolume);
+    renderer->AddActor(mixedGroup);
+    checkCameraOnly("A part of a vtkAssembly with a volume");
+    renderer->RemoveActor(mixedGroup);
+    mixedGroup->RemovePart(counted);
+    cube->VisibilityOn();
+    camera->SetPosition(cameraPosition);
+    camera->SetViewUp(0.0, 1.0, 0.0);
+    camera->SetClippingRange(1.0, 20.0);
+    check("After the camera turned", lit);
+  }
+
   // A compute pipeline that moves the cube on the device moves its shadow from the frame it is
   // added in, before the renderer sets it up.
   {
@@ -2081,7 +2350,111 @@ int TestShadowMaps(int, char*[])
                 << " without shadows." << std::endl;
       success = false;
     }
+    // The pipeline runs in every frame, and moves the cube back and forth: its shadow follows it
+    // in each of them, and so does that of a part of an assembly that shares its mapper. The cube,
+    // hidden, keeps its place in the renderer.
+    int dispatches = 1;
+    auto checkFollows = [&](const std::string& name)
+    {
+      for (int frame = 0; frame < 3; ++frame)
+      {
+        const bool up = ++dispatches % 2 == 1;
+        const double under = ::Probe(window, renderer, -0.9, up ? 1.2 : 0.0, 0.0);
+        const double away = ::Probe(window, renderer, -0.9, up ? 0.0 : 1.2, 0.0, /*render=*/false);
+        if (under > 0.25 * lit || std::abs(away - lit) > 3.0)
+        {
+          std::cerr << name << ", dispatch " << dispatches << ": the plane is " << under
+                    << " under the cube and " << away << " where it left, for " << lit
+                    << " without shadows." << std::endl;
+          success = false;
+        }
+      }
+    };
+    checkFollows("A cube that a compute pipeline moves");
+    vtkNew<vtkActor> movingPart;
+    movingPart->SetMapper(cubeMapper);
+    vtkNew<vtkAssembly> movingGroup;
+    movingGroup->AddPart(movingPart);
+    cube->VisibilityOff();
+    renderer->AddActor(movingGroup);
+    checkFollows("A part of a vtkAssembly that a compute pipeline moves");
+    renderer->RemoveActor(movingGroup);
+    cube->VisibilityOn();
+    // The maps follow the cube while the pipeline runs, and not a prop that it does not move.
+    cube->VisibilityOff();
+    vtkNew<vtkPolyDataMapper> countedMapper;
+    countedMapper->SetInputConnection(cubeSource->GetOutputPort());
+    counted->SetMapper(countedMapper);
+    renderer->AddActor(counted);
+    checkCameraOnly("A prop with a compute pipeline that moves another one");
+    // Each frame of the check dispatched the pipeline.
+    dispatches += 3;
+    renderer->RemoveActor(counted);
+    cube->VisibilityOn();
+
+    // Once the pipeline releases its passes, nothing moves the cube, and the maps are not drawn
+    // again when only the camera moves, though the application keeps the render buffer. The
+    // counted actor shares the mapper of the cube, and stays in the renderer: removing it would
+    // release the buffers of the mapper.
+    movePipeline->ReleaseResources();
+    cube->VisibilityOff();
+    counted->SetMapper(cubeMapper);
+    renderer->AddActor(counted);
+    checkCameraOnly("A prop whose compute pipeline released its passes");
+    counted->VisibilityOff();
+    cube->VisibilityOn();
+    // Nor does the mapper keep the render buffer of the released pass once the application drops
+    // it.
+    vtkWeakPointer<vtkWebGPUComputeRenderBuffer> releasedPositions = positions.Get();
+    movePass = nullptr;
+    positions = nullptr;
+    if (releasedPositions != nullptr)
+    {
+      std::cerr << "The polydata mapper keeps the render buffer of a released compute pass."
+                << std::endl;
+      success = false;
+    }
+
+    // A new pipeline moves the cube again, and its shadow follows it in every frame.
+    vtkSmartPointer<vtkWebGPUComputeRenderBuffer> newPositions =
+      wgpuCubeMapper->AcquirePointAttributeComputeRenderBuffer(
+        vtkWebGPUPolyDataMapper::PointDataAttributes::POINT_POSITIONS, 0, 0, 0, 1);
+    vtkNew<vtkWebGPUComputePipeline> newPipeline;
+    vtkSmartPointer<vtkWebGPUComputePass> newPass = newPipeline->CreateComputePass();
+    newPass->SetShaderSource(::MoveCubeShader);
+    newPass->SetShaderEntryPoint("moveCube");
+    newPass->AddRenderBuffer(newPositions);
+    newPass->SetWorkgroups(1, 1, 1);
+    wgpuRenderer->AddPreRenderComputePipeline(newPipeline);
+    checkFollows("A cube that a new compute pipeline moves");
+    newPipeline->ReleaseResources();
+
+    // A pipeline that runs after the renderer draws moves the cube after the maps: they follow it
+    // in the next frame, though the pipeline is released before, and nothing else changes.
+    vtkSmartPointer<vtkWebGPUComputeRenderBuffer> postPositions =
+      wgpuCubeMapper->AcquirePointAttributeComputeRenderBuffer(
+        vtkWebGPUPolyDataMapper::PointDataAttributes::POINT_POSITIONS, 0, 0, 0, 1);
+    vtkNew<vtkWebGPUComputePipeline> postPipeline;
+    vtkSmartPointer<vtkWebGPUComputePass> postPass = postPipeline->CreateComputePass();
+    postPass->SetShaderSource(::MoveCubeShader);
+    postPass->SetShaderEntryPoint("moveCube");
+    postPass->AddRenderBuffer(postPositions);
+    postPass->SetWorkgroups(1, 1, 1);
+    wgpuRenderer->AddPostRenderComputePipeline(postPipeline);
+    window->Render();
+    postPipeline->ReleaseResources();
+    const bool up = ++dispatches % 2 == 1;
+    const double under = ::Probe(window, renderer, -0.9, up ? 1.2 : 0.0, 0.0);
+    const double away = ::Probe(window, renderer, -0.9, up ? 0.0 : 1.2, 0.0, /*render=*/false);
+    if (under > 0.25 * lit || std::abs(away - lit) > 3.0)
+    {
+      std::cerr << "After a post-render compute pipeline moved the cube and was released, the "
+                << "plane is " << under << " under the cube and " << away << " where it left, for "
+                << lit << " without shadows." << std::endl;
+      success = false;
+    }
   }
 
+  success = ::CheckOcclusionCuller() && success;
   return success ? EXIT_SUCCESS : EXIT_FAILURE;
 }
