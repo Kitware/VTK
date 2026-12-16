@@ -224,5 +224,18 @@ int TestSlangVolumeScattering(int, char*[])
   scene.Expect(!said->GetError() && coordinator->GetNumberOfLightPasses() == followed,
     "once, and without a light pass", coordinator->GetNumberOfLightPasses() - followed);
 
+  // It says so again when such types come back after ones that a light pass was made of.
+  shader->SetSlangModule(Hooks);
+  shader->SetSlangSpecialization("IVolumeShaderHooks", "Shadows");
+  scene.Window->Render();
+  scene.Expect(!said->GetError() && coordinator->GetNumberOfLightPasses() > followed,
+    "types that a light pass is made of leave nothing to say",
+    coordinator->GetNumberOfLightPasses() - followed);
+  shader->SetSlangModule(FragmentOnly);
+  shader->SetSlangSpecialization("IVolumeShaderHooks", "FragmentOnly");
+  scene.Window->Render();
+  scene.Expect(
+    said->GetError(), "and types that discard are told of again when they come back", 1.0);
+
   return scene.Result;
 }
