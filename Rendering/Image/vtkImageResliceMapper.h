@@ -7,6 +7,11 @@
  * vtkImageResliceMapper will cut a 3D image with an arbitrary slice plane
  * and draw the results on the screen.  The slice can be set to automatically
  * follow the camera, so that the camera controls the slicing.
+ *
+ * This class reslices the image on the CPU with vtkImageResliceToColors and
+ * draws the result with a vtkImageSliceMapper.  New() goes through the object
+ * factory, so a rendering backend may provide a subclass that slices the image
+ * on the GPU instead.  See UseGPUReslice.
  * @par Thanks:
  * Thanks to David Gobbi at the Seaman Family MR Centre and Dept. of Clinical
  * Neurosciences, Foothills Medical Centre, Calgary, for providing this class.
@@ -33,6 +38,7 @@ class vtkImageResliceToColors;
 class vtkMatrix4x4;
 class vtkAbstractImageInterpolator;
 class vtkImageChangeInformation;
+class vtkPoints;
 
 class VTKRENDERINGIMAGE_EXPORT VTK_MARSHALAUTO vtkImageResliceMapper : public vtkImageMapper3D
 {
@@ -192,8 +198,28 @@ public:
   // return the bounds in index space
   void GetIndexBounds(double extent[6]) override;
 
+  ///@{
+  /**
+   * The filter that reslices the image on the CPU.  A subclass that slices
+   * the image on the GPU keeps this filter configured for the current slice,
+   * but only executes it when it falls back to the CPU.
+   */
   vtkGetObjectMacro(ImageReslice, vtkImageResliceToColors);
   void SetImageReslice(vtkImageResliceToColors*);
+  ///@}
+
+  ///@{
+  /**
+   * Allow the image to be sliced on the GPU when the rendering backend
+   * provides an implementation that can do so.  This is on by default, and
+   * has no effect in this class, which always slices on the CPU.  Turn it
+   * off to force the CPU path, for example to read the resliced image from
+   * GetImageReslice() after a render.
+   */
+  vtkSetMacro(UseGPUReslice, vtkTypeBool);
+  vtkBooleanMacro(UseGPUReslice, vtkTypeBool);
+  vtkGetMacro(UseGPUReslice, vtkTypeBool);
+  ///@}
 
 protected:
   vtkImageResliceMapper();
@@ -241,6 +267,13 @@ protected:
    */
   void UpdatePolygonCoords(vtkRenderer* ren);
 
+  /**
+   * The polygon made by UpdatePolygonCoords(), as a convex loop of points in
+   * slice coordinates.  It is empty when the slice misses the image, and null
+   * before the first update.
+   */
+  vtkPoints* GetSlicePolygonPoints();
+
   ///@{
   /**
    * Override Update to handle some tricky details.
@@ -267,6 +300,7 @@ protected:
   int SlabSampleFactor;                     // Sampling factor for slab mode
   int ImageSampleFactor;                    // Sampling factor for image pixels
   vtkTypeBool ResampleToScreenPixels;       // Use software interpolation only
+  vtkTypeBool UseGPUReslice;                // Let a subclass slice on the GPU
   int InternalResampleToScreenPixels;       // Use software interpolation only
   int ResliceNeedUpdate;                    // Execute reslice on next render
   vtkImageResliceToColors* ImageReslice;    // For software interpolation

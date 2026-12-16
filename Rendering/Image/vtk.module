@@ -2,6 +2,7 @@ NAME
   VTK::RenderingImage
 LIBRARY_NAME
   vtkRenderingImage
+IMPLEMENTABLE
 KIT
   VTK::Rendering
 GROUPS
@@ -30,7 +31,10 @@ TEST_DEPENDS
   VTK::ImagingCore
   VTK::ImagingSources
   VTK::InteractionStyle
-  VTK::RenderingOpenGL2
   VTK::TestingCore
   VTK::TestingRendering
+TEST_OPTIONAL_DEPENDS
+  VTK::RenderingImageWebGPU
+  VTK::RenderingOpenGL2
+  VTK::RenderingWebGPU
 INCLUDE_MARSHAL

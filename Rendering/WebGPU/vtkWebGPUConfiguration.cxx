@@ -724,6 +724,10 @@ void vtkWebGPUConfiguration::FinalizeDevice()
   {
     return;
   }
+  // Destroy now, even if other objects still hold the device. Otherwise it dies after the window
+  // closes its X11 Display, and on NVIDIA that breaks the next Display connection (see
+  // vtkWebGPURenderWindow::WGPUFinalize()).
+  wgpuDeviceDestroy(internals.Device);
   internals.Device = nullptr;
   internals.Adapter = nullptr;
   internals.DeviceReady = false;

@@ -63,13 +63,22 @@ bool vtkWebGPUHardwareSelector::CaptureBuffers()
   if (auto* wgpuRenderWindow =
         vtkWebGPURenderWindow::SafeDownCast(this->Renderer->GetRenderWindow()))
   {
+    const bool selectingPoints = this->FieldAssociation == vtkDataObject::FIELD_ASSOCIATION_POINTS;
+    auto* wgpuRenderer = vtkWebGPURenderer::SafeDownCast(this->Renderer);
     if (wgpuRenderWindow->GetNeverRendered())
     {
       // The device and the window's textures are created by its first render.
       wgpuRenderWindow->Render();
     }
+    else if (!selectingPoints && wgpuRenderer != nullptr && wgpuRenderer->DrewPointSelection)
+    {
+      // Everything but points is read from the ids of the last frame, and the last frame of
+      // this renderer was the one a selection of points drew. It holds point ids where the
+      // cell ids are expected, so draw an ordinary frame before reading.
+      wgpuRenderWindow->Render();
+    }
     this->BeginSelection();
-    if (this->FieldAssociation == vtkDataObject::FIELD_ASSOCIATION_POINTS)
+    if (selectingPoints)
     {
       // render a second time and draw only points.
       // mappers check if points need to be drawn for selection

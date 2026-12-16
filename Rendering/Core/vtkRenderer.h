@@ -875,6 +875,23 @@ public:
 
   ///@{
   /**
+   * The prop of this renderer that is being asked to render, or nullptr.
+   * A vtkRenderPass that goes through the props of the renderer sets it
+   * around each call it makes to one of them, as vtkDefaultPass does, and
+   * then sets back the prop that was set before, which a pass that delegates
+   * to it may have set. A
+   * mapper whose prop is held by a vtkAssembly or a vtkImageStack can then
+   * tell through which prop of the renderer it is reached. The prop is not
+   * reference counted.
+   */
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_IS_INTERNAL)
+  void SetCurrentProp(vtkProp* prop) { this->CurrentProp = prop; }
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_IS_INTERNAL)
+  vtkProp* GetCurrentProp() const { return this->CurrentProp; }
+  ///@}
+
+  ///@{
+  /**
    * Set/Get the information object associated with this algorithm.
    */
   vtkGetObjectMacro(Information, vtkInformation);
@@ -1269,6 +1286,9 @@ protected:
 
   friend class vtkRenderPass;
   vtkRenderPass* Pass;
+
+  // See SetCurrentProp().
+  vtkProp* CurrentProp = nullptr;
 
   // Arbitrary extra information associated with this renderer
   vtkInformation* Information;

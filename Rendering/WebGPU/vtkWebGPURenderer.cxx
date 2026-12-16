@@ -19,6 +19,7 @@
 #include "vtkCollectionRange.h"
 #include "vtkCuller.h"
 #include "vtkCullerCollection.h"
+#include "vtkDataObject.h"
 #include "vtkFrameBufferObjectBase.h"
 #include "vtkHardwareSelector.h"
 #include "vtkLight.h"
@@ -573,6 +574,29 @@ void vtkWebGPURenderer::WarnIfCullingWithRenderBundles()
                        "this renderer for culling to take effect.");
     break;
   }
+}
+
+//------------------------------------------------------------------------------
+vtkTypeUInt32 vtkWebGPURenderer::GetCurrentPropId() const
+{
+  if (this->CurrentPropId != NoPropId || this->CurrentProp == nullptr)
+  {
+    return this->CurrentPropId;
+  }
+  // A vtkRenderPass is going through the props, and has named the one it renders. Passes go
+  // through them in order and a mapper asks several times per prop, so the search starts where
+  // the last one ended.
+  const std::size_t count = this->PropArray.size();
+  for (std::size_t n = 0; n < count; ++n)
+  {
+    const std::size_t i = (this->LastNamedProp + n) % count;
+    if (this->PropArray[i] == this->CurrentProp)
+    {
+      this->LastNamedProp = i;
+      return static_cast<vtkTypeUInt32>(i);
+    }
+  }
+  return NoPropId;
 }
 
 //------------------------------------------------------------------------------
@@ -1227,6 +1251,9 @@ void vtkWebGPURenderer::ConfigurePasses()
 //------------------------------------------------------------------------------
 void vtkWebGPURenderer::UpdateBuffers()
 {
+  vtkHardwareSelector* selector = this->GetSelector();
+  this->DrewPointSelection = selector != nullptr &&
+    selector->GetFieldAssociation() == vtkDataObject::FIELD_ASSOCIATION_POINTS;
   this->ConfigurePasses();
   this->RenderStage = RenderStageEnum::SyncDeviceResources;
   this->DeviceResourcesSyncTime.Modified();
@@ -1371,6 +1398,7 @@ int vtkWebGPURenderer::UpdateGeometry(vtkFrameBufferObjectBase* /*fbo=nullptr*/)
     {
       for (std::size_t i = 0; i < this->PropArray.size(); i++)
       {
+        this->CurrentPropId = static_cast<vtkTypeUInt32>(i);
         this->NumberOfPropsRendered += this->PropArray[i]->RenderVolumetricGeometry(this);
       }
     }
@@ -1383,9 +1411,11 @@ int vtkWebGPURenderer::UpdateGeometry(vtkFrameBufferObjectBase* /*fbo=nullptr*/)
           mapper2D->SetPropId(static_cast<vtkTypeUInt32>(i));
         }
       }
+      this->CurrentPropId = static_cast<vtkTypeUInt32>(i);
       this->NumberOfPropsRendered += this->PropArray[i]->RenderOverlay(this);
     }
   }
+  this->CurrentPropId = NoPropId;
 
   this->RenderTime.Modified();
 
@@ -1410,8 +1440,10 @@ int vtkWebGPURenderer::UpdateOpaquePolygonalGeometry()
         {
           wgpuActor->SetId(static_cast<vtkTypeUInt32>(i));
         }
+        this->CurrentPropId = static_cast<vtkTypeUInt32>(i);
         this->PropArray[i]->RenderOpaqueGeometry(this);
       }
+      this->CurrentPropId = NoPropId;
       result += static_cast<int>(this->PropArray.size());
     }
     break;
@@ -1426,7 +1458,9 @@ int vtkWebGPURenderer::UpdateOpaquePolygonalGeometry()
         }
         else
         {
+          this->CurrentPropId = static_cast<vtkTypeUInt32>(i);
           rendered = this->PropArray[i]->RenderOpaqueGeometry(this);
+          this->CurrentPropId = NoPropId;
         }
         if (rendered > 0)
         {
@@ -1459,8 +1493,10 @@ int vtkWebGPURenderer::UpdateTranslucentPolygonalGeometry()
         {
           wgpuActor->SetId(static_cast<vtkTypeUInt32>(i));
         }
+        this->CurrentPropId = static_cast<vtkTypeUInt32>(i);
         this->PropArray[i]->RenderTranslucentPolygonalGeometry(this);
       }
+      this->CurrentPropId = NoPropId;
       result += static_cast<int>(this->PropArray.size());
     }
     break;
@@ -1475,7 +1511,9 @@ int vtkWebGPURenderer::UpdateTranslucentPolygonalGeometry()
         }
         else
         {
+          this->CurrentPropId = static_cast<vtkTypeUInt32>(i);
           rendered = this->PropArray[i]->RenderTranslucentPolygonalGeometry(this);
+          this->CurrentPropId = NoPropId;
         }
         if (rendered > 0)
         {
@@ -2464,12 +2502,15 @@ void vtkWebGPURenderer::RenderDeferredProps()
   wgpuRenderPassEncoderSetBindGroup(propEncoder, 0, this->SceneBindGroup, 0, nullptr);
   this->ActiveCamera->UpdateViewport(this);
   int unfilteredPropsRendered = 0;
+  // The deferred props are those of PropArray, in its order, so their indices are prop ids.
   if (this->DeferredPropsIncludeVolumes)
   {
-    for (const auto& prop : this->DeferredProps)
+    for (std::size_t i = 0; i < this->DeferredProps.size(); ++i)
     {
+      vtkProp* prop = this->DeferredProps[i];
       if (prop->GetVisibility())
       {
+        this->CurrentPropId = static_cast<vtkTypeUInt32>(i);
         unfilteredPropsRendered += prop->RenderVolumetricGeometry(this);
       }
     }
@@ -2488,8 +2529,10 @@ void vtkWebGPURenderer::RenderDeferredProps()
         mapper2D->SetPropId(static_cast<vtkTypeUInt32>(i));
       }
     }
+    this->CurrentPropId = static_cast<vtkTypeUInt32>(i);
     unfilteredPropsRendered += prop->RenderOverlay(this);
   }
+  this->CurrentPropId = NoPropId;
   this->NumberOfPropsRendered += unfilteredPropsRendered;
   this->UseRenderBundles = previousUseBundles;
   this->WGPURenderEncoder = previousEncoder;

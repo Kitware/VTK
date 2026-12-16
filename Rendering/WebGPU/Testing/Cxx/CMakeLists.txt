@@ -30,6 +30,7 @@ vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   TestDeepFramebufferSelection.cxx,NO_DATA,NO_VALID
   TestDeepFramebufferTransparency.cxx,NO_DATA,NO_VALID
   TestComputeFrustumCulling.cxx,NO_DATA,NO_VALID
+  TestSelectorPointsThenCells.cxx,NO_DATA,NO_VALID
   TestSelectorPropIds.cxx,NO_DATA,NO_VALID
   TestComputeAMR3DVolume.cxx
   TestSharedCompositeMapperSelection.cxx,NO_DATA,NO_VALID

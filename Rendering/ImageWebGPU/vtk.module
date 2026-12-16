@@ -1,0 +1,31 @@
+NAME
+  VTK::RenderingImageWebGPU
+LIBRARY_NAME
+  vtkRenderingImageWebGPU
+GROUPS
+  Rendering
+IMPLEMENTS
+  VTK::RenderingImage
+SPDX_LICENSE_IDENTIFIER
+  BSD-3-Clause
+SPDX_COPYRIGHT_TEXT
+  Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
+DEPENDS
+  VTK::CommonCore
+  VTK::RenderingCore
+  VTK::RenderingImage
+  VTK::RenderingWebGPU
+PRIVATE_DEPENDS
+  VTK::CommonDataModel
+  VTK::CommonExecutionModel
+  VTK::CommonMath
+  VTK::ImagingCore
+TEST_DEPENDS
+  VTK::CommonDataModel
+  VTK::CommonExecutionModel
+  VTK::FiltersSources
+  VTK::ImagingCore
+  VTK::RenderingUI
+  VTK::TestingCore
+  VTK::TestingRendering
+INCLUDE_MARSHAL

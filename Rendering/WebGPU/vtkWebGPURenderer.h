@@ -324,6 +324,18 @@ public:
   vtkProp* GetPropWithId(vtkTypeUInt32 id);
 
   /**
+   * The id of the prop this renderer is drawing: its position in the list that
+   * GetPropWithId() reads. A mapper whose prop is not in that list itself, as
+   * the images of a vtkImageStack and the parts of an assembly are not, writes
+   * this id into the ids attachment, so that a selection names the prop the
+   * renderer holds. When a vtkRenderPass goes through the props, the id is that
+   * of the prop the pass names with SetCurrentProp(). Outside of a call to one
+   * of the props, and when a pass does not say which one it renders, it is an
+   * id that no prop has, for which GetPropWithId() returns nullptr.
+   */
+  vtkTypeUInt32 GetCurrentPropId() const;
+
+  /**
    * Whether the pass currently being recorded is the translucent one. A prop
    * with both opaque and translucent geometry is asked to render in both passes,
    * so a mapper that draws all of its geometry each time needs this to avoid
@@ -396,11 +408,28 @@ private:
   friend class vtkWebGPUActor;
   // For the mapper to query 'HasImageBasedLighting' and DeviceResourcesSyncTime
   friend class vtkWebGPUPolyDataMapper;
+  // For the selector to query 'DrewPointSelection'
+  friend class vtkWebGPUHardwareSelector;
 
   /**
    * Returns true when the image based lighting textures are ready to be bound.
    */
   bool HasImageBasedLighting() const { return this->ImageBasedLightingReady; }
+
+  /**
+   * Whether the last frame was drawn for a selection of points. Such a frame holds nothing but
+   * points, and their ids are in the ids attachment where a frame has the ids of cells.
+   */
+  bool DrewPointSelection = false;
+
+  /**
+   * See GetCurrentPropId().
+   */
+  static constexpr vtkTypeUInt32 NoPropId = 0xFFFFFFFFu;
+  vtkTypeUInt32 CurrentPropId = NoPropId;
+  // Where GetCurrentPropId() last found the prop a vtkRenderPass named. A pass names the props in
+  // the order of the list, so the next one is usually there or one further.
+  mutable std::size_t LastNamedProp = 0;
 
   vtkWebGPURenderer(const vtkWebGPURenderer&) = delete;
   void operator=(const vtkWebGPURenderer&) = delete;

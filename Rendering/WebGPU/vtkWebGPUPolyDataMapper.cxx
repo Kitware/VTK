@@ -932,9 +932,16 @@ bool vtkWebGPUPolyDataMapper::CacheActorRendererProperties(vtkActor* actor, vtkR
   const auto key = std::make_pair(actor, renderer);
   auto it = this->CachedActorRendererProperties.find(key);
   auto* displayProperty = actor->GetProperty();
+  if (it != this->CachedActorRendererProperties.end() && it->second.Renderer != renderer)
+  {
+    // The state of a renderer that was destroyed, whose address this one has.
+    this->CachedActorRendererProperties.erase(it);
+    it = this->CachedActorRendererProperties.end();
+  }
   if (it == this->CachedActorRendererProperties.end())
   {
     ActorState state = {};
+    state.Renderer = renderer;
     state.LastActorBackfaceCulling = displayProperty->GetBackfaceCulling();
     state.LastActorFrontfaceCulling = displayProperty->GetFrontfaceCulling();
     state.LastRepresentation = displayProperty->GetRepresentation();
@@ -5453,7 +5460,7 @@ bool vtkWebGPUPolyDataMapper::GetNeedToRebuildGraphicsPipelines(vtkActor* actor,
   }
   const auto key = std::make_pair(actor, renderer);
   auto it = this->CachedActorRendererProperties.find(key);
-  if (it == this->CachedActorRendererProperties.end())
+  if (it == this->CachedActorRendererProperties.end() || it->second.Renderer != renderer)
   {
     return true;
   }
@@ -5561,7 +5568,8 @@ void vtkWebGPUPolyDataMapper::ReleaseGraphicsResources(vtkWindow* w)
   this->RebuildGraphicsPipelines = true;
   for (auto& it : this->CachedActorRendererProperties)
   {
-    if (auto* wgpuRenderer = vtkWebGPURenderer::SafeDownCast(it.first.second))
+    // The key may name a renderer that is gone, so ask the weak pointer.
+    if (auto* wgpuRenderer = vtkWebGPURenderer::SafeDownCast(it.second.Renderer))
     {
       wgpuRenderer->InvalidateBundle();
     }
