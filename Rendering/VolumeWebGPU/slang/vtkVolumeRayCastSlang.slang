@@ -1066,7 +1066,8 @@ struct FirstVolumeHooks : IVolumeHooks
 
     override bool shades() { return volumeHas(volumes.entries[0].flags, VOLUME_FLAG_SHADE); }
 
-    // Without the sample's opacity, so a pass that scatters does not go through marchVolume().
+    // Without how much the ray has been through, which marchVolume() does not hand its shading,
+    // so a pass that scatters does not go through it.
     override float3 shade(float3 color, float3 tex_coord, float3 gradient)
     {
         return shadeSurface(0u, color, tex_coord, gradient);

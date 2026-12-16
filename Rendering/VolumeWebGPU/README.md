@@ -179,7 +179,8 @@ phase function, which draws what the default types do.
 The fields are bound to the compute stage too. A type may make a shadow of
 anything it is handed, the camera and its own fields included, so with a selected type the lights
 are followed again for every frame. A pass that scatters is drawn by the WGSL-shaped march, since
-`marchVolume` hands its shading no opacity to weigh the two models by.
+`marchVolume` does not hand its shading how much the ray has been through, which is what is left
+of the light of the camera.
 
 The light pass is a program of its own, compiled from the same module and the same types when a
 frame first has a light to follow. The program that draws has no compute entry point, so a type
