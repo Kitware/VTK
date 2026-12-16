@@ -1175,49 +1175,129 @@ def _as_numpy_would(result, func, array, axis):
         return result
     return numpy.asarray(result).astype(dtype)[()]
 
-@_override_numpy(numpy.sum)
+def _weight_blocks(blocks, masks, weights):
+    """Align partitioned, concatenated, or repeated per-block tuple weights."""
+    from ..util.functions import _apply_ghost_masks
+    if isinstance(weights, VTKPartitionedArray):
+        if [_block_len(a) for a in blocks] != [_block_len(w) for w in weights.arrays]:
+            raise ValueError("weights must have the same tuple counts as the data")
+        parts = weights.arrays
+    elif weights is None or numpy.ndim(weights) == 0:
+        return [weights] * len(blocks)
+    else:
+        weights = numpy.asarray(weights)
+        lengths = [_block_len(a) for a in blocks]
+        if len(weights) == _builtin_sum(lengths):
+            parts = numpy.split(weights, numpy.cumsum(lengths)[:-1])
+        else:
+            parts = [weights] * len(blocks)
+    return _apply_ghost_masks(parts, masks)
+
+
+def _owned_blocks(array, generate=True, weights=None):
+    from ..util.functions import _ghost_masks, _apply_ghost_masks
+    blocks, masks = _ghost_masks(array, None, generate)
+    return _apply_ghost_masks(blocks, masks), _weight_blocks(blocks, masks, weights)
+
+
+def _concatenate_blocks(blocks):
+    parts = [numpy.asarray(_block_values(a)) for a in blocks if a is not NoneArray]
+    return numpy.concatenate(parts) if parts else numpy.empty(0)
+
+
+def _over_owned(func, generate, blockwise=None):
+    """Preserve the blockwise fast path. NumPy handles tuple axes, order
+    statistics and tuple-aligned optional arguments on the owned values."""
+    import inspect
+    signature = inspect.signature(func)
+    first = next(iter(signature.parameters))
+
+    def override(*args, **kwargs):
+        bound = signature.bind(*args, **kwargs)
+        options = bound.arguments
+        array = options[first]
+        if not isinstance(array, VTKPartitionedArray):
+            return func(*bound.args, **bound.kwargs)
+        axis = options.get('axis')
+        axes = axis if isinstance(axis, tuple) else (axis,)
+        over_tuples = axis is None or 0 in axes or -array.ndim in axes
+        if blockwise is not None:
+            if axis is not None and not isinstance(axis, tuple) and axis < 0:
+                if axis >= -array.ndim:
+                    options['axis'] = axis + array.ndim
+            if not over_tuples or (not isinstance(axis, tuple)
+                                   and options.keys() <= {first, 'axis'}):
+                return blockwise(*bound.args, **bound.kwargs)
+        if over_tuples:
+            from ..util.functions import _ghost_masks, _apply_ghost_masks
+            blocks, masks = _ghost_masks(array, None, generate)
+            if options.get('weights') is not None:
+                weights = _weight_blocks(blocks, masks, options['weights'])
+                options['weights'] = _concatenate_blocks(
+                    [w for a, w in zip(blocks, weights) if a is not NoneArray])
+            if 'where' in options and numpy.ndim(options['where']) > 0:
+                where = numpy.broadcast_to(options['where'], array.shape)
+                sizes = [_block_len(a) for a in blocks]
+                parts = numpy.split(where, numpy.cumsum(sizes)[:-1])
+                options['where'] = _concatenate_blocks(_apply_ghost_masks(parts, masks))
+            options[first] = _concatenate_blocks(_apply_ghost_masks(blocks, masks))
+        else:
+            options[first] = numpy.asarray(array)
+        return func(*bound.args, **bound.kwargs)
+    override.__name__ = func.__name__
+    override.__doc__ = func.__doc__ if blockwise is None else blockwise.__doc__
+    return _override_numpy(func)(override)
+
+
+def _block_reduction(func, generate=True):
+    def register(blockwise):
+        return _over_owned(func, generate, blockwise)
+    return register
+
+
+@_block_reduction(numpy.sum)
 def sum(array, axis=None, **kwargs):
     """Local (non-parallel) sum dispatched from numpy.sum()."""
     from ..util.functions import sum as _sum
     return _as_numpy_would(
         _sum(array, axis=axis, controller=False), numpy.sum, array, axis)
 
-@_override_numpy(numpy.max)
+@_block_reduction(numpy.max, generate=False)
 def max(array, axis=None, **kwargs):
     """Local (non-parallel) max dispatched from numpy.max()."""
     from ..util.functions import max as _max
     return _as_numpy_would(
         _max(array, axis=axis, controller=False), numpy.max, array, axis)
 
-@_override_numpy(numpy.min)
+@_block_reduction(numpy.min, generate=False)
 def min(array, axis=None, **kwargs):
     """Local (non-parallel) min dispatched from numpy.min()."""
     from ..util.functions import min as _min
     return _as_numpy_would(
         _min(array, axis=axis, controller=False), numpy.min, array, axis)
 
-@_override_numpy(numpy.all)
+@_block_reduction(numpy.all, generate=False)
 def all(array, axis=None, **kwargs):
     """Local (non-parallel) all dispatched from numpy.all()."""
     from ..util.functions import all as _all
     return _as_numpy_would(
         _all(array, axis=axis, controller=False), numpy.all, array, axis)
 
-@_override_numpy(numpy.mean)
+@_block_reduction(numpy.mean)
 def mean(array, axis=None, **kwargs):
     """Local (non-parallel) mean dispatched from numpy.mean()."""
     from ..util.functions import mean as _mean
     return _as_numpy_would(
         _mean(array, axis=axis, controller=False), numpy.mean, array, axis)
 
-@_override_numpy(numpy.var)
+@_block_reduction(numpy.var)
 def var(array, axis=None, **kwargs):
     """Local (non-parallel) var dispatched from numpy.var()."""
     from ..util.functions import var as _var
     return _as_numpy_would(
         _var(array, axis=axis, controller=False), numpy.var, array, axis)
 
-@_override_numpy(numpy.std)
+@_block_reduction(numpy.std)
 def std(array, axis=None, **kwargs):
     """Local (non-parallel) std dispatched from numpy.std()."""
     from ..util.functions import std as _std
@@ -1497,16 +1577,18 @@ def isin(array, *args):
     from ..util.functions import apply_ufunc
     return apply_ufunc(numpy.isin, array, args)
 
-@_override_numpy(numpy.any)
+@_block_reduction(numpy.any, generate=False)
 def any(array, axis=None, **kwargs):
     """Local (non-parallel) any dispatched from numpy.any()."""
     if type(array) == VTKPartitionedArray:
+        if axis is None or axis == 0:
+            blocks, _ = _owned_blocks(array, generate=False)
         if axis is None:
             return _builtin_any(
-                numpy.any(a) for a in array.arrays if a is not NoneArray)
+                numpy.any(a) for a in blocks if a is not NoneArray)
         if axis == 0:
             results = [numpy.any(a, axis=0, **kwargs)
-                       for a in array.arrays if a is not NoneArray]
+                       for a in blocks if a is not NoneArray]
             if not results:
                 return numpy.array([], dtype=bool)
             combined = results[0]
@@ -1523,13 +1605,14 @@ def any(array, axis=None, **kwargs):
             res, dataset=array.dataset, association=array.association)
     return numpy.any(array, axis=axis, **kwargs)
 
-@_override_numpy(numpy.prod)
+@_block_reduction(numpy.prod)
 def prod(array, axis=None, **kwargs):
     """Local (non-parallel) prod dispatched from numpy.prod()."""
     if type(array) == VTKPartitionedArray:
         if axis is None or axis == 0:
+            blocks, _ = _owned_blocks(array)
             results = [numpy.prod(a, axis=axis, **kwargs)
-                       for a in array.arrays if a is not NoneArray]
+                       for a in blocks if a is not NoneArray]
             if not results:
                 return numpy.intp(1)
             combined = results[0]
@@ -1791,13 +1874,14 @@ def expand_dims(array1, val2):
     from ..util.functions import apply_dfunc
     return apply_dfunc(numpy.expand_dims, array1, val2)
 
-@_override_numpy(numpy.count_nonzero)
+@_block_reduction(numpy.count_nonzero)
 def count_nonzero(array, axis=None, **kwargs):
     """Per-block count_nonzero, results summed."""
     if type(array) == VTKPartitionedArray:
         if axis is None or axis == 0:
+            blocks, _ = _owned_blocks(array)
             results = [numpy.count_nonzero(a, axis=axis, **kwargs)
-                       for a in array.arrays if a is not NoneArray]
+                       for a in blocks if a is not NoneArray]
             if not results:
                 return numpy.intp(0)
             combined = results[0]
@@ -1836,38 +1920,14 @@ def copy(array, **kwargs):
         return _mark_per_block(result) if _is_per_block(array) else result
     return numpy.copy(array, **kwargs)
 
-@_override_numpy(numpy.average)
+@_block_reduction(numpy.average)
 def average(array, axis=None, weights=None, **kwargs):
     """Per-block weighted average."""
     if type(array) == VTKPartitionedArray:
         if axis is None or axis == 0:
-            if weights is None:
-                # Unweighted: delegate to mean
-                from ..util.functions import mean as _mean
-                return _as_numpy_would(
-                    _mean(array, axis=axis, controller=False),
-                    numpy.average, array, axis)
-            # Weighted average: sum(a*w) / sum(w)
-            w_arrays = weights
-            if type(weights) == VTKPartitionedArray:
-                w_blocks = weights.arrays
-            else:
-                w_blocks = [weights] * len(array.arrays)
-            numer = None
-            denom = None
-            for a, w in zip(array.arrays, w_blocks):
-                if a is not NoneArray:
-                    aw = numpy.sum(a * w, axis=axis)
-                    sw = numpy.sum(w, axis=axis)
-                    if numer is None:
-                        numer = aw.astype(numpy.float64)
-                        denom = sw.astype(numpy.float64)
-                    else:
-                        numer = numer + aw
-                        denom = denom + sw
-            if numer is None:
-                return numpy.float64(0)
-            return numer / denom
+            from ..util.functions import mean as _mean
+            return _as_numpy_would(
+                _mean(array, axis=axis, controller=False), numpy.average, array, axis)
         # axis > 0: per-block
         if weights is not None and type(weights) == VTKPartitionedArray:
             res = []
@@ -1891,23 +1951,26 @@ def average(array, axis=None, weights=None, **kwargs):
 def histogram(array, bins=10, range=None, density=None, weights=None, **kwargs):
     """Per-block histogram with consistent bins, counts summed."""
     if type(array) == VTKPartitionedArray:
-        # First pass: determine bin edges if not provided explicitly
+        blocks, w_blocks = _owned_blocks(array, weights=weights)
+        if isinstance(bins, str):
+            values = _concatenate_blocks(blocks)
+            w = None if weights is None else _concatenate_blocks(
+                [w for a, w in zip(blocks, w_blocks) if a is not NoneArray])
+            return numpy.histogram(values, bins=bins, range=range, density=density, weights=w)
         if isinstance(bins, (int, numpy.integer)):
+            extrema = []
             if range is None:
-                from ..util.functions import min as _min, max as _max
-                lo = _min(array, controller=False)
-                hi = _max(array, controller=False)
-                range = (float(lo), float(hi))
-            bins = numpy.linspace(range[0], range[1], int(bins) + 1)
-            range = None  # already baked into edges
-
-        # Second pass: accumulate per-block counts
+                for a in blocks:
+                    if a is not NoneArray and numpy.size(a):
+                        extrema.extend((numpy.min(a), numpy.max(a)))
+            bins = numpy.histogram_bin_edges(extrema, bins=bins, range=range)
+            range = None
         total_counts = None
-        for a in array.arrays:
+        for a, w in zip(blocks, w_blocks):
             if a is not NoneArray:
                 counts, edges = numpy.histogram(
                     a, bins=bins, range=range, density=False,
-                    weights=weights, **kwargs)
+                    weights=w, **kwargs)
                 if total_counts is None:
                     total_counts = counts.astype(numpy.float64)
                 else:
@@ -1930,12 +1993,9 @@ def bincount(array, weights=None, minlength=0, **kwargs):
     """Per-block bincount, counts summed."""
     if type(array) == VTKPartitionedArray:
         total = None
-        w_blocks = None
-        if weights is not None and type(weights) == VTKPartitionedArray:
-            w_blocks = weights.arrays
-        for i, a in enumerate(array.arrays):
+        blocks, w_blocks = _owned_blocks(array, weights=weights)
+        for a, w in zip(blocks, w_blocks):
             if a is not NoneArray:
-                w = w_blocks[i] if w_blocks is not None else weights
                 counts = numpy.bincount(
                     numpy.asarray(a).ravel(), weights=w,
                     minlength=minlength, **kwargs)
@@ -2015,3 +2075,17 @@ class VTKPartitionedPoints(object):
 
     def __repr__(self):
         return "VTKPartitionedPoints(%d points)" % self.number_of_points
+
+
+# Order statistics and the NaN-ignoring reductions: over all the tuples,
+# each point and cell counts once (see _owned_blocks). Over other axes,
+# they work on all the values, like any function without an override.
+
+for _func, _generate in (
+        (numpy.median, True), (numpy.percentile, True), (numpy.quantile, True),
+        (numpy.nanmedian, True), (numpy.nanpercentile, True),
+        (numpy.nanquantile, True), (numpy.nansum, True), (numpy.nanmean, True),
+        (numpy.nanvar, True), (numpy.nanstd, True), (numpy.nanprod, True),
+        (numpy.nanmin, False), (numpy.nanmax, False)):
+    _over_owned(_func, _generate)
+del _func, _generate

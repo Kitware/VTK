@@ -3,6 +3,10 @@
 Every rank holds part of the data. The reductions must give the result for
 the data on all ranks, without needing mpi4py. Every rank can rebuild the
 data of every other rank, so the expected results come from plain numpy.
+
+The pieces of the image share the points on their boundaries, and the
+reductions count each of them once, so their results are those of the whole
+image.
 """
 import sys
 import warnings
@@ -19,6 +23,7 @@ from vtkmodules.vtkCommonDataModel import (
     vtkImageData,
     vtkMultiBlockDataSet,
     vtkPartitionedDataSet,
+    vtkStructuredGrid,
 )
 from vtkmodules.vtkImagingCore import vtkRTAnalyticSource
 from vtkmodules.vtkParallelCore import (
@@ -85,7 +90,7 @@ def check_reductions(label, local, whole):
 # One piece per rank.
 images = [piece(i, nranks) for i in range(nranks)]
 for name in ("RTData", "vec"):
-    whole = numpy.concatenate([values(im, name) for im in images])
+    whole = values(piece(0, 1), name)
     check_reductions(f"{name} one piece per rank",
                      images[rank].point_data[name], whole)
 
@@ -101,6 +106,47 @@ threshold = numpy.median(whole)
 check("all, true on every rank", functions.all(rtdata > whole.min() - 1), 1)
 check("all, false on one rank", functions.all(rtdata > threshold),
       numpy.all(whole > threshold))
+
+# An MPI cache entry describes all participating pieces in this communicator.
+strip = vtkImageData()
+strip.SetExtent(2*rank, 2*rank + 2, 0, 2, 0, 2)
+strip.point_data["v"] = numpy.ones(27)
+a = strip.point_data["v"]
+check("strip across world", functions.sum(a), (2*nranks + 1)*9)
+group = controller.PartitionController(rank % 2, rank)
+check("disjoint strips in subgroup", functions.sum(a, controller=group),
+      27*group.GetNumberOfProcesses())
+check("world after subgroup", functions.sum(a), (2*nranks + 1)*9)
+
+# Mark the copy opposite to the generator's default choice on one face.
+# Boundary points on the remaining faces still need ownership discovery.
+ghosts = numpy.zeros(27, dtype=numpy.uint8)
+if rank == 0:
+    ghosts[2::3] = 1
+strip.point_data['vtkGhostType'] = ghosts
+strip.point_data['v'] = numpy.where(ghosts, 1000, 1)
+if nranks > 1:
+    check("partly marked MPI interfaces", functions.sum(strip.point_data['v']),
+          (2*nranks + 1)*9)
+
+# Mixed types must fail on every rank, including ranks with no local piece.
+if nranks >= 2:
+    if rank == 0:
+        mixed = strip.point_data["v"]
+    elif rank == 1:
+        grid = vtkStructuredGrid()
+        grid.SetExtent(strip.GetExtent())
+        grid.SetPoints(strip.GetPoints())
+        grid.point_data["v"] = numpy.ones(27)
+        mixed = grid.point_data["v"]
+    else:
+        mixed = NoneArray
+    try:
+        functions.sum(mixed)
+    except ValueError as exc:
+        check("mixed mesh exception", "same dataset type" in str(exc), True)
+    else:
+        check("mixed mesh must fail", False, True)
 
 # All the data on rank 0, none on the others.
 if rank == 0:
@@ -149,7 +195,7 @@ pds = vtkPartitionedDataSet()
 for j in range(2):
     pds.SetPartition(j, parts[2 * rank + j])
 for name in ("RTData", "vec"):
-    whole = numpy.concatenate([values(p, name) for p in parts])
+    whole = values(piece(0, 1), name)
     check_reductions(f"{name} two partitions per rank", pds.point_data[name], whole)
 
 # An empty filter output keeps its arrays, with zero tuples. Rank 0 has all

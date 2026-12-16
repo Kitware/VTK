@@ -175,7 +175,7 @@ public:
    * the controller regardless of whether they are in the group.  nullptr is
    * returned on all process not in the group.
    */
-  virtual vtkMultiProcessController* CreateSubController(vtkProcessGroup* group);
+  VTK_NEWINSTANCE virtual vtkMultiProcessController* CreateSubController(vtkProcessGroup* group);
 
   /**
    * Partitions this controller based on a coloring.  That is, each process
@@ -187,7 +187,8 @@ public:
    * each process that represents the local partition.  This is basically the
    * same operation as MPI_Comm_split.
    */
-  virtual vtkMultiProcessController* PartitionController(int localColor, int localKey);
+  VTK_NEWINSTANCE virtual vtkMultiProcessController* PartitionController(
+    int localColor, int localKey);
 
   ///@{
   /**
@@ -210,7 +211,7 @@ public:
    * processes and want the resulting groups to be chosen such that they
    * reside on the same node rather than by arbitrary rank id.
    */
-  virtual vtkMultiProcessController* PartitionControllerByCount(int numberOfGroups);
+  VTK_NEWINSTANCE virtual vtkMultiProcessController* PartitionControllerByCount(int numberOfGroups);
   ///@}
 
   /**
