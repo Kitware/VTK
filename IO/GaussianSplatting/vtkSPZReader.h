@@ -53,9 +53,10 @@ public:
   vtkTypeMacro(vtkSPZReader, vtkAbstractPolyDataReader);
 
   /**
-   * Probe the gzip signature of a seekable stream without changing its position.
-   * A true result only identifies gzip data; Update() validates the SPZ header,
-   * version, and payload. Null and non-seekable streams return false.
+   * Probe a seekable stream for gzip data that starts with an SPZ header of a
+   * supported version, without changing the stream position. Update() validates
+   * the rest of the header and the payload. Null and non-seekable streams return
+   * false.
    */
   static bool CanReadFile(vtkResourceStream* stream);
 

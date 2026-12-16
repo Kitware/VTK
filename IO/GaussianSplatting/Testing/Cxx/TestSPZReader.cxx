@@ -9,10 +9,12 @@
 #include "vtkFileResourceStream.h"
 #include "vtkMemoryResourceStream.h"
 #include "vtkNew.h"
+#include "vtkObjectFactory.h"
 #include "vtkSPZReader.h"
 #include "vtkTestErrorObserver.h"
 #include "vtkTestUtilities.h"
 #include "vtk_zlib.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -33,6 +35,21 @@ namespace
     }                                                                                              \
   } while (false)
 
+// A seekable stream that returns at most ChunkSize bytes per read.
+class ChunkedStream : public vtkMemoryResourceStream
+{
+public:
+  static ChunkedStream* New();
+  vtkTypeMacro(ChunkedStream, vtkMemoryResourceStream);
+  std::size_t Read(void* buffer, std::size_t bytes) override
+  {
+    return this->Superclass::Read(buffer, std::min(bytes, this->ChunkSize));
+  }
+
+  std::size_t ChunkSize = 1;
+};
+vtkStandardNewMacro(ChunkedStream);
+
 std::vector<unsigned char> Gzip(const std::vector<unsigned char>& input)
 {
   z_stream stream = {};
@@ -50,6 +67,25 @@ std::vector<unsigned char> Gzip(const std::vector<unsigned char>& input)
   compressed.resize(stream.total_out);
   deflateEnd(&stream);
   return result == Z_STREAM_END ? compressed : std::vector<unsigned char>{};
+}
+
+// One degree-zero v3 Gaussian: header (16 bytes), XYZ (9), opacity (1), RGB (3),
+// scales (3), and packed quaternion (4).
+std::vector<unsigned char> MakeVersion3Payload(uint32_t rotation)
+{
+  std::vector<unsigned char> payload(36, 0);
+  payload[0] = 'N';
+  payload[1] = 'G';
+  payload[2] = 'S';
+  payload[3] = 'P';
+  payload[4] = 3;
+  payload[8] = 1;
+  payload[13] = 12;
+  for (int byte = 0; byte < 4; ++byte)
+  {
+    payload[32 + byte] = static_cast<unsigned char>(rotation >> (8 * byte));
+  }
+  return payload;
 }
 
 /**
@@ -143,7 +179,7 @@ int TestInvalidFiles(int argc, char* argv[])
     auto name =
       std::unique_ptr<char[]>(vtkTestUtilities::ExpandDataFileName(argc, argv, relative.c_str()));
     CHECK(stream->Open(name.get()));
-    CHECK(i < 4 || !vtkSPZReader::CanReadFile(stream));
+    CHECK(!vtkSPZReader::CanReadFile(stream));
     reader->SetFileName(name.get());
     reader->Update();
     CHECK(errors->CheckErrorMessage(messages[i]) == 0);
@@ -182,21 +218,7 @@ int TestVersion3Rotations()
     (3u << 30) | (128u << 20) | (1u << 29) | (256u << 10) | 384u | (1u << 9) };
   for (int index = 0; index < static_cast<int>(std::size(rotations)); ++index)
   {
-    // One degree-zero v3 Gaussian: header, XYZ (9 bytes), opacity (1),
-    // RGB (3), scales (3), and packed quaternion (4).
-    std::vector<unsigned char> payload(36, 0);
-    payload[0] = 'N';
-    payload[1] = 'G';
-    payload[2] = 'S';
-    payload[3] = 'P';
-    payload[4] = 3;
-    payload[8] = 1;
-    payload[13] = 12;
-    for (int byte = 0; byte < 4; ++byte)
-    {
-      payload[32 + byte] = static_cast<unsigned char>(rotations[index] >> (8 * byte));
-    }
-    auto compressed = Gzip(payload);
+    auto compressed = Gzip(MakeVersion3Payload(rotations[index]));
     CHECK(!compressed.empty());
     memory->SetBuffer(std::move(compressed));
     reader->Update();
@@ -278,6 +300,64 @@ int TestInvalidStreams()
   }
   return EXIT_SUCCESS;
 }
+
+/**
+ * Probe and read a valid file through a stream that returns fewer bytes than requested.
+ */
+int TestShortReads()
+{
+  const auto compressed = Gzip(MakeVersion3Payload(0));
+  CHECK(!compressed.empty());
+  vtkNew<ChunkedStream> stream;
+  stream->SetBuffer(compressed.data(), compressed.size());
+  vtkNew<vtkSPZReader> reader;
+  reader->SetStream(stream);
+  for (std::size_t chunkSize : { 1, 16 })
+  {
+    stream->ChunkSize = chunkSize;
+    CHECK(vtkSPZReader::CanReadFile(stream));
+    reader->Modified();
+    reader->Update();
+    CHECK(reader->GetErrorCode() == vtkErrorCode::NoError);
+    CHECK(CheckGaussianArrays(reader->GetOutput(), 1, 0) == EXIT_SUCCESS);
+  }
+  return EXIT_SUCCESS;
+}
+
+/**
+ * Accept only gzip data holding an SPZ header with a supported version, and
+ * preserve the stream position either way.
+ */
+int TestCanReadFile()
+{
+  const auto valid = MakeVersion3Payload(0);
+  auto version1 = valid;
+  version1[4] = 1;
+  auto version4 = valid;
+  version4[4] = 4;
+  const std::vector<unsigned char> headerOnly(valid.begin(), valid.begin() + 16);
+  const std::vector<unsigned char> shortHeader(valid.begin(), valid.begin() + 8);
+  const std::vector<unsigned char> text(100, 'a');
+  auto truncated = Gzip(valid);
+  truncated.resize(12);
+  const struct
+  {
+    std::vector<unsigned char> Data;
+    bool Readable;
+  } cases[] = { { Gzip(valid), true }, { Gzip(headerOnly), true }, { Gzip(version1), false },
+    { Gzip(version4), false }, { Gzip(shortHeader), false }, { Gzip(text), false },
+    { Gzip({}), false }, { truncated, false }, { valid, false } };
+  for (const auto& testCase : cases)
+  {
+    CHECK(!testCase.Data.empty());
+    vtkNew<vtkMemoryResourceStream> stream;
+    stream->SetBuffer(testCase.Data.data(), testCase.Data.size());
+    stream->Seek(7, vtkResourceStream::SeekDirection::Begin);
+    CHECK(vtkSPZReader::CanReadFile(stream) == testCase.Readable);
+    CHECK(stream->Tell() == 7);
+  }
+  return EXIT_SUCCESS;
+}
 }
 
 int TestSPZReader(int argc, char* argv[])
@@ -286,5 +366,7 @@ int TestSPZReader(int argc, char* argv[])
   CHECK(TestInvalidFiles(argc, argv) == EXIT_SUCCESS);
   CHECK(TestVersion3Rotations() == EXIT_SUCCESS);
   CHECK(TestInvalidStreams() == EXIT_SUCCESS);
+  CHECK(TestShortReads() == EXIT_SUCCESS);
+  CHECK(TestCanReadFile() == EXIT_SUCCESS);
   return EXIT_SUCCESS;
 }

@@ -116,6 +116,48 @@ struct Header
 };
 
 //----------------------------------------------------------------------------
+// Decode the header from the first sizeof(Header) bytes of the inflated data.
+Header DecodeHeader(const std::vector<unsigned char>& data)
+{
+  static_assert(sizeof(Header) == 16);
+  Header header;
+  std::memcpy(&header, data.data(), sizeof(Header));
+  vtkByteSwap::Swap4LE(&header.magic);
+  vtkByteSwap::Swap4LE(&header.version);
+  vtkByteSwap::Swap4LE(&header.numPoints);
+  return header;
+}
+
+//----------------------------------------------------------------------------
+bool HasSPZMagic(const Header& header)
+{
+  return header.magic == 0x5053474e; // "NGSP"
+}
+
+//----------------------------------------------------------------------------
+bool HasSupportedVersion(const Header& header)
+{
+  return header.version == 2 || header.version == 3;
+}
+
+//----------------------------------------------------------------------------
+// Read up to size bytes, retrying short reads; return the number of bytes read.
+size_t ReadBytes(vtkResourceStream* stream, unsigned char* data, size_t size)
+{
+  size_t total = 0;
+  while (total < size)
+  {
+    const size_t read = stream->Read(data + total, size - total);
+    if (read == 0)
+    {
+      break;
+    }
+    total += read;
+  }
+  return total;
+}
+
+//----------------------------------------------------------------------------
 struct PackedCoordinate
 {
   uint8_t packed[3]; // 24-bits
@@ -280,7 +322,7 @@ int vtkSPZReader::RequestData(
   }
   stream->Seek(0, vtkResourceStream::SeekDirection::Begin);
   std::vector<unsigned char> compressed(static_cast<size_t>(length));
-  if (stream->Read(compressed.data(), compressed.size()) != compressed.size())
+  if (ReadBytes(stream, compressed.data(), compressed.size()) != compressed.size())
   {
     this->SetErrorCode(vtkErrorCode::PrematureEndOfFileError);
     vtkErrorMacro("Truncated GZIP file.");
@@ -302,20 +344,15 @@ int vtkSPZReader::RequestData(
     vtkErrorMacro("Truncated SPZ header.");
     return 0;
   }
-  Header decodedHeader;
-  static_assert(sizeof(Header) == 16);
-  std::memcpy(&decodedHeader, uncompressed.data(), sizeof(Header));
-  vtkByteSwap::Swap4LE(&decodedHeader.magic);
-  vtkByteSwap::Swap4LE(&decodedHeader.version);
-  vtkByteSwap::Swap4LE(&decodedHeader.numPoints);
+  const Header decodedHeader = DecodeHeader(uncompressed);
   const Header* header = &decodedHeader;
-  if (header->magic != 0x5053474e)
+  if (!HasSPZMagic(*header))
   {
     this->SetErrorCode(vtkErrorCode::UnrecognizedFileTypeError);
     vtkErrorMacro("Incompatible SPZ header");
     return 0;
   }
-  if (header->version < 2 || header->version > 3)
+  if (!HasSupportedVersion(*header))
   {
     this->SetErrorCode(vtkErrorCode::FileFormatError);
     vtkErrorMacro("Incompatible SPZ version. Only 2 and 3 are supported");
@@ -484,9 +521,19 @@ bool vtkSPZReader::CanReadFile(vtkResourceStream* stream)
   }
   const auto originalPosition = stream->Tell();
   stream->Seek(0, vtkResourceStream::SeekDirection::Begin);
-  unsigned char magic[2];
-  const bool readable = stream->Read(magic, 2) == 2 && magic[0] == 0x1f && magic[1] == 0x8b;
+  // Enough compressed data to inflate the SPZ header, even after a long gzip header.
+  std::vector<unsigned char> compressed(4096);
+  compressed.resize(ReadBytes(stream, compressed.data(), compressed.size()));
   stream->Seek(originalPosition, vtkResourceStream::SeekDirection::Begin);
-  return readable;
+
+  std::vector<unsigned char> uncompressed;
+  GzipInflater inflater(compressed);
+  inflater.Inflate(uncompressed, sizeof(Header));
+  if (uncompressed.size() < sizeof(Header))
+  {
+    return false;
+  }
+  const Header header = DecodeHeader(uncompressed);
+  return HasSPZMagic(header) && HasSupportedVersion(header);
 }
 VTK_ABI_NAMESPACE_END
