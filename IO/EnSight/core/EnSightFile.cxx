@@ -6,6 +6,7 @@
 #include "vtkStringFormatter.h"
 #include "vtkStringScanner.h"
 
+#include <algorithm>
 #include <cctype> // for std::tolower
 #include <regex>
 

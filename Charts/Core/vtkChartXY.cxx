@@ -43,6 +43,7 @@
 
 // My STL containers
 #include <algorithm>
+#include <iterator>
 #include <unordered_map>
 #include <utility>
 #include <vector>

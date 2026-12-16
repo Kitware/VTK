@@ -37,6 +37,7 @@
 // clang-format on
 
 #include <cassert>
+#include <iterator>
 #include <set>
 
 VTK_ABI_NAMESPACE_BEGIN
