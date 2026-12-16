@@ -405,7 +405,7 @@ are the ones it keeps, and a shadow from out of sight may be missing. The light
 of the camera moves with it, so when it does go through the light volume it is
 followed again for every frame the camera moves in. When there is nothing to
 follow the lights with, because the light pass of a Slang program was turned
-down, the frame is drawn without scattering and the mapper says so once.
+down, the frame is drawn without scattering and the coordinator says so once.
 
 What that comes to, for the shaded 512 x 512 x 256 volume of 16 bit integers
 that the rendering benchmarks draw, at 1000 x 800 on an RTX A5000 with the
