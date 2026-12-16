@@ -396,7 +396,12 @@ transfer functions that hold an opacity, clipping, cropping and masks, and
 which bricks are resident. The camera is not among those, and neither are the
 colours of a volume, its lighting coefficients or its `ScatteringAnisotropy`,
 which change what a sample makes of the light and not what gets to it. So
-orbiting a scene with its own lights costs no light pass. The light
+orbiting a scene with its own lights costs no light pass. That takes the
+bricks the camera does not see: a frame with a light volume wants every brick
+that is not empty, the ones in the view frustum first and the rest after them,
+so that what is out of sight casts its shadow too and the camera turns no
+brick out of the pool. When the pool cannot hold them all, the ones in sight
+are the ones it keeps, and a shadow from out of sight may be missing. The light
 of the camera moves with it, so when it does go through the light volume it is
 followed again for every frame the camera moves in. When there is nothing to
 follow the lights with, because the light pass of a Slang program was turned
