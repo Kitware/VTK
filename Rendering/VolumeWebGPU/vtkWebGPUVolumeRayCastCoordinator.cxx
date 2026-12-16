@@ -58,6 +58,7 @@ void vtkWebGPUVolumeRayCastCoordinator::PrintSelf(ostream& os, vtkIndent indent)
   os << indent << "BrickPoolSizeMB: " << this->BrickPoolSizeMB << "\n";
   os << indent << "MaximumBricksPerFrame: " << this->MaximumBricksPerFrame << "\n";
   os << indent << "Complete: " << (this->Complete ? "on" : "off") << "\n";
+  os << indent << "NumberOfLightPasses: " << this->NumberOfLightPasses << "\n";
 }
 
 //------------------------------------------------------------------------------
@@ -120,6 +121,7 @@ void vtkWebGPUVolumeRayCastCoordinator::Render(vtkRenderer* renderer)
   this->NumberOfVolumes = static_cast<int>(this->Internals->GetNumberOfContributions());
   this->Internals->Render(window, renderer);
   this->Complete = this->Internals->WasComplete();
+  this->NumberOfLightPasses = this->Internals->GetNumberOfLightPasses();
 }
 
 //------------------------------------------------------------------------------
