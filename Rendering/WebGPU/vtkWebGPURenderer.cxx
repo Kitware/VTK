@@ -265,6 +265,7 @@ vtkOverrideAttribute* vtkWebGPURenderer::CreateOverrideAttributes()
 void vtkWebGPURenderer::PrintSelf(ostream& os, vtkIndent indent)
 {
   this->Superclass::PrintSelf(os, indent);
+  os << indent << "ShadowMapResolution: " << this->ShadowMapResolution << '\n';
 }
 
 //------------------------------------------------------------------------------
@@ -2158,8 +2159,8 @@ void vtkWebGPURenderer::SetupBindGroupLayouts()
   auto wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(this->GetRenderWindow());
   WGPUDevice device = wgpuRenderWindow->GetDevice();
   const bool useIBL = this->ImageBasedLightingReady;
-  // The shadow entries add a storage buffer, which a device may not have room for: they are only
-  // in the layout while the renderer draws shadows.
+  // The shadow entries add a uniform buffer, three textures and two samplers to the limits of the
+  // fragment stage: they are only in the layout while the renderer draws shadows.
   const bool useShadows = this->HasShadows();
   if (this->SceneBindGroupLayout == nullptr || useIBL != this->LastUseIBL ||
     useShadows != this->LastShadowLayout)
