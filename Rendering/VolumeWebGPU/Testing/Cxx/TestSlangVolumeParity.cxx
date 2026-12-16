@@ -489,6 +489,96 @@ int TestSlangVolumeParity(int, char*[])
         fill->SetIntensity(0.4);
         r->AddLight(fill);
       } },
+    { "scattering",
+      [](vtkRenderer* r, vtkImageData* w)
+      {
+        auto* mapper = AddVolume(r, w);
+        mapper->SetVolumetricScatteringBlending(2.0);
+        mapper->SetGlobalIlluminationReach(1.0);
+        PropertyOf(r)->ShadeOn();
+      } },
+    { "scattering part of the way from the camera",
+      [](vtkRenderer* r, vtkImageData* w)
+      {
+        auto* mapper = AddVolume(r, w);
+        mapper->SetVolumetricScatteringBlending(2.0);
+        mapper->SetGlobalIlluminationReach(0.7);
+        PropertyOf(r)->ShadeOn();
+      } },
+    { "scattering part of the way, forward, from a scene light",
+      [](vtkRenderer* r, vtkImageData* w)
+      {
+        auto* mapper = AddVolume(r, w);
+        mapper->SetVolumetricScatteringBlending(1.2);
+        mapper->SetGlobalIlluminationReach(0.5);
+        PropertyOf(r)->ShadeOn();
+        PropertyOf(r)->SetScatteringAnisotropy(0.5);
+        vtkNew<vtkLight> light;
+        light->SetLightTypeToSceneLight();
+        light->SetPosition(30, 40, 10);
+        light->SetFocalPoint(0, 0, 0);
+        r->AddLight(light);
+      } },
+    { "scattering from a point light and a spot light",
+      [](vtkRenderer* r, vtkImageData* w)
+      {
+        auto* mapper = AddVolume(r, w);
+        mapper->SetVolumetricScatteringBlending(2.0);
+        mapper->SetGlobalIlluminationReach(1.0);
+        PropertyOf(r)->ShadeOn();
+        vtkNew<vtkLight> point;
+        point->SetLightTypeToSceneLight();
+        point->SetPositional(true);
+        point->SetConeAngle(180);
+        point->SetPosition(25, 30, 20);
+        point->SetFocalPoint(0, 0, 0);
+        r->AddLight(point);
+        vtkNew<vtkLight> spot;
+        spot->SetLightTypeToSceneLight();
+        spot->SetPositional(true);
+        spot->SetConeAngle(40);
+        spot->SetPosition(-30, 20, 30);
+        spot->SetFocalPoint(0, 0, 0);
+        spot->SetAttenuationValues(1, 0.01, 0);
+        spot->SetIntensity(0.6);
+        r->AddLight(spot);
+      } },
+    { "scattering from six lights",
+      [](vtkRenderer* r, vtkImageData* w)
+      {
+        auto* mapper = AddVolume(r, w);
+        mapper->SetVolumetricScatteringBlending(2.0);
+        mapper->SetGlobalIlluminationReach(1.0);
+        PropertyOf(r)->ShadeOn();
+        // More than a slab of the light volume holds.
+        for (int i = 0; i < 6; ++i)
+        {
+          vtkNew<vtkLight> light;
+          light->SetLightTypeToSceneLight();
+          light->SetPosition(40.0 * std::cos(i), 30.0, 40.0 * std::sin(i));
+          light->SetFocalPoint(0, 0, 0);
+          light->SetIntensity(0.25);
+          r->AddLight(light);
+        }
+      } },
+    { "scattering between two volumes",
+      [](vtkRenderer* r, vtkImageData* w)
+      {
+        for (int i = 0; i < 2; ++i)
+        {
+          auto* mapper = AddVolume(r, w);
+          mapper->SetVolumetricScatteringBlending(2.0);
+          mapper->SetGlobalIlluminationReach(1.0);
+          auto* volume = vtkVolume::SafeDownCast(r->GetVolumes()->GetItemAsObject(i));
+          volume->GetProperty()->ShadeOn();
+          volume->SetPosition(i * 1.5 * Half, 0.0, 0.0);
+        }
+        vtkNew<vtkLight> light;
+        light->SetLightTypeToSceneLight();
+        light->SetPosition(60, 20, 10);
+        light->SetFocalPoint(0, 0, 0);
+        r->AddLight(light);
+      } },
     { "camera inside",
       [](vtkRenderer* r, vtkImageData* w)
       {
