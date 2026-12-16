@@ -889,9 +889,10 @@ private:
    * List of the RenderBuffers created by calls to AcquirePointAttributeComputeRenderBuffer(). This
    * list is used in the vtkWebGPURenderer where these render buffers are actually going to be set
    * up / created on the device.
-   * This list only contains buffers that have been set up.
+   * This list only contains buffers that have been set up. Their compute passes own them: the
+   * mapper does not keep them once the passes release them.
    */
-  std::vector<vtkSmartPointer<vtkWebGPUComputeRenderBuffer>> SetupComputeRenderBuffers;
+  std::vector<vtkWeakPointer<vtkWebGPUComputeRenderBuffer>> SetupComputeRenderBuffers;
 
   /**
    * Compute render buffers that yet have to be set up on their compute pipelines

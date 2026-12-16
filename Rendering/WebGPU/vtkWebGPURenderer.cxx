@@ -1659,6 +1659,12 @@ void vtkWebGPURenderer::ConfigureComputeRenderBuffers(
       continue;
     }
 
+    // The passes own the buffers that they write: forget those that they released.
+    auto& setupBuffers = wgpuMapper->SetupComputeRenderBuffers;
+    setupBuffers.erase(std::remove_if(setupBuffers.begin(), setupBuffers.end(),
+                         [](const auto& buffer) { return !buffer; }),
+      setupBuffers.end());
+
     std::vector<vtkSmartPointer<vtkWebGPUComputeRenderBuffer>> renderBufferToRemove;
     // We're using an iterator here because we want to erase ComputeRenderBuffers from the
     // "NotSetup" list as we iterate through that same "NotSetupComputeRenderBuffers" list. Using an
@@ -1710,6 +1716,8 @@ void vtkWebGPURenderer::ConfigureComputeRenderBuffers(
 
         renderBuffer->SetWebGPUBuffer(wgpuMapper->GetPointDataWGPUBuffer(bufferAttribute));
 
+        // The compute pass writes the buffer of the mapper from now on.
+        wgpuMapper->SetupComputeRenderBuffers.emplace_back(renderBuffer);
         it = wgpuMapper->NotSetupComputeRenderBuffers.erase(it);
         erased = true;
       }
@@ -1729,6 +1737,7 @@ void vtkWebGPURenderer::ConfigureComputeRenderBuffers(
         renderBuffer->SetWebGPUBuffer(wgpuMapper->GetCellDataWGPUBuffer(bufferAttribute));
 
         // Erasing the element. erase() returns the iterator on the next element after removal
+        wgpuMapper->SetupComputeRenderBuffers.emplace_back(renderBuffer);
         it = wgpuMapper->NotSetupComputeRenderBuffers.erase(it);
         erased = true;
       }

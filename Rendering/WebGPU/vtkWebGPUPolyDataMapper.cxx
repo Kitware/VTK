@@ -3868,7 +3868,7 @@ bool vtkWebGPUPolyDataMapper::UpdateBoundaryEdges(vtkRenderer* renderer, vtkActo
     this->BoundaryEdges->ReleaseGraphicsResources();
   }
   const auto usesPositions = [](const auto& buffer)
-  { return buffer->GetPointBufferAttribute() == POINT_POSITIONS; };
+  { return buffer && buffer->GetPointBufferAttribute() == POINT_POSITIONS; };
   const bool positionsComputedOnGPU = std::any_of(this->SetupComputeRenderBuffers.begin(),
                                         this->SetupComputeRenderBuffers.end(), usesPositions) ||
     std::any_of(this->NotSetupComputeRenderBuffers.begin(),
