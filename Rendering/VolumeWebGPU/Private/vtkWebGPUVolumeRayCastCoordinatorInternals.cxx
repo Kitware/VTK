@@ -2067,8 +2067,15 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateResidency(
 
   // What the rays are most likely to want, nearest first. A pool that cannot hold everything
   // therefore holds what is in front of the camera.
+  //
+  // A light that is followed through the volumes meets what the camera does not see as well, so
+  // then the bricks that are out of sight are wanted too, after the ones in sight. Without them
+  // what is out of sight would cast no shadow, and the lights would be followed again whenever
+  // the camera turned a brick out of sight.
+  const bool shadows = this->LightVolumeSize > 0;
   struct Candidate
   {
+    bool Seen;
     double Distance;
     std::size_t Volume;
     std::uint32_t Page;
@@ -2138,7 +2145,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateResidency(
             const double* p = frustum + 4 * plane;
             visible = p[0] * centre[0] + p[1] * centre[1] + p[2] * centre[2] + p[3] >= -radius;
           }
-          if (!visible)
+          if (!visible && !shadows)
           {
             continue;
           }
@@ -2146,30 +2153,42 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateResidency(
           const double dx = centre[0] - eye[0];
           const double dy = centre[1] - eye[1];
           const double dz = centre[2] - eye[2];
-          wanted.push_back({ dx * dx + dy * dy + dz * dz, index, this->PageOffsets[index] + linear,
-            { bx, by, bz } });
+          wanted.push_back({ visible, dx * dx + dy * dy + dz * dz, index,
+            this->PageOffsets[index] + linear, { bx, by, bz } });
         }
       }
     }
   }
 
-  std::sort(wanted.begin(), wanted.end(),
-    [](const Candidate& a, const Candidate& b) { return a.Distance < b.Distance; });
+  std::sort(wanted.begin(), wanted.end(), [](const Candidate& a, const Candidate& b)
+    { return a.Seen != b.Seen ? a.Seen : a.Distance < b.Distance; });
+  const std::size_t seen =
+    static_cast<std::size_t>(std::find_if(wanted.begin(), wanted.end(),
+                               [](const Candidate& candidate) { return !candidate.Seen; }) -
+      wanted.begin());
 
   // Claim what is already there before anything is evicted, so that a pool which is merely full
   // keeps drawing the same bricks instead of trading them back and forth every frame.
-  for (const Candidate& candidate : wanted)
+  const auto claim = [&](std::size_t first, std::size_t last)
   {
-    const auto& contribution = this->Contributions[candidate.Volume];
-    const vtkWebGPUVolumeBrickPool::Key key{ contribution.BrickSource,
-      candidate.Page - this->PageOffsets[candidate.Volume] };
-    const std::uint32_t slot = this->Pool.Lookup(key);
-    if (slot != vtkWebGPUVolumeBrickPool::InvalidSlot)
+    for (std::size_t at = first; at < last; ++at)
     {
-      table[candidate.Page].Slot = placeOf(slot);
-      table[candidate.Page].Flags |= PageResident;
+      const Candidate& candidate = wanted[at];
+      const auto& contribution = this->Contributions[candidate.Volume];
+      const vtkWebGPUVolumeBrickPool::Key key{ contribution.BrickSource,
+        candidate.Page - this->PageOffsets[candidate.Volume] };
+      const std::uint32_t slot = this->Pool.Lookup(key);
+      if (slot != vtkWebGPUVolumeBrickPool::InvalidSlot)
+      {
+        table[candidate.Page].Slot = placeOf(slot);
+        table[candidate.Page].Flags |= PageResident;
+      }
     }
-  }
+  };
+  // The bricks in sight claim theirs first and are given what they still want. Only then do the
+  // ones out of sight claim what that left them, so that they never keep one in sight waiting.
+  claim(0, seen);
+  bool claimed = false;
 
   const int slotSize = this->Pool.GetSlotSize();
   const std::size_t voxels = static_cast<std::size_t>(slotSize) * slotSize * slotSize;
@@ -2196,6 +2215,11 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateResidency(
     arrivals.clear();
     for (; next < wanted.size() && allowance > 0; ++next)
     {
+      if (next == seen && !claimed)
+      {
+        claim(seen, wanted.size());
+        claimed = true;
+      }
       const Candidate& candidate = wanted[next];
       if ((table[candidate.Page].Flags & PageResident) != 0u)
       {
@@ -2308,6 +2332,10 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateResidency(
       }
       first += count;
     }
+  }
+  if (!claimed)
+  {
+    claim(seen, wanted.size());
   }
   // Whatever is still wanted when the frame has had its fill arrives in the ones that follow.
   for (; next < wanted.size(); ++next)
