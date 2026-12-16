@@ -8,6 +8,11 @@ and each rendering backend implements them: `vtkOpenGLShadowMapPass` and
 backend in use, so an application that builds its render passes with them, as in
 `TestShadowMapPass`, draws shadows with the WebGPU backend without any change.
 
+**Python scripts must change their imports**: `from vtkmodules.vtkRenderingOpenGL2 import
+vtkShadowMapPass`, as in the shadow examples, now raises an `ImportError`. Import
+`vtkShadowMapPass` and `vtkShadowMapBakerPass` from `vtkmodules.vtkRenderingCore` instead;
+`vtkmodules.all` and `import vtk` still have them. C++ includes need no change.
+
 The WebGPU passes ask their renderer to draw its shadow maps, as `vtkRenderer::SetUseShadows()`
 does, with the `Resolution` of the baker. The WebGPU renderer draws the maps itself, so it does
 not use the `DelegatePass` of the baker, and it does not composite them: a `CompositeZPass` makes
@@ -17,7 +22,7 @@ To migrate:
 
 - `#include "vtkShadowMapPass.h"` and `#include "vtkShadowMapBakerPass.h"` keep working, since
   `RenderingOpenGL2` depends on `RenderingCore`. Python imports must use
-  `vtkmodules.vtkRenderingCore` instead of `vtkmodules.vtkRenderingOpenGL2`.
+  `vtkmodules.vtkRenderingCore` instead of `vtkmodules.vtkRenderingOpenGL2`, see above.
 - The OpenGL specific methods moved to the OpenGL classes: `GetShadowMaps()` and
   `GetLightCameras()` to `vtkOpenGLShadowMapBakerPass`, and `ShadowMapTransforms()`,
   `GetShadowMapTextureUnits()`, `GetFragmentDeclaration()` and `GetFragmentImplementation()` to
