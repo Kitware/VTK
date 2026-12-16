@@ -100,11 +100,17 @@ public:
   /**
    * Different ways to copy data. Shallow copy does reference count (i.e.,
    * assigns pointers and updates reference count); deep copy runs through
-   * entire data array assigning values.
+   * entire data array assigning values. Note default behaviour of DeepCopy()
+   * does not preserve source data type.
    */
   virtual void DeepCopy(vtkPoints* ad);
   virtual void ShallowCopy(vtkPoints* ad);
   ///@}
+
+  /**
+   * Create a deep copy with optional preservation of source data type.
+   */
+  virtual void DeepCopy(vtkPoints* da, vtkTypeBool preserveSourceDataType);
 
   /**
    * Return the memory in kibibytes (1024 bytes) consumed by this attribute data.

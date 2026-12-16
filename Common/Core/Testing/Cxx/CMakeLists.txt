@@ -156,6 +156,7 @@ vtk_add_test_cxx(vtkCommonCoreCxxTests tests
   TestObserversPerformance.cxx
   TestObserversRemoval.cxx
   TestOStreamWrapper.cxx
+  TestPoints.cxx
   TestPrintArrayValues.cxx
   TestPrintfToStdFormatConversion.cxx
   TestSCN.cxx
