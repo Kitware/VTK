@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // The volumetric model follows a light through the samples that the ray caster would draw, so the
 // types a shader property selects shape the shadows as they shape the picture: what clip()
-// rejects and what opacity() lets through casts none, and lit() has the last word on a sample
-// that the model has lit.
+// rejects and what opacity() lets through casts none, scatter() has a say in how much of a light
+// gets to a sample and how much of it the sample turns towards the eye, and lit() has the last
+// word on a sample that the model has lit.
 
 #include "vtkWebGPUVolumeTestHelpers.h"
 
@@ -37,6 +38,8 @@ public struct Shadows : IVolumeShaderHooks
     float thin;
     int   mark;
     int   flat;
+    int   scattering;
+    float turn;
 
     public override bool clip(VolumeSample s)
     {
@@ -49,6 +52,19 @@ public struct Shadows : IVolumeShaderHooks
         // The march hands this a sample whose gradient it has not filled in yet.
         if (flat == 1 && s.normalized > 0.3f && length(s.gradient) == 0.f)
             s.opacity = 0.f;
+    }
+    public override void scatter(inout VolumeScatter s)
+    {
+        // Nothing stands in the way of the light.
+        if (scattering == 1)
+            s.transmittance = 1.f;
+        // The sample turns none of the light towards the eye.
+        if (scattering == 2)
+            s.phase = 0.f;
+        // It turns only the light that comes straight from the first light, and that only when
+        // the cosine of the angle it turns it by is the one asked for.
+        if (scattering == 3 && (s.lightIndex != 0u || s.order != 0u || abs(s.cosine - turn) > 0.1f))
+            s.phase = 0.f;
     }
     public override void lit(inout VolumeSample s)
     {
@@ -136,6 +152,8 @@ int TestSlangVolumeScattering(int, char*[])
   values->SetUniformf("hooks.thin", 1.0f);
   values->SetUniformi("hooks.mark", 0);
   values->SetUniformi("hooks.flat", 0);
+  values->SetUniformi("hooks.scattering", 0);
+  values->SetUniformf("hooks.turn", 0.0f);
   scene.ExpectShadow(Left, "types that change nothing");
   const auto hooked = vtkWebGPUVolumeTest::Capture(scene.Window);
   scene.Expect(vtkWebGPUVolumeTest::MeanDifference(plain, hooked) < 1.0,
@@ -177,6 +195,33 @@ int TestSlangVolumeScattering(int, char*[])
   values->SetUniformi("hooks.flat", 0);
   scene.Volume->GetProperty()->DisableGradientOpacityOn();
   scene.ExpectShadow(Left, "a ball that opacity() shows again");
+
+  // scatter() is handed how much of the light gets to a sample, so it lights what the ball
+  // shadows.
+  const double lit = scene.Brightness(Right);
+  values->SetUniformi("hooks.scattering", 1);
+  scene.ExpectNoShadow(Left, "a shadow that scatter() lets the light into");
+
+  // It is handed how much of that light the sample turns towards the eye as well. Nothing else
+  // lights the slab, which has no ambient light and is drawn by the volumetric model alone.
+  values->SetUniformi("hooks.scattering", 2);
+  double left = scene.Brightness(Right) / lit;
+  scene.Expect(left < 0.1, "scatter() keeps the light from the eye", left);
+
+  // The light comes down at half a right angle and the eye is overhead, so the light turns back
+  // by three halves of a right angle to get there: the cosine is that of the angle between the
+  // way the light goes and the way to the eye. The first of the four octaves is the light that
+  // comes straight from the light. A slab that scatters evenly has 8/15 of its light from it at
+  // the top and less below, where the other octaves have lost less on the way.
+  values->SetUniformi("hooks.scattering", 3);
+  values->SetUniformf("hooks.turn", -0.7071f);
+  left = scene.Brightness(Right) / lit;
+  scene.Expect(left > 0.3 && left < 0.6, "scatter() is handed the light that comes straight", left);
+  values->SetUniformf("hooks.turn", 0.7071f);
+  left = scene.Brightness(Right) / lit;
+  scene.Expect(left < 0.1, "and the cosine of the angle the light turns by", left);
+  values->SetUniformi("hooks.scattering", 0);
+  scene.ExpectShadow(Left, "a shadow that scatter() leaves alone again");
 
   // lit() comes after the volumetric model, so the color it gives a sample is the one drawn, in
   // the shadow as out of it.
