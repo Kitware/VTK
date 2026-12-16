@@ -271,7 +271,7 @@ void AddSphericalHarmonics(vtkIdType nbSplats, const unsigned char* buffer, vtkP
     array->SetNumberOfTuples(nbSplats);
     for (vtkIdType id = 0; id < nbSplats; ++id)
     {
-      array->SetTypedTuple(id, buffer + id * stride + offset);
+      array->SetTypedTuple(id, buffer + static_cast<size_t>(id) * stride + offset);
     }
     pointData->AddArray(array);
   }
@@ -371,7 +371,9 @@ int vtkSPZReader::RequestData(
   const uint64_t shOffset = 16 + (9 + 4 + 3 + rotationBytes) * count;
   const uint64_t shComponents = 3 * header->shDegree * (header->shDegree + 2);
   const uint64_t expectedSize = shOffset + shComponents * count;
-  if (count > static_cast<uint64_t>(std::numeric_limits<vtkIdType>::max()) / 4 ||
+  // The widest output array: RGBA and quaternions have 4 components, SH degree l has 3 * (2l + 1).
+  const uint64_t maxComponents = std::max(4, 3 * (2 * header->shDegree + 1));
+  if (count > static_cast<uint64_t>(std::numeric_limits<vtkIdType>::max()) / maxComponents ||
     expectedSize >= std::numeric_limits<size_t>::max())
   {
     this->SetErrorCode(vtkErrorCode::FileFormatError);
@@ -402,6 +404,8 @@ int vtkSPZReader::RequestData(
     return 0;
   }
   const vtkIdType nbSplats = static_cast<vtkIdType>(count);
+  // Byte offsets can exceed a 32-bit vtkIdType.
+  const size_t splatCount = static_cast<size_t>(count);
   vtkNew<vtkPoints> points;
   vtkNew<vtkFloatArray> positionArray;
   positionArray->SetNumberOfComponents(3);
@@ -429,11 +433,11 @@ int vtkSPZReader::RequestData(
   colorArray->SetName("color");
 
   // alpha is stored just after the 16-bytes header and the positions
-  const unsigned char* alpha = uncompressed.data() + 16 + 9 * nbSplats;
+  const unsigned char* alpha = uncompressed.data() + 16 + 9 * splatCount;
 
   // color is stored just after the 16-bytes header and alphas
   const ColorChannel* color =
-    reinterpret_cast<ColorChannel*>(uncompressed.data() + 16 + (9 + 1) * nbSplats);
+    reinterpret_cast<ColorChannel*>(uncompressed.data() + 16 + (9 + 1) * splatCount);
 
   for (vtkIdType splatIndex = 0; splatIndex < static_cast<vtkIdType>(nbSplats); splatIndex++)
   {
@@ -452,7 +456,7 @@ int vtkSPZReader::RequestData(
 
   // scale is stored just after the 16-bytes header, positions, colors and alphas
   const LogScale* scale =
-    reinterpret_cast<LogScale*>(uncompressed.data() + 16 + (9 + 4) * nbSplats);
+    reinterpret_cast<LogScale*>(uncompressed.data() + 16 + (9 + 4) * splatCount);
 
   for (vtkIdType splatIndex = 0; splatIndex < static_cast<vtkIdType>(nbSplats); splatIndex++)
   {
@@ -468,7 +472,7 @@ int vtkSPZReader::RequestData(
   rotationArray->SetName("rotation");
 
   // rotation is stored just after the 16-bytes header, positions, colors, alphas and scales
-  const size_t rotationShift = 16 + (9 + 4 + 3) * static_cast<size_t>(nbSplats);
+  const size_t rotationShift = 16 + (9 + 4 + 3) * splatCount;
 
   if (header->version == 2)
   {
