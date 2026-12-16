@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // vtkWebGPUShaderProperty's interactive fragment uniforms replace the fragment custom
 // uniforms of the same names while the render window's desired update rate is at least
-// the property's InteractiveUpdateRate, and only then.
+// the property's InteractiveUpdateRate, and only then. A mapper switched to another
+// property of the same layout, or back to the actor's, uploads that property's uniforms
+// however old they are.
 
 #include "vtkActor.h"
 #include "vtkNew.h"
@@ -14,6 +16,7 @@
 #include "vtkTesting.h"
 #include "vtkUniforms.h"
 #include "vtkUnsignedCharArray.h"
+#include "vtkWebGPUPolyDataMapper.h"
 #include "vtkWebGPURenderWindow.h"
 #include "vtkWebGPUShaderProperty.h"
 
@@ -89,6 +92,14 @@ int TestSlangInteractiveUniforms(int, char*[])
   window->AddRenderer(renderer);
   renderer->ResetCamera();
 
+  // A property for the mapper, made before the actor's is set: its uniforms are older.
+  const float blue[3] = { 0.f, 0.f, 1.f };
+  vtkNew<vtkWebGPUShaderProperty> older;
+  older->SetSlangModule(Module);
+  older->SetSlangSpecialization("IShaderHooks", "Tinted");
+  older->GetFragmentCustomUniforms()->SetUniform3f("hooks.tint", blue);
+  older->GetFragmentCustomUniforms()->SetUniformf("hooks.alpha", 1.f);
+
   auto* property = vtkWebGPUShaderProperty::SafeDownCast(actor->GetShaderProperty());
   property->SetSlangModule(Module);
   property->SetSlangSpecialization("IShaderHooks", "Tinted");
@@ -129,6 +140,24 @@ int TestSlangInteractiveUniforms(int, char*[])
   {
     return Fail(
       "an interactive render does not keep the other fragment uniforms: " + Text(Centre(window)));
+  }
+
+  // The mapper's own property, of the same layout, its uniforms older than the last upload.
+  window->SetDesiredUpdateRate(0.0001);
+  window->Render();
+  auto* wgpuMapper = vtkWebGPUPolyDataMapper::SafeDownCast(mapper);
+  wgpuMapper->SetSlangShaderProperty(older);
+  window->Render();
+  if (!Is(Centre(window), 0, 0, 255))
+  {
+    return Fail("the mapper's property's uniforms were not uploaded: " + Text(Centre(window)));
+  }
+  // Back to the actor's.
+  wgpuMapper->SetSlangShaderProperty(nullptr);
+  window->Render();
+  if (!Is(Centre(window), 128, 0, 0) && !Is(Centre(window), 127, 0, 0))
+  {
+    return Fail("the actor's uniforms were not uploaded again: " + Text(Centre(window)));
   }
   return EXIT_SUCCESS;
 }

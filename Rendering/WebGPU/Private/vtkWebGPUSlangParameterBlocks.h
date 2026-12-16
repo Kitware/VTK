@@ -8,6 +8,7 @@
 #include "vtkDataArray.h"
 #include "vtkSmartPointer.h"
 #include "vtkTimeStamp.h"
+#include "vtkWeakPointer.h"
 #include "vtkWebGPURenderTextureDeviceResource.h"
 
 #include <cstdint>
@@ -54,6 +55,9 @@ public:
   std::vector<vtkWebGPU::Buffer> UniformBuffers;
   vtkTimeStamp LastUploaded;
   bool LastInteractive = false;
+  /// The property the uniforms were last uploaded from: another one is uploaded whatever
+  /// its MTime.
+  vtkWeakPointer<vtkShaderProperty> LastProperty;
   std::string UniformProblems;
   std::vector<Texture> Textures;
   std::string TextureProblems;

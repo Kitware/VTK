@@ -26,6 +26,7 @@ void vtkWebGPUSlangParameterBlocks::Release()
   this->Plan = {};
   this->UniformBuffers.clear();
   this->LastUploaded = vtkTimeStamp();
+  this->LastProperty = nullptr;
   this->UniformProblems.clear();
   this->Textures.clear();
   this->TextureProblems.clear();
@@ -174,6 +175,7 @@ void vtkWebGPUSlangParameterBlocks::CreateBuffers(
         label.c_str())));
   }
   this->LastUploaded = vtkTimeStamp();
+  this->LastProperty = nullptr;
 }
 
 //------------------------------------------------------------------------------
@@ -275,11 +277,13 @@ void vtkWebGPUSlangParameterBlocks::Upload(vtkWebGPUConfiguration* configuration
     }
   }
   const bool isInteractive = interactive != nullptr;
-  if (changed <= this->LastUploaded && isInteractive == this->LastInteractive)
+  if (property == this->LastProperty && changed <= this->LastUploaded &&
+    isInteractive == this->LastInteractive)
   {
     return;
   }
   this->LastInteractive = isInteractive;
+  this->LastProperty = property;
   std::vector<std::string> problems;
   std::vector<std::string> duplicated;
   for (std::size_t i = 0; i < this->Plan.Blocks.size(); ++i)
