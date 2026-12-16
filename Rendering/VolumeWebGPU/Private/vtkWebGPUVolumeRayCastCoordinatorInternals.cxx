@@ -3669,15 +3669,12 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateSlangRayCast(
     }
     vtkWebGPUSlangInternals::Parameters fields;
     std::string error;
-    std::string customizationError;
     if (!vtkWebGPUSlangInternals::Compile(SlangLightPassSource(),
           program.Selected ? customized : nullptr, defines, program.LightWGSL, fields, error,
-          "VolumeLightPass", &customizationError) ||
-      !customizationError.empty())
+          "VolumeLightPass"))
     {
       program.LightWGSL.clear();
-      program.LightError = "Slang does not compile the light pass:\n" +
-        (customizationError.empty() ? error : customizationError);
+      program.LightError = "Slang does not compile the light pass:\n" + error;
     }
   }
   this->SlangRayCast = &program;
@@ -4056,7 +4053,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateLightVolume(
   note(key.SlangHookLayout.data(), key.SlangHookLayout.size());
   // Selected types may make a shadow of anything they are handed, the camera and the values of
   // their own fields included, so theirs is cast again for every frame.
-  const bool customized = slangSource && this->SlangHookProperty != nullptr;
+  const bool customized = slangSource && this->SlangRayCast->Selected;
   if (!customized && state == this->LightVolumeBuilt)
   {
     return;
@@ -4072,7 +4069,8 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateLightVolume(
     this->LightVolumeBuilt.clear();
   };
 
-  // Told once for as long as it is the same thing that goes wrong.
+  // Told once for as long as it is the same thing that goes wrong, and again when it goes wrong
+  // after a light pass that was run.
   const auto turnDown = [this](const std::string& rejection)
   {
     if (rejection != this->LightPassRejection)
@@ -4127,7 +4125,8 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateLightVolume(
         }
         if (shaderModule == nullptr)
         {
-          turnDown(rejection);
+          // Kept with the program, which is what it is told of for as long as it is selected.
+          this->SlangRayCast->LightError = rejection;
         }
         made = this->LightModules.emplace(this->SlangRayCast, shaderModule).first;
       }
@@ -4135,6 +4134,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateLightVolume(
       if (lightModule == nullptr)
       {
         this->LightPipelines.emplace(key, nullptr);
+        turnDown(this->SlangRayCast->LightError);
         drawUnscattered();
         return;
       }
@@ -4172,13 +4172,17 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateLightVolume(
       if (!rejection.empty())
       {
         pipeline = nullptr;
-        turnDown(rejection);
+        this->SlangRayCast->LightError = rejection;
       }
     }
     found = this->LightPipelines.emplace(key, pipeline).first;
   }
   if (found->second == nullptr)
   {
+    if (slangSource)
+    {
+      turnDown(this->SlangRayCast->LightError);
+    }
     drawUnscattered();
     return;
   }
@@ -4204,6 +4208,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateLightVolume(
   wgpuComputePassEncoderDispatchWorkgroups(pass, groups, groups, this->LightVolumeSlabs);
   wgpuComputePassEncoderEnd(pass);
   this->LightVolumeBuilt = std::move(state);
+  this->LightPassRejection.clear();
   ++this->LightPasses;
 }
 
