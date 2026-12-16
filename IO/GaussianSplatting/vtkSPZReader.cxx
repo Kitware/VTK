@@ -517,6 +517,13 @@ int vtkSPZReader::RequestData(
 }
 
 //------------------------------------------------------------------------------
+bool vtkSPZReader::CanReadFile(const char* filename)
+{
+  vtkNew<vtkFileResourceStream> stream;
+  return stream->Open(filename) && vtkSPZReader::CanReadFile(stream);
+}
+
+//------------------------------------------------------------------------------
 bool vtkSPZReader::CanReadFile(vtkResourceStream* stream)
 {
   if (!stream || !stream->SupportSeek())

@@ -95,7 +95,9 @@ std::vector<unsigned char> MakeVersion3Payload(uint32_t rotation)
  */
 int TestFileAndStreamInput(int argc, char* argv[])
 {
-  CHECK(!vtkSPZReader::CanReadFile(nullptr));
+  CHECK(!vtkSPZReader::CanReadFile(static_cast<vtkResourceStream*>(nullptr)));
+  CHECK(!vtkSPZReader::CanReadFile(static_cast<const char*>(nullptr)));
+  CHECK(!vtkSPZReader::CanReadFile("does-not-exist.spz"));
   vtkNew<vtkSPZReader> reader;
   vtkNew<vtkFileResourceStream> stream;
   const char* files[] = { "hornedlizard_small_d0.spz", "hornedlizard_small_d1.spz",
@@ -112,6 +114,7 @@ int TestFileAndStreamInput(int argc, char* argv[])
     stream->Seek(7, vtkResourceStream::SeekDirection::Begin);
     CHECK(vtkSPZReader::CanReadFile(stream));
     CHECK(stream->Tell() == 7);
+    CHECK(vtkSPZReader::CanReadFile(name.get()));
     reader->SetStream(stream);
     reader->SetFileName("does-not-exist.spz");
     reader->Modified();
@@ -180,6 +183,7 @@ int TestInvalidFiles(int argc, char* argv[])
       std::unique_ptr<char[]>(vtkTestUtilities::ExpandDataFileName(argc, argv, relative.c_str()));
     CHECK(stream->Open(name.get()));
     CHECK(!vtkSPZReader::CanReadFile(stream));
+    CHECK(!vtkSPZReader::CanReadFile(name.get()));
     reader->SetFileName(name.get());
     reader->Update();
     CHECK(errors->CheckErrorMessage(messages[i]) == 0);

@@ -6,8 +6,8 @@ The new `VTK::IOGaussianSplatting` module in `IO/GaussianSplatting` provides
 `vtkSplatReader` reads binary, little-endian 32-byte SPLAT records.
 `vtkSPZReader` reads gzip-compressed SPZ versions 2 and 3, including spherical
 harmonic degrees zero through three. Both accept a filename or a seekable
-`vtkResourceStream`; the stream takes precedence. `CanReadFile(stream)` is a
-non-destructive probe, not a complete format validation.
+`vtkResourceStream`; the stream takes precedence. `CanReadFile()` also accepts
+either one. It is a non-destructive probe, not a complete format validation.
 
 Both readers produce `vtkPolyData` with points and decoded point arrays:
 

@@ -185,6 +185,13 @@ int vtkSplatReader::RequestData(
 }
 
 //------------------------------------------------------------------------------
+bool vtkSplatReader::CanReadFile(const char* filename)
+{
+  vtkNew<vtkFileResourceStream> stream;
+  return stream->Open(filename) && vtkSplatReader::CanReadFile(stream);
+}
+
+//------------------------------------------------------------------------------
 bool vtkSplatReader::CanReadFile(vtkResourceStream* stream)
 {
   if (!stream || !stream->SupportSeek())

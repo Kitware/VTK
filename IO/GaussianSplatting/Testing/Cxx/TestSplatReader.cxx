@@ -41,7 +41,10 @@ int TestFileAndStreamInput(int argc, char* argv[])
   stream->Seek(7, vtkResourceStream::SeekDirection::Begin);
   CHECK(vtkSplatReader::CanReadFile(stream));
   CHECK(stream->Tell() == 7);
-  CHECK(!vtkSplatReader::CanReadFile(nullptr));
+  CHECK(vtkSplatReader::CanReadFile(name.get()));
+  CHECK(!vtkSplatReader::CanReadFile(static_cast<vtkResourceStream*>(nullptr)));
+  CHECK(!vtkSplatReader::CanReadFile(static_cast<const char*>(nullptr)));
+  CHECK(!vtkSplatReader::CanReadFile("does-not-exist.splat"));
   vtkNew<vtkSplatReader> reader;
   // A valid stream must take precedence over an invalid filename.
   reader->SetFileName("does-not-exist.splat");
@@ -84,6 +87,7 @@ int TestInvalidInput(int argc, char* argv[])
       std::unique_ptr<char[]>(vtkTestUtilities::ExpandDataFileName(argc, argv, relative.c_str()));
     CHECK(stream->Open(name.get()));
     CHECK(!vtkSplatReader::CanReadFile(stream));
+    CHECK(!vtkSplatReader::CanReadFile(name.get()));
     reader->SetFileName(name.get());
     reader->Update();
     CHECK(errors->CheckErrorMessage("Invalid SPLAT size") == 0);

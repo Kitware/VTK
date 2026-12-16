@@ -44,13 +44,17 @@ public:
   static vtkSplatReader* New();
   vtkTypeMacro(vtkSplatReader, vtkAbstractPolyDataReader);
 
+  ///@{
   /**
-   * Probe a seekable stream without changing its position. Check that its size
-   * is a nonzero multiple of 32 bytes and its first record has finite positions
-   * and positive finite scales. The format has no signature, so this is only
-   * a heuristic. Null and non-seekable streams return false.
+   * Probe a file or seekable stream without changing the stream position. Check
+   * that its size is a nonzero multiple of 32 bytes and its first record has
+   * finite positions and positive finite scales. The format has no signature, so
+   * this is only a heuristic. Files that cannot be opened, null arguments, and
+   * non-seekable streams return false.
    */
+  static bool CanReadFile(VTK_FILEPATH const char* filename);
   static bool CanReadFile(vtkResourceStream* stream);
+  ///@}
 
 protected:
   vtkSplatReader();

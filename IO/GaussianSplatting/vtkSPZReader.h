@@ -52,13 +52,16 @@ public:
   static vtkSPZReader* New();
   vtkTypeMacro(vtkSPZReader, vtkAbstractPolyDataReader);
 
+  ///@{
   /**
-   * Probe a seekable stream for gzip data that starts with an SPZ header of a
-   * supported version, without changing the stream position. Update() validates
-   * the rest of the header and the payload. Null and non-seekable streams return
-   * false.
+   * Probe a file or seekable stream for gzip data that starts with an SPZ header
+   * of a supported version, without changing the stream position. Update()
+   * validates the rest of the header and the payload. Files that cannot be
+   * opened, null arguments, and non-seekable streams return false.
    */
+  static bool CanReadFile(VTK_FILEPATH const char* filename);
   static bool CanReadFile(vtkResourceStream* stream);
+  ///@}
 
 protected:
   vtkSPZReader() = default;
