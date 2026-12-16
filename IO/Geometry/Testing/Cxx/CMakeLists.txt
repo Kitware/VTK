@@ -6,6 +6,7 @@ vtk_add_test_cxx(vtkIOGeometryCxxTests tests
   TestFLUENTReader.cxx,NO_VALID
   TestFLUENTReaderSharedFaces.cxx,NO_VALID
   TestGLTFReaderMalformed.cxx,NO_VALID
+  TestGLTFReaderMultiplePrimitives.cxx,NO_VALID,NO_DATA
   TestOBJReaderDouble.cxx
   TestOBJPolyDataWriter.cxx
   TestOBJReaderColorArray.cxx,NO_VALID

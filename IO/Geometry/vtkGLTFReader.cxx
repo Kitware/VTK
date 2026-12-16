@@ -475,6 +475,7 @@ bool BuildMultiBlockDatasetFromMesh(vtkGLTFDocumentLoader::Model& m, unsigned in
     }
     AddInfoToFieldData(morphingWeights, jointMats, globalTransform,
       vtkPolyData::SafeDownCast(meshDataSet->GetBlock(blockId))->GetFieldData());
+    blockId++;
   }
   return true;
 }
