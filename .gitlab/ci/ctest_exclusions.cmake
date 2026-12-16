@@ -715,6 +715,17 @@ if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "wheel")
       "^VTK::Rendering(Volume)?WebGPUPython-")
   endif ()
 
+  if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "dawnwheel")
+    list(APPEND test_exclusions
+      # The second `renWin.Initialize()` call loses the WebGPU device
+      "^VTK::FiltersMeshingPython-TestVoronoi3D-Lissajous$")
+    if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "macos")
+      list(APPEND test_exclusions
+        # The WebGPU render window is clamped to the height of the display
+        "^VTK::FiltersGeometryPython-geometryFilterGhosts$")
+    endif ()
+  endif ()
+
   if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "linux" OR
       "$ENV{CMAKE_CONFIGURATION}" MATCHES "osmesa")
     list(APPEND test_exclusions
