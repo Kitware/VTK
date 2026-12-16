@@ -16,5 +16,7 @@ datasets keep the `index` dimension.
 `from_xarray()` takes these arrays back in VTK's order, whatever the order of
 their dimensions. It refuses a variable that has only some of the grid's
 dimensions, such as what `isel(z=0)` leaves, and one without a tuple for each
-point or cell, which it used to spread over every tuple. A refused variable
-leaves the arrays unchanged.
+point or cell, which it used to spread over every tuple. It also refuses a
+variable with a dimension other than the grid's or the tuples' and
+`component`, such as `time`, whose values it used to turn into components.
+A refused variable leaves the arrays unchanged.

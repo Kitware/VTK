@@ -629,6 +629,41 @@ class TestFromXarray(unittest.TestCase):
         self.img.point_data.from_xarray(xr.Dataset({"t": 3.0}))
         np.testing.assert_array_equal(np.asarray(self.img.point_data["t"]), np.full(self.npts, 3.0))
 
+    def test_extra_dimension_refused(self):
+        """A dimension other than 'component', such as time, is refused."""
+        img = vtkImageData()
+        img.SetDimensions(3, 2, 1)
+        t = np.arange(4)[:, None, None] * 10.0 + np.arange(6).reshape(2, 3)
+        cases = [
+            (img, (("time", "y", "x"), t)),
+            (img, (("y", "x", "time"), t.transpose(1, 2, 0))),
+            (self.img, (("index", "time"), np.zeros((self.npts, 5)))),
+            (self.img, (("index", "time", "component"), np.zeros((self.npts, 5, 3)))),
+        ]
+        for data, var in cases:
+            data.point_data = {"old": np.zeros(data.GetNumberOfPoints())}
+            ds = xr.Dataset({"temp": var})
+            with self.subTest(dims=var[0]):
+                with self.assertRaisesRegex(ValueError, "isel\\(time=0\\)"):
+                    data.point_data.from_xarray(ds)
+                self.assertEqual(data.point_data.keys(), ("old",))
+
+    def test_flat_tuple_dimension_name(self):
+        """The tuple dimension of a flat variable can have any name."""
+        ds = xr.Dataset({"v": (("node", "component"), np.ones((self.npts, 3)))})
+        self.img.point_data.from_xarray(ds)
+        self.assertEqual(self.img.point_data["v"].GetNumberOfComponents(), 3)
+
+    def test_suffixed_dimensions(self):
+        """Grid dimensions keep working after the array that suffixed them is dropped."""
+        p = np.arange(self.npts, dtype=np.float64) * 2
+        self.img.point_data = {"x": np.arange(self.npts, dtype=np.float64), "p": p}
+        ds = self.img.point_data.to_xarray()
+        self.assertEqual(ds["p"].dims, ("z", "y", "x_"))
+        self.img.point_data.from_xarray(ds.drop_vars("x"))
+        self.assertEqual(self.img.point_data.keys(), ("p",))
+        np.testing.assert_array_equal(np.asarray(self.img.point_data["p"]), p)
+
 
 if __name__ == "__main__":
     vtkTesting.main([(TestImageDataProperties, "test"),

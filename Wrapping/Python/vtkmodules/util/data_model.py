@@ -260,6 +260,21 @@ def _xarray_layout(field_data, array_names):
     return (dims, shape, renamed), component, index
 
 
+def _suffixed(dim, base):
+    """Whether ``dim`` is ``base`` with any number of ``_`` appended, as
+    :func:`_xarray_layout` names it."""
+    return isinstance(dim, str) and dim.startswith(base) and not dim[len(base) :].strip("_")
+
+
+def _other(dims):
+    """The first of ``dims`` that is not a component dimension, for an
+    error message."""
+    for d in dims:
+        if not _suffixed(d, "component"):
+            return d
+    return dims[0]
+
+
 class FieldDataBase(object):
     """Python-friendly interface for vtkFieldData and its subclasses.
 
@@ -600,10 +615,13 @@ class FieldDataBase(object):
         """Populate from an :class:`xarray.Dataset`.
 
         Each variable becomes an array. A variable with the grid dimensions
-        that :meth:`to_xarray` gives is flattened in VTK's order, whatever
-        the order of its dimensions; one more dimension holds the
-        components. Other variables are taken as they are: one dimension
-        for the tuples and an optional second one for the components.
+        that :meth:`to_xarray` gives, with or without the ``_`` it may have
+        appended to them, is flattened in VTK's order, whatever the order of
+        its dimensions; a ``component`` dimension holds the components.
+        Other variables have one dimension for the tuples, whatever its
+        name, and an optional second one, ``component``. A variable with any
+        other dimension, such as ``time``, is refused: select one value of
+        it first.
 
         The variables of point and cell data must have one tuple per point
         or cell, or be a scalar, which fills the array. A variable with only
@@ -614,41 +632,60 @@ class FieldDataBase(object):
         if "xarray" not in sys.modules:
             raise RuntimeError("You must import xarray before calling from_xarray().")
 
-        layout, _, _ = _xarray_layout(self, [str(name) for name in ds.data_vars])
+        layout = _grid_layout(self)
+        grid_dims = layout[0] if layout is not None else ()
         ntuples = _number_of_tuples(self)
         arrays = []
         for name in ds.data_vars:
             var = ds[name]
-            grid_dims = layout[0] if layout is not None else ()
-            present = [d for d in grid_dims if d in var.dims]
+            # to_xarray() may have appended "_" to these names.
+            present = {}
+            for base in grid_dims:
+                found = [d for d in var.dims if _suffixed(d, base)]
+                if len(found) > 1:
+                    raise ValueError(
+                        "Cannot convert %r: dimensions %s are all the grid's %r axis."
+                        % (name, tuple(found), base)
+                    )
+                if found:
+                    present[base] = found[0]
             if present and len(present) < len(grid_dims):
-                missing = tuple(d for d in grid_dims if d not in var.dims)
+                missing = tuple(d for d in grid_dims if d not in present)
                 raise ValueError(
                     "Cannot convert %r: it has the grid dimensions %s but not %s, "
                     "so it does not cover the dataset's grid."
-                    % (name, tuple(present), missing)
+                    % (name, tuple(present.values()), missing)
                 )
             if present:
                 grid_shape = layout[1]
-                rest = [d for d in var.dims if d not in grid_dims]
-                if len(rest) > 1:
+                dims = tuple(present[d] for d in grid_dims)
+                rest = [d for d in var.dims if d not in dims]
+                if len(rest) > 1 or (rest and not _suffixed(rest[0], "component")):
                     raise ValueError(
-                        "Cannot convert %r: dimensions %s besides the grid's; "
-                        "only one, for the components, is allowed."
-                        % (name, tuple(rest))
+                        "Cannot convert %r: dimensions %s besides the grid's; only "
+                        "'component' is allowed. Select one value of the others "
+                        "first, as in ds.isel(%s=0)."
+                        % (name, tuple(rest), _other(rest))
                     )
-                values = var.transpose(*grid_dims, *rest).values
-                if values.shape[: len(grid_dims)] != grid_shape:
+                values = var.transpose(*dims, *rest).values
+                if values.shape[: len(dims)] != grid_shape:
                     raise ValueError(
                         "Cannot convert %r: its grid dimensions have sizes %s, "
                         "the dataset's have %s."
-                        % (name, values.shape[: len(grid_dims)], grid_shape)
+                        % (name, values.shape[: len(dims)], grid_shape)
                     )
                 size = 1
                 for n in grid_shape:
                     size *= n
-                values = values.reshape((size,) + values.shape[len(grid_dims) :])
+                values = values.reshape((size,) + values.shape[len(dims) :])
             else:
+                if var.ndim > 2 or (var.ndim == 2 and not _suffixed(var.dims[1], "component")):
+                    raise ValueError(
+                        "Cannot convert %r: dimensions %s; it must have one for the "
+                        "tuples and optionally 'component'. Select one value of the "
+                        "others first, as in ds.isel(%s=0)."
+                        % (name, var.dims, _other(var.dims[1:]))
+                    )
                 values = var.values
                 # A scalar fills the array, as with set_array().
                 if ntuples is not None and values.ndim > 0 and values.shape[0] != ntuples:
