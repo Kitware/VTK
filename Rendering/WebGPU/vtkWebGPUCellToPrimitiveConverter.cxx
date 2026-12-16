@@ -34,6 +34,14 @@ const std::array<std::string, vtkWebGPUCellToPrimitiveConverter::NUM_TOPOLOGY_SO
   TopologyConversionShaderEntrypoints = { "poly_vertex_to_vertex", "poly_line_to_line",
     "cell_to_points", "polygon_to_triangle", "cell_to_points", "polygon_edges_to_lines" };
 
+// Whether polygon_to_triangle ear-clips a cell, which it does for polygons of 5 to MAX_POLY points
+// in VTKCellToGraphicsPrimitive.wgsl.
+bool IsEarClipped(int topologySourceType, vtkIdType cellSize, bool triangleStrip)
+{
+  return topologySourceType == vtkWebGPUCellToPrimitiveConverter::TOPOLOGY_SOURCE_POLYGONS &&
+    !triangleStrip && cellSize >= 5 && cellSize <= 32;
+}
+
 vtkIdType CountVisibleEdges(vtkIdType size, const vtkIdType* points, vtkUnsignedCharArray* flags)
 {
   if (size < 2)
@@ -249,6 +257,7 @@ void vtkWebGPUCellToPrimitiveConverter::ReleaseGraphicsResources(vtkWindow*)
     this->TopologyBuildTimestamp[i] = vtkTimeStamp();
     this->CellIdOffsets[i] = 0;
     this->CellIdOffsetsValid[i] = false;
+    this->EdgeFlagsBuildState[i].clear();
     this->NumberOfPointsBuildState[i].clear();
     this->ComputePipelines[i] = nullptr;
     this->ComputePasses[i] = nullptr;
@@ -593,6 +602,48 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArraysToPrimitiveComputePipe
 }
 
 //------------------------------------------------------------------------------
+bool vtkWebGPUCellToPrimitiveConverter::GetEdgeFlagsChanged(int topologySourceType,
+  const std::vector<vtkUnsignedCharArray*>& edgeFlags,
+  const std::vector<vtkDataArray*>& pointCoordinates) const
+{
+  const auto& built = this->EdgeFlagsBuildState[topologySourceType];
+  if (built.size() != edgeFlags.size())
+  {
+    return true;
+  }
+  for (std::size_t i = 0; i < built.size(); ++i)
+  {
+    if ((edgeFlags[i] ? edgeFlags[i]->GetMTime() : 0) != built[i].FlagsTime)
+    {
+      return true;
+    }
+    auto* points = i < pointCoordinates.size() ? pointCoordinates[i] : nullptr;
+    if (built[i].FollowsPoints && (points ? points->GetMTime() : 0) != built[i].PointsTime)
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
+//------------------------------------------------------------------------------
+std::vector<vtkWebGPUCellToPrimitiveConverter::EdgeFlagsSource>
+vtkWebGPUCellToPrimitiveConverter::GetEdgeFlagsSources(
+  const std::vector<vtkUnsignedCharArray*>& edgeFlags,
+  const std::vector<vtkDataArray*>& pointCoordinates, const std::vector<bool>& followsPoints)
+{
+  std::vector<EdgeFlagsSource> sources(edgeFlags.size());
+  for (std::size_t i = 0; i < edgeFlags.size(); ++i)
+  {
+    auto* points = i < pointCoordinates.size() ? pointCoordinates[i] : nullptr;
+    sources[i].FlagsTime = edgeFlags[i] ? edgeFlags[i]->GetMTime() : 0;
+    sources[i].FollowsPoints = followsPoints[i];
+    sources[i].PointsTime = followsPoints[i] && points ? points->GetMTime() : 0;
+  }
+  return sources;
+}
+
+//------------------------------------------------------------------------------
 bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArraysToPrimitiveComputePipelineWithEdgeFlags(
   vtkWebGPUConfiguration* wgpuConfiguration, const std::vector<vtkCellArray*>& cellArrays,
   int representation, int cellType, const std::vector<vtkIdType>& numberOfPoints,
@@ -633,14 +684,10 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArraysToPrimitiveComputePipe
   }
   const auto idx = this->GetTopologySourceTypeForCellType(cellType, representation);
   vtkIdType totalNumberOfCells = 0;
-  std::vector<vtkMTimeType> edgeFlagsState;
-  bool hasEdgeFlags = false;
-  for (auto* flags : edgeFlags)
-  {
-    edgeFlagsState.push_back(flags ? flags->GetMTime() : 0);
-    hasEdgeFlags |= flags != nullptr;
-  }
-  bool needToRebuild = edgeFlagsState != this->EdgeFlagsBuildState[idx] ||
+  const bool hasEdgeFlags = std::any_of(
+    edgeFlags.begin(), edgeFlags.end(), [](vtkUnsignedCharArray* flags) { return flags; });
+  std::vector<bool> followsPoints(edgeFlags.size(), false);
+  bool needToRebuild = this->GetEdgeFlagsChanged(idx, edgeFlags, pointCoordinates) ||
     numberOfPoints != this->NumberOfPointsBuildState[idx];
   vtkIdType fixedCellSize = 0, lastHomogenousCellSize = 0;
   bool hasHomogeneousCellSize = true;
@@ -666,6 +713,8 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArraysToPrimitiveComputePipe
   }
   if (totalNumberOfCells == 0)
   {
+    // Nothing depends on the edge flags or the points anymore. A later dispatch rebuilds.
+    this->EdgeFlagsBuildState[idx].clear();
     this->NumberOfPointsBuildState[idx].clear();
     bool changed = false;
     for (auto& count : *vertexOffsetAndCounts)
@@ -800,8 +849,13 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArraysToPrimitiveComputePipe
         primitiveCounts.emplace_back(numberOfPrimitives);
         const bool triangleStrip = cellIterator->GetCurrentCellId() >= polygonCount;
         topologyFlags.emplace_back(triangleStrip ? 1u : 0u);
-        numberOfPrimitives += GetPrimitiveCount(cellSize, cellPts, representation, cellType,
-          primitiveSizeOffset, triangleStrip, edgeFlags.empty() ? nullptr : edgeFlags[i]);
+        auto* flags = i < edgeFlags.size() ? edgeFlags[i] : nullptr;
+        numberOfPrimitives += GetPrimitiveCount(
+          cellSize, cellPts, representation, cellType, primitiveSizeOffset, triangleStrip, flags);
+        if (flags && !followsPoints[i] && ::IsEarClipped(idx, cellSize, triangleStrip))
+        {
+          followsPoints[i] = true;
+        }
       } // end for cell
       vertexCount = numberOfPrimitives * static_cast<vtkTypeUInt32>(primitiveSize) - vertexOffset;
       pointOffset += numberOfPoints[i];
@@ -809,7 +863,8 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArraysToPrimitiveComputePipe
     primitiveCounts.emplace_back(numberOfPrimitives);
     if (numberOfPrimitives == 0)
     {
-      this->EdgeFlagsBuildState[idx] = std::move(edgeFlagsState);
+      this->EdgeFlagsBuildState[idx] =
+        GetEdgeFlagsSources(edgeFlags, pointCoordinates, followsPoints);
       this->NumberOfPointsBuildState[idx] = numberOfPoints;
       this->UpdateCellToPrimitiveComputePipelineTimestamp(idx);
       return true;
@@ -1000,7 +1055,7 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArraysToPrimitiveComputePipe
     pass->Dispatch();
   }
 
-  this->EdgeFlagsBuildState[idx] = std::move(edgeFlagsState);
+  this->EdgeFlagsBuildState[idx] = GetEdgeFlagsSources(edgeFlags, pointCoordinates, followsPoints);
   this->NumberOfPointsBuildState[idx] = numberOfPoints;
   // update build timestamp
   this->UpdateCellToPrimitiveComputePipelineTimestamp(idx);
@@ -1056,20 +1111,18 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArrayToPrimitiveComputePipel
 
   const auto idx = this->GetTopologySourceTypeForCellType(cellType, representation);
 
-  if (!cellArray)
+  if (!cellArray || cellArray->GetNumberOfCells() == 0)
   {
+    this->EdgeFlagsBuildState[idx].clear();
     *vertexCount = 0;
     return false;
   }
-  if (cellArray->GetNumberOfCells() == 0)
-  {
-    *vertexCount = 0;
-    return false;
-  }
-  const std::vector<vtkMTimeType> edgeFlagsState{ edgeFlags ? edgeFlags->GetMTime() : 0 };
+  const std::vector<vtkUnsignedCharArray*> edgeFlagsList{ edgeFlags };
+  const std::vector<vtkDataArray*> pointCoordinatesList{ pointCoordinates };
+  std::vector<bool> followsPoints{ false };
   if (!this->GetNeedToRebuildCellToPrimitiveComputePipeline(cellArray, idx) &&
-    edgeFlagsState == this->EdgeFlagsBuildState[idx] && this->CellIdOffsetsValid[idx] &&
-    this->CellIdOffsets[idx] == cellIdOffset)
+    !this->GetEdgeFlagsChanged(idx, edgeFlagsList, pointCoordinatesList) &&
+    this->CellIdOffsetsValid[idx] && this->CellIdOffsets[idx] == cellIdOffset)
   {
     return false;
   }
@@ -1149,12 +1202,17 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArrayToPrimitiveComputePipel
       topologyFlags.emplace_back(triangleStrip ? 1u : 0u);
       numberOfPrimitives += GetPrimitiveCount(
         cellSize, cellPts, representation, cellType, primitiveSizeOffset, triangleStrip, edgeFlags);
+      if (edgeFlags && !followsPoints[0] && ::IsEarClipped(idx, cellSize, triangleStrip))
+      {
+        followsPoints[0] = true;
+      }
     }
     primitiveCounts.emplace_back(numberOfPrimitives);
     if (numberOfPrimitives == 0)
     {
       *vertexCount = 0;
-      this->EdgeFlagsBuildState[idx] = edgeFlagsState;
+      this->EdgeFlagsBuildState[idx] =
+        GetEdgeFlagsSources(edgeFlagsList, pointCoordinatesList, followsPoints);
       this->UpdateCellToPrimitiveComputePipelineTimestamp(idx);
       return true;
     }
@@ -1357,7 +1415,8 @@ bool vtkWebGPUCellToPrimitiveConverter::DispatchCellArrayToPrimitiveComputePipel
     pass->Dispatch();
   }
 
-  this->EdgeFlagsBuildState[idx] = edgeFlagsState;
+  this->EdgeFlagsBuildState[idx] =
+    GetEdgeFlagsSources(edgeFlagsList, pointCoordinatesList, followsPoints);
   // update build timestamp
   this->UpdateCellToPrimitiveComputePipelineTimestamp(idx);
   this->CellIdOffsets[idx] = cellIdOffset;

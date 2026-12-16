@@ -268,8 +268,26 @@ private:
     WGPUBuffer* cellIdOffsetUniformBuffer, vtkDataArray* pointCoordinates,
     vtkUnsignedCharArray* edgeFlags);
 
-  // Includes zero entries so removing an edge-flag attribute also rebuilds topology.
-  std::vector<vtkMTimeType> EdgeFlagsBuildState[NUM_TOPOLOGY_SOURCE_TYPES];
+  // What the edge array of one mesh was built from.
+  struct EdgeFlagsSource
+  {
+    vtkMTimeType FlagsTime = 0;
+    // Ear clipping drops coincident points, and the flag of the edge after them depends on which
+    // ones coincide. Meshes with flagged ear-clipped polygons therefore follow their points.
+    bool FollowsPoints = false;
+    vtkMTimeType PointsTime = 0;
+  };
+  // Whether the edge flags or, where they matter, the points of a mesh changed since the build.
+  bool GetEdgeFlagsChanged(int topologySourceType,
+    const std::vector<vtkUnsignedCharArray*>& edgeFlags,
+    const std::vector<vtkDataArray*>& pointCoordinates) const;
+  // The sources of a build. `followsPoints` tells which meshes have flagged ear-clipped polygons.
+  static std::vector<EdgeFlagsSource> GetEdgeFlagsSources(
+    const std::vector<vtkUnsignedCharArray*>& edgeFlags,
+    const std::vector<vtkDataArray*>& pointCoordinates, const std::vector<bool>& followsPoints);
+
+  // Includes entries without flags so removing an edge-flag attribute also rebuilds topology.
+  std::vector<EdgeFlagsSource> EdgeFlagsBuildState[NUM_TOPOLOGY_SOURCE_TYPES];
   // The number of points of each mesh of a batch, which sets the point offsets that the
   // connectivity of the meshes after it includes.
   std::vector<vtkIdType> NumberOfPointsBuildState[NUM_TOPOLOGY_SOURCE_TYPES];

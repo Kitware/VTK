@@ -133,14 +133,31 @@ fn polygon_to_triangle(
     }
     if (keep) { ring[m] = i; m = m + 1u; }
   }
-  // Drop last if coincident with first (wrap-around duplicate).
+  // Drop last if coincident with first (wrap-around duplicate). closing_run is
+  // the local index where the vertices coincident with the first one begin.
+  var closing_run: u32 = cell_size;
   if (m >= 2u)
   {
     let pid_first: u32 = connectivity[input_offset + ring[0]];
     let pid_last: u32 = connectivity[input_offset + ring[m - 1u]];
     let pf = vec3<f32>(point_coordinates[3u*pid_first], point_coordinates[3u*pid_first+1u], point_coordinates[3u*pid_first+2u]);
     let pl = vec3<f32>(point_coordinates[3u*pid_last], point_coordinates[3u*pid_last+1u], point_coordinates[3u*pid_last+2u]);
-    if (pf.x == pl.x && pf.y == pl.y && pf.z == pl.z) { m = m - 1u; }
+    if (pf.x == pl.x && pf.y == pl.y && pf.z == pl.z)
+    {
+      closing_run = ring[m - 1u];
+      m = m - 1u;
+    }
+  }
+  // An edge takes its flag from the point it starts at. The vertices dropped
+  // after ring[k] coincide with it, so the edge to the next distinct vertex, or
+  // to the closing run, starts at the last of them. edge_flag_points[k] is the
+  // id of that point.
+  var edge_flag_points: array<u32, 32>;
+  for (var k: u32 = 0u; k < m; k++)
+  {
+    var next_start: u32 = closing_run;
+    if (k + 1u < m) { next_start = ring[k + 1u]; }
+    edge_flag_points[k] = connectivity[input_offset + next_start - 1u];
   }
 
   // The output triangle count is fixed at cell_size - 2 by the CPU-side
@@ -239,7 +256,8 @@ fn polygon_to_triangle(
         if (dab == 1u || dab == m - 1u) { mask = mask | 1u; }
         if (dbc == 1u || dbc == m - 1u) { mask = mask | 2u; }
         if (dca == 1u || dca == m - 1u) { mask = mask | 4u; }
-        edge_array[triangle_id] = f32(mask & visible_edge_mask(pa_id, pb_id, pc_id));
+        edge_array[triangle_id] = f32(mask & visible_edge_mask(
+          edge_flag_points[a], edge_flag_points[b], edge_flag_points[c]));
         cell_ids[triangle_id] = cell_id + cell_id_offset;
         out_connectivity[output_offset] = pa_id; output_offset++;
         out_connectivity[output_offset] = pb_id; output_offset++;
@@ -278,7 +296,8 @@ fn polygon_to_triangle(
       if (dab == 1u || dab == m - 1u) { mask = mask | 1u; }
       if (dbc == 1u || dbc == m - 1u) { mask = mask | 2u; }
       if (dca == 1u || dca == m - 1u) { mask = mask | 4u; }
-      edge_array[triangle_id] = f32(mask & visible_edge_mask(pa_id, pb_id, pc_id));
+      edge_array[triangle_id] = f32(mask & visible_edge_mask(
+        edge_flag_points[a], edge_flag_points[b], edge_flag_points[c]));
       cell_ids[triangle_id] = cell_id + cell_id_offset;
       out_connectivity[output_offset] = pa_id; output_offset++;
       out_connectivity[output_offset] = pb_id; output_offset++;
