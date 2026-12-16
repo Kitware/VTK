@@ -42,7 +42,10 @@
  * shadow map that covers the fragment, mapped is true, shadowCoord holds the
  * texture coordinates and the depth of the fragment in the map, and visibility
  * is what the map and vtkLight::ShadowAttenuation leave of the light. The hook
- * may change visibility, which then scales the light. It needs a SlangKit
+ * may change visibility, which then scales the light. The light that
+ * translucent props let through is not part of visibility: it tints the light
+ * before the hook runs, so a hook that sets visibility to 1 still gets the
+ * shadows of translucent props. It needs a SlangKit
  * library that has the hook; with an older one, a prop that receives shadows
  * is drawn by the WGSL shaders, with a warning.
  *
