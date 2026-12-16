@@ -23,17 +23,10 @@ vtkObjectFactoryNewMacro(vtkShadowMapBakerPass);
 vtkCxxSetSmartPointerMacro(vtkShadowMapBakerPass, DelegatePass, vtkRenderPass);
 vtkCxxSetSmartPointerMacro(vtkShadowMapBakerPass, CompositeZPass, vtkRenderPass);
 
-//------------------------------------------------------------------------------
-vtkInformationIntegerKey* vtkShadowMapBakerPass::OCCLUDER()
-{
-  return vtkProp::SHADOW_OCCLUDER();
-}
-
-//------------------------------------------------------------------------------
-vtkInformationIntegerKey* vtkShadowMapBakerPass::CAST_SHADOWS()
-{
-  return vtkLight::CAST_SHADOWS();
-}
+// vtkProp::SHADOW_OCCLUDER() and vtkLight::CAST_SHADOWS() return these keys, which keep the name
+// and the location that a saved state finds them by.
+vtkInformationKeyMacro(vtkShadowMapBakerPass, OCCLUDER, Integer);
+vtkInformationKeyMacro(vtkShadowMapBakerPass, CAST_SHADOWS, Integer);
 
 //------------------------------------------------------------------------------
 vtkShadowMapBakerPass::vtkShadowMapBakerPass()

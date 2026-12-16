@@ -24,11 +24,9 @@ vtkCxxSetObjectMacro(vtkShadowMapPass, DelegatePass, vtkRenderPass);
 
 vtkInformationKeyMacro(vtkShadowMapPass, ShadowMapPass, ObjectBase);
 
-//------------------------------------------------------------------------------
-vtkInformationIntegerKey* vtkShadowMapPass::RECEIVER()
-{
-  return vtkProp::SHADOW_RECEIVER();
-}
+// vtkProp::SHADOW_RECEIVER() returns this key, which keeps the name and the location that a saved
+// state finds it by.
+vtkInformationKeyMacro(vtkShadowMapPass, RECEIVER, Integer);
 
 //------------------------------------------------------------------------------
 vtkShadowMapPass::vtkShadowMapPass()

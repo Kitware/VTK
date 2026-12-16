@@ -6,7 +6,7 @@ Three new information have been added, in RenderingCore so that every rendering 
 - `vtkLight::CAST_SHADOWS()`: can be added to `vtkLight` instances in order to specify if it should generate a shadow map.
 - `vtkProp::SHADOW_RECEIVER()`: can be added to `vtkProp` instances in order to specify if it should take shadow maps into account when rendered.
 
-`vtkShadowMapBakerPass::OCCLUDER()`, `vtkShadowMapBakerPass::CAST_SHADOWS()` and `vtkShadowMapPass::RECEIVER()` return the same keys.
+`vtkShadowMapBakerPass::OCCLUDER()`, `vtkShadowMapBakerPass::CAST_SHADOWS()` and `vtkShadowMapPass::RECEIVER()` return the same keys, which keep their names and locations, so a serialized state that has them still finds them.
 
 Fixed an issue in `calcShadow` to return a correct value if the requested texel has not been written during the shadow map bake pass.
 Force the shadow map camera to use a 1:1 ratio to avoid shadow map distortions.

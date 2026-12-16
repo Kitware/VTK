@@ -10,11 +10,14 @@
 #include "vtkCameraPass.h"
 #include "vtkCubeSource.h"
 #include "vtkInformation.h"
+#include "vtkInformationIntegerKey.h"
+#include "vtkInformationKeyLookup.h"
 #include "vtkLight.h"
 #include "vtkNew.h"
 #include "vtkObjectFactory.h"
 #include "vtkPlaneSource.h"
 #include "vtkPolyDataMapper.h"
+#include "vtkProp.h"
 #include "vtkProperty.h"
 #include "vtkRenderPassCollection.h"
 #include "vtkRenderWindow.h"
@@ -130,6 +133,30 @@ int TestShadowMapPassChain(int, char*[])
   shadows->GetShadowMapBakerPass()->SetResolution(256);
   check("Shadow map passes, 256 texels");
   shadows->GetShadowMapBakerPass()->SetResolution(1024);
+
+  // The keys of the passes are the keys of the props and the light, with the names and the
+  // locations that a serialized state finds them by.
+  struct NamedKey
+  {
+    vtkInformationKey* PassKey;
+    vtkInformationKey* Key;
+    const char* Name;
+    const char* Location;
+  };
+  for (const NamedKey& key : { NamedKey{ vtkShadowMapBakerPass::OCCLUDER(),
+                                 vtkProp::SHADOW_OCCLUDER(), "OCCLUDER", "vtkShadowMapBakerPass" },
+         NamedKey{ vtkShadowMapPass::RECEIVER(), vtkProp::SHADOW_RECEIVER(), "RECEIVER",
+           "vtkShadowMapPass" },
+         NamedKey{ vtkShadowMapBakerPass::CAST_SHADOWS(), vtkLight::CAST_SHADOWS(), "CAST_SHADOWS",
+           "vtkShadowMapBakerPass" } })
+  {
+    if (key.PassKey != key.Key || vtkInformationKeyLookup::Find(key.Name, key.Location) != key.Key)
+    {
+      std::cerr << "The key " << key.Location << "::" << key.Name
+                << " is not the key of the props or the light that has its name." << std::endl;
+      success = false;
+    }
+  }
 
   // The keys of the passes are the keys of RenderingCore.
   vtkNew<vtkInformation> groundKeys;

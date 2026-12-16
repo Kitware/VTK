@@ -204,7 +204,8 @@ public:
    * Optional key in the property keys of a prop, telling whether the prop casts shadows: 1 if it
    * does, 0 if it does not. Without the key, a prop casts shadows when it has opaque geometry.
    * It is read by the renderers that draw shadows, see vtkRenderer::SetUseShadows(), and by the
-   * shadow map render passes.
+   * shadow map render passes. It is vtkShadowMapBakerPass::OCCLUDER(), whose name and location a
+   * saved state finds it by.
    * \ingroup InformationKeys
    */
   static vtkInformationIntegerKey* SHADOW_OCCLUDER();
@@ -213,7 +214,8 @@ public:
    * Optional key in the property keys of a prop, telling whether the prop receives the shadows
    * cast on it: 1 if it does, 0 if it does not. Without the key, a lit prop receives shadows.
    * It is read by the renderers that draw shadows, see vtkRenderer::SetUseShadows(), and by the
-   * shadow map render passes.
+   * shadow map render passes. It is vtkShadowMapPass::RECEIVER(), whose name and location a saved
+   * state finds it by.
    * \ingroup InformationKeys
    */
   static vtkInformationIntegerKey* SHADOW_RECEIVER();

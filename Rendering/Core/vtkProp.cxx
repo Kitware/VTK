@@ -10,6 +10,8 @@
 #include "vtkInformationKey.h"
 #include "vtkObjectFactory.h"
 #include "vtkShaderProperty.h"
+#include "vtkShadowMapBakerPass.h"
+#include "vtkShadowMapPass.h"
 #include <cassert>
 
 VTK_ABI_NAMESPACE_BEGIN
@@ -17,8 +19,18 @@ vtkCxxSetObjectMacro(vtkProp, PropertyKeys, vtkInformation);
 
 vtkInformationKeyMacro(vtkProp, GENERAL_TEXTURE_UNIT, Integer);
 vtkInformationKeyMacro(vtkProp, GENERAL_TEXTURE_TRANSFORM, DoubleVector);
-vtkInformationKeyMacro(vtkProp, SHADOW_OCCLUDER, Integer);
-vtkInformationKeyMacro(vtkProp, SHADOW_RECEIVER, Integer);
+
+//------------------------------------------------------------------------------
+vtkInformationIntegerKey* vtkProp::SHADOW_OCCLUDER()
+{
+  return vtkShadowMapBakerPass::OCCLUDER();
+}
+
+//------------------------------------------------------------------------------
+vtkInformationIntegerKey* vtkProp::SHADOW_RECEIVER()
+{
+  return vtkShadowMapPass::RECEIVER();
+}
 
 //------------------------------------------------------------------------------
 // Creates an Prop with the following defaults: visibility on.

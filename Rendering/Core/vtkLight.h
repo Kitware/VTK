@@ -289,7 +289,8 @@ public:
    * Optional key in the information of a light, telling whether the light casts shadows: 1 if it
    * does, 0 if it does not. Without the key, a light casts shadows unless it is a headlight.
    * It is read by the renderers that draw shadows, see vtkRenderer::SetUseShadows(), and by the
-   * shadow map render passes.
+   * shadow map render passes. It is vtkShadowMapBakerPass::CAST_SHADOWS(), whose name and location
+   * a saved state finds it by.
    * \ingroup InformationKeys
    */
   static vtkInformationIntegerKey* CAST_SHADOWS();
