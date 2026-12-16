@@ -38,10 +38,11 @@ wide. `vtkLight::SetShadowAttenuation()` tells how much of the light a shadow re
   again when the composite dataset is modified.
 - The maps of the opaque props only hold depth. The polydata mappers, which also draw composite
   datasets, glyphs and images, draw them with pipelines that write depth alone: no colors, lights
-  or ids, and no fragment shader at all for a mesh without clipping planes. A Slang program still
-  runs whole, as its hooks can discard fragments. The props of other mappers, and of subclasses
-  of these mappers, which can add shader code of their own, are drawn into the maps afterwards
-  with the pipelines of the frame. Translucent actors add two more maps for each
+  or ids, and no fragment shader at all for a mesh without clipping planes or texture. The texels
+  of opacity 0 of the texture of an actor cut holes in its shadow, as in the OpenGL backend. A
+  Slang program still runs whole, as its hooks can discard fragments. The props of other mappers,
+  and of subclasses of these mappers, which can add shader code of their own, are drawn into the
+  maps afterwards with the pipelines of the frame. Translucent actors add two more maps for each
   light: the depth of the nearest one, and the light that they let through.
 - `vtkWebGPURenderer::SetShadowMapResolution()` sets the size of the maps, 1024 texels by default,
   up to the largest texture of the device. A map covers every prop that casts shadows, so a larger

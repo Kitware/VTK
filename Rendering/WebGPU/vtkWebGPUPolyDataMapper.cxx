@@ -3034,9 +3034,11 @@ void vtkWebGPUPolyDataMapper::SetupGraphicsPipelines(
       this->BuildingShadowMapShaders = ShadowMapShaders::Depth;
       this->ApplyShaderReplacements(pipelineType, wgpuRenderer, wgpuActor, shadowVertexShaderSource,
         shadowFragmentShaderSource);
-      // A fragment that is neither discarded nor moved needs no fragment shader.
+      // A fragment that is neither discarded nor moved needs no fragment shader. The texture of
+      // the actor discards the fragments where it is transparent.
       bool fragmentStage = this->GetNumberOfClippingPlanes() > 0 ||
-        this->UsesFragmentDepth(pipelineType, wgpuRenderer, wgpuActor);
+        this->UsesFragmentDepth(pipelineType, wgpuRenderer, wgpuActor) ||
+        this->SamplesActorTexture(wgpuActor);
       if (this->SlangShadersEnabled)
       {
         // A Slang program runs whole: its hooks can discard fragments, or move them.
@@ -3325,6 +3327,10 @@ bool vtkWebGPUPolyDataMapper::BuildSlangShaders(vtkWebGPURenderer* wgpuRenderer,
   {
     defines.emplace_back("VTK_DEEP_FRAMEBUFFER", "1");
   }
+  if (this->BuildingShadowMapShaders == ShadowMapShaders::Depth)
+  {
+    defines.emplace_back("VTK_SHADOW_DEPTH", "1");
+  }
   if (this->BuildingShadowMapShaders == ShadowMapShaders::Transmittance)
   {
     defines.emplace_back("VTK_SHADOW_TRANSMITTANCE", "1");
@@ -3459,6 +3465,20 @@ void vtkWebGPUPolyDataMapper::ApplyShaderReplacements(GraphicsPipelineType pipel
       pipelineType == GFX_PIPELINE_POINTS_SHAPED_HOMOGENEOUS_CELL_SIZE)
     {
       this->ReplaceFragmentShaderNormals(pipelineType, wgpuRenderer, wgpuActor, fss);
+    }
+    if (this->BuildingShadowMapShaders == ShadowMapShaders::Depth &&
+      this->SamplesActorTexture(wgpuActor))
+    {
+      // OpenGL discards the fragments of opacity 0: a texture that vtkTexture::IsTranslucent()
+      // finds opaque, without interpolation, cuts holes in the actor where it is transparent, and
+      // in its shadow. The colors of the fragment sample the texture.
+      this->ReplaceFragmentShaderColors(pipelineType, wgpuRenderer, wgpuActor, fss);
+      vtkWebGPURenderPipelineCache::Substitute(fss, "//VTK::Lights::Impl",
+        R"(if (actor_tex_color.a <= 0.0)
+  {
+    discard;
+  })",
+        /*all=*/true);
     }
     if (this->BuildingShadowMapShaders == ShadowMapShaders::Transmittance)
     {
@@ -5542,6 +5562,15 @@ const char* vtkWebGPUPolyDataMapper::GetPrimitiveLightingCondition(
     default:
       return "false";
   }
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUPolyDataMapper::SamplesActorTexture(vtkWebGPUActor* actor) const
+{
+  // As ReplaceFragmentShaderColors().
+  vtkWebGPUTexture* texture = vtkWebGPUActorInternals::GetActorTexture(actor);
+  return this->HasPointAttributes[POINT_UVS] && texture != nullptr &&
+    texture->GetDeviceResource() != nullptr;
 }
 
 //------------------------------------------------------------------------------

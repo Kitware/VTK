@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "Private/vtkWebGPUShadowMaps.h"
 
+#include "Private/vtkWebGPUActorInternals.h"
 #include "Private/vtkWebGPUBindGroupInternals.h"
 #include "Private/vtkWebGPUBindGroupLayoutInternals.h"
 #include "Private/vtkWebGPURenderPassDescriptorInternals.h"
@@ -474,8 +475,8 @@ vtkMTimeType GetPartContentMTime(vtkProp* part)
 
 // When what a prop draws was last modified. The redraw time of an actor covers the first input of
 // its mapper, but neither its other inputs, like the source of a glyph mapper, nor its clipping
-// planes. The maps of the translucent props also hold the colors of the occluders, which their
-// textures change.
+// planes, nor the image of its texture, whose transparent texels discard its fragments. The maps of
+// the translucent props also hold the colors of the occluders, which their textures change.
 vtkMTimeType GetOccluderMTime(
   vtkWebGPURenderer* renderer, vtkProp* prop, bool translucent, bool part = false)
 {
@@ -518,9 +519,16 @@ vtkMTimeType GetOccluderMTime(
         ::GetTextureMTime(wgpuProperty->GetSlangTexture(wgpuProperty->GetNthSlangTextureName(i))));
     }
   }
+  // The texture that the shaders sample discards the fragments of an actor where it is
+  // transparent: the actor's own, or else the only color texture of its property.
+  if (actor != nullptr)
+  {
+    vtkTexture* sampled = actor->GetTexture();
+    time = std::max(
+      time, ::GetTextureMTime(sampled ? sampled : vtkWebGPUActorInternals::GetActorTexture(actor)));
+  }
   if (translucent && actor != nullptr)
   {
-    time = std::max(time, ::GetTextureMTime(actor->GetTexture()));
     for (const auto& texture : actor->GetProperty()->GetAllTextures())
     {
       time = std::max(time, ::GetTextureMTime(texture.second));

@@ -960,6 +960,11 @@ struct VtkSurface : ISurfaceSource
         if (!f.frontFacing && !showTexturesOnBackface(actor.render_options.flags_2))
             actor_tex_color = float4(1.f);
 #endif
+#ifdef VTK_SHADOW_DEPTH
+        // As the WGSL shaders: the texels of opacity 0 cut holes in the shadow maps.
+        if (actor_tex_color.a <= 0.f)
+            discard;
+#endif
         ambientColor = ambientColor * actor_tex_color.rgb;
         diffuseColor = diffuseColor * actor_tex_color.rgb;
         opacity      = opacity * actor_tex_color.a;

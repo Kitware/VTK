@@ -515,6 +515,14 @@ protected:
   virtual bool UsesIndexedTriangles(
     GraphicsPipelineType pipelineType, vtkWebGPURenderer* renderer, vtkWebGPUActor* actor);
 
+  /**
+   * Whether the fragment shaders color the fragments with the texture of the actor: its own, or
+   * else the only color texture of a property that is not physically based. The pipelines of the
+   * shadow maps discard the fragments where it has an opacity of 0. A subclass whose
+   * ReplaceFragmentShaderColors() does not sample it returns false.
+   */
+  virtual bool SamplesActorTexture(vtkWebGPUActor* actor) const;
+
   virtual void ReplaceFragmentShaderOutputDef(GraphicsPipelineType pipelineType,
     vtkWebGPURenderer* renderer, vtkWebGPUActor* actor, std::string& fss);
 
@@ -753,6 +761,7 @@ private:
    * of GetPrimitiveLightingCondition(), with the sphere and tube flags of the property.
    */
   bool LightsPrimitives(GraphicsPipelineType pipelineType, vtkProperty* property) const;
+
   /** Shader expression enabling lighting for primitives with supplied or generated normals. */
   const char* GetPrimitiveLightingCondition(
     GraphicsPipelineType pipelineType, vtkProperty* property) const;

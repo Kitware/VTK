@@ -659,5 +659,40 @@ int TestSlangShadows(int, char*[])
     renderer->RemoveViewProp(assembly);
   }
   cube->VisibilityOn();
+
+  // The texels of opacity 0 of a texture that vtkTexture::IsTranslucent() finds opaque, without
+  // interpolation, cut holes in the shadow of a quad that floats at z = 2, as with the WGSL
+  // shaders: the left half, transparent, would shadow the plane around x = -1.25, and the right
+  // half, opaque, shadows it around x = -0.75.
+  vtkNew<vtkPlaneSource> quadSource;
+  quadSource->SetOrigin(-0.5, -0.5, 2.0);
+  quadSource->SetPoint1(0.5, -0.5, 2.0);
+  quadSource->SetPoint2(-0.5, 0.5, 2.0);
+  vtkNew<vtkImageData> cutoutImage;
+  cutoutImage->SetDimensions(2, 2, 1);
+  cutoutImage->AllocateScalars(VTK_UNSIGNED_CHAR, 4);
+  const unsigned char rgba[16] = { 255, 255, 255, 0, 255, 255, 255, 255, 255, 255, 255, 0, 255, 255,
+    255, 255 };
+  std::copy_n(rgba, 16, static_cast<unsigned char*>(cutoutImage->GetScalarPointer()));
+  vtkNew<vtkTexture> cutout;
+  cutout->SetInputData(cutoutImage);
+  cutout->InterpolateOff();
+  vtkNew<vtkPolyDataMapper> quadMapper;
+  quadMapper->SetInputConnection(quadSource->GetOutputPort());
+  vtkNew<vtkActor> quad;
+  quad->SetMapper(quadMapper);
+  quad->SetTexture(cutout);
+  vtkWebGPUShaderProperty::SafeDownCast(quad->GetShaderProperty())->UseSlangOn();
+  cube->VisibilityOff();
+  renderer->AddActor(quad);
+  const double underHole = ::Probe(window, renderer, -1.25, 0.0, 0.0);
+  const double underQuad = ::Probe(window, renderer, -0.75, 0.0, 0.0);
+  if (std::abs(underHole - lit) > 3.0 || underQuad > 0.25 * lit)
+  {
+    std::cerr << "A quad with a cutout texture: the plane is " << underHole
+              << " under its transparent half and " << underQuad << " under its opaque half, for "
+              << lit << " without shadows.\n";
+    success = false;
+  }
   return success ? EXIT_SUCCESS : EXIT_FAILURE;
 }

@@ -2324,6 +2324,117 @@ int TestShadowMaps(int, char*[])
     check("After the camera turned", lit);
   }
 
+  // The texels of opacity 0 of a texture that vtkTexture::IsTranslucent() finds opaque, without
+  // interpolation, cut holes in the quad and in its shadow, as in the OpenGL backend. The quad
+  // floats at z = 2: the left half, transparent, would shadow the plane around x = -1.25, and the
+  // right half, opaque, shadows it around x = -0.75.
+  {
+    vtkNew<vtkPlaneSource> quadSource;
+    quadSource->SetOrigin(-0.5, -0.5, 2.0);
+    quadSource->SetPoint1(0.5, -0.5, 2.0);
+    quadSource->SetPoint2(-0.5, 0.5, 2.0);
+    vtkNew<vtkImageData> cutoutImage;
+    cutoutImage->SetDimensions(2, 2, 1);
+    cutoutImage->AllocateScalars(VTK_UNSIGNED_CHAR, 4);
+    auto* texels = static_cast<unsigned char*>(cutoutImage->GetScalarPointer());
+    // Two rows of a transparent texel and an opaque one.
+    const unsigned char rgba[16] = { 255, 255, 255, 0, 255, 255, 255, 255, 255, 255, 255, 0, 255,
+      255, 255, 255 };
+    std::copy_n(rgba, 16, texels);
+    vtkNew<vtkTexture> cutout;
+    cutout->SetInputData(cutoutImage);
+    cutout->InterpolateOff();
+    vtkNew<vtkPolyDataMapper> quadMapper;
+    quadMapper->SetInputConnection(quadSource->GetOutputPort());
+    vtkNew<vtkActor> quad;
+    quad->SetMapper(quadMapper);
+    quad->SetTexture(cutout);
+    cube->VisibilityOff();
+    renderer->AddActor(quad);
+    if (quad->HasTranslucentPolygonalGeometry())
+    {
+      std::cerr << "The quad with a cutout texture is translucent." << std::endl;
+      success = false;
+    }
+    const double underHole = ::Probe(window, renderer, -1.25, 0.0, 0.0);
+    const double underQuad = ::Probe(window, renderer, -0.75, 0.0, 0.0, /*render=*/false);
+    if (std::abs(underHole - lit) > 3.0 || underQuad > 0.25 * lit)
+    {
+      std::cerr << "A quad with a cutout texture: the plane is " << underHole
+                << " under its transparent half and " << underQuad << " under its opaque half, for "
+                << lit << " without shadows." << std::endl;
+      success = false;
+    }
+    // The shadow follows the image of the texture, modified in place: the halves swap.
+    texels[3] = texels[11] = 255;
+    texels[7] = texels[15] = 0;
+    cutoutImage->Modified();
+    const double underLeft = ::Probe(window, renderer, -1.25, 0.0, 0.0);
+    const double underRight = ::Probe(window, renderer, -0.75, 0.0, 0.0, /*render=*/false);
+    if (underLeft > 0.25 * lit || std::abs(underRight - lit) > 3.0)
+    {
+      std::cerr << "A quad whose cutout texture swaps its halves: the plane is " << underLeft
+                << " under its opaque half and " << underRight
+                << " under its transparent half, for " << lit << " without shadows." << std::endl;
+      success = false;
+    }
+    // So does the only color texture of its property, which the shaders sample in its place, and
+    // whose image changes in place too.
+    quad->SetTexture(nullptr);
+    quad->GetProperty()->SetTexture("color", cutout);
+    for (const bool leftOpaque : { true, false })
+    {
+      texels[3] = texels[11] = leftOpaque ? 255 : 0;
+      texels[7] = texels[15] = leftOpaque ? 0 : 255;
+      cutoutImage->Modified();
+      const double left = ::Probe(window, renderer, -1.25, 0.0, 0.0);
+      const double right = ::Probe(window, renderer, -0.75, 0.0, 0.0, /*render=*/false);
+      const double opaqueSide = leftOpaque ? left : right;
+      const double transparentSide = leftOpaque ? right : left;
+      if (opaqueSide > 0.25 * lit || std::abs(transparentSide - lit) > 3.0)
+      {
+        std::cerr << "A quad with a cutout color texture on its property: the plane is "
+                  << opaqueSide << " under its opaque half and " << transparentSide
+                  << " under its transparent half, for " << lit << " without shadows." << std::endl;
+        success = false;
+      }
+    }
+    quad->GetProperty()->RemoveAllTextures();
+    renderer->RemoveActor(quad);
+
+    // A glyph takes its colors from its instance, not from the texture of its actor, which cuts no
+    // holes in it, nor in its shadow.
+    vtkNew<vtkPoints> quadPoint;
+    quadPoint->InsertNextPoint(0.0, 0.0, 2.0);
+    vtkNew<vtkPolyData> quadPoints;
+    quadPoints->SetPoints(quadPoint);
+    vtkNew<vtkPlaneSource> glyphQuad;
+    glyphQuad->SetOrigin(-0.5, -0.5, 0.0);
+    glyphQuad->SetPoint1(0.5, -0.5, 0.0);
+    glyphQuad->SetPoint2(-0.5, 0.5, 0.0);
+    vtkNew<vtkGlyph3DMapper> quadGlyphMapper;
+    quadGlyphMapper->SetInputData(quadPoints);
+    quadGlyphMapper->SetSourceConnection(glyphQuad->GetOutputPort());
+    quadGlyphMapper->OrientOff();
+    quadGlyphMapper->ScalingOff();
+    vtkNew<vtkActor> quadGlyph;
+    quadGlyph->SetMapper(quadGlyphMapper);
+    quadGlyph->SetTexture(cutout);
+    renderer->AddActor(quadGlyph);
+    const double underGlyphLeft = ::Probe(window, renderer, -1.25, 0.0, 0.0);
+    const double underGlyphRight = ::Probe(window, renderer, -0.75, 0.0, 0.0, /*render=*/false);
+    if (underGlyphLeft > 0.25 * lit || underGlyphRight > 0.25 * lit)
+    {
+      std::cerr << "A glyph with a cutout texture on its actor: the plane is " << underGlyphLeft
+                << " and " << underGlyphRight << " under its halves, for " << lit
+                << " without shadows." << std::endl;
+      success = false;
+    }
+    renderer->RemoveActor(quadGlyph);
+    cube->VisibilityOn();
+    check("Without the quad with a cutout texture", lit);
+  }
+
   // A compute pipeline that moves the cube on the device moves its shadow from the frame it is
   // added in, before the renderer sets it up.
   {

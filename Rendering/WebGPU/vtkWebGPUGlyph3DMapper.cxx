@@ -803,6 +803,10 @@ const TRIANGLE_VERTS = array(
       /*all=*/true);
   }
 
+  // The glyphs take their colors from their instances, not from the texture of the actor, as the
+  // Slang program does.
+  bool SamplesActorTexture(vtkWebGPUActor* vtkNotUsed(actor)) const override { return false; }
+
   void ReplaceFragmentShaderColors(GraphicsPipelineType pipelineType,
     vtkWebGPURenderer* vtkNotUsed(wgpuRenderer), vtkWebGPUActor* vtkNotUsed(wgpuActor),
     std::string& fss) override
