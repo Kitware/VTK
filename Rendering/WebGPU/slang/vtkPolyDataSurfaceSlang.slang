@@ -1058,10 +1058,11 @@ FragmentOutput fragmentMain(VertexOutput vertex, bool is_front_facing : SV_IsFro
     output.depth = f.depth;
 #ifdef VTK_DEEP_FRAMEBUFFER
     uint2 coord = uint2(vertex.position.xy);
-    uint  pixel = coord.x + coord.y * uint(scene_transform.viewport.z);
+    uint  width = abufferCounter[2].load();
+    uint  pixel = coord.x + coord.y * width;
     uint  headCount, headStride;
     abufferHeads.GetDimensions(headCount, headStride);
-    if (pixel < headCount) {
+    if (coord.x < width && pixel < headCount) {
         uint node = abufferCounter[0].add(1u);
         // vtkWebGPUDeepFramebuffer::FragmentPoolOverflow: the counter wrapped.
         if (node == 0xFFFFFFFFu)

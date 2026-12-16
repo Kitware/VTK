@@ -47,8 +47,9 @@ fn resolveFragmentMain(@builtin(position) position: vec4<f32>) -> ResolveOutput
   output.ids = vec4<u32>(0u, 0u, 0u, 0u);
 
   let coord = vec2<u32>(position.xy);
-  let pixel = coord.x + coord.y * u32(scene_transform.viewport.z);
-  if (pixel >= arrayLength(&abufferHeads)) {
+  let width = atomicLoad(&abufferCounter[2]);
+  let pixel = coord.x + coord.y * width;
+  if (coord.x >= width || pixel >= arrayLength(&abufferHeads)) {
     discard;
     return output;
   }

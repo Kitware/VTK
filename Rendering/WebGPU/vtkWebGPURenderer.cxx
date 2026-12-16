@@ -1208,6 +1208,8 @@ void vtkWebGPURenderer::ConfigurePasses()
 {
   this->ImageProcessingStages.clear();
   this->BackgroundImageProcessingStages.clear();
+  this->DeepFramebufferSize[0] = 0;
+  this->DeepFramebufferSize[1] = 0;
   this->RenderStage = RenderStageEnum::ConfiguringPasses;
   vtkRenderState s(this);
   s.SetPropArrayAndCount(nullptr, 0);
@@ -1893,7 +1895,10 @@ bool vtkWebGPURenderer::PrepareDeepFramebuffer()
 
   this->GetDeepFramebuffer()->SetWGPUConfiguration(wgpuRenderWindow->GetWGPUConfiguration());
 
-  const int* size = wgpuRenderWindow->GetSize();
+  // A render pass may draw the geometry into attachments of its own size.
+  const int* size = (this->DeepFramebufferSize[0] > 0 && this->DeepFramebufferSize[1] > 0)
+    ? this->DeepFramebufferSize
+    : wgpuRenderWindow->GetSize();
   const int width = size[0];
   const int height = size[1];
   const auto generation = this->DeepFramebuffer->GetAllocationGeneration();
@@ -2216,7 +2221,8 @@ void vtkWebGPURenderer::SetupSceneBindGroup()
 }
 
 //------------------------------------------------------------------------------
-void vtkWebGPURenderer::ResolveDeepFramebuffer(WGPURenderPassEncoder encoder)
+void vtkWebGPURenderer::ResolveDeepFramebuffer(
+  WGPURenderPassEncoder encoder, WGPUTexture depthTexture)
 {
   if (!this->UseDeepFramebufferTransparency || this->DeepFramebuffer == nullptr)
   {
@@ -2241,7 +2247,6 @@ void vtkWebGPURenderer::ResolveDeepFramebuffer(WGPURenderPassEncoder encoder)
           0, WGPUShaderStage_Fragment, WGPUTextureSampleType_Depth, WGPUTextureViewDimension_2D } },
         pipelineLabel + "-OpaqueDepthLayout");
   }
-  WGPUTexture depthTexture = wgpuRenderWindow->DepthStencilAttachment.Texture;
   if (this->DeepFramebufferDepthTexture != depthTexture ||
     this->DeepFramebufferResolveBindGroup == nullptr)
   {
@@ -2339,35 +2344,18 @@ void vtkWebGPURenderer::EndRecording()
   wgpuRenderPassEncoderEnd(renderEncoder);
   vtkWebGPU::ReleaseAndNull(this->WGPURenderEncoder, wgpuRenderPassEncoderRelease);
 
-  if (this->UseDeepFramebufferTransparency && this->DeepFramebufferPopulated &&
-    this->DeepFramebuffer != nullptr)
+  if (auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(this->RenderWindow))
   {
-    auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(this->RenderWindow);
-    if (wgpuRenderWindow != nullptr)
+    int vpWidth, vpHeight, vpOriginX, vpOriginY;
+    this->GetTiledSizeAndOrigin(&vpWidth, &vpHeight, &vpOriginX, &vpOriginY);
+    if (auto* window = this->GetVTKWindow())
     {
-      vtkWebGPURenderPassDescriptorInternals resolvePassDesc(
-        { this->GetColorTextureView(), wgpuRenderWindow->GetHardwareSelectorAttachmentView() },
-        nullptr,
-        /*clearColor=*/false, /*clearDepth=*/false, /*clearStencil=*/false);
-      resolvePassDesc.label =
-        WGPUStringView{ "vtkWebGPURenderer::ResolveDeepFramebuffer", WGPU_STRLEN };
-      WGPURenderPassEncoder resolveEncoder =
-        wgpuRenderWindow->NewRenderPass(static_cast<WGPURenderPassDescriptor&>(resolvePassDesc));
-
-      int vpWidth, vpHeight, vpOriginX, vpOriginY;
-      this->GetTiledSizeAndOrigin(&vpWidth, &vpHeight, &vpOriginX, &vpOriginY);
-      if (auto* window = this->GetVTKWindow())
-      {
-        int* actSize = window->GetActualSize();
-        vpOriginY = actSize[1] - vpOriginY - vpHeight;
-      }
-      wgpuRenderPassEncoderSetViewport(resolveEncoder, vpOriginX, vpOriginY,
-        static_cast<float>(vpWidth), static_cast<float>(vpHeight), 0.0f, 1.0f);
-
-      this->ResolveDeepFramebuffer(resolveEncoder);
-      wgpuRenderPassEncoderEnd(resolveEncoder);
-      wgpuRenderPassEncoderRelease(resolveEncoder);
+      int* actSize = window->GetActualSize();
+      vpOriginY = actSize[1] - vpOriginY - vpHeight;
     }
+    this->ResolveDeepFramebuffer(this->GetColorTextureView(),
+      wgpuRenderWindow->GetHardwareSelectorAttachmentView(),
+      wgpuRenderWindow->GetDepthStencilTexture(), vpOriginX, vpOriginY, vpWidth, vpHeight);
   }
 
   if (!this->ImageProcessingStages.empty())
@@ -2379,6 +2367,30 @@ void vtkWebGPURenderer::EndRecording()
         wgpuRenderWindow->GetOffscreenColorTextureFormat());
     }
   }
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPURenderer::ResolveDeepFramebuffer(WGPUTextureView colorView, WGPUTextureView idsView,
+  WGPUTexture depthTexture, int x, int y, int width, int height)
+{
+  auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(this->RenderWindow);
+  if (!this->UseDeepFramebufferTransparency || !this->DeepFramebufferPopulated ||
+    this->DeepFramebuffer == nullptr || wgpuRenderWindow == nullptr)
+  {
+    return;
+  }
+  vtkWebGPURenderPassDescriptorInternals resolvePassDesc({ colorView, idsView }, nullptr,
+    /*clearColor=*/false, /*clearDepth=*/false, /*clearStencil=*/false);
+  resolvePassDesc.label =
+    WGPUStringView{ "vtkWebGPURenderer::ResolveDeepFramebuffer", WGPU_STRLEN };
+  WGPURenderPassEncoder resolveEncoder =
+    wgpuRenderWindow->NewRenderPass(static_cast<WGPURenderPassDescriptor&>(resolvePassDesc));
+  wgpuRenderPassEncoderSetViewport(resolveEncoder, static_cast<float>(x), static_cast<float>(y),
+    static_cast<float>(width), static_cast<float>(height), 0.0f, 1.0f);
+
+  this->ResolveDeepFramebuffer(resolveEncoder, depthTexture);
+  wgpuRenderPassEncoderEnd(resolveEncoder);
+  wgpuRenderPassEncoderRelease(resolveEncoder);
 }
 
 //------------------------------------------------------------------------------
