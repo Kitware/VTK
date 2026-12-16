@@ -475,11 +475,19 @@ fn getLinePointWorldCoordinate(line_segment_id: u32, parametric_id: u32, out_poi
   let p0_vertex_wc = getVertexCoordinates(p0_point_id);
   let p1_vertex_wc = getVertexCoordinates(p1_point_id);
 
-  let x_basis = normalize(p1_vertex_wc.xy - p1_vertex_wc.xy);
-  let y_basis = vec2(-x_basis.y, x_basis.x);
+  // Widen the line perpendicular to its direction. A segment without a length has no direction;
+  // treat it as a horizontal one.
+  let segment = p1_vertex_wc.xy - p0_vertex_wc.xy;
+  let segment_length = length(segment);
+  var x_basis = vec2f(1.0, 0.0);
+  if segment_length > 0.0
+  {
+    x_basis = segment / segment_length;
+  }
+  let y_basis = vec2f(-x_basis.y, x_basis.x);
 
-  var vertex_wc = mix(p0_vertex_wc, p1_vertex_wc, local_position.x);
-  return vec4(vertex_wc.x, vertex_wc.y + local_position.y * width, vertex_wc.zw);
+  let vertex_wc = mix(p0_vertex_wc, p1_vertex_wc, local_position.x);
+  return vec4f(vertex_wc.xy + local_position.y * width * y_basis, vertex_wc.zw);
       })";
       break;
     default:

@@ -884,7 +884,6 @@ if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "webgpu")
     "^VTK::RenderingCoreCxx-WebGPU-TestLabeledContourMapperWithActorMatrix$"
     "^VTK::RenderingCoreCxx-WebGPU-TestPolyDataMapperNormals$"
     "^VTK::RenderingCoreCxx-WebGPU-TestTextureWrap$"
-    "^VTK::RenderingCoreCxx-WebGPU-TestTransformCoordinateUseDouble$"
     "^VTK::RenderingCoreCxx-WebGPU-TestTranslucentLUTAlphaBlending$"
     "^VTK::RenderingCoreCxx-WebGPU-TestTranslucentLUTTextureAlphaBlending$"
     # RenderingLabelCxx tests that fail with WebGPU.

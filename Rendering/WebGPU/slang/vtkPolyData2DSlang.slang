@@ -133,9 +133,16 @@ VertexOutput vertexMain(uint vertex_id : SV_VertexID, uint instance_id : SV_Inst
     uint   p0_point_id = connectivity[2u * instance_id];
     uint   p1_point_id = connectivity[2u * instance_id + 1u];
     uint   point_id    = uint(lerp(float(p0_point_id), float(p1_point_id), local.x));
-    float4 vertex_wc   = lerp(vertexCoordinates(attributes, p0_point_id),
-                              vertexCoordinates(attributes, p1_point_id), local.x);
-    vertex_wc = float4(vertex_wc.x, vertex_wc.y + local.y * width, vertex_wc.zw);
+    float4 p0_wc       = vertexCoordinates(attributes, p0_point_id);
+    float4 p1_wc       = vertexCoordinates(attributes, p1_point_id);
+    // Widen the line perpendicular to its direction. A segment without a length has no direction;
+    // treat it as a horizontal one.
+    float2 segment   = p1_wc.xy - p0_wc.xy;
+    float  span      = length(segment);
+    float2 x_basis   = span > 0.f ? segment / span : float2(1.f, 0.f);
+    float2 y_basis   = float2(-x_basis.y, x_basis.x);
+    float4 vertex_wc = lerp(p0_wc, p1_wc, local.x);
+    vertex_wc        = float4(vertex_wc.xy + local.y * width * y_basis, vertex_wc.zw);
 #else
     uint   point_id  = connectivity[pull_vertex_id];
     float4 vertex_wc = vertexCoordinates(attributes, point_id);
