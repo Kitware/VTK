@@ -1248,7 +1248,7 @@ TOutput* vtkWebGPURenderWindow::GetTextureDataInternal(WGPUTexture texture,
     TOutput* dst = callbackDataPtr->OutputValues;
     const TInput* src = reinterpret_cast<const TInput*>(mappedValues);
     const vtkIdType stridePixels = bytesPerRow / (formatMapping.InComponents * sizeof(TInput));
-    const std::uint32_t width = callbackDataPtr->Width;
+    const std::uint32_t rowPixels = callbackDataPtr->Width;
     const int inComponents = formatMapping.InComponents;
     const int outComponents = formatMapping.OutComponents;
     if (!callbackDataPtr->Converter)
@@ -1263,13 +1263,13 @@ TOutput* vtkWebGPURenderWindow::GetTextureDataInternal(WGPUTexture texture,
       for (std::uint32_t y = 0; y < callbackDataPtr->Height; ++y)
       {
         const TInput* row = src + (callbackDataPtr->Height - y - 1) * stridePixels * inComponents;
-        TOutput* out = dst + static_cast<vtkIdType>(y) * width * outComponents;
+        TOutput* out = dst + static_cast<vtkIdType>(y) * rowPixels * outComponents;
         if (sameLayout)
         {
-          std::copy(row, row + static_cast<vtkIdType>(width) * inComponents, out);
+          std::copy(row, row + static_cast<vtkIdType>(rowPixels) * inComponents, out);
           continue;
         }
-        for (std::uint32_t x = 0; x < width; ++x)
+        for (std::uint32_t x = 0; x < rowPixels; ++x)
         {
           for (int c = 0; c < outComponents; ++c)
           {
@@ -1284,7 +1284,7 @@ TOutput* vtkWebGPURenderWindow::GetTextureDataInternal(WGPUTexture texture,
       for (std::uint32_t y = 0; y < callbackDataPtr->Height; ++y)
       {
         const auto yFlipped = callbackDataPtr->Height - y - 1;
-        for (std::uint32_t x = 0; x < width; ++x)
+        for (std::uint32_t x = 0; x < rowPixels; ++x)
         {
           const vtkIdType pixelId = x + yFlipped * stridePixels;
           for (int c = 0; c < outComponents; ++c)
