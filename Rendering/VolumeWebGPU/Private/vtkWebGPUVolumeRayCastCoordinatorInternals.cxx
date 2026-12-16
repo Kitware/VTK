@@ -41,6 +41,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
@@ -74,8 +75,24 @@ enum GlobalFlag : std::uint32_t
   FlagDefaultLighting = 32u,
   FlagTwoSidedLighting = 64u,
   FlagPerVolumeBlend = 128u,
-  FlagClampDepthToBackface = 256u
+  FlagClampDepthToBackface = 256u,
+  FlagScattering = 512u
 };
+
+/// The lights a slab of the light volume holds, one to a channel.
+constexpr std::uint32_t LightsPerSlab = 4;
+/// Texels a side a slab of the light volume has at least, and how many the slabs may have in
+/// all: sixty four megabytes of them.
+constexpr double LightVolumeSmallest = 16.0;
+constexpr double LightVolumeTexels = 8388608.0;
+/// How far off its axis a light that is in among the volumes is followed: sixty degrees.
+constexpr double LightVolumeWidest = 1.7320508;
+/// How many slices of the way to a sample the march follows itself, as NEAR_LIGHT_SLICES has it
+/// in VolumeRayCast.wgsl.
+constexpr double NearLightSlices = 1.5;
+/// Written by the light pass and filtered by the march, which sixteen bit floats allow on every
+/// device.
+constexpr WGPUTextureFormat LightVolumeFormat = WGPUTextureFormat_RGBA16Float;
 
 /// Single channel float, so the depth comes back as it was written rather than through eight bit
 /// colour. The image the mapper hands over is converted to whatever scalar type was asked for.
@@ -99,6 +116,10 @@ void vtkWebGPUVolumeReplace(
   }
 }
 
+/// The stages that read the fields of a volume's Slang types: the march, and the light pass that
+/// asks the same types what casts a shadow.
+constexpr WGPUShaderStage SlangHookStages = WGPUShaderStage_Fragment | WGPUShaderStage_Compute;
+
 /// The two volume shaders as vtkWebGPUSlangInternals compiles them.
 const vtkWebGPUSlangInternals::Program& SlangCellClassificationSource()
 {
@@ -110,9 +131,9 @@ const vtkWebGPUSlangInternals::Program& SlangCellClassificationSource()
 
 const vtkWebGPUSlangInternals::Program& SlangRayCastSource()
 {
-  static const vtkWebGPUSlangInternals::Program program{
-    reinterpret_cast<const char*>(vtkVolumeRayCastSlang), { "vertexMain", "fragmentMain" }
-  };
+  static const vtkWebGPUSlangInternals::Program program{ reinterpret_cast<const char*>(
+                                                           vtkVolumeRayCastSlang),
+    { "vertexMain", "fragmentMain", "lightMain" } };
   return program;
 }
 
@@ -244,6 +265,19 @@ WGPUConstantEntry PipelineConstant(const char* name, int id, bool slang, double 
   return entry;
 }
 
+/// The constants of the ray caster, which every pipeline of it is specialized by.
+std::array<WGPUConstantEntry, 7> RayCastConstants(bool slang, std::uint32_t volumeCount,
+  std::uint32_t blendMode, std::uint32_t passFeatures, std::uint32_t volumeFeatures,
+  std::uint32_t componentLimit, std::uint32_t poolKind, bool wholeVolume)
+{
+  const auto constant = [slang](const char* name, int id, std::uint32_t value)
+  { return PipelineConstant(name, id, slang, static_cast<double>(value)); };
+  return { constant("VOLUME_COUNT", 0, volumeCount), constant("BLEND_MODE", 1, blendMode),
+    constant("PASS_FEATURES", 2, passFeatures), constant("VOLUME_FEATURES", 3, volumeFeatures),
+    constant("COMPONENT_LIMIT", 4, componentLimit), constant("POOL_KIND", 5, poolKind),
+    constant("WHOLE_VOLUME", 6, wholeVolume ? 1u : 0u) };
+}
+
 enum VolumeFlag : std::uint32_t
 {
   VolumeFlagShade = 1u,
@@ -278,6 +312,19 @@ struct LightData
 };
 static_assert(sizeof(LightData) == 96, "LightData must match the WGSL layout");
 
+// Must match LightVolume in VolumeRayCast.wgsl.
+struct LightVolumeData
+{
+  float WorldToLight[16];
+  float LightToWorld[16];
+  float Origin[3];
+  float Radial;
+  float DepthRange[2];
+  float SliceLength;
+  float Padding;
+};
+static_assert(sizeof(LightVolumeData) == 160, "LightVolumeData must match the WGSL layout");
+
 // Must match GlobalUniforms in VolumeRayCast.wgsl.
 struct GlobalUniforms
 {
@@ -309,8 +356,13 @@ struct GlobalUniforms
   /// Iso values of the primary volume, in data units and sorted.
   float IsoValues[MaxIsoValues][4];
   LightData Lights[MaxLights];
+  float ScatteringBlend;
+  float ScatteringReach;
+  float LightVolumeSlices;
+  float LightVolumeStep;
+  LightVolumeData LightVolumes[MaxLights];
 };
-static_assert(sizeof(GlobalUniforms) == 1088, "GlobalUniforms must match the WGSL layout");
+static_assert(sizeof(GlobalUniforms) == 2064, "GlobalUniforms must match the WGSL layout");
 
 // Must match VolumeParams in VolumeRayCast.wgsl.
 //
@@ -360,7 +412,8 @@ struct VolumeParams
   std::uint32_t PropId;
   /// Where the extremes of the cells start for the component the intensity modes read.
   std::uint32_t RangeOffset;
-  std::uint32_t Padding1[2];
+  float ScatteringAnisotropy;
+  std::uint32_t Padding1;
   float ClipPlanes[MaxClipPlanes][4];
 };
 static_assert(sizeof(VolumeParams) == 512, "VolumeParams must match the WGSL layout");
@@ -614,6 +667,9 @@ void SetAppearance(const vtkWebGPUVolumeRayCastContribution& contribution, int p
   {
     params.Flags |= VolumeFlagShade;
   }
+  // Light thrown only straight on or straight back is thrown nowhere the phase function can say.
+  params.ScatteringAnisotropy =
+    std::clamp(static_cast<float>(property->GetScatteringAnisotropy()), -0.99f, 0.99f);
   bool anyGradientOpacity = false;
   for (int component = 0; component < appearance; ++component)
   {
@@ -960,6 +1016,175 @@ void SetLights(vtkRenderer* renderer, vtkObject* self, GlobalUniforms& globals)
 } // anonymous namespace
 
 //------------------------------------------------------------------------------
+/// Lay out the light volume: where each light keeps what its rays have gone through on their way
+/// across the box of the volumes. A light's rays are the lines along which only the third
+/// coordinate of its own space changes, so one column of the texture is one ray. \a voxel is the
+/// finest spacing of the volumes. Returns how many texels a side a slab has.
+std::uint32_t SetLightVolumes(
+  vtkRenderer* renderer, const vtkBoundingBox& box, double voxel, GlobalUniforms& globals)
+{
+  const double diagonal = std::max(box.GetDiagonalLength(), 1.0e-30);
+  const std::uint32_t slabs = (globals.NumberOfLights + LightsPerSlab - 1) / LightsPerSlab;
+  // A texel to a voxel along the diagonal, which is as far as any light has to see, as long as
+  // the slabs together stay within what the light volume may hold. The size follows the volumes
+  // alone, so that turning a light does not make another texture.
+  const double wanted = std::ceil(diagonal / std::max(voxel, 1.0e-30));
+  const double fits = std::floor(std::cbrt(LightVolumeTexels / std::max(slabs, 1u)));
+  const std::uint32_t size =
+    static_cast<std::uint32_t>(std::max(std::min(wanted, fits), LightVolumeSmallest));
+
+  double center[3];
+  box.GetCenter(center);
+  double corners[8][3];
+  for (int corner = 0; corner < 8; ++corner)
+  {
+    box.GetCorner(corner, corners[corner]);
+  }
+
+  // The default lighting shades from the camera, as vtkVolumeShaderComposer has it.
+  const bool fromCamera = (globals.Flags & FlagDefaultLighting) != 0u &&
+    renderer->GetActiveCamera()->GetParallelProjection() == 0;
+
+  for (std::uint32_t index = 0; index < globals.NumberOfLights; ++index)
+  {
+    const LightData& light = globals.Lights[index];
+    LightVolumeData& volume = globals.LightVolumes[index];
+    const bool radial = fromCamera || light.Positional != 0u;
+
+    double origin[3] = { 0.0, 0.0, 0.0 };
+    double axis[3] = { light.Direction[0], light.Direction[1], light.Direction[2] };
+    if (radial)
+    {
+      double towards[3];
+      for (int i = 0; i < 3; ++i)
+      {
+        origin[i] = fromCamera ? globals.CameraPosition[i] : light.Position[i];
+        towards[i] = center[i] - origin[i];
+      }
+      // Rays that spread out are followed about the one that goes to the middle of the box.
+      if (vtkMath::Normalize(towards) > 1.0e-6 * diagonal)
+      {
+        std::copy_n(towards, 3, axis);
+      }
+    }
+    if (vtkMath::Normalize(axis) <= 0.0)
+    {
+      axis[0] = 0.0;
+      axis[1] = 0.0;
+      axis[2] = -1.0;
+    }
+    double across[2][3];
+    vtkMath::Perpendiculars(axis, across[0], across[1], 0.0);
+
+    vtkNew<vtkMatrix4x4> worldToLight;
+    worldToLight->Identity();
+    const double leastExtent = 1.0e-6 * diagonal;
+    double nearest = 1.0;
+    double farthest = 1.0;
+    double length = 0.0;
+    if (!radial)
+    {
+      // A shear: the box between the planes that hold it, across the rays and along them.
+      double low[3] = { VTK_DOUBLE_MAX, VTK_DOUBLE_MAX, VTK_DOUBLE_MAX };
+      double high[3] = { -VTK_DOUBLE_MAX, -VTK_DOUBLE_MAX, -VTK_DOUBLE_MAX };
+      const double* frame[3] = { across[0], across[1], axis };
+      for (const auto& corner : corners)
+      {
+        for (int i = 0; i < 3; ++i)
+        {
+          const double along = vtkMath::Dot(frame[i], corner);
+          low[i] = std::min(low[i], along);
+          high[i] = std::max(high[i], along);
+        }
+      }
+      for (int row = 0; row < 3; ++row)
+      {
+        const double extent = std::max(high[row] - low[row], leastExtent);
+        for (int column = 0; column < 3; ++column)
+        {
+          worldToLight->SetElement(row, column, frame[row][column] / extent);
+        }
+        worldToLight->SetElement(row, 3, -low[row] / extent);
+      }
+      length = std::max(high[2] - low[2], leastExtent);
+    }
+    else
+    {
+      // A perspective from where the rays start: how far along the axis a point is, and how far
+      // off it for every unit along.
+      double depths[8];
+      double least = VTK_DOUBLE_MAX;
+      farthest = leastExtent;
+      for (int corner = 0; corner < 8; ++corner)
+      {
+        double offset[3];
+        vtkMath::Subtract(corners[corner], origin, offset);
+        depths[corner] = vtkMath::Dot(axis, offset);
+        least = std::min(least, depths[corner]);
+        farthest = std::max(farthest, depths[corner]);
+      }
+      // A light in among the volumes has some of them beside it and behind it. It is followed
+      // from just in front of it, and no further off its axis than the widest angle.
+      nearest = std::max(least, 0.01 * farthest);
+      double low[2] = { -LightVolumeWidest, -LightVolumeWidest };
+      double high[2] = { LightVolumeWidest, LightVolumeWidest };
+      if (least >= nearest)
+      {
+        for (int i = 0; i < 2; ++i)
+        {
+          double lowest = VTK_DOUBLE_MAX;
+          double highest = -VTK_DOUBLE_MAX;
+          for (int corner = 0; corner < 8; ++corner)
+          {
+            double offset[3];
+            vtkMath::Subtract(corners[corner], origin, offset);
+            const double slope = vtkMath::Dot(across[i], offset) / depths[corner];
+            lowest = std::min(lowest, slope);
+            highest = std::max(highest, slope);
+          }
+          low[i] = std::max(low[i], lowest);
+          high[i] = std::min(high[i], highest);
+        }
+      }
+      for (int row = 0; row < 2; ++row)
+      {
+        const double extent = std::max(high[row] - low[row], 1.0e-6);
+        double direction[3];
+        for (int i = 0; i < 3; ++i)
+        {
+          direction[i] = (across[row][i] - low[row] * axis[i]) / extent;
+          worldToLight->SetElement(row, i, direction[i]);
+        }
+        worldToLight->SetElement(row, 3, -vtkMath::Dot(direction, origin));
+      }
+      length = std::max(farthest - nearest, leastExtent);
+      const double start = vtkMath::Dot(axis, origin);
+      for (int i = 0; i < 3; ++i)
+      {
+        worldToLight->SetElement(2, i, axis[i] / length);
+        worldToLight->SetElement(3, i, axis[i]);
+      }
+      worldToLight->SetElement(2, 3, -(start + nearest) / length);
+      worldToLight->SetElement(3, 3, -start);
+    }
+
+    vtkNew<vtkMatrix4x4> lightToWorld;
+    vtkMatrix4x4::Invert(worldToLight, lightToWorld);
+    CopyMatrix(worldToLight, volume.WorldToLight);
+    CopyMatrix(lightToWorld, volume.LightToWorld);
+    for (int i = 0; i < 3; ++i)
+    {
+      volume.Origin[i] = static_cast<float>(origin[i]);
+    }
+    volume.Radial = radial ? 1.0f : 0.0f;
+    volume.DepthRange[0] = static_cast<float>(nearest);
+    volume.DepthRange[1] = static_cast<float>(farthest);
+    volume.SliceLength = static_cast<float>(length / size);
+  }
+  return size;
+}
+
+//------------------------------------------------------------------------------
 void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::BeginFrame()
 {
   this->Contributions.clear();
@@ -1110,6 +1335,15 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::ReleaseDeviceResources()
   this->OpaqueDepthView = nullptr;
   this->BindGroupLayout = nullptr;
   this->BindGroup = nullptr;
+  this->LightTexture = nullptr;
+  this->LightView = nullptr;
+  this->LightStandIn = nullptr;
+  this->LightStandInView = nullptr;
+  this->LightBindGroup = nullptr;
+  this->LightPipelines.clear();
+  this->LightVolumeBuilt.clear();
+  this->LightPassRejection.clear();
+  this->ShaderModules.clear();
   this->Pipeline = nullptr;
   this->Pipelines.clear();
   this->SlangRejectedPipelines.clear();
@@ -2063,6 +2297,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::WritePageTable(
   {
     const auto* first = static_cast<const unsigned char*>(table);
     this->PageTable.assign(first, first + bytes);
+    ++this->PageTableGeneration;
     configuration->WriteBuffer(this->PageBuffer, 0, table, bytes, "VolumePages");
   }
 }
@@ -2356,6 +2591,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateUniforms(
 
   bool interactive = false;
   double smallestStep = VTK_DOUBLE_MAX;
+  double finestVoxel = VTK_DOUBLE_MAX;
 
   for (std::size_t index = 0; index < this->Contributions.size(); ++index)
   {
@@ -2370,6 +2606,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateUniforms(
     // One voxel is the sample distance vtkOpenGLGPUVolumeRayCastMapper settles on, which keeps
     // the two backends comparable. Adaptive sampling refines it from here.
     double step = PlaceVolume(contribution, textureToIndex, volumeMatrix, params);
+    finestVoxel = std::min(finestVoxel, step);
     if (mapper->GetAutoAdjustSampleDistances() == 0 && mapper->GetSampleDistance() > 0.0f)
     {
       step = mapper->GetSampleDistance();
@@ -2550,6 +2787,50 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateUniforms(
 
   SetLights(renderer, this->Self, globals);
 
+  // The volumetric model of vtkGPUVolumeRayCastMapper: what is shaded and composited is lit by
+  // what reaches it through everything that is composited. Unlike vtkOpenGLGPUVolumeRayCastMapper
+  // it stays on while the scene is interacted with, since a light is followed through the volumes
+  // once for the frame and not once for every sample.
+  const double scattering = primary->GetVolumetricScatteringBlending();
+  bool scatters = false;
+  for (std::size_t index = 0; index < this->Contributions.size(); ++index)
+  {
+    const std::uint32_t blendMode =
+      usePerVolumeBlend ? parameters[index].BlendMode : globals.BlendMode;
+    scatters = scatters ||
+      ((parameters[index].Flags & VolumeFlagShade) != 0u &&
+        blendMode == static_cast<std::uint32_t>(vtkVolumeMapper::COMPOSITE_BLEND));
+  }
+  scatters = scatters && scattering > 0.0;
+  this->LightVolumeSize = 0;
+  this->LightVolumeSlabs = 0;
+  if (scatters)
+  {
+    globals.Flags |= FlagScattering;
+    // Halved, as vtkOpenGLGPUVolumeRayCastMapper hands it to its shader.
+    globals.ScatteringBlend = static_cast<float>(scattering / 2.0);
+    // From one sample to all the way across, on the curve vtkOpenGLGPUVolumeRayCastMapper has.
+    const double reach = (smallestStep - diagonal) *
+        std::pow(1.0 - static_cast<double>(primary->GetGlobalIlluminationReach()), 0.33) +
+      diagonal;
+    globals.ScatteringReach = static_cast<float>(reach);
+    const std::uint32_t size = SetLightVolumes(renderer, box, finestVoxel, globals);
+    globals.LightVolumeStep = static_cast<float>(finestVoxel);
+    // The march follows the last of the way to a sample itself. A reach that ends within that,
+    // as the one step of the default does, leaves nothing for a light volume to hold.
+    bool beyond = false;
+    for (std::uint32_t index = 0; index < globals.NumberOfLights; ++index)
+    {
+      beyond = beyond || reach > NearLightSlices * globals.LightVolumes[index].SliceLength;
+    }
+    if (beyond)
+    {
+      this->LightVolumeSize = size;
+      this->LightVolumeSlabs = (globals.NumberOfLights + LightsPerSlab - 1) / LightsPerSlab;
+      globals.LightVolumeSlices = static_cast<float>(size);
+    }
+  }
+
   // The flags that follow the camera or the rest of the scene stay decisions the shader makes, so
   // that moving into a volume or adding a surface does not compile another pipeline.
   this->Specialization.VolumeCount = globals.NumberOfVolumes;
@@ -2569,6 +2850,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateUniforms(
       std::max(this->Specialization.ComponentLimit, parameters[index].NumberOfComponents);
   }
 
+  this->PassFlags = globals.Flags;
   if (this->GlobalUniformBuffer == nullptr)
   {
     this->GlobalUniformBuffer =
@@ -2588,16 +2870,103 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateUniforms(
     this->GlobalUniformBuffer, 0, &globals, sizeof(globals), "VolumeGlobals");
   configuration->WriteBuffer(this->VolumeParamsBuffer, 0, parameters.data(),
     parameters.size() * sizeof(VolumeParams), "VolumeParams");
+
+  // What the light volume is made from, as far as it is known here: the lights, and everything
+  // that says what the volumes are and where. The camera is left out, so that looking at the
+  // volumes from somewhere else does not follow the lights through them again.
+  this->LightVolumeState.clear();
+  if (this->LightVolumeSize > 0)
+  {
+    const auto note = [this](const void* data, std::size_t bytes)
+    {
+      const auto* first = static_cast<const unsigned char*>(data);
+      this->LightVolumeState.insert(this->LightVolumeState.end(), first, first + bytes);
+    };
+    const std::uint32_t flags = globals.Flags & (FlagSkipEmpty | FlagPerVolumeBlend);
+    note(&globals.NumberOfLights, sizeof(globals.NumberOfLights));
+    note(&flags, sizeof(flags));
+    note(&globals.BlendMode, sizeof(globals.BlendMode));
+    note(&globals.EmptyThreshold, sizeof(globals.EmptyThreshold));
+    note(globals.PoolSlotGrid, sizeof(globals.PoolSlotGrid));
+    note(&globals.PoolSlotSize, sizeof(globals.PoolSlotSize));
+    note(&globals.LabelRows, sizeof(globals.LabelRows));
+    note(&globals.ScatteringReach, sizeof(globals.ScatteringReach));
+    note(&globals.LightVolumeSlices, sizeof(globals.LightVolumeSlices));
+    note(&globals.LightVolumeStep, sizeof(globals.LightVolumeStep));
+    note(globals.LightVolumes, sizeof(globals.LightVolumes));
+    note(parameters.data(), parameters.size() * sizeof(VolumeParams));
+    for (const auto& contribution : this->Contributions)
+    {
+      note(&contribution.Mapper, sizeof(contribution.Mapper));
+      note(&contribution.Port, sizeof(contribution.Port));
+      note(&contribution.ContentTime, sizeof(contribution.ContentTime));
+      note(&contribution.BrickTime, sizeof(contribution.BrickTime));
+      note(&contribution.CellsTime, sizeof(contribution.CellsTime));
+    }
+  }
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateLightTextures(
+  vtkWebGPURenderWindow* window)
+{
+  auto configuration = window->GetWGPUConfiguration();
+  const auto create = [configuration](const char* label, std::uint32_t side, std::uint32_t depth,
+                        vtkWebGPU::Texture& texture, vtkWebGPU::TextureView& view)
+  {
+    WGPUTextureDescriptor descriptor = WGPU_TEXTURE_DESCRIPTOR_INIT;
+    descriptor.label = WGPUStringView{ label, WGPU_STRLEN };
+    descriptor.dimension = WGPUTextureDimension_3D;
+    descriptor.size = { side, side, depth };
+    descriptor.format = LightVolumeFormat;
+    descriptor.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_StorageBinding;
+    descriptor.mipLevelCount = 1;
+    descriptor.sampleCount = 1;
+    texture = vtkWebGPU::Texture::Acquire(configuration->CreateTexture(descriptor));
+
+    WGPUTextureViewDescriptor viewDescriptor = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
+    viewDescriptor.label = descriptor.label;
+    viewDescriptor.format = descriptor.format;
+    viewDescriptor.dimension = WGPUTextureViewDimension_3D;
+    viewDescriptor.baseMipLevel = 0;
+    viewDescriptor.mipLevelCount = 1;
+    viewDescriptor.baseArrayLayer = 0;
+    viewDescriptor.arrayLayerCount = 1;
+    view = vtkWebGPU::TextureView::Acquire(configuration->CreateView(texture, viewDescriptor));
+  };
+  // A binding cannot be left empty, and no pass may write the texture it reads, so whichever of
+  // the two bindings of the light volume a pass has no use for holds this instead.
+  if (this->LightStandIn == nullptr)
+  {
+    create("VolumeLightStandIn", 1, 1, this->LightStandIn, this->LightStandInView);
+  }
+  if (this->LightVolumeSize == 0)
+  {
+    this->LightTexture = nullptr;
+    this->LightView = nullptr;
+    this->LightVolumeBuilt.clear();
+    return;
+  }
+  const std::uint32_t depth = this->LightVolumeSize * this->LightVolumeSlabs;
+  if (this->LightTexture == nullptr || this->LightTextureSize[0] != this->LightVolumeSize ||
+    this->LightTextureSize[1] != depth)
+  {
+    create("VolumeLight", this->LightVolumeSize, depth, this->LightTexture, this->LightView);
+    this->LightTextureSize[0] = this->LightVolumeSize;
+    this->LightTextureSize[1] = depth;
+    this->LightVolumeBuilt.clear();
+  }
 }
 
 //------------------------------------------------------------------------------
 void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateBindGroup(vtkWebGPURenderWindow* window)
 {
   auto device = window->GetDevice();
+  this->UpdateLightTextures(window);
 
   if (this->BindGroupLayout == nullptr)
   {
-    std::vector<WGPUBindGroupLayoutEntry> entries(18, WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT);
+    std::vector<WGPUBindGroupLayoutEntry> entries(20, WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT);
 
     entries[0].binding = 0;
     entries[0].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
@@ -2663,6 +3032,24 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateBindGroup(vtkWebGPUR
     entries[15].texture.sampleType = WGPUTextureSampleType_Float;
     entries[15].texture.viewDimension = WGPUTextureViewDimension_2DArray;
 
+    // The light pass reads the volumes as the march does, from a compute stage.
+    for (auto& entry : entries)
+    {
+      entry.visibility |= WGPUShaderStage_Compute;
+    }
+
+    // The light volume, as the march reads it and as the light pass writes it.
+    entries[18].binding = 18;
+    entries[18].visibility = WGPUShaderStage_Fragment;
+    entries[18].texture.sampleType = WGPUTextureSampleType_Float;
+    entries[18].texture.viewDimension = WGPUTextureViewDimension_3D;
+
+    entries[19].binding = 19;
+    entries[19].visibility = WGPUShaderStage_Compute;
+    entries[19].storageTexture.access = WGPUStorageTextureAccess_WriteOnly;
+    entries[19].storageTexture.format = LightVolumeFormat;
+    entries[19].storageTexture.viewDimension = WGPUTextureViewDimension_3D;
+
     WGPUBindGroupLayoutDescriptor descriptor = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
     descriptor.label = WGPUStringView{ "VolumeRayCastBindGroupLayout", WGPU_STRLEN };
     descriptor.entryCount = static_cast<std::uint32_t>(entries.size());
@@ -2676,10 +3063,11 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateBindGroup(vtkWebGPUR
   {
     // A binding cannot be left empty, so there is nothing to draw into either.
     this->BindGroup = nullptr;
+    this->LightBindGroup = nullptr;
     return;
   }
 
-  std::vector<WGPUBindGroupEntry> entries(18, WGPU_BIND_GROUP_ENTRY_INIT);
+  std::vector<WGPUBindGroupEntry> entries(20, WGPU_BIND_GROUP_ENTRY_INIT);
   // A volume kept whole is read through the binding its bricks would have been.
   const auto poolView = [this](vtkWebGPUVolumeBrickPool::Kind kind) -> WGPUTextureView
   {
@@ -2747,12 +3135,33 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateBindGroup(vtkWebGPUR
     ? this->LabelTransferFunctionsView.Get()
     : this->ColorTransferFunctionsView.Get();
 
+  // The march reads the light volume and writes nothing, so the stand in is what it would have
+  // written. When nothing scatters it reads nothing either, and any texture that can be filtered
+  // will do.
+  entries[18].binding = 18;
+  entries[18].textureView = this->LightView != nullptr
+    ? this->LightView.Get()
+    : poolView(vtkWebGPUVolumeBrickPool::Kind::Byte);
+  entries[19].binding = 19;
+  entries[19].textureView = this->LightStandInView;
+
   WGPUBindGroupDescriptor descriptor = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
   descriptor.label = WGPUStringView{ "VolumeRayCastBindGroup", WGPU_STRLEN };
   descriptor.layout = this->BindGroupLayout;
   descriptor.entryCount = static_cast<std::uint32_t>(entries.size());
   descriptor.entries = entries.data();
   this->BindGroup = vtkWebGPU::BindGroup::Acquire(wgpuDeviceCreateBindGroup(device, &descriptor));
+
+  this->LightBindGroup = nullptr;
+  if (this->LightView != nullptr)
+  {
+    // The light pass writes the light volume and reads the rest.
+    entries[18].textureView = poolView(vtkWebGPUVolumeBrickPool::Kind::Byte);
+    entries[19].textureView = this->LightView;
+    descriptor.label = WGPUStringView{ "VolumeLightBindGroup", WGPU_STRLEN };
+    this->LightBindGroup =
+      vtkWebGPU::BindGroup::Acquire(wgpuDeviceCreateBindGroup(device, &descriptor));
+  }
 }
 
 //------------------------------------------------------------------------------
@@ -2896,6 +3305,9 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateSlangRayCast(
         };
         retire(this->Pipelines);
         retire(this->SlangRejectedPipelines);
+        retire(this->LightPipelines);
+        this->ShaderModules.erase(std::pair<const void*, bool>(&other, false));
+        this->ShaderModules.erase(std::pair<const void*, bool>(&other, true));
         it = this->SlangRayCastPrograms.erase(it);
       }
       vtkSlangShaderManager::StringPairs defines;
@@ -3042,7 +3454,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateSlangRayCast(
     WGPUDevice device = window->GetDevice();
     wgpuDevicePushErrorScope(device, WGPUErrorFilter_Validation);
     std::vector<WGPUBindGroupLayoutEntry> layoutEntries;
-    this->SlangHooks.AppendLayoutEntries(layoutEntries, WGPUShaderStage_Fragment);
+    this->SlangHooks.AppendLayoutEntries(layoutEntries, SlangHookStages);
     WGPUBindGroupLayoutDescriptor layoutDescriptor = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
     layoutDescriptor.label = WGPUStringView{ "VolumeRayCastSlangBindGroupLayout", WGPU_STRLEN };
     layoutDescriptor.entryCount = static_cast<std::uint32_t>(layoutEntries.size());
@@ -3125,7 +3537,7 @@ const std::string* vtkWebGPUVolumeRayCastCoordinator::vtkInternals::SlangPipelin
   fields.Plan = program.Parameters;
   fields.UpdateTextures(renderer, property, nullptr, nullptr);
   std::vector<WGPUBindGroupLayoutEntry> entries;
-  fields.AppendLayoutEntries(entries, WGPUShaderStage_Fragment);
+  fields.AppendLayoutEntries(entries, SlangHookStages);
   const auto found = this->SlangRejectedPipelines.find(
     this->MakePipelineKey(window, &program, fields.LayoutSignature));
   return found == this->SlangRejectedPipelines.end() ? nullptr : &found->second;
@@ -3191,6 +3603,9 @@ bool vtkWebGPUVolumeRayCastCoordinator::vtkInternals::EnsurePipeline(vtkWebGPURe
     }
     wgpuDevicePushErrorScope(device, WGPUErrorFilter_Validation);
   }
+  // The light pass is another entry point of the same module.
+  this->ShaderModules[std::pair<const void*, bool>(this->SlangRayCast, this->RenderToImage)] =
+    shaderModule;
   // The shader writes premultiplied color, so source over is a plain add.
   WGPUBlendComponent blend = WGPU_BLEND_COMPONENT_INIT;
   blend.srcFactor = WGPUBlendFactor_One;
@@ -3222,13 +3637,9 @@ bool vtkWebGPUVolumeRayCastCoordinator::vtkInternals::EnsurePipeline(vtkWebGPURe
   fragment.targetCount = 2;
   fragment.targets = targets;
 
-  const auto constant = [slangSource](const char* name, int id, std::uint32_t value)
-  { return PipelineConstant(name, id, slangSource, static_cast<double>(value)); };
-  const std::array<WGPUConstantEntry, 7> constants = { constant("VOLUME_COUNT", 0, key.VolumeCount),
-    constant("BLEND_MODE", 1, key.BlendMode), constant("PASS_FEATURES", 2, key.PassFeatures),
-    constant("VOLUME_FEATURES", 3, key.VolumeFeatures),
-    constant("COMPONENT_LIMIT", 4, key.ComponentLimit), constant("POOL_KIND", 5, key.PoolKind),
-    constant("WHOLE_VOLUME", 6, key.WholeVolume ? 1u : 0u) };
+  const std::array<WGPUConstantEntry, 7> constants =
+    RayCastConstants(slangSource, key.VolumeCount, key.BlendMode, key.PassFeatures,
+      key.VolumeFeatures, key.ComponentLimit, key.PoolKind, key.WholeVolume);
   fragment.constantCount = constants.size();
   fragment.constants = constants.data();
 
@@ -3433,6 +3844,140 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::EnsureImageTargets(
 }
 
 //------------------------------------------------------------------------------
+void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateLightVolume(
+  vtkWebGPURenderWindow* window)
+{
+  if (this->LightVolumeSize == 0 || this->Pipeline == nullptr || this->BindGroup == nullptr ||
+    this->LightBindGroup == nullptr)
+  {
+    return;
+  }
+  const bool slangSource = this->SlangRayCast != nullptr;
+  const PipelineKey key = this->MakePipelineKey(window, this->SlangRayCast,
+    this->SlangHookBindGroup != nullptr ? this->SlangHooks.LayoutSignature : std::string());
+
+  // The rest of what the light volume is made from: the bricks that are there to cast a shadow,
+  // and the program that follows the lights through them.
+  std::vector<unsigned char> state = this->LightVolumeState;
+  const auto note = [&state](const void* data, std::size_t bytes)
+  {
+    const auto* first = static_cast<const unsigned char*>(data);
+    state.insert(state.end(), first, first + bytes);
+  };
+  const std::uint32_t constants[6] = { key.VolumeCount, key.PassFeatures, key.VolumeFeatures,
+    key.ComponentLimit, key.PoolKind, key.WholeVolume ? 1u : 0u };
+  const unsigned char filled = this->WholeFilled ? 1 : 0;
+  note(&this->PageTableGeneration, sizeof(this->PageTableGeneration));
+  note(&this->WholeTime, sizeof(this->WholeTime));
+  note(&filled, sizeof(filled));
+  note(constants, sizeof(constants));
+  note(&key.SlangProgram, sizeof(key.SlangProgram));
+  note(key.SlangHookLayout.data(), key.SlangHookLayout.size());
+  // Selected types may make a shadow of anything they are handed, the camera and the values of
+  // their own fields included, so theirs is cast again for every frame.
+  const bool customized = slangSource && this->SlangHookProperty != nullptr;
+  if (!customized && state == this->LightVolumeBuilt)
+  {
+    return;
+  }
+
+  // A light volume that nothing fills says that no light gets anywhere, so a frame whose light
+  // pass cannot be recorded is drawn as one that does not scatter.
+  const auto drawUnscattered = [this, window]()
+  {
+    const std::uint32_t flags = this->PassFlags & ~static_cast<std::uint32_t>(FlagScattering);
+    window->GetWGPUConfiguration()->WriteBuffer(this->GlobalUniformBuffer,
+      offsetof(GlobalUniforms, Flags), &flags, sizeof(flags), "VolumeGlobals");
+    this->LightVolumeBuilt.clear();
+  };
+
+  auto found = this->LightPipelines.find(key);
+  if (found == this->LightPipelines.end())
+  {
+    const auto shaderModule = this->ShaderModules.find(
+      std::pair<const void*, bool>(this->SlangRayCast, this->RenderToImage));
+    if (shaderModule == this->ShaderModules.end())
+    {
+      drawUnscattered();
+      return;
+    }
+    WGPUDevice device = window->GetDevice();
+    const std::array<WGPUConstantEntry, 7> pipelineConstants =
+      RayCastConstants(slangSource, key.VolumeCount, key.BlendMode, key.PassFeatures,
+        key.VolumeFeatures, key.ComponentLimit, key.PoolKind, key.WholeVolume);
+
+    WGPUPipelineLayoutDescriptor layoutDescriptor = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
+    layoutDescriptor.label = WGPUStringView{ "VolumeLightPipelineLayout", WGPU_STRLEN };
+    const WGPUBindGroupLayout bindGroupLayouts[2] = { this->BindGroupLayout,
+      this->SlangHookBindGroupLayout };
+    layoutDescriptor.bindGroupLayoutCount = key.SlangHookLayout.empty() ? 1 : 2;
+    layoutDescriptor.bindGroupLayouts = bindGroupLayouts;
+    auto layout =
+      vtkWebGPU::PipelineLayout::Acquire(wgpuDeviceCreatePipelineLayout(device, &layoutDescriptor));
+
+    WGPUComputePipelineDescriptor descriptor = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
+    descriptor.label = WGPUStringView{ "VolumeLightPipeline", WGPU_STRLEN };
+    descriptor.layout = layout;
+    descriptor.compute.module = shaderModule->second;
+    descriptor.compute.entryPoint = WGPUStringView{ "lightMain", WGPU_STRLEN };
+    descriptor.compute.constantCount = pipelineConstants.size();
+    descriptor.compute.constants = pipelineConstants.data();
+    // As for the pipeline of the march, one built from Slang may be turned down.
+    if (slangSource)
+    {
+      wgpuDevicePushErrorScope(device, WGPUErrorFilter_Validation);
+    }
+    auto pipeline =
+      vtkWebGPU::ComputePipeline::Acquire(wgpuDeviceCreateComputePipeline(device, &descriptor));
+    if (slangSource)
+    {
+      const std::string rejection = PopValidationScope(window);
+      if (!rejection.empty())
+      {
+        pipeline = nullptr;
+        if (rejection != this->LightPassRejection)
+        {
+          vtkErrorWithObjectMacro(this->Self,
+            << "WebGPU does not take the light pass of the Slang ray caster, so the volumes are "
+               "drawn without volumetric scattering:\n"
+            << rejection);
+          this->LightPassRejection = rejection;
+        }
+      }
+    }
+    found = this->LightPipelines.emplace(key, pipeline).first;
+  }
+  if (found->second == nullptr)
+  {
+    drawUnscattered();
+    return;
+  }
+
+  // Recorded with the frame, ahead of the pass that reads the light volume.
+  WGPUCommandEncoder encoder = window->GetCommandEncoder();
+  if (encoder == nullptr)
+  {
+    vtkLogF(ERROR, "The lights cannot be followed through a volume outside of a frame.");
+    drawUnscattered();
+    return;
+  }
+  // A column of a slab to an invocation, eight by eight of them to a group.
+  const std::uint32_t groups = (this->LightVolumeSize + 7) / 8;
+  auto pass =
+    vtkWebGPU::ComputePassEncoder::Acquire(wgpuCommandEncoderBeginComputePass(encoder, nullptr));
+  wgpuComputePassEncoderSetPipeline(pass, found->second);
+  wgpuComputePassEncoderSetBindGroup(pass, 0, this->LightBindGroup, 0, nullptr);
+  if (slangSource && this->SlangHookBindGroup != nullptr)
+  {
+    wgpuComputePassEncoderSetBindGroup(pass, 1, this->SlangHookBindGroup, 0, nullptr);
+  }
+  wgpuComputePassEncoderDispatchWorkgroups(pass, groups, groups, this->LightVolumeSlabs);
+  wgpuComputePassEncoderEnd(pass);
+  this->LightVolumeBuilt = std::move(state);
+  ++this->LightPasses;
+}
+
+//------------------------------------------------------------------------------
 void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::RecordRenderPass(
   vtkWebGPURenderWindow* window)
 {
@@ -3587,6 +4132,7 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::Render(
   {
     this->UpdateSlangRayCast(window, renderer);
   }
+  this->UpdateLightVolume(window);
   this->RecordRenderPass(window);
 }
 
