@@ -108,9 +108,9 @@ public:
   ///@}
 
   /**
-   * Create a deep copy with optional preservation of source data type.
+   * Create a deep copy while keeping the source data type.
    */
-  virtual void DeepCopy(vtkPoints* da, vtkTypeBool preserveSourceDataType);
+  void DeepCopyWithoutTypeConversion(vtkPoints* da);
 
   /**
    * Return the memory in kibibytes (1024 bytes) consumed by this attribute data.

@@ -12,20 +12,12 @@ int TestPoints(int, char*[])
   sourcePoints->InsertNextPoint(sqrt(2.0), sqrt(3.0), sqrt(5.0));
 
   vtkNew<vtkPoints> copyPoints;
-  copyPoints->DeepCopy(sourcePoints, false);
-  if (copyPoints->GetDataType() != VTK_FLOAT)
-  {
-    std::cerr << "DeepCopy(sourcePoints, false) should preserve default VTK_FLOAT data type of "
-                 "target points."
-              << std::endl;
-    return EXIT_FAILURE;
-  }
-
-  copyPoints->DeepCopy(sourcePoints, true);
+  copyPoints->DeepCopyWithoutTypeConversion(sourcePoints);
   if (copyPoints->GetDataType() != VTK_DOUBLE)
   {
-    std::cerr << "DeepCopy(sourcePoints, false) should preserve data type of source points."
-              << std::endl;
+    std::cerr
+      << "DeepCopyWithoutTypeConversion(sourcePoints) should preserve data type of source points."
+      << std::endl;
     return EXIT_FAILURE;
   }
   if (copyPoints->GetNumberOfPoints() != 1)
