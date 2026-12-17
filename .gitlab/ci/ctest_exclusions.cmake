@@ -418,7 +418,6 @@ if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "macos")
     "^VTK::RenderingCoreCxx-OpenGL-TestSkyboxCubeRotation$"
     "^VTK::RenderingCoreCxx-OpenGL-TestSkyboxCubeRotationSerDes$"
     "^VTK::RenderingOpenGL2Cxx-TestSkyboxNoBlur(SerDes)?$"
-    "^VTK::RenderingOpenGL2Cxx-TestSkyboxWithRenderPassSerDes$"
     "^VTK::RenderingVolumeCxx-OpenGL-TestGPURayCastCameraInsideSmallSpacing$"
     "^VTK::RenderingVolumeCxx-OpenGL-TestGPURayCastCameraInsideTransformation$"
     "^VTK::RenderingVolumeCxx-OpenGL-TestGPURayCastCameraInsideTransformationSerDes$"
@@ -530,7 +529,6 @@ if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "macos")
       "^VTK::RenderingCoreCxx-OpenGL-TestSkyboxRotation$" # stdthread
       "^VTK::RenderingCoreCxx-OpenGL-TestPBRMultipleScatteringIBL$" # not-stdthread
       "^VTK::RenderingCoreCxx-OpenGL-TestSkyboxBlur$"
-      "^VTK::RenderingOpenGL2Cxx-TestSkyboxWithRenderPass$"
       "^VTK::RenderingVolumeCxx-OpenGL-TestGPURayCastMapperRectilinearGrid$"
       "^VTK::RenderingVolumeCxx-OpenGL-TestGPURayCastMultiVolumeCellData$"
       "^VTK::RenderingVolumeCxx-OpenGL-TestGPURayCastMultiVolumeRGBA$" # not-stdthread
