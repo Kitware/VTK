@@ -19,27 +19,6 @@
         VTK_INSTALL: 1
         _PYTHON_HOST_PLATFORM: "macosx-11.0-arm64"
 
-.wheel_macos312_arm64:
-    extends: .wheel_macos_arm64
-
-    variables:
-        CMAKE_CONFIGURATION: wheel_macos312_arm64_stdthread
-        PYTHON_VERSION_SUFFIX: "3.12"
-
-.wheel_macos313_arm64:
-    extends: .wheel_macos_arm64
-
-    variables:
-        CMAKE_CONFIGURATION: wheel_macos313_arm64_stdthread
-        PYTHON_VERSION_SUFFIX: "3.13"
-
-.wheel_macos314_arm64:
-    extends: .wheel_macos_arm64
-
-    variables:
-        CMAKE_CONFIGURATION: wheel_macos314_arm64_stdthread
-        PYTHON_VERSION_SUFFIX: "3.14"
-
 .wheel_macos314t_arm64:
     extends: .wheel_macos_arm64
 
@@ -89,27 +68,6 @@
     variables:
         VTK_INSTALL: 1
         _PYTHON_HOST_PLATFORM: "macosx-10.15-x86_64"
-
-.wheel_macos312_x86_64:
-    extends: .wheel_macos_x86_64
-
-    variables:
-        CMAKE_CONFIGURATION: wheel_macos312_x86_64_stdthread
-        PYTHON_VERSION_SUFFIX: "3.12"
-
-.wheel_macos313_x86_64:
-    extends: .wheel_macos_x86_64
-
-    variables:
-        CMAKE_CONFIGURATION: wheel_macos313_x86_64_stdthread
-        PYTHON_VERSION_SUFFIX: "3.13"
-
-.wheel_macos314_x86_64:
-    extends: .wheel_macos_x86_64
-
-    variables:
-        CMAKE_CONFIGURATION: wheel_macos314_x86_64_stdthread
-        PYTHON_VERSION_SUFFIX: "3.14"
 
 .wheel_macos314t_x86_64:
     extends: .wheel_macos_x86_64
