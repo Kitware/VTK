@@ -304,10 +304,12 @@
     - cmake -P .gitlab/ci/download_adios2.cmake
     - export CMAKE_PREFIX_PATH=$CMAKE_PREFIX_PATH:$PWD/.gitlab/adios2
     - cmake -P.gitlab/ci/download_onnxruntime.cmake
-    # Download Dawn (WebGPU) only for webgpu configurations.
+    # Download Dawn (WebGPU) and SlangKit only for webgpu configurations.
     - '[[ "$CMAKE_CONFIGURATION" =~ "webgpu" ]] && cmake -P "$PWD/.gitlab/ci/download_dawn.cmake"'
     - '[[ "$CMAKE_CONFIGURATION" =~ "webgpu" ]] && export CMAKE_PREFIX_PATH=$CMAKE_PREFIX_PATH:$PWD/.gitlab/dawn'
     - '[[ "$CMAKE_CONFIGURATION" =~ "webgpu" ]] && export DYLD_LIBRARY_PATH=$PWD/.gitlab/dawn/lib:$DYLD_LIBRARY_PATH'
+    - '[[ "$CMAKE_CONFIGURATION" =~ "webgpu" ]] && cmake -P "$PWD/.gitlab/ci/download_slangkit.cmake"'
+    - '[[ "$CMAKE_CONFIGURATION" =~ "webgpu" ]] && export DYLD_LIBRARY_PATH=$PWD/.gitlab/slangkit/lib:$DYLD_LIBRARY_PATH'
 
 .cmake_build_macos:
     stage: build

@@ -11,3 +11,9 @@ set(CMAKE_PREFIX_PATH "${dawn_dir}")
 # Build what uses Dawn's extensions, such as sharing textures with other graphics
 # APIs, and check VTK's declarations of them against the Dawn downloaded above.
 set(VTK_USE_DAWN_WEBGPU ON CACHE BOOL "")
+
+# Compile the shaders from Slang too, with the SlangKit that download_slangkit.cmake unpacks. The
+# platform files set SlangKit_DIR, because the Linux archive keeps its libraries in lib64. The wasm
+# configurations build the WebGPU backend without Slang, so the WGSL shaders stay covered.
+get_filename_component(slangkit_dir "${CMAKE_CURRENT_LIST_DIR}/../slangkit" ABSOLUTE)
+set(VTK_USE_SLANG ON CACHE BOOL "")

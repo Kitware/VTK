@@ -7,3 +7,5 @@ include("${CMAKE_CURRENT_LIST_DIR}/configure_fedora44.cmake")
 # a module setting other than DEFAULT wins over the group's.
 set(VTK_MODULE_ENABLE_VTK_GUISupportQt YES CACHE STRING "")
 set(VTK_MODULE_ENABLE_VTK_GUISupportQtWebGPU YES CACHE STRING "")
+
+set(SlangKit_DIR "${slangkit_dir}/lib64/cmake/SlangKit" CACHE PATH "")
