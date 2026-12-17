@@ -175,6 +175,19 @@ public:
   }
   int GetNumberOfRGBTransferFunctions() { return VTK_MAX_VRCOMP; }
 
+  ///@{
+  /**
+   * Get the stored gray or RGB transfer function of the given component.
+   * Unlike GetGrayTransferFunction() and GetRGBTransferFunction(), these never
+   * create a default transfer function.
+   * @param index component index, in the range [0, VTK_MAX_VRCOMP).
+   * @return the stored transfer function, or `nullptr` if none is stored or
+   * the index is out of range.
+   */
+  vtkPiecewiseFunction* GetStoredGrayTransferFunction(int index);
+  vtkColorTransferFunction* GetStoredRGBTransferFunction(int index);
+  ///@}
+
   /**
    * Set the opacity of a volume to an opacity transfer function based
    * on scalar value for the component indicated by index.
