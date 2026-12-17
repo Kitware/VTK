@@ -25,6 +25,7 @@
 #include VTK_NLOHMANN_JSON(json.hpp)
 // clang-format on
 
+#include <functional>
 #include <string>
 
 VTK_ABI_NAMESPACE_BEGIN
@@ -47,10 +48,12 @@ public:
    * Serialize an object and deserialize it on the client. Sending the same object again updates
    * the client object.
    * @param object the T* to send
+   * @param edit optional function that changes the state of `object` before the client receives
+   *        it, to send a state that differs from what the serializer writes
    * @return a vtkSmartPointer<T> to the client object, which is null when a step failed
    */
   template <typename T>
-  vtkSmartPointer<T> Send(T* object)
+  vtkSmartPointer<T> Send(T* object, const std::function<void(nlohmann::json&)>& edit = nullptr)
   {
     this->ServerContext->ResetDirectDependencies();
     const auto result = this->Serializer->SerializeJSON(object);
@@ -58,16 +61,21 @@ public:
     {
       return nullptr;
     }
+    const auto identifier = result["Id"].template get<vtkTypeUInt32>();
     for (const auto& state : this->ServerContext->States())
     {
-      this->ClientContext->RegisterState(state);
+      nlohmann::json received = state;
+      if (edit && received.value("Id", 0u) == identifier)
+      {
+        edit(received);
+      }
+      this->ClientContext->RegisterState(received);
     }
     for (const auto& blob : this->ServerContext->Blobs().items())
     {
       std::string hash = blob.key();
       this->ClientContext->RegisterBlob(this->ServerContext->GetBlob(hash), hash);
     }
-    const auto identifier = result["Id"].template get<vtkTypeUInt32>();
     this->ClientContext->ResetDirectDependencies();
     auto received = this->ClientContext->GetObjectAtId(identifier);
     return this->Deserializer->DeserializeJSON(identifier, received) ? T::SafeDownCast(received)
@@ -83,6 +91,11 @@ public:
   {
     return this->ServerContext->GetState(this->ServerContext->GetId(object));
   }
+
+  /**
+   * @return the vtkDeserializer of the client, to observe its errors
+   */
+  vtkDeserializer* GetDeserializer() { return this->Deserializer; }
 
 private:
   vtkNew<vtkMarshalContext> ServerContext;
