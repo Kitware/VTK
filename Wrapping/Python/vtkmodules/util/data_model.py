@@ -96,6 +96,187 @@ def __getattr__(name):
     raise AttributeError("module %s has no attribute %r" % (__name__, name))
 
 
+def _grid_layout(field_data):
+    """The grid layout of the point or cell arrays of a structured dataset.
+
+    For the point and cell data of image data, rectilinear grids and
+    structured grids, returns ``(dims, shape, coords)``: the names and sizes
+    of the grid dimensions of one array, slowest varying first, and the
+    coordinates of its points or cell centers as a dict for
+    :class:`xarray.Dataset`. VTK's first index varies fastest, so the tuples
+    of an array in C order are the grid in this order. Axes along which the
+    grid has a single point are left out. Returns None for any other field
+    data, whose arrays have no grid shape.
+
+    Axis-aligned image data and rectilinear grids get dimensions ``z``,
+    ``y``, ``x``, each with a 1D coordinate, and a scalar coordinate for an
+    axis that is left out. Structured grids and image data with a direction
+    matrix get dimensions ``k``, ``j``, ``i`` and coordinates ``x``, ``y``,
+    ``z`` over all of them.
+    """
+    dataset = field_data.dataset
+    if dataset is None or not isinstance(
+        dataset, (vtkImageData, vtkRectilinearGrid, vtkStructuredGrid)
+    ):
+        return None
+    if field_data.association == vtkDataObject.POINT:
+        on_cells = False
+    elif field_data.association == vtkDataObject.CELL:
+        on_cells = True
+    else:
+        return None
+
+    extent = dataset.GetExtent()
+    npoints = tuple(extent[2 * a + 1] - extent[2 * a] + 1 for a in range(3))
+    if min(npoints) < 1:
+        return None
+    # Axes from slowest (k) to fastest (i), and those with more than one point.
+    axes = [a for a in (2, 1, 0) if npoints[a] > 1]
+    if not axes:
+        return None
+    shape = tuple(npoints[a] - 1 if on_cells else npoints[a] for a in axes)
+
+    def centers(values, axis):
+        """Midpoints along ``axis`` when the arrays are on cells."""
+        if not on_cells:
+            return values
+        lo = [slice(None)] * values.ndim
+        hi = [slice(None)] * values.ndim
+        lo[axis] = slice(None, -1)
+        hi[axis] = slice(1, None)
+        return 0.5 * (values[tuple(lo)] + values[tuple(hi)])
+
+    names = ("x", "y", "z")
+    coords = {}
+    if isinstance(dataset, vtkRectilinearGrid) or (
+        isinstance(dataset, vtkImageData)
+        and dataset.GetDirectionMatrix().IsIdentity()
+    ):
+        dims = tuple(names[a] for a in axes)
+        if isinstance(dataset, vtkRectilinearGrid):
+            arrays = (
+                dataset.GetXCoordinates(),
+                dataset.GetYCoordinates(),
+                dataset.GetZCoordinates(),
+            )
+            values = [numpy.asarray(arr, dtype=numpy.float64).ravel() for arr in arrays]
+        else:
+            origin = dataset.GetOrigin()
+            spacing = dataset.GetSpacing()
+            values = [
+                origin[a]
+                + spacing[a] * numpy.arange(extent[2 * a], extent[2 * a + 1] + 1)
+                for a in range(3)
+            ]
+        for a in range(3):
+            if npoints[a] > 1:
+                coords[names[a]] = (names[a], centers(values[a], 0))
+            else:
+                coords[names[a]] = values[a][0]
+        return dims, shape, coords
+
+    dims = tuple("ijk"[a] for a in axes)
+    full = (npoints[2], npoints[1], npoints[0])
+    if isinstance(dataset, vtkStructuredGrid):
+        points = dataset.GetPoints()
+        if points is None:
+            return dims, shape, coords
+        xyz = numpy.asarray(points.GetData(), dtype=numpy.float64).reshape(full + (3,))
+    else:
+        # Image data with a direction matrix: origin + D (spacing * index).
+        index = numpy.meshgrid(
+            *[
+                numpy.arange(extent[2 * a], extent[2 * a + 1] + 1, dtype=numpy.float64)
+                for a in (2, 1, 0)
+            ],
+            indexing="ij",
+        )
+        ijk = numpy.stack(index[::-1], axis=-1) * numpy.asarray(dataset.GetSpacing())
+        direction = numpy.array(
+            [[dataset.GetDirectionMatrix().GetElement(r, c) for c in range(3)] for r in range(3)]
+        )
+        xyz = ijk @ direction.T + numpy.asarray(dataset.GetOrigin())
+    # Leave out the single-point axes, then average to cell centers.
+    xyz = xyz[tuple(slice(None) if npoints[a] > 1 else 0 for a in (2, 1, 0))]
+    for axis in range(len(axes)):
+        xyz = centers(xyz, axis)
+    for c in range(3):
+        coords[names[c]] = (dims, xyz[..., c])
+    return dims, shape, coords
+
+
+def _number_of_tuples(field_data):
+    """The number of tuples that the arrays of ``field_data`` must have, or
+    None if it is not fixed by a dataset."""
+    dataset = field_data.dataset
+    if dataset is None:
+        return None
+    association = field_data.association
+    if association == vtkDataObject.POINT:
+        return dataset.GetNumberOfPoints()
+    if association == vtkDataObject.CELL:
+        return dataset.GetNumberOfCells()
+    if association == vtkDataObject.SIDE:
+        # Sides are shared, so this is the number of distinct sides rather
+        # than the number a cell-by-cell walk would see.
+        return dataset.GetNumberOfSides()
+    if association == vtkDataObject.ROW and dataset.GetNumberOfColumns() > 0:
+        return dataset.GetNumberOfRows()
+    return None
+
+
+def _xarray_layout(field_data, array_names):
+    """The grid layout of ``field_data`` with names free of its arrays'.
+
+    Returns ``(layout, component, index)``: the result of
+    :func:`_grid_layout`, and the names of the component and index
+    dimensions. A dimension or coordinate whose name is also the name of an
+    array (an array called ``x``, say) gets ``_`` appended until it is not,
+    so that the arrays keep their names.
+    """
+    taken = set(array_names)
+
+    def free(name):
+        while name in taken:
+            name += "_"
+        return name
+
+    component = free("component")
+    index = free("index")
+    layout = _grid_layout(field_data)
+    if layout is None:
+        return None, component, index
+    dims, shape, coords = layout
+    rename = {name: free(name) for name in set(dims) | set(coords)}
+    dims = tuple(rename[d] for d in dims)
+    renamed = {}
+    for name, value in coords.items():
+        if isinstance(value, tuple):
+            value_dims, values = value
+            if isinstance(value_dims, str):
+                value_dims = rename[value_dims]
+            else:
+                value_dims = tuple(rename[d] for d in value_dims)
+            value = (value_dims, values)
+        renamed[rename[name]] = value
+    return (dims, shape, renamed), component, index
+
+
+def _suffixed(dim, base):
+    """Whether ``dim`` is ``base`` with any number of ``_`` appended, as
+    :func:`_xarray_layout` names it."""
+    return isinstance(dim, str) and dim.startswith(base) and not dim[len(base) :].strip("_")
+
+
+def _other(dims):
+    """The first of ``dims`` that is not a component dimension, for an
+    error message."""
+    for d in dims:
+        if not _suffixed(d, "component"):
+            return d
+    return dims[0]
+
+
 class FieldDataBase(object):
     """Python-friendly interface for vtkFieldData and its subclasses.
 
@@ -268,20 +449,8 @@ class FieldDataBase(object):
         if not isinstance(narray, numpy.ndarray):
             narray = numpy.asarray(narray)
 
-        if self.association == vtkDataObject.POINT:
-            arrLength = dataset.GetNumberOfPoints()
-        elif self.association == vtkDataObject.CELL:
-            arrLength = dataset.GetNumberOfCells()
-        elif self.association == vtkDataObject.SIDE:
-            # Sides are shared, so this is the number of distinct sides rather
-            # than the number a cell-by-cell walk would see.
-            arrLength = dataset.GetNumberOfSides()
-        elif (
-            self.association == vtkDataObject.ROW
-            and dataset.GetNumberOfColumns() > 0
-        ):
-            arrLength = dataset.GetNumberOfRows()
-        else:
+        arrLength = _number_of_tuples(self)
+        if arrLength is None:
             arrLength = narray.shape[0] if narray.ndim > 0 else 1
 
         # Fixup input array length:
@@ -398,38 +567,140 @@ class FieldDataBase(object):
     def to_xarray(self):
         """Convert to an :class:`xarray.Dataset`.
 
-        Single-component arrays get dimension ``("index",)``.
-        Multi-component arrays get dimensions
-        ``("index", "component")``.
+        The point and cell arrays of image data, rectilinear grids and
+        structured grids keep the shape of the grid. Axis-aligned image data
+        and rectilinear grids give dimensions ``("z", "y", "x")`` with 1D
+        coordinates, at the points or at the cell centers. Structured grids
+        and image data with a direction matrix give dimensions
+        ``("k", "j", "i")``, with ``x``, ``y`` and ``z`` coordinates over
+        all of them. Axes along which the grid has a single point are left
+        out, so a 2D image gives ``("y", "x")``.
+
+        Other arrays get dimension ``("index",)``.
+
+        Multi-component arrays get a last ``"component"`` dimension.
+
+        Arrays keep their names. A dimension or coordinate named like one of
+        them gets ``_`` appended: with an array called ``x``, the ``x``
+        dimension of image data becomes ``x_``.
         """
         xr = sys.modules.get("xarray", None)
         if xr is None:
             raise RuntimeError("You must import xarray before calling to_xarray().")
 
+        arrays = [(name, arr) for name, arr in self.items() if isinstance(arr, vtkDataArray)]
+        layout, component, index = _xarray_layout(self, [name for name, _ in arrays])
+        if layout is not None:
+            grid_dims, grid_shape, coords = layout
+            grid_size = 1
+            for n in grid_shape:
+                grid_size *= n
+        else:
+            coords = None
+
         data_vars = {}
-        for name, arr in self.items():
-            if not isinstance(arr, vtkDataArray):
-                continue
+        for name, arr in arrays:
             np_arr = numpy.asarray(arr)
-            ncomp = arr.GetNumberOfComponents()
-            if ncomp == 1 or np_arr.ndim == 1:
-                data_vars[name] = ("index", np_arr.ravel())
+            ntuples = arr.GetNumberOfTuples()
+            if layout is not None and ntuples == grid_size:
+                dims, shape = grid_dims, grid_shape
             else:
-                data_vars[name] = (("index", "component"), np_arr)
-        return xr.Dataset(data_vars)
+                dims, shape = (index,), (ntuples,)
+            ncomp = arr.GetNumberOfComponents()
+            if ncomp == 1:
+                data_vars[name] = (dims, np_arr.reshape(shape))
+            else:
+                data_vars[name] = (dims + (component,), np_arr.reshape(shape + (ncomp,)))
+        return xr.Dataset(data_vars, coords=coords)
 
     def from_xarray(self, ds):
         """Populate from an :class:`xarray.Dataset`.
 
-        Each variable becomes an array.
-        Existing arrays are removed first.
+        Each variable becomes an array. A variable with the grid dimensions
+        that :meth:`to_xarray` gives, with or without the ``_`` it may have
+        appended to them, is flattened in VTK's order, whatever the order of
+        its dimensions; a ``component`` dimension holds the components.
+        Other variables have one dimension for the tuples, whatever its
+        name, and an optional second one, ``component``. A variable with any
+        other dimension, such as ``time``, is refused: select one value of
+        it first.
+
+        The variables of point and cell data must have one tuple per point
+        or cell, or be a scalar, which fills the array. A variable with only
+        some of the grid dimensions, such as what ``isel()`` leaves of one,
+        is refused. Nothing is changed when a
+        variable is refused; otherwise the existing arrays are removed first.
         """
         if "xarray" not in sys.modules:
             raise RuntimeError("You must import xarray before calling from_xarray().")
 
-        self.Initialize()
+        layout = _grid_layout(self)
+        grid_dims = layout[0] if layout is not None else ()
+        ntuples = _number_of_tuples(self)
+        arrays = []
         for name in ds.data_vars:
-            self.set_array(str(name), ds[name].values)
+            var = ds[name]
+            # to_xarray() may have appended "_" to these names.
+            present = {}
+            for base in grid_dims:
+                found = [d for d in var.dims if _suffixed(d, base)]
+                if len(found) > 1:
+                    raise ValueError(
+                        "Cannot convert %r: dimensions %s are all the grid's %r axis."
+                        % (name, tuple(found), base)
+                    )
+                if found:
+                    present[base] = found[0]
+            if present and len(present) < len(grid_dims):
+                missing = tuple(d for d in grid_dims if d not in present)
+                raise ValueError(
+                    "Cannot convert %r: it has the grid dimensions %s but not %s, "
+                    "so it does not cover the dataset's grid."
+                    % (name, tuple(present.values()), missing)
+                )
+            if present:
+                grid_shape = layout[1]
+                dims = tuple(present[d] for d in grid_dims)
+                rest = [d for d in var.dims if d not in dims]
+                if len(rest) > 1 or (rest and not _suffixed(rest[0], "component")):
+                    raise ValueError(
+                        "Cannot convert %r: dimensions %s besides the grid's; only "
+                        "'component' is allowed. Select one value of the others "
+                        "first, as in ds.isel(%s=0)."
+                        % (name, tuple(rest), _other(rest))
+                    )
+                values = var.transpose(*dims, *rest).values
+                if values.shape[: len(dims)] != grid_shape:
+                    raise ValueError(
+                        "Cannot convert %r: its grid dimensions have sizes %s, "
+                        "the dataset's have %s."
+                        % (name, values.shape[: len(dims)], grid_shape)
+                    )
+                size = 1
+                for n in grid_shape:
+                    size *= n
+                values = values.reshape((size,) + values.shape[len(dims) :])
+            else:
+                if var.ndim > 2 or (var.ndim == 2 and not _suffixed(var.dims[1], "component")):
+                    raise ValueError(
+                        "Cannot convert %r: dimensions %s; it must have one for the "
+                        "tuples and optionally 'component'. Select one value of the "
+                        "others first, as in ds.isel(%s=0)."
+                        % (name, var.dims, _other(var.dims[1:]))
+                    )
+                values = var.values
+                # A scalar fills the array, as with set_array().
+                if ntuples is not None and values.ndim > 0 and values.shape[0] != ntuples:
+                    raise ValueError(
+                        "Cannot convert %r: its first dimension %r has %d values, "
+                        "but there are %d tuples."
+                        % (name, var.dims[0], values.shape[0], ntuples)
+                    )
+            arrays.append((str(name), values))
+
+        self.Initialize()
+        for name, values in arrays:
+            self.set_array(name, values)
 
 @vtkFieldData.override
 class FieldData(FieldDataBase, vtkFieldData):

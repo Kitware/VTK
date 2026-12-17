@@ -15,6 +15,7 @@ from vtkmodules.vtkCommonDataModel import (
     vtkImageData,
     vtkPolyData,
     vtkRectilinearGrid,
+    vtkStructuredGrid,
     vtkUnstructuredGrid,
 )
 
@@ -388,23 +389,64 @@ class TestToXarray(unittest.TestCase):
     def setUp(self):
         self.img = vtkImageData()
         self.img.SetDimensions(3, 4, 5)
+        self.img.SetOrigin(1.0, 2.0, 3.0)
+        self.img.SetSpacing(0.5, 1.0, 2.0)
         self.npts = self.img.GetNumberOfPoints()
 
     def test_scalar_array(self):
-        """Single-component array gets dimension ('index',)."""
+        """A point array of image data gets the grid dimensions, z slowest."""
         self.img.point_data = {"temp": np.arange(self.npts, dtype=np.float64)}
         ds = self.img.point_data.to_xarray()
         self.assertIsInstance(ds, xr.Dataset)
         self.assertIn("temp", ds.data_vars)
-        self.assertEqual(ds["temp"].dims, ("index",))
-        self.assertEqual(ds["temp"].size, self.npts)
+        self.assertEqual(ds["temp"].dims, ("z", "y", "x"))
+        self.assertEqual(ds["temp"].shape, (5, 4, 3))
+
+    def test_image_coordinates(self):
+        """Image data gets 1D coordinates from its origin and spacing."""
+        self.img.point_data = {"temp": np.arange(self.npts, dtype=np.float64)}
+        ds = self.img.point_data.to_xarray()
+        np.testing.assert_allclose(ds["x"].values, [1.0, 1.5, 2.0])
+        np.testing.assert_allclose(ds["y"].values, [2.0, 3.0, 4.0, 5.0])
+        np.testing.assert_allclose(ds["z"].values, [3.0, 5.0, 7.0, 9.0, 11.0])
+        # Point (i, j, k) = (1, 2, 3) is tuple 1 + 2 * 3 + 3 * 12.
+        self.assertEqual(ds["temp"].sel(x=1.5, y=4.0, z=9.0).item(), 43.0)
+
+    def test_image_extent(self):
+        """Coordinates start at the image's extent, not at its origin."""
+        img = vtkImageData()
+        img.SetExtent(2, 4, 0, 0, 0, 0)
+        img.point_data = {"a": np.zeros(3)}
+        ds = img.point_data.to_xarray()
+        np.testing.assert_allclose(ds["x"].values, [2.0, 3.0, 4.0])
+
+    def test_cell_data(self):
+        """Cell arrays get one size less per axis, at the cell centers."""
+        ncells = self.img.GetNumberOfCells()
+        self.img.cell_data = {"c": np.arange(ncells, dtype=np.float64)}
+        ds = self.img.cell_data.to_xarray()
+        self.assertEqual(ds["c"].dims, ("z", "y", "x"))
+        self.assertEqual(ds["c"].shape, (4, 3, 2))
+        np.testing.assert_allclose(ds["x"].values, [1.25, 1.75])
+
+    def test_single_point_axis_left_out(self):
+        """A 2D image gives (y, x) and a scalar z coordinate."""
+        img = vtkImageData()
+        img.SetDimensions(3, 2, 1)
+        img.SetOrigin(0.0, 0.0, 7.0)
+        img.point_data = {"a": np.arange(6, dtype=np.float64)}
+        img.cell_data = {"c": np.arange(2, dtype=np.float64)}
+        ds = img.point_data.to_xarray()
+        self.assertEqual(ds["a"].dims, ("y", "x"))
+        self.assertEqual(ds["z"].item(), 7.0)
+        self.assertEqual(img.cell_data.to_xarray()["c"].dims, ("y", "x"))
 
     def test_vector_array(self):
-        """Multi-component array gets dimensions ('index', 'component')."""
+        """Multi-component arrays get a last 'component' dimension."""
         self.img.point_data = {"vel": np.random.rand(self.npts, 3)}
         ds = self.img.point_data.to_xarray()
-        self.assertEqual(ds["vel"].dims, ("index", "component"))
-        self.assertEqual(ds["vel"].shape, (self.npts, 3))
+        self.assertEqual(ds["vel"].dims, ("z", "y", "x", "component"))
+        self.assertEqual(ds["vel"].shape, (5, 4, 3, 3))
 
     def test_mixed_arrays(self):
         """Scalar and vector arrays in one Dataset."""
@@ -416,16 +458,88 @@ class TestToXarray(unittest.TestCase):
         self.assertEqual(set(ds.data_vars), {"temp", "vel"})
 
     def test_empty(self):
-        """Empty field data gives empty Dataset."""
+        """Empty field data gives a Dataset without variables."""
         ds = self.img.point_data.to_xarray()
         self.assertEqual(len(ds.data_vars), 0)
 
     def test_values_roundtrip(self):
-        """Values survive conversion."""
+        """Values survive conversion, in VTK's order."""
+        data = np.linspace(0, 1, self.npts)
+        self.img.point_data = {"temp": data}
+        ds = self.img.point_data.to_xarray()
+        np.testing.assert_allclose(ds["temp"].values.ravel(), data)
+
+    def test_name_collision(self):
+        """An array named like a dimension keeps its name; the dimension doesn't."""
         data = np.linspace(0, 1, self.npts)
         self.img.point_data = {"x": data}
         ds = self.img.point_data.to_xarray()
-        np.testing.assert_allclose(ds["x"].values, data)
+        self.assertEqual(ds["x"].dims, ("z", "y", "x_"))
+        np.testing.assert_allclose(ds["x"].values.ravel(), data)
+        np.testing.assert_allclose(ds["x_"].values, [1.0, 1.5, 2.0])
+        self.img.point_data.from_xarray(ds)
+        np.testing.assert_allclose(np.asarray(self.img.point_data["x"]), data)
+
+    def test_rectilinear(self):
+        """Rectilinear grids get their coordinate arrays."""
+        grid = vtkRectilinearGrid()
+        grid.SetDimensions(3, 2, 1)
+        grid.x_coordinates = np.array([0.0, 1.0, 3.0])
+        grid.y_coordinates = np.array([0.0, 10.0])
+        grid.z_coordinates = np.array([5.0])
+        grid.cell_data = {"c": np.arange(2, dtype=np.float64)}
+        ds = grid.cell_data.to_xarray()
+        self.assertEqual(ds["c"].dims, ("y", "x"))
+        np.testing.assert_allclose(ds["x"].values, [0.5, 2.0])
+        np.testing.assert_allclose(ds["y"].values, [5.0])
+        self.assertEqual(ds["z"].item(), 5.0)
+
+    def test_structured_grid(self):
+        """Structured grids get (j, i) and x, y, z over both."""
+        grid = vtkStructuredGrid()
+        grid.SetDimensions(3, 2, 1)
+        points = vtkPoints()
+        for j in range(2):
+            for i in range(3):
+                points.InsertNextPoint(i, j + 0.25 * i, 0.0)
+        grid.SetPoints(points)
+        grid.point_data = {"p": np.arange(6, dtype=np.float64)}
+        grid.cell_data = {"c": np.arange(2, dtype=np.float64)}
+        ds = grid.point_data.to_xarray()
+        self.assertEqual(ds["p"].dims, ("j", "i"))
+        self.assertEqual(ds["x"].dims, ("j", "i"))
+        np.testing.assert_allclose(ds["y"].values, [[0.0, 0.25, 0.5], [1.0, 1.25, 1.5]])
+        cells = grid.cell_data.to_xarray()
+        self.assertEqual(cells["c"].shape, (1, 2))
+        np.testing.assert_allclose(cells["x"].values, [[0.5, 1.5]])
+        np.testing.assert_allclose(cells["y"].values, [[0.625, 0.875]])
+
+    def test_direction_matrix(self):
+        """Image data with a direction matrix is gridded like a structured grid."""
+        img = vtkImageData()
+        img.SetDimensions(2, 3, 1)
+        img.SetSpacing(1.0, 2.0, 1.0)
+        img.SetDirectionMatrix(0, -1, 0, 1, 0, 0, 0, 0, 1)
+        img.point_data = {"a": np.arange(6, dtype=np.float64)}
+        ds = img.point_data.to_xarray()
+        self.assertEqual(ds["a"].dims, ("j", "i"))
+        expected = np.array([img.GetPoint(p) for p in range(6)]).reshape(3, 2, 3)
+        np.testing.assert_allclose(ds["x"].values, expected[..., 0])
+        np.testing.assert_allclose(ds["y"].values, expected[..., 1])
+
+    def test_unstructured_stays_flat(self):
+        """Data without a grid gets dimension ('index',)."""
+        poly = vtkPolyData()
+        points = vtkPoints()
+        points.SetNumberOfPoints(4)
+        poly.SetPoints(points)
+        poly.point_data = {
+            "a": np.arange(4, dtype=np.float64),
+            "v": np.ones((4, 3)),
+        }
+        ds = poly.point_data.to_xarray()
+        self.assertEqual(ds["a"].dims, ("index",))
+        self.assertEqual(ds["v"].dims, ("index", "component"))
 
 
 @unittest.skipUnless(HAS_XARRAY, "xarray is not installed")
@@ -474,6 +588,81 @@ class TestFromXarray(unittest.TestCase):
         ds = xr.Dataset({"mat": ("index", np.ones(ncells))})
         self.img.cell_data.from_xarray(ds)
         self.assertEqual(self.img.cell_data.keys(), ("mat",))
+
+    def test_grid_roundtrip(self):
+        """What to_xarray gives comes back in VTK's order, even transposed."""
+        temp = np.arange(self.npts, dtype=np.float64)
+        vel = np.arange(3 * self.npts, dtype=np.float64).reshape(self.npts, 3)
+        self.img.point_data = {"temp": temp, "vel": vel}
+        ds = self.img.point_data.to_xarray().transpose("component", "x", "z", "y")
+        self.img.point_data.from_xarray(ds)
+        np.testing.assert_array_equal(np.asarray(self.img.point_data["temp"]), temp)
+        np.testing.assert_array_equal(np.asarray(self.img.point_data["vel"]), vel)
+
+    def test_grid_size_mismatch(self):
+        """A variable on a grid of another size is refused."""
+        ds = xr.Dataset({"a": (("z", "y", "x"), np.zeros((5, 4, 2)))})
+        with self.assertRaises(ValueError):
+            self.img.point_data.from_xarray(ds)
+
+    def test_grid_selection_refused(self):
+        """What isel() leaves of the grid is refused, and nothing changes."""
+        self.img.point_data = {"a": np.arange(self.npts, dtype=np.float64)}
+        ds = self.img.point_data.to_xarray().isel(z=0)
+        with self.assertRaises(ValueError):
+            self.img.point_data.from_xarray(ds)
+        a = self.img.point_data["a"]
+        self.assertEqual((a.GetNumberOfTuples(), a.GetNumberOfComponents()), (self.npts, 1))
+        np.testing.assert_array_equal(np.asarray(a), np.arange(self.npts))
+
+    def test_tuple_count_mismatch(self):
+        """A variable without one tuple per point is refused, and nothing changes."""
+        self.img.point_data = {"old": np.zeros(self.npts)}
+        for values in (np.zeros(self.npts - 1), np.zeros((6, 2))):
+            ds = xr.Dataset({"a": (("index", "component")[: values.ndim], values)})
+            with self.subTest(shape=values.shape), self.assertRaises(ValueError):
+                self.img.point_data.from_xarray(ds)
+            self.assertEqual(self.img.point_data.keys(), ("old",))
+
+    def test_scalar_fills(self):
+        """A scalar variable fills the array."""
+        self.img.point_data.from_xarray(xr.Dataset({"t": 3.0}))
+        np.testing.assert_array_equal(np.asarray(self.img.point_data["t"]), np.full(self.npts, 3.0))
+
+    def test_extra_dimension_refused(self):
+        """A dimension other than 'component', such as time, is refused."""
+        img = vtkImageData()
+        img.SetDimensions(3, 2, 1)
+        t = np.arange(4)[:, None, None] * 10.0 + np.arange(6).reshape(2, 3)
+        cases = [
+            (img, (("time", "y", "x"), t)),
+            (img, (("y", "x", "time"), t.transpose(1, 2, 0))),
+            (self.img, (("index", "time"), np.zeros((self.npts, 5)))),
+            (self.img, (("index", "time", "component"), np.zeros((self.npts, 5, 3)))),
+        ]
+        for data, var in cases:
+            data.point_data = {"old": np.zeros(data.GetNumberOfPoints())}
+            ds = xr.Dataset({"temp": var})
+            with self.subTest(dims=var[0]):
+                with self.assertRaisesRegex(ValueError, "isel\\(time=0\\)"):
+                    data.point_data.from_xarray(ds)
+                self.assertEqual(data.point_data.keys(), ("old",))
+
+    def test_flat_tuple_dimension_name(self):
+        """The tuple dimension of a flat variable can have any name."""
+        ds = xr.Dataset({"v": (("node", "component"), np.ones((self.npts, 3)))})
+        self.img.point_data.from_xarray(ds)
+        self.assertEqual(self.img.point_data["v"].GetNumberOfComponents(), 3)
+
+    def test_suffixed_dimensions(self):
+        """Grid dimensions keep working after the array that suffixed them is dropped."""
+        p = np.arange(self.npts, dtype=np.float64) * 2
+        self.img.point_data = {"x": np.arange(self.npts, dtype=np.float64), "p": p}
+        ds = self.img.point_data.to_xarray()
+        self.assertEqual(ds["p"].dims, ("z", "y", "x_"))
+        self.img.point_data.from_xarray(ds.drop_vars("x"))
+        self.assertEqual(self.img.point_data.keys(), ("p",))
+        np.testing.assert_array_equal(np.asarray(self.img.point_data["p"]), p)
 
 
 if __name__ == "__main__":
