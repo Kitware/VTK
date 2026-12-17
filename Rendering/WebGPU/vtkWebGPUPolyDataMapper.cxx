@@ -4728,7 +4728,7 @@ bool vtkWebGPUPolyDataMapper::UsesIndexedTriangles(
     return false;
   }
   // The Slang shaders pull every vertex through the connectivity buffer.
-  if (vtkWebGPUSlangInternals::IsRequested(wgpuActor->GetShaderProperty()))
+  if (vtkWebGPUSlangInternals::IsRequested(vtkWebGPUSlangInternals::GetSlangProperty(wgpuActor)))
   {
     return false;
   }

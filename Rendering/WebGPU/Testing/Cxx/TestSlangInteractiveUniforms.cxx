@@ -7,13 +7,16 @@
 // however old they are.
 
 #include "vtkActor.h"
+#include "vtkCamera.h"
 #include "vtkNew.h"
 #include "vtkPlaneSource.h"
 #include "vtkPolyDataMapper.h"
+#include "vtkProperty.h"
 #include "vtkRenderWindow.h"
 #include "vtkRenderer.h"
 #include "vtkSlangShaderManager.h"
 #include "vtkTesting.h"
+#include "vtkTriangleFilter.h"
 #include "vtkUniforms.h"
 #include "vtkUnsignedCharArray.h"
 #include "vtkWebGPUPolyDataMapper.h"
@@ -63,6 +66,23 @@ std::string Text(const std::array<int, 3>& pixel)
 {
   return "(" + std::to_string(pixel[0]) + ", " + std::to_string(pixel[1]) + ", " +
     std::to_string(pixel[2]) + ")";
+}
+
+int CountMatchingPixels(vtkRenderWindow* window, int r, int g, int b)
+{
+  vtkNew<vtkUnsignedCharArray> pixels;
+  window->GetPixelData(0, 0, Size - 1, Size - 1, 1, pixels);
+  int matched = 0;
+  for (vtkIdType i = 0; i < pixels->GetNumberOfTuples(); ++i)
+  {
+    const std::array<int, 3> pixel = { static_cast<int>(pixels->GetComponent(i, 0)),
+      static_cast<int>(pixels->GetComponent(i, 1)), static_cast<int>(pixels->GetComponent(i, 2)) };
+    if (Is(pixel, r, g, b))
+    {
+      ++matched;
+    }
+  }
+  return matched;
 }
 }
 
@@ -158,6 +178,52 @@ int TestSlangInteractiveUniforms(int, char*[])
   if (!Is(Centre(window), 128, 0, 0) && !Is(Centre(window), 127, 0, 0))
   {
     return Fail("the actor's uniforms were not uploaded again: " + Text(Centre(window)));
+  }
+
+  // A homogeneous triangulated mesh with point normals on an actor with no Slang
+  // property of its own must disable indexed triangle drawing while the mapper's
+  // Slang property is set, and switch cleanly back and forth when cleared.
+  vtkNew<vtkPlaneSource> triPlane;
+  triPlane->SetResolution(4, 4);
+  vtkNew<vtkTriangleFilter> triangles;
+  triangles->SetInputConnection(triPlane->GetOutputPort());
+  vtkNew<vtkPolyDataMapper> triMapper;
+  triMapper->SetInputConnection(triangles->GetOutputPort());
+  auto* wgpuTriMapper = vtkWebGPUPolyDataMapper::SafeDownCast(triMapper);
+  wgpuTriMapper->SetSlangShaderProperty(older);
+  vtkNew<vtkActor> plainActor;
+  plainActor->SetMapper(triMapper);
+  plainActor->GetProperty()->SetColor(1.0, 1.0, 0.0);
+  plainActor->GetProperty()->SetAmbient(1.0);
+  plainActor->GetProperty()->SetDiffuse(0.0);
+  renderer->RemoveActor(actor);
+  renderer->AddActor(plainActor);
+  renderer->ResetCamera();
+  renderer->GetActiveCamera()->Zoom(1.5);
+
+  const int totalPixels = Size * Size;
+  window->Render();
+  int matched = CountMatchingPixels(window, 0, 0, 255);
+  if (matched != totalPixels)
+  {
+    return Fail("triangulated mesh with mapper Slang property covered " + std::to_string(matched) +
+      "/" + std::to_string(totalPixels) + " pixels");
+  }
+  wgpuTriMapper->SetSlangShaderProperty(nullptr);
+  window->Render();
+  matched = CountMatchingPixels(window, 255, 255, 0);
+  if (matched != totalPixels)
+  {
+    return Fail("triangulated mesh after clearing mapper Slang property covered " +
+      std::to_string(matched) + "/" + std::to_string(totalPixels) + " pixels");
+  }
+  wgpuTriMapper->SetSlangShaderProperty(older);
+  window->Render();
+  matched = CountMatchingPixels(window, 0, 0, 255);
+  if (matched != totalPixels)
+  {
+    return Fail("triangulated mesh after restoring mapper Slang property covered " +
+      std::to_string(matched) + "/" + std::to_string(totalPixels) + " pixels");
   }
   return EXIT_SUCCESS;
 }

@@ -10,6 +10,7 @@ import sys
 from vtkmodules.test import Testing
 from vtkmodules.util.vtkMapper import VTKPythonMapperBase
 from vtkmodules.vtkCommonCore import vtkFloatArray, vtkTypeUInt32Array, vtkUnsignedCharArray
+from vtkmodules.vtkFiltersCore import vtkTriangleFilter
 from vtkmodules.vtkFiltersSources import vtkPlaneSource
 from vtkmodules.vtkRenderingCore import vtkActor, vtkRenderer, vtkRenderWindow
 from vtkmodules.vtkRenderingSlang import vtkSlangShaderManager
@@ -83,6 +84,21 @@ def plane_with(rows):
     return data
 
 
+def triangulated_plane(row):
+    plane = vtkPlaneSource()
+    plane.SetResolution(4, 4)
+    tri = vtkTriangleFilter()
+    tri.SetInputConnection(plane.GetOutputPort())
+    tri.Update()
+    data = tri.GetOutput()
+    which = vtkTypeUInt32Array()
+    which.SetName("which")
+    for _ in range(data.GetNumberOfCells()):
+        which.InsertNextValue(row)
+    data.GetCellData().AddArray(which)
+    return data
+
+
 def pixel(window, x, y):
     pixels = vtkUnsignedCharArray()
     window.GetPixelData(x, y, x, y, 1, pixels, 0)
@@ -91,6 +107,18 @@ def pixel(window, x, y):
 
 def near(p, q):
     return all(abs(a - b) <= 1 for a, b in zip(p, q))
+
+
+def count_near(window, color):
+    pixels = vtkUnsignedCharArray()
+    window.GetPixelData(0, 0, SIZE - 1, SIZE - 1, 1, pixels, 0)
+    total = pixels.GetNumberOfTuples()
+    matched = sum(
+        1
+        for i in range(total)
+        if near(tuple(int(pixels.GetComponent(i, c)) for c in range(3)), color)
+    )
+    return matched, total
 
 
 window = vtkRenderWindow()
@@ -149,6 +177,33 @@ assert near(pixel(window, RIGHT, MIDDLE), (255, 0, 0)), pixel(window, RIGHT, MID
 
 # Outside a frame there is no current renderer or actor.
 assert mapper.GetCurrentRenderer() is None and mapper.GetCurrentActor() is None
+
+# A homogeneous triangulated mesh with point normals on an actor with no Slang
+# customization of its own must not use indexed triangle drawing while the
+# mapper's Slang property is active, and must switch cleanly to plain indexed
+# drawing and back when the mapper drops and restores its property.
+tri_mapper = CellBufferMapper()
+tri_mapper.SetInputData(triangulated_plane(1))
+tri_actor = vtkActor()
+tri_actor.SetMapper(tri_mapper)
+tri_actor.GetProperty().SetColor(1, 1, 0)
+tri_actor.GetProperty().SetAmbient(1)
+tri_actor.GetProperty().SetDiffuse(0)
+renderer.RemoveActor(actor)
+renderer.AddActor(tri_actor)
+window.Render()
+matched, total = count_near(window, (0, 255, 0))
+assert total == SIZE * SIZE and matched == total, f"triangulated Slang mesh covered {matched}/{total} pixels"
+tri_mapper.plain = True
+tri_mapper.Modified()
+window.Render()
+matched, total = count_near(window, (255, 255, 0))
+assert total == SIZE * SIZE and matched == total, f"triangulated plain WGSL mesh covered {matched}/{total} pixels"
+tri_mapper.plain = False
+tri_mapper.Modified()
+window.Render()
+matched, total = count_near(window, (0, 255, 0))
+assert total == SIZE * SIZE and matched == total, f"restored triangulated Slang mesh covered {matched}/{total} pixels"
 
 # A serializer writes the mapper as the plain WebGPU mapper it is.
 try:
