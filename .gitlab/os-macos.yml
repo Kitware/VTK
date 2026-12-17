@@ -44,7 +44,9 @@
     extends: .wheel_macos_arm64
 
     variables:
-        CMAKE_CONFIGURATION: wheel_macos314t_arm64_stdthread
+        # 314t does not support building with stdthread
+        # https://gitlab.kitware.com/vtk/vtk/-/work_items/20276
+        CMAKE_CONFIGURATION: wheel_macos314t_arm64
         PYTHON_VERSION_SUFFIX: "3.14t"
 
 .wheel_macos_abi3_arm64:
@@ -115,7 +117,9 @@
     extends: .wheel_macos_x86_64
 
     variables:
-        CMAKE_CONFIGURATION: wheel_macos314t_x86_64_stdthread
+        # 314t does not support building with stdthread
+        # https://gitlab.kitware.com/vtk/vtk/-/work_items/20276
+        CMAKE_CONFIGURATION: wheel_macos314t_x86_64
         PYTHON_VERSION_SUFFIX: "3.14t"
 
 .wheel_macos_abi3_x86_64:
