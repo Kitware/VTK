@@ -100,15 +100,17 @@ public:
   /**
    * Different ways to copy data. Shallow copy does reference count (i.e.,
    * assigns pointers and updates reference count); deep copy runs through
-   * entire data array assigning values. Note default behaviour of DeepCopy()
-   * does not preserve source data type.
+   * entire data array assigning values. DeepCopy() converts the values to
+   * the data type of this object; use DeepCopyWithoutTypeConversion() to
+   * keep the data type of the source.
    */
   virtual void DeepCopy(vtkPoints* ad);
   virtual void ShallowCopy(vtkPoints* ad);
   ///@}
 
   /**
-   * Create a deep copy while keeping the source data type.
+   * Deep copy the points of `da`, first setting the data type of this object
+   * to theirs, so that the values are copied without conversion.
    */
   void DeepCopyWithoutTypeConversion(vtkPoints* da);
 
