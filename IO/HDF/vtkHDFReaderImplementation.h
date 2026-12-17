@@ -77,6 +77,10 @@ public:
   template <typename T>
   bool GetAttribute(const char* attributeName, size_t numberOfElements, T* value);
   /**
+   * Read a string attribute from the current VTK group.
+   */
+  bool GetStringAttribute(const char* attributeName, std::string& value);
+  /**
    * Return true if the attribute exists in the specified group
    */
   bool HasAttribute(const char* groupName, const char* attributeName);

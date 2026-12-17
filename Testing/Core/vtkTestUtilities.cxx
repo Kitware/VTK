@@ -30,6 +30,7 @@
 #include "vtkHyperTreeGridNonOrientedGeometryCursor.h"
 #include "vtkIdList.h"
 #include "vtkImageData.h"
+#include "vtkInformation.h"
 #include "vtkLogger.h"
 #include "vtkMath.h"
 #include "vtkMatrix3x3.h"
@@ -1985,6 +1986,13 @@ struct TestDataObjectsImpl<vtkPartitionedDataSetCollection>
     }
     for (auto node : assembly1->GetChildNodes(0))
     {
+      if (std::string(assembly1->GetNodeName(node)) != assembly2->GetNodeName(node))
+      {
+        vtkLog(ERROR,
+          "vtkPartitionedDataSetCollection Assembly node names for node " << node
+                                                                          << " do not match.");
+        return false;
+      }
       if (assembly1->GetDataSetIndices(node) != assembly2->GetDataSetIndices(node))
       {
         vtkLog(ERROR,
@@ -2044,7 +2052,7 @@ struct TestDataObjectsImpl<vtkPartitionedDataSet>
 //============================================================================
 /**
  * Check each block from inputs.
- * For the structure itself, only the number of blocks is checked.
+ * Check the number of blocks and metadata names when both inputs provide them.
  */
 template <>
 struct TestDataObjectsImpl<vtkMultiBlockDataSet>
@@ -2066,6 +2074,17 @@ struct TestDataObjectsImpl<vtkMultiBlockDataSet>
 
     for (unsigned int index = 0; index < mb1->GetNumberOfBlocks(); index++)
     {
+      const char* name1 = mb1->HasMetaData(index)
+        ? mb1->GetMetaData(index)->Get(vtkCompositeDataSet::NAME())
+        : nullptr;
+      const char* name2 = mb2->HasMetaData(index)
+        ? mb2->GetMetaData(index)->Get(vtkCompositeDataSet::NAME())
+        : nullptr;
+      if (name1 && name2 && std::string(name1) != name2)
+      {
+        vtkLog(ERROR, "vtkMultiBlockDataSet block names at index " << index << " do not match.");
+        return false;
+      }
       vtkDataObject* mb1Block = mb1->GetBlock(index);
       vtkDataObject* mb2Block = mb2->GetBlock(index);
 

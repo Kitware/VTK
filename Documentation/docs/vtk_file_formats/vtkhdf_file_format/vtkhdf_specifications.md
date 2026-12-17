@@ -601,8 +601,13 @@ For temporal datasets, all blocks should have the same number of time steps and 
 
 Then, dataset tree hierarchy is defined in the `Assembly` group, which is also a direct child of the `VTKHDF` group.
 Sub-groups in the `Assembly` group define the dataset(s) they contain using a [HDF5 symbolic link](https://davis.lbl.gov/Manuals/HDF5-1.8.7/UG/09_Groups.html#HardAndSymbolicLinks)
-to the top-level datasets. The name of the link target in the assembly will be the actual name of the block when read.
+to the top-level datasets. For PDC, the target group name provides the dataset name.
+For MB, the assembly link name provides the block name.
 Any group can have multiple children that are either links to datasets, or nodes that define datasets deeper in the hierarchy.
+
+For PDC and MB, both top-level leaf blocks and `Assembly` groups may define a string `Name` attribute specifying
+the name used for their `vtkCompositeDataSet::NAME()` metadata, overriding the HDF5 group name if defined.
+
 
 ```{admonition} **Track Creation Order**
 :class: warning

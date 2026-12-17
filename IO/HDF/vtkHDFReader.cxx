@@ -1842,7 +1842,16 @@ int vtkHDFReader::Read(vtkInformation* outInfo, vtkPartitionedDataSetCollection*
 
     vtkDataObject* dataObject = nullptr;
     vtkPartitionedDataSet* pds = pdc->GetPartitionedDataSet(dsIndex);
-    pdc->GetMetaData(dsIndex)->Set(vtkCompositeDataSet::NAME(), datasetName);
+
+    // Optional "Name" attribute to support duplicate top-level block names
+    std::string originalName = datasetName;
+    if (this->Impl->HasAttribute(hdfPathName.c_str(), "Name") &&
+      !this->Impl->GetStringAttribute("Name", originalName))
+    {
+      vtkErrorMacro("Could not read 'Name' attribute for dataset " << hdfPathName);
+      return 0;
+    }
+    pdc->GetMetaData(dsIndex)->Set(vtkCompositeDataSet::NAME(), originalName);
 
     // Use partitions if already available
     int piece = outInfo->Get(vtkStreamingDemandDrivenPipeline::UPDATE_PIECE_NUMBER());
@@ -2011,7 +2020,19 @@ int vtkHDFReader::ReadRecursively(
     const std::string& nodeName = datasets.at(i);
     const std::string hdfPath = path + "/" + nodeName;
 
-    dataMB->GetMetaData(i)->Set(vtkCompositeDataSet::NAME(), nodeName);
+    if (!this->Impl->OpenGroupAsVTKGroup(hdfPath))
+    {
+      return 0;
+    }
+
+    std::string originalName = nodeName;
+    if (this->Impl->HasAttribute(hdfPath.c_str(), "Name") &&
+      !this->Impl->GetStringAttribute("Name", originalName))
+    {
+      vtkErrorMacro("Could not read 'Name' attribute for block " << hdfPath);
+      return 0;
+    }
+    dataMB->GetMetaData(i)->Set(vtkCompositeDataSet::NAME(), originalName);
     if (this->Impl->IsPathSoftLink(hdfPath))
     {
       if (!this->Impl->HasAttribute(hdfPath.c_str(), "Type"))
@@ -2064,7 +2085,10 @@ int vtkHDFReader::ReadRecursively(
         childGroup = newChildGroup;
         dataMB->SetBlock(i, childGroup);
       }
-      this->ReadRecursively(outInfo, childGroup, hdfPath);
+      if (!this->ReadRecursively(outInfo, childGroup, hdfPath))
+      {
+        return 0;
+      }
     }
   }
 

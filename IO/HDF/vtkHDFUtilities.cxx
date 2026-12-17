@@ -493,10 +493,9 @@ bool vtkHDFUtilities::GetStringAttribute(
   }
 
   hsize_t stringLength = H5Aget_storage_size(typeAttributeHID);
-  if (stringLength < 1 || stringLength > 32)
+  if (stringLength < 1)
   {
-    vtkErrorWithObjectMacro(nullptr,
-      "Wrong length of " << name << " attribute (expected between 1 and 32): " << stringLength);
+    vtkErrorWithObjectMacro(nullptr, "Empty storage for " << name << " attribute.");
     return false;
   }
 
@@ -515,7 +514,7 @@ bool vtkHDFUtilities::GetStringAttribute(
   }
   else if (H5Tis_variable_str(hdfType) == 0)
   {
-    std::array<char, 64> buffer;
+    std::vector<char> buffer(stringLength);
     if (H5Aread(typeAttributeHID, hdfType, buffer.data()) < 0)
     {
       vtkErrorWithObjectMacro(

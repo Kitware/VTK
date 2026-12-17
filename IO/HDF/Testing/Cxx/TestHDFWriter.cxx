@@ -5,8 +5,10 @@
 
 #include "vtkCellData.h"
 #include "vtkConeSource.h"
+#include "vtkCylinderSource.h"
 #include "vtkDataArray.h"
 #include "vtkDataArraySelection.h"
+#include "vtkDataAssembly.h"
 #include "vtkDataAssemblyUtilities.h"
 #include "vtkDoubleArray.h"
 #include "vtkFieldData.h"
@@ -759,18 +761,19 @@ bool TestPDCCompositeHTG(const std::string& tempDir)
   pdcGroup->SetOutputTypeToPartitionedDataSetCollection();
   pdcGroup->AddInputConnection(pdsGroup->GetOutputPort());
   pdcGroup->AddInputConnection(pdsGroup2->GetOutputPort());
+  pdcGroup->Update();
 
   vtkPartitionedDataSetCollection* pdc =
     vtkPartitionedDataSetCollection::SafeDownCast(pdcGroup->GetOutputDataObject(0));
 
   // Original PDC has no assembly set, but VTKHDF writer sets one by default, so we create one.
   vtkNew<vtkDataAssembly> hierarchy;
-  vtkDataAssemblyUtilities::GenerateHierarchy(pdc, hierarchy, nullptr);
-  pdc->SetDataAssembly(hierarchy);
+  vtkNew<vtkPartitionedDataSetCollection> pdcWithAssembly;
+  vtkDataAssemblyUtilities::GenerateHierarchy(pdc, hierarchy, pdcWithAssembly);
 
   // Write and read the vtkMultiBlockDataSet in a temp file, compare with base
   std::string tempPath = tempDir + "/HDFWriter_pdcHTG";
-  if (!TestWriteAndReadConfigurations(pdc, tempPath))
+  if (!TestWriteAndReadConfigurations(pdcWithAssembly, tempPath))
   {
     return false;
   }
@@ -909,6 +912,55 @@ bool TestWriteAfterReadComposite(const std::string& tempDir)
 }
 
 //----------------------------------------------------------------------------
+bool TestPDCDuplicateNames(const std::string& tempDir)
+{
+  vtkNew<vtkPartitionedDataSetCollection> input;
+  vtkNew<vtkDataAssembly> assembly;
+  assembly->SetRootNodeName("Root");
+  input->SetDataAssembly(assembly);
+
+  vtkNew<vtkSphereSource> sphere;
+  sphere->Update();
+  input->SetPartition(0, 0, sphere->GetOutput());
+  input->GetMetaData(0u)->Set(vtkCompositeDataSet::NAME(), "SharedName");
+  const int left = assembly->AddNode("SharedNode");
+  assembly->AddDataSetIndex(assembly->AddNode("SharedName", left), 0);
+
+  vtkNew<vtkCylinderSource> cyl;
+  cyl->Update();
+  input->SetPartition(1, 0, cyl->GetOutput());
+  input->GetMetaData(1u)->Set(vtkCompositeDataSet::NAME(), "SharedName");
+  const int right = assembly->AddNode("SharedNode");
+  assembly->AddDataSetIndex(assembly->AddNode("SharedName", right), 1);
+
+  return TestWriteAndReadConfigurations(input, tempDir + "/pdc_duplicate_names.vtkdf");
+}
+
+//----------------------------------------------------------------------------
+bool TestMBDuplicateNames(const std::string& tempDir)
+{
+  vtkNew<vtkMultiBlockDataSet> input;
+
+  vtkNew<vtkSphereSource> sphere;
+  sphere->Update();
+  vtkNew<vtkMultiBlockDataSet> left;
+  left->SetBlock(0, sphere->GetOutput());
+  left->GetMetaData(0u)->Set(vtkCompositeDataSet::NAME(), "SharedName");
+  input->SetBlock(0, left);
+  input->GetMetaData(0u)->Set(vtkCompositeDataSet::NAME(), "SharedNode");
+
+  vtkNew<vtkCylinderSource> cyl;
+  cyl->Update();
+  vtkNew<vtkMultiBlockDataSet> right;
+  right->SetBlock(0, cyl->GetOutput());
+  right->GetMetaData(0u)->Set(vtkCompositeDataSet::NAME(), "SharedName");
+  input->SetBlock(1, right);
+  input->GetMetaData(1u)->Set(vtkCompositeDataSet::NAME(), "SharedNode");
+
+  return TestWriteAndReadConfigurations(input, tempDir + "/mb_duplicate_names");
+}
+
+//----------------------------------------------------------------------------
 bool TestTable(const std::string& tempDir, const std::string& dataRoot)
 {
   const std::string baseName = "table.vtt";
@@ -1011,6 +1063,8 @@ int TestHDFWriter(int argc, char* argv[])
   testPasses &= TestPartitionedUnstructuredGrid(tempDir, dataRoot);
   testPasses &= TestPartitionedPolyData(tempDir, dataRoot);
   testPasses &= TestPartitionedDataSetCollection(tempDir, dataRoot);
+  testPasses &= TestPDCDuplicateNames(tempDir);
+  testPasses &= TestMBDuplicateNames(tempDir);
   testPasses &= TestMultiBlock(tempDir, dataRoot);
   testPasses &= TestMultiBlockIdenticalBlockNames(tempDir, dataRoot);
   testPasses &= TestFieldDataReadWrite(tempDir);
