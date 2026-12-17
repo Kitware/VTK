@@ -364,7 +364,8 @@ if (VTK_WRAP_SERIALIZATION)
     TestMapArrayValuesSerDes.cxx,NO_DATA,NO_VALID
     TestRendererSerDes.cxx,NO_DATA,NO_VALID
     TestSceneUpdateSerDes.cxx,NO_DATA,NO_VALID
-    TestTextureSerDes.cxx,NO_DATA,NO_VALID)
+    TestTextureSerDes.cxx,NO_DATA,NO_VALID
+    TestVolumePropertySerDes.cxx,NO_DATA,NO_VALID)
 endif ()
 
 vtk_test_cxx_executable(vtkRenderingCoreCxxTests tests)

@@ -217,7 +217,8 @@ if (VTK_WRAP_SERIALIZATION)
     vtkLODProp3DSerDesHelper.cxx
     vtkMapArrayValuesSerDesHelper.cxx
     vtkShaderPropertySerDesHelper.cxx
-    vtkTextureSerDesHelper.cxx)
+    vtkTextureSerDesHelper.cxx
+    vtkVolumePropertySerDesHelper.cxx)
 endif ()
 
 vtk_module_add_module(VTK::RenderingCore
