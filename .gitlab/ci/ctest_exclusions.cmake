@@ -898,8 +898,6 @@ if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "webgpu")
     "^VTK::RenderingCoreCxx-WebGPU-TestCompositePolyDataMapperBlockTextures$"
     "^VTK::RenderingCoreCxx-WebGPU-TestCompositePolyDataMapperCameraShiftScale$"
     "^VTK::RenderingCoreCxx-WebGPU-TestCompositePolyDataMapperCustomShader$"
-    "^VTK::RenderingCoreCxx-WebGPU-TestCompositePolyDataMapperSpheres$"
-    "^VTK::RenderingCoreCxx-WebGPU-TestCompositePolyDataMapperVertices$"
     "^VTK::RenderingCoreCxx-WebGPU-TestLabeledContourMapper$"
     "^VTK::RenderingCoreCxx-WebGPU-TestLabeledContourMapperNoLabels$"
     "^VTK::RenderingCoreCxx-WebGPU-TestLabeledContourMapperWithActorMatrix$"

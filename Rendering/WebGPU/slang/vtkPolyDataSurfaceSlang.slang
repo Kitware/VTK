@@ -876,7 +876,8 @@ struct VtkSurface : ISurfaceSource
     bool showsEdges()
     {
         uint flags = actor.render_options.flags;
-        return getRepresentation(flags) == VTK_SURFACE && getEdgeVisibility(flags);
+        return getRepresentation(flags) == VTK_SURFACE && getEdgeVisibility(flags) &&
+               actor.render_options.edge_opacity > 0.f;
     }
 
     // Edges drawn as tubes are shaded by the lights. Other edges keep their color whatever the
@@ -990,15 +991,20 @@ struct VtkSurface : ISurfaceSource
 #endif
 #ifdef VTK_COMPOSITE_PROPERTIES_BINDING
         CompositeDataProperties composite = composite_properties[0];
+        // The points that vertex visibility draws over a surface keep the vertex color. Points
+        // drawn as the representation, or vertex cells, take the block color.
+#ifdef VTK_POINTS_PIPELINE
+        bool useBlockColor = !getVertexVisibility(actor.render_options.flags);
+#else
+        bool useBlockColor = true;
+#endif
 #if defined(VTK_HAS_VERTEX_COLORS) || defined(VTK_POINT_COLOR_UVS_BINDING)
-        if (hasCompositeColorOverride(composite.flags)) {
+        useBlockColor = useBlockColor && hasCompositeColorOverride(composite.flags);
+#endif
+        if (useBlockColor) {
             ambientColor = composite.ambient;
             diffuseColor = composite.diffuse;
         }
-#elif !defined(VTK_POINTS_PIPELINE)
-        ambientColor = composite.ambient;
-        diffuseColor = composite.diffuse;
-#endif
 #endif
         f.ambientColor  = ambientColor;
         f.diffuseColor  = diffuseColor;
@@ -1068,15 +1074,33 @@ struct VtkSurface : ISurfaceSource
         }
 #endif
 
+        // Derivatives need uniform control flow, so take this one before branching on the edges.
+        float edgeD = edgeDistance();
+        float2 edgeGradient = float2(ddx(edgeD), -ddy(edgeD));
         if (showsEdges() && hasLitEdges()) {
-            float d               = edgeDistance();
+            float d               = edgeD;
             float half_line_width = edgeHalfWidth();
             float edge_weight     = edgeWeight(d);
             f.diffuseColor = lerp(f.diffuseColor, actor.color_options.edge_color, edge_weight);
             f.ambientColor = lerp(f.ambientColor, actor.color_options.edge_color, edge_weight);
-            // Extend 10% to hide jagged artifacts where the edge meets the surface.
-            if (d < 1.1f * half_line_width)
-                normalVC.z = 1.f - (d / half_line_width);
+            // Turn the normal around a tube that lies along the edge, as vtkOpenGLPolyDataMapper
+            // does: from the surface normal at the middle of the edge to the direction away from
+            // the edge at the side of the tube. Framebuffer y points down, view y up.
+            float coverage = clamp(half_line_width + 0.5f - d, 0.f, 1.f);
+            float3 away = cross(normalVC, cross(float3(edgeGradient, 0.f), normalVC));
+            // An edge without a width has no tube. The gradient is huge where a neighboring pixel
+            // found no edge, and says nothing about the direction then.
+            float awaySquared = dot(away, away);
+            if (half_line_width > 0.f && coverage > 0.f && awaySquared > 0.f &&
+                awaySquared < 1e30f) {
+                float3 tubeNormal = normalize(away);
+                float r = d / half_line_width;
+                // Part of a real tube hides itself as the surface turns away from the eye.
+                float a = tubeNormal.z;
+                r = 0.5f * r + 0.5f * (r + a) / (1.f + abs(a));
+                float lenZ = sqrt(clamp(1.f - r * r, 0.f, 1.f));
+                normalVC = lerp(normalVC, normalize(r * tubeNormal + lenZ * normalVC), coverage);
+            }
         }
 #endif
         f.normalVC = normalVC;
