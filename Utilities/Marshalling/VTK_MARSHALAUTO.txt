@@ -900,6 +900,7 @@ Rendering/UI/vtkXlibHardwareWindow.h
 Rendering/UI/vtkXRenderWindowInteractor.h
 Rendering/Volume/vtkFixedPointVolumeRayCastMapper.h
 Rendering/Volume/vtkGPUVolumeRayCastMapper.h
+Rendering/Volume/vtkOpacityTransferFunctionInitializer.h
 Rendering/Volume/vtkProjectedTetrahedraMapper.h
 Rendering/Volume/vtkUnstructuredGridVolumeMapper.h
 Rendering/Volume/vtkVolumeMapper.h

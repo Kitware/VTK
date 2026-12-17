@@ -13,6 +13,7 @@ set(classes
   vtkFixedPointVolumeRayCastMIPHelper
   vtkGPUVolumeRayCastMapper
   vtkMultiVolume
+  vtkOpacityTransferFunctionInitializer
   vtkOSPRayVolumeInterface
   vtkAnariVolumeInterface
   vtkProjectedTetrahedraMapper

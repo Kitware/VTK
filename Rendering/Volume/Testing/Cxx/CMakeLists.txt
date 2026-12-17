@@ -101,6 +101,7 @@ set (VolumeOpenGLOnlyCxxTests
   TestGPURayCastLargeColorTransferFunction.cxx
   TestMinIntensityRendering.cxx
   TestMultiBlockUnstructuredGridVolumeMapper.cxx
+  TestOpacityTransferFunctionInitializer.cxx,NO_VALID
   TestProjectedTetrahedra.cxx
   TestProjectedTetrahedraOffscreen.cxx
   TestProjectedTetrahedraTransform.cxx

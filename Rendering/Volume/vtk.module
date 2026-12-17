@@ -34,6 +34,7 @@ TEST_DEPENDS
   VTK::FiltersGeometry
   VTK::FiltersModeling
   VTK::FiltersSources
+  VTK::FiltersStatistics
   VTK::IOExodus
   VTK::IOImage
   VTK::IOLegacy
