@@ -195,7 +195,9 @@ int vtkParticlePathFilter::Execute(
     // Sends are blocking, so we exchange with one rank at a time, in increasing rank order, the
     // lower rank of each pair sending first. Every rank then goes through the pairs in the same
     // order, so the exchange cannot deadlock. We never send to ourselves: we never ask ourselves
-    // for points, and some MPI implementations abort on a blocking send to oneself.
+    // for points, and some MPI implementations abort on a blocking send to oneself. Each pair
+    // first exchanges its numbers of points, and a polydata is only sent when it has points.
+    vtkPointData* localPD = this->Points->GetPointData();
     for (rank = 0; rank < this->Controller->GetNumberOfProcesses(); ++rank)
     {
       if (rank == myRank)
@@ -205,28 +207,51 @@ int vtkParticlePathFilter::Execute(
 
       // Receiving the polydata containing the paths we requested.
       vtkNew<vtkPolyData> ps;
+      vtkIdType sendNPoints = sent[rank]->GetNumberOfPoints();
+      vtkIdType recvNPoints = 0;
       if (myRank < rank)
       {
-        this->Controller->Send(sent[rank], rank, TAG);
-        this->Controller->Receive(ps, rank, TAG);
+        this->Controller->Send(&sendNPoints, 1, rank, TAG);
+        this->Controller->Receive(&recvNPoints, 1, rank, TAG);
+        if (sendNPoints)
+        {
+          this->Controller->Send(sent[rank], rank, TAG);
+        }
+        if (recvNPoints)
+        {
+          this->Controller->Receive(ps, rank, TAG);
+        }
       }
       else
       {
-        this->Controller->Receive(ps, rank, TAG);
-        this->Controller->Send(sent[rank], rank, TAG);
+        this->Controller->Receive(&recvNPoints, 1, rank, TAG);
+        this->Controller->Send(&sendNPoints, 1, rank, TAG);
+        if (recvNPoints)
+        {
+          this->Controller->Receive(ps, rank, TAG);
+        }
+        if (sendNPoints)
+        {
+          this->Controller->Send(sent[rank], rank, TAG);
+        }
       }
       sent[rank] = nullptr;
 
-      if (!ps->GetNumberOfPoints())
+      if (!recvNPoints)
       {
         continue;
       }
 
-      auto particleIdArray =
-        vtkArrayDownCast<vtkIntArray>(ps->GetPointData()->GetAbstractArray("ParticleId"));
-
       // We use particleIdArray to map the received paths to the paths we hold locally.
-      const vtkIdType recvNPoints = ps->GetNumberOfPoints();
+      vtkPointData* recvPD = ps->GetPointData();
+      auto particleIdArray = vtkArrayDownCast<vtkIntArray>(recvPD->GetAbstractArray("ParticleId"));
+      if (!particleIdArray || ps->GetNumberOfPoints() != recvNPoints)
+      {
+        vtkErrorMacro("Rank " << rank << " sent path points without a ParticleId array, or not "
+                              << recvNPoints << " of them.");
+        continue;
+      }
+
       vtkNew<vtkIdList> srcIds, dstIds;
       srcIds->SetNumberOfIds(recvNPoints);
       dstIds->SetNumberOfIds(recvNPoints);
@@ -248,12 +273,22 @@ int vtkParticlePathFilter::Execute(
         dstIds->SetId(pointId, id);
       }
 
-      if (!this->Points->GetPointData()->GetNumberOfTuples())
+      // Each point goes to the slot its path refers to. The arrays are matched by name:
+      // CopyData would match them by position, and they do not come back in our order (the
+      // serialization puts the attribute arrays first).
+      for (int i = 0; i < localPD->GetNumberOfArrays(); ++i)
       {
-        this->Points->GetPointData()->CopyAllocate(ps->GetPointData(), recvNPoints);
+        vtkAbstractArray* localArray = localPD->GetAbstractArray(i);
+        vtkAbstractArray* recvArray = recvPD->GetAbstractArray(localArray->GetName());
+        if (!recvArray || recvArray->GetNumberOfComponents() != localArray->GetNumberOfComponents())
+        {
+          const char* name = localArray->GetName();
+          vtkErrorMacro("Rank " << rank << " sent path points without a matching "
+                                << (name ? name : "unnamed") << " array.");
+          continue;
+        }
+        localArray->InsertTuples(dstIds, srcIds, recvArray);
       }
-      // Each point goes to the slot its path refers to.
-      this->Points->GetPointData()->CopyData(ps->GetPointData(), srcIds, dstIds);
       this->Points->GetPoints()->InsertPoints(dstIds, srcIds, ps->GetPoints());
     }
   }
