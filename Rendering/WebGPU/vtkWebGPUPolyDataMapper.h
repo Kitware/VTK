@@ -155,6 +155,22 @@ public:
   void RemoveAllVertexAttributeMappings() override;
 
   /**
+   * Choose how point coordinates are shifted before they are converted to 32-bit floats. The
+   * WebGPU mapper only shifts, it does not scale:
+   * - DISABLE_SHIFT_SCALE and MANUAL_SHIFT_SCALE never shift.
+   * - AUTO_SHIFT_SCALE (the default) shifts by the center of the points' bounds, when they are far
+   *   from the origin relative to their size.
+   * - ALWAYS_AUTO_SHIFT_SCALE and AUTO_SHIFT always shift by the center of the points' bounds.
+   * - FOCAL_POINT_SHIFT_SCALE and NEAR_PLANE_SHIFT_SCALE shift by the point that the camera
+   *   suggests, see vtkCamera::GetFocalPointShift() and vtkCamera::GetNearPlaneShift().
+   *
+   * The shift keeps the points' distances from each other. The view matrix is still converted to
+   * 32-bit floats on its own, so when the camera is far from the world's origin, it moves in steps
+   * of the precision that a float has there.
+   */
+  void SetVBOShiftScaleMethod(int method) override;
+
+  /**
    * allows a mapper to update a selections color buffers
    * Called from a prop which in turn is called from the selector
    */
@@ -367,6 +383,30 @@ protected:
    * Timestamp the buffers whose `Touched` flag is true.
    */
   virtual void EndUpdateMeshGeometryBuffers();
+
+  ///@{
+  /**
+   * Point coordinates are converted to 32-bit floats for the GPU, which cannot tell apart points
+   * that are close together far from the origin. Before the conversion, the mapper subtracts
+   * `CoordinateShift` from every point, in double precision, and the actor adds it back to its
+   * model to world matrix, also in double precision, before that matrix is converted to float.
+   *
+   * `UpdateCoordinateShift()` chooses the shift from the `VBOShiftScaleMethod`: the camera's focal
+   * point or near plane, the center of the bounds that `GetCoordinateShiftBounds()` returns, or
+   * zero. It returns whether the shift changed, and passes it to the actor. A subclass whose
+   * positions do not go through the actor's model to world matrix alone returns false from
+   * `GetCoordinateShiftBounds()`, to never shift.
+   *
+   * The camera methods compute a shift from an actor and a camera, but a mapper has one copy of
+   * the points. When several actors or renderers share a mapper, the first one to synchronize in a
+   * frame of the render window chooses the shift, and the others use it too.
+   */
+  virtual bool GetCoordinateShiftBounds(double bounds[6]);
+  bool UpdateCoordinateShift(vtkRenderer* renderer, vtkActor* actor);
+  double CoordinateShift[3] = { 0.0, 0.0, 0.0 };
+  // When a camera method last chose the shift.
+  vtkTimeStamp CameraShiftTime;
+  ///@}
 
   /**
    * Ensures that the input data is valid and ready for processing.

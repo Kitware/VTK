@@ -80,6 +80,8 @@ public:
   vtkTypeMacro(vtkWebGPUGlyph3DMapperHelper, vtkWebGPUPolyDataMapper);
   // Boundary projection currently uses actor transforms, not glyph-instance transforms.
   std::vector<vtkPolyData*> GetBoundaryEdgeInputs() override { return {}; }
+  // Each glyph's matrix places the glyph source points: shifting them would move the glyphs.
+  bool GetCoordinateShiftBounds(double[6]) override { return false; }
   void PrintSelf(ostream& os, vtkIndent indent) override
   {
     this->Superclass::PrintSelf(os, indent);

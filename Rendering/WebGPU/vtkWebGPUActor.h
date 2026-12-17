@@ -106,6 +106,12 @@ private:
 
   bool UpdateKeyMatrices();
 
+  /**
+   * Set what the mapper subtracted from the point coordinates before converting them to float.
+   * The model to world matrix adds it back, in double precision.
+   */
+  void SetCoordinateShift(const double shift[3]);
+
   const void* GetCachedActorInformation();
   static std::size_t GetCacheSizeBytes();
 

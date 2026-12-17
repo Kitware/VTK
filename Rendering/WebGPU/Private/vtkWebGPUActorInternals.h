@@ -227,7 +227,10 @@ public:
   MapperBooleanCache MapperHasTranslucentPolygonalGeometry;
   vtkTimeStamp MapperSwappedTime;
 
+  // Model to world matrix, including the mapper's coordinate shift.
   vtkNew<vtkMatrix4x4> MCWCMatrix;
+  // What the mapper subtracted from the point coordinates it uploaded.
+  double CoordinateShift[3] = { 0.0, 0.0, 0.0 };
   vtkNew<vtkMatrix3x3> NormalMatrix;
   vtkNew<vtkTransform> NormalTransform;
 
