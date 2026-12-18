@@ -4,6 +4,7 @@ vtk_add_test_python(
   TestDeepFramebufferConfiguration.py,NO_DATA,NO_VALID
   TestHardwareSelectorBeforeFirstRender.py,NO_DATA,NO_VALID
   TestCameraPoseRender.py,NO_DATA,NO_VALID
+  TestHiddenWindow.py,NO_DATA,NO_VALID
   TestComputePipeline.py,NO_VALID
   TestReadPixels.py,NO_DATA,NO_VALID
   TestTranslucentFirstFrame.py,NO_DATA,NO_VALID
