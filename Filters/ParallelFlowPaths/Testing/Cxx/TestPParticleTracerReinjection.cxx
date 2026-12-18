@@ -7,6 +7,10 @@
 // between the ranks along x, and the older particles cross into the next rank while younger
 // particles from the same seeds are still behind. With 3 ranks, the middle rank also receives paths
 // after sending some away.
+//
+// The flow also carries an X array, the x coordinate, added before the velocity. Serializing a
+// polydata puts the attribute arrays first, so the paths sent between ranks get their arrays in
+// another order, and X must still match the path points.
 
 #include "vtkCellArray.h"
 #include "vtkCommunicator.h"
@@ -44,7 +48,8 @@ constexpr int NumberOfSeeds = 3;
 // Particles are injected at steps 0, 4, 8 and 12, and none leaves the domain.
 constexpr int NumberOfParticles = NumberOfSeeds * 4;
 
-// A velocity of (1, 0, 0) on [0, 16] x [0, 4], at time steps 0 to NumberOfSteps - 1.
+// A velocity of (1, 0, 0) on [0, 16] x [0, 4], at time steps 0 to NumberOfSteps - 1, and X, the
+// x coordinate.
 class UniformFlowSource : public vtkImageAlgorithm
 {
 public:
@@ -82,10 +87,17 @@ protected:
     velocity->SetName("Velocity");
     velocity->SetNumberOfComponents(3);
     velocity->SetNumberOfTuples(output->GetNumberOfPoints());
+    vtkNew<vtkDoubleArray> x;
+    x->SetName("X");
+    x->SetNumberOfTuples(output->GetNumberOfPoints());
     for (vtkIdType i = 0; i < output->GetNumberOfPoints(); ++i)
     {
       velocity->SetTuple3(i, 1.0, 0.0, 0.0);
+      double point[3];
+      output->GetPoint(i, point);
+      x->SetValue(i, point[0]);
     }
+    output->GetPointData()->AddArray(x);
     output->GetPointData()->SetVectors(velocity);
     return 1;
   }
@@ -157,7 +169,8 @@ bool CheckTracer(vtkPolyData* output, vtkMultiProcessController* controller, con
 }
 
 // Every path belongs to one particle, has one point per time step since its injection, and
-// advances one unit per step. Together, the ranks hold one path per particle.
+// advances one unit per step. Together, the ranks hold one path per particle. X, interpolated from
+// a linear field, is the x coordinate of every point.
 bool CheckPaths(vtkPolyData* output, vtkMultiProcessController* controller)
 {
   bool ok = true;
@@ -177,10 +190,22 @@ bool CheckPaths(vtkPolyData* output, vtkMultiProcessController* controller)
   }
   vtkDataArray* ids = output->GetPointData()->GetArray("ParticleId");
   vtkDataArray* steps = output->GetPointData()->GetArray("InjectionStepId");
-  if (!ids || !steps)
+  vtkDataArray* x = output->GetPointData()->GetArray("X");
+  if (!ids || !steps || !x || x->GetNumberOfComponents() != 1)
   {
-    vtkLog(ERROR, "Paths without ParticleId or InjectionStepId");
+    vtkLog(ERROR, "Paths without ParticleId, InjectionStepId or a one-component X");
     return false;
+  }
+  for (vtkIdType i = 0; i < output->GetNumberOfPoints(); ++i)
+  {
+    double point[3];
+    output->GetPoint(i, point);
+    if (std::abs(x->GetTuple1(i) - point[0]) > 1e-6)
+    {
+      vtkLog(ERROR, "Point " << i << " at x = " << point[0] << " has X = " << x->GetTuple1(i));
+      ok = false;
+      break;
+    }
   }
   vtkNew<vtkIdList> path;
   for (vtkIdType cell = 0; cell < output->GetNumberOfLines(); ++cell)
