@@ -778,8 +778,10 @@ void vtkOpenGLLowMemoryBatchedPolyDataMapper::SetShaderValues(GLBatchElement* gl
     }
   }
 
-  // override the opacity and color
-  this->ShaderProgram->SetUniformf("intensity_opacity_override", batchElement.Opacity);
+  // Override the opacity and color. The block opacity stands in for the property opacity, so the
+  // shader still multiplies it by any scalar or texture alpha and keeps the backface property
+  // opacity for back faces, as vtkOpenGLBatchedPolyDataMapper does.
+  this->ShaderProgram->SetUniformf("intensity_opacity", batchElement.Opacity);
 
   if (useNanColor)
   {
@@ -798,7 +800,7 @@ void vtkOpenGLLowMemoryBatchedPolyDataMapper::SetShaderValues(GLBatchElement* gl
     //     static_cast<float>(sColor[2]) };
     //   this->ShaderProgram->SetUniform3f("color_ambient", selectionColor);
     //   this->ShaderProgram->SetUniform3f("color_diffuse", selectionColor);
-    //   this->ShaderProgram->SetUniformf("intensity_opacity_override",
+    //   this->ShaderProgram->SetUniformf("intensity_opacity",
     //   batchElement.SelectionOpacity);
     // }
     // else
@@ -996,15 +998,16 @@ void vtkOpenGLLowMemoryBatchedPolyDataMapper::ReplaceShaderColor(
   {
     vtkShaderProgram::Substitute(fsSource, "//VTK::Color::Dec",
       "uniform bool overridesColor;\n"
-      "uniform float intensity_opacity_override;\n"
       "uniform vec3 color_ambient_override;\n"
       "uniform vec3 color_diffuse_override;"
       "//VTK::Color::Dec",
       false);
 
+    // Vertices are drawn with the property's vertex color, so they ignore the scalar and texture
+    // alpha that the surface multiplies into its opacity.
     vtkShaderProgram::Substitute(fsSource, "//VTK::Color::Impl",
       "//VTK::Color::Impl\n"
-      "  opacity = intensity_opacity_override;\n"
+      "  if (vertex_pass == 1) { opacity = intensity_opacity; }\n"
       "  if (overridesColor && vertex_pass == 0) {\n"
       "    ambientColor = color_ambient_override * intensity_ambient;\n"
       "    diffuseColor = color_diffuse_override * intensity_diffuse; }\n",
