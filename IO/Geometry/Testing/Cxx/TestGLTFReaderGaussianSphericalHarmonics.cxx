@@ -34,9 +34,9 @@
 
 namespace
 {
-// Read one splat: POSITION (0, 0, 0), COLOR_0 (1, 0.5, 0, 1), and SH_DEGREE_0_COEF_0 filled with
-// zeros, using the given accessor type and count.
-vtkSmartPointer<vtkPolyData> ReadSplat(const std::string& shType, int shCount)
+// Read one splat: POSITION (0, 0, 0), optionally COLOR_0 (1, 0.5, 0, 1), and SH_DEGREE_0_COEF_0
+// filled with zeros, using the given accessor type and count.
+vtkSmartPointer<vtkPolyData> ReadSplat(const std::string& shType, int shCount, bool withColor)
 {
   const std::string gltf = R"({
     "asset": { "version": "2.0" },
@@ -46,8 +46,9 @@ vtkSmartPointer<vtkPolyData> ReadSplat(const std::string& shType, int shCount)
     "nodes": [{ "mesh": 0 }],
     "meshes": [{ "primitives": [{
       "mode": 0,
-      "attributes": {
-        "POSITION": 0, "COLOR_0": 1, "KHR_gaussian_splatting:SH_DEGREE_0_COEF_0": 2 },
+      "attributes": { "POSITION": 0, )" +
+    std::string(withColor ? R"("COLOR_0": 1, )" : "") +
+    R"("KHR_gaussian_splatting:SH_DEGREE_0_COEF_0": 2 },
       "extensions": { "KHR_gaussian_splatting": {
         "kernel": "ellipse", "colorSpace": "srgb_rec709_display" } }
     }] }],
@@ -88,7 +89,7 @@ vtkSmartPointer<vtkPolyData> ReadSplat(const std::string& shType, int shCount)
 // Check that COLOR_0 is kept when the SH-derived colors become the active scalars.
 int TestFallbackColor()
 {
-  auto data = ReadSplat("VEC3", 1);
+  auto data = ReadSplat("VEC3", 1, /*withColor=*/true);
   CHECK(data && data->GetNumberOfPoints() == 1);
   auto* scalars = data->GetPointData()->GetScalars();
   CHECK(scalars && scalars->GetName() && std::string(scalars->GetName()) == "color");
@@ -103,21 +104,26 @@ int TestFallbackColor()
 }
 
 // Check that no colors are derived from SH_DEGREE_0_COEF_0 unless it has three components and one
-// tuple per point. Wider types used to overflow a three-component buffer.
+// tuple per point. Wider types used to overflow a three-component buffer. Without COLOR_0, the SH
+// array is the first point data array, so its tuple count must be compared with the point count.
 int TestMalformedBaseColor()
 {
   const std::pair<const char*, int> shapes[] = { { "SCALAR", 1 }, { "VEC4", 1 }, { "MAT4", 1 },
     { "VEC3", 2 } };
-  for (const auto& [type, count] : shapes)
+  for (bool withColor : { true, false })
   {
-    std::cout << "SH_DEGREE_0_COEF_0: " << type << ", count " << count << std::endl;
-    auto data = ReadSplat(type, count);
-    CHECK(data && data->GetNumberOfPoints() == 1);
-    CHECK(data->GetPointData()->GetArray("KHR_gaussian_splatting:SH_DEGREE_0_COEF_0"));
-    CHECK(!data->GetPointData()->GetArray("color"));
-    // The file's COLOR_0 remains the active scalars.
-    auto* scalars = data->GetPointData()->GetScalars();
-    CHECK(scalars && scalars->GetNumberOfComponents() == 4);
+    for (const auto& [type, count] : shapes)
+    {
+      std::cout << "SH_DEGREE_0_COEF_0: " << type << ", count " << count
+                << ", COLOR_0: " << withColor << std::endl;
+      auto data = ReadSplat(type, count, withColor);
+      CHECK(data && data->GetNumberOfPoints() == 1);
+      CHECK(data->GetPointData()->GetArray("KHR_gaussian_splatting:SH_DEGREE_0_COEF_0"));
+      CHECK(!data->GetPointData()->GetArray("color"));
+      // The file's COLOR_0, if any, remains the active scalars.
+      auto* scalars = data->GetPointData()->GetScalars();
+      CHECK(withColor ? scalars && scalars->GetNumberOfComponents() == 4 : !scalars);
+    }
   }
   return EXIT_SUCCESS;
 }

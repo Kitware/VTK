@@ -62,8 +62,11 @@ VTK_ABI_NAMESPACE_BEGIN
 namespace
 {
 //------------------------------------------------------------------------------
-void PrepareGaussianSplattingArrays(vtkPointData* pointData)
+void PrepareGaussianSplattingArrays(vtkPolyData* geometry)
 {
+  vtkPointData* pointData = geometry->GetPointData();
+  const vtkIdType numberOfPoints = geometry->GetNumberOfPoints();
+
   // Match VTK quaternion order
   vtkDataArray* rotation = pointData->GetArray("KHR_gaussian_splatting:ROTATION");
   if (rotation)
@@ -83,8 +86,7 @@ void PrepareGaussianSplattingArrays(vtkPointData* pointData)
   // Create base colors from the degree-zero spherical harmonic coefficient.
   vtkFloatArray* sh0 =
     vtkFloatArray::SafeDownCast(pointData->GetArray("KHR_gaussian_splatting:SH_DEGREE_0_COEF_0"));
-  if (sh0 && sh0->GetNumberOfComponents() == 3 &&
-    sh0->GetNumberOfTuples() == pointData->GetNumberOfTuples())
+  if (sh0 && sh0->GetNumberOfComponents() == 3 && sh0->GetNumberOfTuples() == numberOfPoints)
   {
     vtkNew<vtkUnsignedCharArray> colorArray;
     colorArray->SetName("color");
@@ -132,7 +134,7 @@ void PrepareGaussianSplattingArrays(vtkPointData* pointData)
         "_COEF_" + vtk::to_string(coefficient);
       auto* array = pointData->GetArray(name.c_str());
       if (!array || array->GetNumberOfComponents() != 3 ||
-        array->GetNumberOfTuples() != pointData->GetNumberOfTuples())
+        array->GetNumberOfTuples() != numberOfPoints)
       {
         // Higher degrees require every coefficient in the preceding degrees.
         return;
@@ -143,7 +145,7 @@ void PrepareGaussianSplattingArrays(vtkPointData* pointData)
     vtkNew<vtkUnsignedCharArray> encoded;
     encoded->SetName(names[degree - 1]);
     encoded->SetNumberOfComponents(3 * count);
-    encoded->SetNumberOfTuples(pointData->GetNumberOfTuples());
+    encoded->SetNumberOfTuples(numberOfPoints);
     for (vtkIdType point = 0; point < encoded->GetNumberOfTuples(); ++point)
     {
       for (int coefficient = 0; coefficient < count; ++coefficient)
@@ -1384,7 +1386,7 @@ bool vtkGLTFDocumentLoader::BuildPolyDataFromPrimitive(Primitive& primitive)
 
   if (!primitive.ExtensionMetaData.KHRGaussianSplattingMetaData.Kernel.empty())
   {
-    PrepareGaussianSplattingArrays(pointData);
+    PrepareGaussianSplattingArrays(primitive.Geometry);
   }
 
   // Add morph targets
