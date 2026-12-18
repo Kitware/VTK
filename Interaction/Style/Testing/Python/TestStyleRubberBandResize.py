@@ -4,7 +4,8 @@
 when the button goes down and write them back as it moves and when it comes up. A
 window resized in between (an application lowering its resolution while the user
 drags, as a remote view does) must not have pixels written past the saved ones: the
-band is then not drawn, and the release renders instead."""
+band is then not drawn, and the release renders instead. A window of the same number of
+pixels in another shape counts as resized too: its rows have another length."""
 
 from vtkmodules.vtkFiltersSources import vtkSphereSource
 from vtkmodules.vtkInteractionStyle import (vtkInteractorStyleDrawPolygon,
@@ -54,3 +55,7 @@ for style_class in (vtkInteractorStyleRubberBand2D, vtkInteractorStyleRubberBand
     drag(style_class, [(100, 80), (300, 240), (300, 240)])     # grown while dragging
     drag(style_class, [(100, 80), (100, 80), (400, 320)])      # grown before the release
     drag(style_class, [(300, 240), (100, 80), (100, 80)])      # shrunk
+    drag(style_class, [(240, 300), (300, 240), (300, 240)])    # same pixels, other shape
+    # Points of the polygon recorded near the top of a tall window, then drawn into a
+    # wide one of the same number of pixels.
+    drag(style_class, [(150, 400), (150, 400), (400, 150)])

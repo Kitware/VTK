@@ -136,6 +136,10 @@ void vtkInteractorStyleDrawPolygon::OnLeftButtonDown()
   this->PixelArray->SetNumberOfTuples(size[0] * size[1]);
 
   renWin->GetPixelData(0, 0, size[0] - 1, size[1] - 1, 1, this->PixelArray);
+
+  this->PixelArraySize[0] = size[0];
+
+  this->PixelArraySize[1] = size[1];
   this->Internal->Clear();
   this->Internal->AddPoint(this->StartPosition[0], this->StartPosition[1]);
   this->InvokeEvent(vtkCommand::StartInteractionEvent);
@@ -155,7 +159,7 @@ void vtkInteractorStyleDrawPolygon::OnLeftButtonUp()
     // The pixels were saved at the window's size when the button went down; a
     // window resized since (an application lowering its resolution while the
     // user drags) would be written past their end.
-    if (this->PixelArray->GetNumberOfTuples() == static_cast<vtkIdType>(size[0]) * size[1])
+    if (size[0] == this->PixelArraySize[0] && size[1] == this->PixelArraySize[1])
     {
       unsigned char* pixels = this->PixelArray->GetPointer(0);
       this->Interactor->GetRenderWindow()->SetPixelData(0, 0, size[0] - 1, size[1] - 1, pixels, 0);
@@ -176,8 +180,7 @@ void vtkInteractorStyleDrawPolygon::OnLeftButtonUp()
 void vtkInteractorStyleDrawPolygon::DrawPolygon()
 {
   const int* windowSize = this->Interactor->GetRenderWindow()->GetSize();
-  if (this->PixelArray->GetNumberOfTuples() !=
-    static_cast<vtkIdType>(windowSize[0]) * windowSize[1])
+  if (windowSize[0] != this->PixelArraySize[0] || windowSize[1] != this->PixelArraySize[1])
   {
     return; // saved at another size (the window resized since): not drawn
   }

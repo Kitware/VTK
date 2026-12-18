@@ -100,6 +100,8 @@ protected:
   bool CenterAtStartPosition;
   bool UseDollyForPerspectiveProjection;
   vtkUnsignedCharArray* PixelArray;
+  // The window size that PixelArray was saved at.
+  int PixelArraySize[2] = { 0, 0 };
 
 private:
   vtkInteractorStyleRubberBandZoom(const vtkInteractorStyleRubberBandZoom&) = delete;

@@ -110,6 +110,8 @@ protected:
 
   // The pixel array for the rubber band
   vtkUnsignedCharArray* PixelArray;
+  // The window size that PixelArray was saved at.
+  int PixelArraySize[2] = { 0, 0 };
 
   // Whether to render when the mouse moves
   bool RenderOnMouseMove;
