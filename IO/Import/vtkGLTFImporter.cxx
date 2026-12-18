@@ -38,13 +38,11 @@
 #include "vtkTransform.h"
 #include "vtkTransform2D.h"
 #include "vtkUniforms.h"
-#include "vtkUnsignedCharArray.h"
 
 #include "vtksys/SystemTools.hxx"
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <set>
 #include <stack>
 #include <string>
