@@ -380,3 +380,10 @@ if(VTK_USE_DAWN_WEBGPU AND NOT VTK_RELOCATABLE_INSTALL)
   set_property(SOURCE "Private/vtkWebGPUProcLoader.cxx" APPEND PROPERTY COMPILE_DEFINITIONS
     "VTK_WEBGPU_CONFIGURED_LIBRARY=\"$<TARGET_FILE:dawn::webgpu_dawn>\"")
 endif()
+
+# `vtkdawn-binaries` contains Dawn's WebGPU library. Only versions whose
+# `webgpu.h` matches `ThirdParty/webgpuheaders` work, so recheck the header
+# before changing this pin. `CMake/setup.py.in` limits it to macOS 12 and newer.
+set_property(GLOBAL APPEND
+  PROPERTY
+    vtk_required_python_modules "vtkdawn-binaries==20260923.214225")

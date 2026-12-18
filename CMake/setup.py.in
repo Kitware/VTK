@@ -55,6 +55,16 @@ def read_requirements(path):
 vtk_reqs_path = os.path.join(BUILD_DIR, 'requirements.txt')
 requirements = read_requirements(vtk_reqs_path)
 
+# The macOS wheels of `vtkdawn-binaries` need macOS 12 (Darwin 21), so do not
+# require it on macOS 10.15 and 11 (Darwin 19 and 20).
+macos_12_or_newer = (
+    '"Darwin Kernel Version 19." not in platform_version and '
+    '"Darwin Kernel Version 20." not in platform_version')
+requirements = [
+    f'{req}; {macos_12_or_newer}' if req.startswith('vtkdawn-binaries') else req
+    for req in requirements
+]
+
 vtk_readme_path = os.path.join(BUILD_DIR, 'README.md')
 with io_open(vtk_readme_path, encoding='utf-8') as fin:
     readme = fin.read()

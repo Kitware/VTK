@@ -457,6 +457,10 @@
         - pip install build/dist/*.whl
         - python -c "import vtk"
         - if [ "$VTK_DISABLE_PYI_TESTING" != "1" ]; then python -m vtkmodules.generate_pyi --test -p vtkmodules; else echo "pyi test is disabled."; fi
+        # Render every test with WebGPU in `dawnwheel` wheel tests, after checking
+        # that a WebGPU device can be created.
+        - '[[ "$CMAKE_CONFIGURATION" =~ "dawnwheel" ]] && python .gitlab/ci/check_webgpu_device.py'
+        - '[[ "$CMAKE_CONFIGURATION" =~ "dawnwheel" ]] && export VTK_FACTORY_PREFER="RenderingBackend=WebGPU,OpenGL"'
         - ctest -V --output-on-failure -S .gitlab/ci/ctest_test_external_wheel.cmake
         # Run vtk-sdk tests
         - cd build/wheel_sdks
