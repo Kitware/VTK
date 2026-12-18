@@ -736,11 +736,11 @@ inline std::string ComputeGradientDeclaration(
                     "                                      in_clippingPlanes[i + 6]));\n"
                     "    for (int j = 0; j < 3; ++j)\n"
                     "    {\n"
-                    "      if (dot(vec3(planeOrigin - g1ObjDataPos[j].xyz), planeNormal) > 0)\n"
+                    "      if (dot(vec3(planeOrigin - g1ObjDataPos[j].xyz), planeNormal) > 0.0)\n"
                     "      {\n"
                     "        g1[j] = in_clippedVoxelIntensity;\n"
                     "      }\n"
-                    "      if (dot(vec3(planeOrigin - g2ObjDataPos[j].xyz), planeNormal) > 0)\n"
+                    "      if (dot(vec3(planeOrigin - g2ObjDataPos[j].xyz), planeNormal) > 0.0)\n"
                     "      {\n"
                     "        g2[j] = in_clippedVoxelIntensity;\n"
                     "      }\n"
@@ -1112,11 +1112,11 @@ inline std::string ComputeDensityGradientDeclaration(vtkOpenGLGPUVolumeRayCastMa
                     "                                      in_clippingPlanes[i + 6]));\n"
                     "    for (int j = 0; j < 3; ++j)\n"
                     "    {\n"
-                    "      if (dot(vec3(planeOrigin - g1ObjDataPos[j].xyz), planeNormal) > 0)\n"
+                    "      if (dot(vec3(planeOrigin - g1ObjDataPos[j].xyz), planeNormal) > 0.0)\n"
                     "      {\n"
                     "        g1[j] = in_clippedVoxelIntensity;\n"
                     "      }\n"
-                    "      if (dot(vec3(planeOrigin - g2ObjDataPos[j].xyz), planeNormal) > 0)\n"
+                    "      if (dot(vec3(planeOrigin - g2ObjDataPos[j].xyz), planeNormal) > 0.0)\n"
                     "      {\n"
                     "        g2[j] = in_clippedVoxelIntensity;\n"
                     "      }\n"
@@ -1157,7 +1157,7 @@ inline std::string ComputeDensityGradientDeclaration(vtkOpenGLGPUVolumeRayCastMa
         "\n"
         "  // Since the actual range of the gradient magnitude is unknown,\n"
         "  // assume it is in the range [0, 0.25 * dataRange].\n"
-        "  range = range != 0 ? range : 1.0;\n"
+        "  range = range != 0.0 ? range : 1.0;\n"
         "  grad_mag = grad_mag / (0.25 * range);\n"
         "  grad_mag = clamp(grad_mag, 0.0, 1.0);\n"
         "\n"
@@ -2035,7 +2035,7 @@ inline std::string ComputeColor2DYAxisDeclaration(int noOfComponents,
       colorTableMap[0] +
       ",\n"
       "                         vec2(scalar.w, yscalar.w));\n"
-      "  return computeLighting(color, 0, 0);\n"
+      "  return computeLighting(color, 0, 0.0);\n"
       "}\n");
   }
   return std::string("vec4 computeColor(vec4 scalar, float opacity)\n"
@@ -2062,7 +2062,7 @@ inline std::string ComputeColor2DDeclaration(vtkRenderer* vtkNotUsed(ren),
       colorTableMap[0] +
       ",\n"
       "    vec2(scalar.w, g_gradients_0[0].w));\n"
-      "  return computeLighting(color, 0, 0);\n"
+      "  return computeLighting(color, 0, 0.0);\n"
       "}\n");
   }
   else if (noOfComponents > 1 && independentComponents)
@@ -2864,7 +2864,7 @@ inline std::string ShadingSingleInput(vtkRenderer* vtkNotUsed(ren), vtkVolumeMap
       compParamStr = ", maxComp";
     }
     shaderStr += std::string("\
-        \n    if (g_currentT == 0)\
+        \n    if (g_currentT == 0.0)\
         \n    {\
         \n      l_initialIndex = findIsoSurfaceIndex(scalar[maxComp], l_normValues);\
         \n    }\
@@ -3153,7 +3153,7 @@ inline std::string ShadingExit(vtkRenderer* vtkNotUsed(ren), vtkVolumeMapper* ma
           \n      continue;\
           \n      }\
           \n    l_avgValue[i] = l_avgValue[i] * in_componentWeight[i] /\
-          \n                    l_numSamples[i];\
+          \n                    float(l_numSamples[i]);\
           \n    if (i > 0)\
           \n      {\
           \n      l_avgValue[0] += l_avgValue[i];\
@@ -3171,7 +3171,7 @@ inline std::string ShadingExit(vtkRenderer* vtkNotUsed(ren), vtkVolumeMapper* ma
          \n    }\
          \n  else\
          \n    {\
-         \n    l_avgValue.x /= l_numSamples.x;\
+         \n    l_avgValue.x /= float(l_numSamples.x);\
          \n    l_avgValue.x = clamp(l_avgValue.x, 0.0, 1.0);\
          \n    g_fragColor = vec4(vec3(l_avgValue.x), 1.0);\
          \n    }");
@@ -3746,7 +3746,7 @@ inline std::string CompositeMaskImplementation(vtkRenderer* vtkNotUsed(ren),
         \nif (in_maskBlendFactor == 0.0)\
         \n  {\
         \n  g_srcColor.a = computeOpacity(scalar);\
-        \n  if (g_srcColor.a > 0)\
+        \n  if (g_srcColor.a > 0.0)\
         \n    {\
         \n    g_srcColor = computeColor(scalar, g_srcColor.a);\
         \n    }\
@@ -3761,8 +3761,8 @@ inline std::string CompositeMaskImplementation(vtkRenderer* vtkNotUsed(ren),
         \n  if (in_labelMapNumLabels > 0)\
         \n    {\
         \n    maskValue.r =\
-        \n      floor(maskValue.r * in_labelMapNumLabels) /\
-        \n      in_labelMapNumLabels;\
+        \n      floor(maskValue.r * float(in_labelMapNumLabels)) /\
+        \n      float(in_labelMapNumLabels);\
         \n    }\
         \n  else\
         \n    {\
@@ -3771,7 +3771,7 @@ inline std::string CompositeMaskImplementation(vtkRenderer* vtkNotUsed(ren),
         \n  if(maskValue.r == 0.0)\
         \n    {\
         \n    g_srcColor.a = opacity;\
-        \n    if (g_srcColor.a > 0)\
+        \n    if (g_srcColor.a > 0.0)\
         \n      {\
         \n      g_srcColor = computeColor(scalar, g_srcColor.a);\
         \n      }\
@@ -3780,13 +3780,13 @@ inline std::string CompositeMaskImplementation(vtkRenderer* vtkNotUsed(ren),
         \n    {\
         \n    g_srcColor = texture2D(in_labelMapTransfer,\
         \n                           vec2(scalar.r, maskValue.r));\
-        \n    if (g_srcColor.a > 0)\
+        \n    if (g_srcColor.a > 0.0)\
         \n      {\
         \n      g_srcColor = computeLighting(g_srcColor, 0, maskValue.r);\
         \n      }\
         \n    if (in_maskBlendFactor < 1.0)\
         \n      {\
-        \n      vec4 color = opacity > 0 ? computeColor(scalar, opacity) : vec4(0);\
+        \n      vec4 color = opacity > 0.0 ? computeColor(scalar, opacity) : vec4(0);\
         \n      g_srcColor = (1.0 - in_maskBlendFactor) * color +\
         \n                           in_maskBlendFactor * g_srcColor;\
         \n      }\
