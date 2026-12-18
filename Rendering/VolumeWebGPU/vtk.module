@@ -20,6 +20,7 @@ PRIVATE_DEPENDS
   VTK::CommonExecutionModel
   VTK::CommonMath
   VTK::CommonTransforms
+  VTK::RenderingSlang
 TEST_DEPENDS
   VTK::CommonSystem
   VTK::FiltersSources
@@ -29,5 +30,6 @@ TEST_DEPENDS
   VTK::IOImage
   VTK::IOXML
   VTK::RenderingUI
+  VTK::RenderingSlang
   VTK::TestingCore
   VTK::TestingRendering

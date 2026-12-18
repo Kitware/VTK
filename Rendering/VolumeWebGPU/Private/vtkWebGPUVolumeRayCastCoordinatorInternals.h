@@ -23,6 +23,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <string>
 #include <tuple>
 #include <vector>
 
@@ -108,6 +109,9 @@ private:
   void UpdateTableLayout();
   void UpdateBindGroup(vtkWebGPURenderWindow* window);
   void EnsurePipeline(vtkWebGPURenderWindow* window);
+  /// Whether the pass runs the Slang programs: asked for by the global switch or by the shader
+  /// property of any volume in it, since every volume is drawn by the one pipeline.
+  bool UsesSlang() const;
   void EnsurePlaceholders(vtkWebGPURenderWindow* window);
   void RecordRenderPass(vtkWebGPURenderWindow* window);
 
@@ -201,6 +205,8 @@ private:
   vtkWebGPU::Buffer ClassificationParamsBuffer;
   std::size_t ClassificationParamsElements = 0;
   vtkWebGPU::ComputePipeline ClassificationPipeline;
+  /// Whether the classification pipeline was built from the Slang program.
+  bool ClassificationSlang = false;
   vtkWebGPU::BindGroup ClassificationBindGroup;
   /// The same question asked of each brick of the pool, on the host, since which bricks are
   /// fetched is decided there: the extremes of its cells for each function, and the largest
@@ -257,15 +263,17 @@ private:
     std::uint32_t PoolKind = 0;
     /// Whether the volume is one texture rather than bricks in a pool.
     bool WholeVolume = false;
+    /// Whether the pipeline runs the Slang program rather than the WGSL one.
+    bool Slang = false;
 
     bool operator<(const PipelineKey& other) const
     {
       return std::tie(this->ColorFormat, this->RenderToImage, this->VolumeCount, this->BlendMode,
                this->PassFeatures, this->VolumeFeatures, this->ComponentLimit, this->PoolKind,
-               this->WholeVolume) < std::tie(other.ColorFormat, other.RenderToImage,
-                                      other.VolumeCount, other.BlendMode, other.PassFeatures,
-                                      other.VolumeFeatures, other.ComponentLimit, other.PoolKind,
-                                      other.WholeVolume);
+               this->WholeVolume, this->Slang) <
+        std::tie(other.ColorFormat, other.RenderToImage, other.VolumeCount, other.BlendMode,
+          other.PassFeatures, other.VolumeFeatures, other.ComponentLimit, other.PoolKind,
+          other.WholeVolume, other.Slang);
     }
   };
   /// What this frame needs of its pipeline, worked out with the uniforms.
@@ -275,6 +283,9 @@ private:
   /// The one this frame draws with.
   vtkWebGPU::RenderPipeline Pipeline;
   WGPUTextureFormat PipelineColorFormat = WGPUTextureFormat_Undefined;
+  /// The last Slang failure reported, so that a broken compile is reported once rather than
+  /// every frame.
+  std::string SlangError;
 
   bool DepthAvailable = false;
   /// Renderer viewport in framebuffer pixels: origin x, origin y, width, height.

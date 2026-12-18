@@ -19,7 +19,9 @@ set(private_sources
 
 set(shader_files
   wgsl/VolumeCellClassification.wgsl
-  wgsl/VolumeRayCast.wgsl)
+  wgsl/VolumeRayCast.wgsl
+  slang/vtkVolumeCellClassificationSlang.slang
+  slang/vtkVolumeRayCastSlang.slang)
 
 # The ray cast shader is longer than the string literal a compiler has to accept, so the shaders
 # are embedded as bytes with a terminator after them.

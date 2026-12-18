@@ -17,7 +17,7 @@ class vtkObject;
 class vtkShaderProperty;
 class vtkUniforms;
 
-class VTKRENDERINGWEBGPU_NO_EXPORT vtkWebGPUSlangInternals
+class VTKRENDERINGWEBGPU_EXPORT vtkWebGPUSlangInternals
 {
 public:
   static constexpr std::uint32_t ParameterBinding = 16;
