@@ -128,8 +128,8 @@ void PrepareGaussianSplattingArrays(vtkPointData* pointData)
     std::array<vtkDataArray*, 7> coefficients{};
     for (int coefficient = 0; coefficient < count; ++coefficient)
     {
-      const std::string name = "KHR_gaussian_splatting:SH_DEGREE_" + std::to_string(degree) +
-        "_COEF_" + std::to_string(coefficient);
+      const std::string name = "KHR_gaussian_splatting:SH_DEGREE_" + vtk::to_string(degree) +
+        "_COEF_" + vtk::to_string(coefficient);
       auto* array = pointData->GetArray(name.c_str());
       if (!array || array->GetNumberOfComponents() != 3 ||
         array->GetNumberOfTuples() != pointData->GetNumberOfTuples())

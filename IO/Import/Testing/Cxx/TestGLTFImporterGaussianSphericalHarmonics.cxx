@@ -14,6 +14,7 @@
 #include "vtkRenderWindow.h"
 #include "vtkRenderWindowInteractor.h"
 #include "vtkRenderer.h"
+#include "vtkStringFormatter.h"
 #include "vtkUnsignedCharArray.h"
 #include "vtkWindowToImageFilter.h"
 
@@ -68,8 +69,8 @@ int TestGLTFImporterGaussianSphericalHarmonics(int argc, char* argv[])
     CHECK(encoded->GetNumberOfTuples() == data->GetNumberOfPoints());
     for (int coefficient = 0; coefficient < 2 * degree + 1; ++coefficient)
     {
-      const std::string name = "KHR_gaussian_splatting:SH_DEGREE_" + std::to_string(degree) +
-        "_COEF_" + std::to_string(coefficient);
+      const std::string name = "KHR_gaussian_splatting:SH_DEGREE_" + vtk::to_string(degree) +
+        "_COEF_" + vtk::to_string(coefficient);
       auto* source = data->GetPointData()->GetArray(name.c_str());
       CHECK(source && source->GetNumberOfComponents() == 3);
       CHECK(source->GetNumberOfTuples() == data->GetNumberOfPoints());

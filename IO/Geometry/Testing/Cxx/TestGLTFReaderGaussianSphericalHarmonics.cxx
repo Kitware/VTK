@@ -10,6 +10,7 @@
 #include "vtkPointData.h"
 #include "vtkPolyData.h"
 #include "vtkSmartPointer.h"
+#include "vtkStringFormatter.h"
 #include "vtkURILoader.h"
 #include "vtkUnsignedCharArray.h"
 
@@ -55,7 +56,7 @@ vtkSmartPointer<vtkPolyData> ReadSplat(const std::string& shType, int shCount)
         "min": [0, 0, 0], "max": [0, 0, 0] },
       { "bufferView": 1, "componentType": 5126, "count": 1, "type": "VEC4" },
       { "bufferView": 2, "componentType": 5126, "count": )" +
-    std::to_string(shCount) + R"(, "type": ")" + shType +
+    vtk::to_string(shCount) + R"(, "type": ")" + shType +
     R"(" }
     ],
     "bufferViews": [
@@ -190,14 +191,14 @@ int TestGLTFReaderGaussianSphericalHarmonics(int argc, char* argv[])
     }
     for (int degree = 1; degree <= 3; ++degree)
     {
-      const std::string packedName = "sh_degree_" + std::to_string(degree);
+      const std::string packedName = "sh_degree_" + vtk::to_string(degree);
       auto* encoded = vtkUnsignedCharArray::SafeDownCast(pointData->GetArray(packedName.c_str()));
       CHECK(encoded && encoded->GetNumberOfComponents() == 3 * (2 * degree + 1));
       CHECK(encoded->GetNumberOfTuples() == data->GetNumberOfPoints());
       for (int coefficient = 0; coefficient < 2 * degree + 1; ++coefficient)
       {
-        const std::string name = "KHR_gaussian_splatting:SH_DEGREE_" + std::to_string(degree) +
-          "_COEF_" + std::to_string(coefficient);
+        const std::string name = "KHR_gaussian_splatting:SH_DEGREE_" + vtk::to_string(degree) +
+          "_COEF_" + vtk::to_string(coefficient);
         auto* source = attributes.at(name).GetPointer();
         auto* retained = pointData->GetArray(name.c_str());
         CHECK(retained && retained->GetNumberOfComponents() == 3);
