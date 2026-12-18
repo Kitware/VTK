@@ -11,6 +11,7 @@
 #include "Private/vtkWebGPUProcLoader.h"
 #include "Private/vtkWebGPURenderPassDescriptorInternals.h"
 #include "Private/vtkWebGPURenderPipelineDescriptorInternals.h"
+#include "Private/vtkWebGPUSlangInternals.h"
 #include "vtkCollectionRange.h"
 #include "vtkFloatArray.h"
 #include "vtkHardwareWindow.h"
@@ -47,6 +48,8 @@
 
 #include "CopyDepthTextureToBuffer.h"
 #include "StereoCompositor.h"
+#include "vtkColorCopySlang.h"
+#include "vtkCopyDepthTextureToBufferSlang.h"
 
 #include <cstdint>
 #include <future> // for std::async
@@ -57,6 +60,25 @@
 #endif
 
 VTK_ABI_NAMESPACE_BEGIN
+
+namespace
+{
+//------------------------------------------------------------------------------
+const vtkWebGPUSlangInternals::Program& GetColorCopyProgram()
+{
+  static const vtkWebGPUSlangInternals::Program program{ vtkColorCopySlang,
+    { "vertexMain", "fragmentMain" } };
+  return program;
+}
+
+//------------------------------------------------------------------------------
+const vtkWebGPUSlangInternals::Program& GetDepthCopyProgram()
+{
+  static const vtkWebGPUSlangInternals::Program program{ vtkCopyDepthTextureToBufferSlang,
+    { "computeMain" } };
+  return program;
+}
+}
 
 //------------------------------------------------------------------------------
 vtkWebGPURenderWindow::vtkWGPUUserStagingPixelData::vtkWGPUUserStagingPixelData()
@@ -1061,7 +1083,7 @@ void vtkWebGPURenderWindow::CreateColorCopyPipeline()
     },
     std::string("ColorCopy-") + this->GetObjectDescription());
 
-  const char* shaderSource = R"(
+  const char* wgslSource = R"(
     struct VertexOutput {
       @builtin(position) position: vec4<f32>,
     }
@@ -1093,6 +1115,10 @@ void vtkWebGPURenderWindow::CreateColorCopyPipeline()
       return vec4<f32>(color);
     }
   )";
+  this->ColorCopyRenderPipeline.Slang = vtkWebGPUSlangInternals::GetGlobalRequest();
+  const char* shaderSource =
+    vtkWebGPUSlangInternals::GetPassSource(this, GetColorCopyProgram(), {}, wgslSource,
+      this->ColorCopyRenderPipeline.Slang, this->ColorCopyRenderPipeline.SlangError, "ColorCopy");
 
   const std::string pipelineLabel = "ColorCopy-" + this->GetObjectDescription();
   vtkWebGPURenderPipelineDescriptorInternals pipelineDesc;
@@ -1522,6 +1548,10 @@ void vtkWebGPURenderWindow::RenderOffscreenTexture()
     }
   }
 
+  if (this->ColorCopyRenderPipeline.Slang != vtkWebGPUSlangInternals::GetGlobalRequest())
+  {
+    this->CreateColorCopyPipeline();
+  }
   if (this->ColorAttachment.Texture == nullptr || this->ColorCopyRenderPipeline.Key.empty() ||
     this->ColorCopyRenderPipeline.BindGroup == nullptr || this->CommandEncoder == nullptr)
   {
@@ -2490,7 +2520,6 @@ int vtkWebGPURenderWindow::GetZbufferData(int x1, int y1, int x2, int y2, float*
     textureHeight = depthTexture->GetHeight();
 
     depthTexture->SetLabel("DepthCopy-" + this->GetObjectDescription());
-    this->DepthCopyPass->SetShaderSource(CopyDepthTextureToBuffer);
     this->DepthCopyPass->SetShaderEntryPoint("computeMain");
     this->DepthCopyTextureIndex = this->DepthCopyPass->AddRenderTexture(depthTexture);
 
@@ -2527,6 +2556,10 @@ int vtkWebGPURenderWindow::GetZbufferData(int x1, int y1, int x2, int y2, float*
       this->DepthCopyPass->ResizeBuffer(this->DepthCopyBufferIndex, byteSize);
     }
   }
+
+  this->DepthCopyPass->SetShaderSource(vtkWebGPUSlangInternals::GetPassSource(this,
+    GetDepthCopyProgram(), {}, CopyDepthTextureToBuffer,
+    vtkWebGPUSlangInternals::GetGlobalRequest(), this->SlangDepthCopyError, "DepthCopy"));
 
   int nbGroupsX = std::ceil(this->SurfaceConfiguredSize[0] / 8.0f);
   int nbGroupsY = std::ceil(this->SurfaceConfiguredSize[1] / 8.0f);

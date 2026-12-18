@@ -154,6 +154,9 @@ public:
   WGPURenderPipeline TrianglePipeline = nullptr;
   WGPURenderPipeline LinePipeline = nullptr;
   WGPURenderPipeline TexturedPipeline = nullptr;
+  // Whether the pipelines above were built from the Slang shader, and its last reported error.
+  bool PipelinesUseSlang = false;
+  std::string SlangError;
 
   vtkWebGPULinearAllocator VertexAllocator{ "Context2D Dynamic VBO" };
   WGPUBuffer ColorBuffer = nullptr;

@@ -66,6 +66,33 @@ find `vtkProperty` textures, as with OpenGL. A property texture named by such
 a path is bound to its field only: it is not the actor's color texture, and
 it can be 1D or 3D.
 
+## The backend's own passes
+
+With the global switch (`vtkWebGPUShaderProperty::SetGlobalUseSlang` or
+`VTK_WEBGPU_SLANG=1`), the passes outside the mappers compile from Slang
+programs in `Rendering/WebGPU/slang/` as well: the renderer background (solid
+and gradient), the deep framebuffer resolve, presenting the window, depth
+readback, cell to primitive conversion, the frustum and occlusion cullers, and
+`vtkWebGPUContextDevice2D` (2D context drawing). A skybox and the point cloud
+mapper's depth copies follow their prop's request instead. These passes take
+no customization, render exactly like their WGSL, and fall back to it with one
+error when the Slang compile fails.
+
+`vtkWebGPUComputePass::SetSlangShaderSource` takes a Slang compute shader
+beside the WGSL one. The pass compiles it through SlangKit with its entry
+point, and uses the WGSL source if the compile fails. Bindings are declared
+with `[vk::binding(binding, group)]` to match the buffers and textures added
+to the pass:
+
+```cpp
+pass->SetSlangShaderSource(R"(
+  [vk::binding(0, 0)] StructuredBuffer<float> input;
+  [vk::binding(1, 0)] RWStructuredBuffer<float> output;
+  [shader("compute")] [numthreads(32, 1, 1)]
+  void computeMain(uint3 id : SV_DispatchThreadID) { output[id.x] = 2.f * input[id.x]; })");
+pass->SetShaderEntryPoint("computeMain");
+```
+
 ## OpenGL tags and their typed counterparts
 
 | OpenGL tag | `IShaderHooks` method (context) | Higher-level interface |

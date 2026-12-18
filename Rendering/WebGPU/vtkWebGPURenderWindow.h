@@ -731,6 +731,8 @@ private:
   {
     std::string Key;
     WGPUBindGroup BindGroup = nullptr;
+    bool Slang = false;
+    std::string SlangError;
   };
   vtkWGPUFullScreenQuad ColorCopyRenderPipeline;
 
@@ -759,6 +761,7 @@ private:
   vtkSmartPointer<vtkWebGPUComputePass> DepthCopyPass;
   int DepthCopyBufferIndex = 0;
   int DepthCopyTextureIndex = 0;
+  std::string SlangDepthCopyError;
 
   int ScreenSize[2];
 

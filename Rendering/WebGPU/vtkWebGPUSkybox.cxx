@@ -6,6 +6,7 @@
 #include "Private/vtkWebGPUBindGroupInternals.h"
 #include "Private/vtkWebGPUBindGroupLayoutInternals.h"
 #include "Private/vtkWebGPURenderPipelineDescriptorInternals.h"
+#include "Private/vtkWebGPUSlangInternals.h"
 
 #include "vtkCamera.h"
 #include "vtkCellArray.h"
@@ -19,6 +20,7 @@
 #include "vtkPolyDataMapper.h"
 #include "vtkProperty.h"
 #include "vtkRenderer.h"
+#include "vtkStringFormatter.h"
 #include "vtkTexture.h"
 #include "vtkWebGPUConfiguration.h"
 #include "vtkWebGPURenderPipelineCache.h"
@@ -27,9 +29,22 @@
 #include "vtkWebGPURenderer.h"
 #include "vtkWebGPUTexture.h"
 
+#include "vtkSkyboxSlang.h"
+
 #include <sstream>
 
 VTK_ABI_NAMESPACE_BEGIN
+namespace
+{
+//------------------------------------------------------------------------------
+const vtkWebGPUSlangInternals::Program& GetSkyboxProgram()
+{
+  static const vtkWebGPUSlangInternals::Program program{ vtkSkyboxSlang,
+    { "vertexMain", "fragmentMain" } };
+  return program;
+}
+}
+
 vtkStandardNewMacro(vtkWebGPUSkybox);
 
 //------------------------------------------------------------------------------
@@ -309,7 +324,16 @@ void vtkWebGPUSkybox::CreatePipeline(vtkWebGPURenderer* wgpuRenderer)
   vtkWebGPU::PipelineLayout pipelineLayout = vtkWebGPU::PipelineLayout::Acquire(
     wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDescriptor));
 
-  std::string shaderSource = this->BuildShaderSource();
+  const std::string wgslSource = this->BuildShaderSource();
+  vtkSlangShaderManager::StringPairs defines = { { "VTK_SKYBOX_PROJECTION",
+    vtk::to_string(this->Projection) } };
+  if (this->GammaCorrect)
+  {
+    defines.emplace_back("VTK_SKYBOX_GAMMA_CORRECT", "1");
+  }
+  this->LastSlang = vtkWebGPUSlangInternals::IsRequested(this->GetShaderProperty());
+  const char* shaderSource = vtkWebGPUSlangInternals::GetPassSource(this, GetSkyboxProgram(),
+    defines, wgslSource.c_str(), this->LastSlang, this->SlangError, "Skybox");
 
   vtkWebGPURenderPipelineDescriptorInternals pipelineDescriptor;
   pipelineDescriptor.layout = pipelineLayout;
@@ -339,9 +363,8 @@ void vtkWebGPUSkybox::CreatePipeline(vtkWebGPURenderer* wgpuRenderer)
     blendState->alpha.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha;
   }
 
-  this->PipelineKey =
-    wgpuPipelineCache->GetPipelineKey((&pipelineDescriptor), shaderSource.c_str());
-  wgpuPipelineCache->CreateRenderPipeline((&pipelineDescriptor), renWin, shaderSource.c_str());
+  this->PipelineKey = wgpuPipelineCache->GetPipelineKey((&pipelineDescriptor), shaderSource);
+  wgpuPipelineCache->CreateRenderPipeline((&pipelineDescriptor), renWin, shaderSource);
   this->Pipeline = wgpuPipelineCache->GetRenderPipeline(this->PipelineKey);
 
   this->LastProjection = this->Projection;
@@ -509,7 +532,9 @@ void vtkWebGPUSkybox::Render(vtkRenderer* ren, vtkMapper* vtkNotUsed(mapper))
     // Recreate pipeline if projection/gamma/color format changed
     if (this->LastProjection != this->Projection || this->LastGammaCorrect != this->GammaCorrect ||
       this->LastUnfilterableTexture != this->GetUnfilterableTexture() ||
-      this->LastColorTextureFormat != wgpuRen->GetColorTextureFormat() || !this->Pipeline)
+      this->LastColorTextureFormat != wgpuRen->GetColorTextureFormat() ||
+      this->LastSlang != vtkWebGPUSlangInternals::IsRequested(this->GetShaderProperty()) ||
+      !this->Pipeline)
     {
       this->CreatePipeline(wgpuRen);
       // Force bind group recreation since pipeline layout changed

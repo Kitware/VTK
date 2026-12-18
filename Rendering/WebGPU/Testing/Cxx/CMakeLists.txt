@@ -87,12 +87,14 @@ if (NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
     TestWebGPUContextDevice2DImages.cxx
     TestWebGPUOffScreenRendering.cxx,NO_DATA,NO_VALID
     TestMirroredFaceNormals.cxx,NO_DATA,NO_VALID
+    TestSlangComputePass.cxx,NO_DATA,NO_VALID
     TestSlangGlobalSwitch.cxx,NO_DATA,NO_VALID
     TestSlangSurfaceShading.cxx,NO_DATA,NO_VALID
     TestSlangSurfaceShadingCustomization.cxx,NO_DATA,NO_VALID
     TestSlangSurfaceShadingParity.cxx,NO_DATA,NO_VALID
     TestSlangMapperParity.cxx,NO_DATA,NO_VALID
     TestSlangMapperSelection.cxx,NO_DATA,NO_VALID
+    TestSlangPassParity.cxx,NO_DATA,NO_VALID
     TestSlangSurfaceShadingTexture.cxx,NO_DATA,NO_VALID
     TestSlangShaderTools.cxx,NO_DATA,NO_VALID)
 endif ()

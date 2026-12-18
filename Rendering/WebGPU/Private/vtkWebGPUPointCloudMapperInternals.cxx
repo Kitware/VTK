@@ -17,6 +17,8 @@
 #include "vtkActor.h"
 #include "vtkCamera.h"
 #include "vtkMatrix4x4.h"
+#include "vtkPointCloudCopyDepthFromWindowSlang.h"
+#include "vtkPointCloudCopyDepthToWindowSlang.h"
 #include "vtkPointCloudSlang.h"
 #include "vtkPointData.h"
 #include "vtkRenderer.h"
@@ -152,8 +154,13 @@ void vtkWebGPUPointCloudMapperInternals::CreateCopyDepthBufferRenderPipeline(
         { 1, this->CopyDepthBufferPipeline.FramebufferWidthUniformBuffer },
       }));
 
-  vtkWebGPU::ShaderModule shaderModule = vtkWebGPU::ShaderModule::Acquire(
-    vtkWebGPUShaderModuleInternals::CreateFromWGSL(device, PointCloudMapperCopyDepthToWindow));
+  static const vtkWebGPUSlangInternals::Program program{ vtkPointCloudCopyDepthToWindowSlang,
+    { "vertexMain", "fragmentMain" } };
+  vtkWebGPU::ShaderModule shaderModule =
+    vtkWebGPU::ShaderModule::Acquire(vtkWebGPUShaderModuleInternals::CreateFromWGSL(device,
+      vtkWebGPUSlangInternals::GetPassSource(this->ParentMapper, program, {},
+        PointCloudMapperCopyDepthToWindow, this->SlangRequested, this->SlangCopyDepthToWindowError,
+        "PointCloudCopyDepthToWindow")));
 
   vtkWebGPURenderPipelineDescriptorInternals pipelineDesc;
   pipelineDesc.label =
@@ -518,8 +525,17 @@ void vtkWebGPUPointCloudMapperInternals::UpdateSlang(vtkActor* actor)
   const vtkMTimeType shaderMTime = property->GetMTime();
   if (shaderMTime != this->LastShaderPropertyMTime || requested != this->SlangRequested)
   {
+    if (requested != this->SlangRequested)
+    {
+      this->CopyDepthBufferPipeline.Pipeline = nullptr;
+    }
     this->LastShaderPropertyMTime = shaderMTime;
     this->SlangRequested = requested;
+    static const vtkWebGPUSlangInternals::Program copyDepth{ vtkPointCloudCopyDepthFromWindowSlang,
+      { "computeMain" } };
+    this->CopyDepthPass->SetShaderSource(vtkWebGPUSlangInternals::GetPassSource(this->ParentMapper,
+      copyDepth, {}, PointCloudMapperCopyDepthFromWindow, requested,
+      this->SlangCopyDepthFromWindowError, "PointCloudCopyDepthFromWindow"));
     std::string source = PointCloudMapperShader;
     vtkWebGPUSlangInternals::Parameters plan;
     if (requested)

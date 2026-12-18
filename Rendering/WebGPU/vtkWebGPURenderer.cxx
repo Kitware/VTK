@@ -13,9 +13,12 @@
 #include "Private/vtkWebGPUPipelineLayoutInternals.h"
 #include "Private/vtkWebGPURenderPassDescriptorInternals.h"
 #include "Private/vtkWebGPURenderPipelineDescriptorInternals.h"
+#include "Private/vtkWebGPUSlangInternals.h"
+#include "vtkABufferResolveSlang.h"
 #include "vtkAbstractMapper.h"
 #include "vtkAbstractVolumeMapper.h"
 #include "vtkActor2D.h"
+#include "vtkBackgroundSlang.h"
 #include "vtkCollectionRange.h"
 #include "vtkCuller.h"
 #include "vtkCullerCollection.h"
@@ -217,6 +220,21 @@ const char* gradientBackgroundColor = R"(
       output.color = vec4<f32>(rgb, background.stopColor0.a);
   )";
 
+//------------------------------------------------------------------------------
+const vtkWebGPUSlangInternals::Program& GetBackgroundProgram()
+{
+  static const vtkWebGPUSlangInternals::Program program{ vtkBackgroundSlang,
+    { "vertexMain", "fragmentMain" } };
+  return program;
+}
+
+//------------------------------------------------------------------------------
+const vtkWebGPUSlangInternals::Program& GetResolveProgram()
+{
+  static const vtkWebGPUSlangInternals::Program program{ vtkABufferResolveSlang,
+    { "resolveVertexMain", "resolveFragmentMain" } };
+  return program;
+}
 }
 
 //------------------------------------------------------------------------------
@@ -531,12 +549,15 @@ void vtkWebGPURenderer::Clear()
     wgpuRenderWindow->GetPreferredSelectorIdsTextureFormat();
   bkgPipelineDescriptor.cFragment.targetCount++;
   bkgPipelineDescriptor.DisableBlending(1);
+  const char* shaderSource =
+    vtkWebGPUSlangInternals::GetPassSource(this, GetBackgroundProgram(), {}, backgroundShaderSource,
+      vtkWebGPUSlangInternals::GetGlobalRequest(), this->SlangBackgroundError, "Background");
   const auto pipelineKey =
-    wgpuPipelineCache->GetPipelineKey((&bkgPipelineDescriptor), backgroundShaderSource);
+    wgpuPipelineCache->GetPipelineKey((&bkgPipelineDescriptor), shaderSource);
   if (wgpuPipelineCache->GetRenderPipeline(pipelineKey) == nullptr)
   {
     wgpuPipelineCache->CreateRenderPipeline(
-      (&bkgPipelineDescriptor), wgpuRenderWindow, backgroundShaderSource);
+      (&bkgPipelineDescriptor), wgpuRenderWindow, shaderSource);
   }
   auto pipeline = wgpuPipelineCache->GetRenderPipeline(pipelineKey);
 
@@ -716,6 +737,7 @@ void vtkWebGPURenderer::ClearBackground(vtkWebGPUTexture* texture)
   std::string shaderSource = backgroundQuadShaderSource;
   std::string declarations;
   std::string colorCode = gradientBackgroundColor;
+  vtkSlangShaderManager::StringPairs defines{ { "VTK_BACKGROUND_QUAD", "1" } };
   auto resource = texture ? texture->GetDeviceResource() : nullptr;
   bool useSampler = false;
   if (resource)
@@ -730,9 +752,11 @@ void vtkWebGPURenderer::ClearBackground(vtkWebGPUTexture* texture)
     }
     declarations = "@group(0) @binding(1) var backgroundTexture: " +
       std::string(TextureResource::GetWGSLTexture2DTypeString(resource->GetSampleType())) + ";\n";
+    defines.emplace_back("VTK_BACKGROUND_TEXTURE", "1");
     useSampler = resource->GetSampleType() == TextureResource::FLOAT;
     if (useSampler)
     {
+      defines.emplace_back("VTK_BACKGROUND_TEXTURE_FILTERABLE", "1");
       declarations += "@group(0) @binding(2) var backgroundSampler: sampler;\n";
       colorCode = "let color = textureSample(backgroundTexture, backgroundSampler, tcoord);\n";
     }
@@ -756,12 +780,13 @@ void vtkWebGPURenderer::ClearBackground(vtkWebGPUTexture* texture)
     shaderSource, "//VTK::Background::Dec", declarations, /*all=*/true);
   vtkWebGPURenderPipelineCache::Substitute(
     shaderSource, "//VTK::Background::Impl", colorCode, /*all=*/true);
-  const auto pipelineKey =
-    wgpuPipelineCache->GetPipelineKey((&bkgPipelineDescriptor), shaderSource.c_str());
+  const char* source = vtkWebGPUSlangInternals::GetPassSource(this, GetBackgroundProgram(), defines,
+    shaderSource.c_str(), vtkWebGPUSlangInternals::GetGlobalRequest(), this->SlangBackgroundError,
+    "BackgroundQuad");
+  const auto pipelineKey = wgpuPipelineCache->GetPipelineKey((&bkgPipelineDescriptor), source);
   if (wgpuPipelineCache->GetRenderPipeline(pipelineKey) == nullptr)
   {
-    wgpuPipelineCache->CreateRenderPipeline(
-      (&bkgPipelineDescriptor), wgpuRenderWindow, shaderSource.c_str());
+    wgpuPipelineCache->CreateRenderPipeline((&bkgPipelineDescriptor), wgpuRenderWindow, source);
   }
   auto pipeline = wgpuPipelineCache->GetRenderPipeline(pipelineKey);
   WGPURenderPipeline wgpuPipeline = pipeline;
@@ -2292,10 +2317,13 @@ void vtkWebGPURenderer::ResolveDeepFramebuffer(
       device, layouts, pipelineLabel + "-Layout"));
   pipelineDesc.layout = pipelineLayout;
 
-  std::string shaderSource = ABufferResolve;
-  vtkWebGPURenderPipelineCache::Substitute(shaderSource, "const MAX_LAYERS: u32 = 16u;",
-    "const MAX_LAYERS: u32 = " + std::to_string(this->DeepFramebufferMaximumLayersPerPixel) + "u;",
-    /*all=*/true);
+  const std::string maxLayers = std::to_string(this->DeepFramebufferMaximumLayersPerPixel);
+  std::string wgslSource = ABufferResolve;
+  vtkWebGPURenderPipelineCache::Substitute(wgslSource, "const MAX_LAYERS: u32 = 16u;",
+    "const MAX_LAYERS: u32 = " + maxLayers + "u;", /*all=*/true);
+  std::string shaderSource = vtkWebGPUSlangInternals::GetPassSource(this, GetResolveProgram(),
+    { { "VTK_ABUFFER_MAX_LAYERS", maxLayers } }, wgslSource.c_str(),
+    vtkWebGPUSlangInternals::GetGlobalRequest(), this->SlangResolveError, "DeepFramebufferResolve");
   if (this->LastUseIBL)
   {
     shaderSource += "\n// SceneBindGroupLayout with image based lighting\n";

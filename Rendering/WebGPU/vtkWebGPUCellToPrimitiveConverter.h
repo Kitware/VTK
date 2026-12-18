@@ -37,6 +37,7 @@
 
 #include <array>   // for std::array
 #include <memory>  // for std::unique_ptr
+#include <string>  // for the Slang error already reported
 #include <utility> // for std::pair
 
 VTK_ABI_NAMESPACE_BEGIN
@@ -277,6 +278,7 @@ private:
   // modifying that topology's cell array.
   vtkTypeUInt32 CellIdOffsets[vtkWebGPUCellToPrimitiveConverter::NUM_TOPOLOGY_SOURCE_TYPES] = {};
   bool CellIdOffsetsValid[vtkWebGPUCellToPrimitiveConverter::NUM_TOPOLOGY_SOURCE_TYPES] = {};
+  std::string SlangError;
   // compute pass speeds up cell to primitive conversions.
   vtkSmartPointer<vtkWebGPUComputePass>
     ComputePasses[vtkWebGPUCellToPrimitiveConverter::NUM_TOPOLOGY_SOURCE_TYPES];

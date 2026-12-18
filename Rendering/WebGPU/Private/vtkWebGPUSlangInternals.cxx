@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <map>
 #include <mutex>
 
 VTK_ABI_NAMESPACE_BEGIN
@@ -197,6 +198,72 @@ void vtkWebGPUSlangInternals::ReportIgnoredSpecializations(
       << ".");
   }
   reported = ignored;
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUSlangInternals::CompileSource(const std::string& source,
+  const std::vector<std::string>& entryPoints, const vtkSlangShaderManager::StringPairs& defines,
+  std::string& wgsl, std::string& error, const std::string& label)
+{
+  std::lock_guard<std::mutex> lock(GetManagerMutex());
+  vtkSlangShaderManager* manager = GetManager();
+  wgsl = manager->CompileSourceToWGSL(source, entryPoints, defines, {}, {}, {}, label);
+  if (wgsl.empty())
+  {
+    error = "the Slang shaders failed to compile:\n" + manager->GetLastDiagnostics();
+    return false;
+  }
+  error.clear();
+  return true;
+}
+
+//------------------------------------------------------------------------------
+const char* vtkWebGPUSlangInternals::GetPassSource(vtkObject* reporter, const Program& program,
+  const vtkSlangShaderManager::StringPairs& defines, const char* wgsl, bool requested,
+  std::string& reported, const std::string& label)
+{
+  if (!requested)
+  {
+    reported.clear();
+    return wgsl;
+  }
+  struct Compiled
+  {
+    std::string WGSL;
+    std::string Error;
+  };
+  static std::mutex mutex;
+  static std::map<std::pair<const char*, std::string>, Compiled> passes;
+  std::pair<const char*, std::string> key{ program.Source, {} };
+  for (const auto& entryPoint : program.EntryPoints)
+  {
+    key.second += ' ' + entryPoint;
+  }
+  for (const auto& define : defines)
+  {
+    key.second += ';' + define.first + '=' + define.second;
+  }
+  std::lock_guard<std::mutex> lock(mutex);
+  auto found = passes.find(key);
+  if (found == passes.end())
+  {
+    Compiled pass;
+    CompileSource(program.Source, program.EntryPoints, defines, pass.WGSL, pass.Error, label);
+    found = passes.emplace(key, std::move(pass)).first;
+  }
+  const Compiled& pass = found->second;
+  if (pass.WGSL.empty())
+  {
+    if (pass.Error != reported)
+    {
+      vtkErrorWithObjectMacro(reporter,
+        << "Slang shading for " << label << ": " << pass.Error << "; using the WGSL shaders.");
+    }
+    reported = pass.Error;
+    return wgsl;
+  }
+  reported.clear();
+  return pass.WGSL.c_str();
 }
 
 //------------------------------------------------------------------------------

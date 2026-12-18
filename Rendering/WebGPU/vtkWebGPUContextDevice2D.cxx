@@ -8,8 +8,10 @@
 #include "ContextDevice2D.h"
 #include "Private/vtkWebGPUProcDispatch.h"
 #include "Private/vtkWebGPURenderPipelineDescriptorInternals.h"
+#include "Private/vtkWebGPUSlangInternals.h"
 #include "vtkAbstractMapper.h"
 #include "vtkBrush.h"
+#include "vtkContextDevice2DSlang.h"
 #include "vtkFloatArray.h"
 #include "vtkFreeTypeTools.h"
 #include "vtkImageData.h"
@@ -36,8 +38,9 @@ VTK_ABI_NAMESPACE_BEGIN
 
 namespace
 {
-const WGPUStringView kTCoordsKey = { "haveTCoords", 11 };
-const WGPUStringView kLinesKey = { "haveLines", 9 };
+// The constants' @id, which the Slang build keeps while it renames them.
+const WGPUStringView kTCoordsKey = { "0", 1 };
+const WGPUStringView kLinesKey = { "1", 1 };
 const WGPUStringView kVertexEntryPoint = { "ContextDevice2DVertex", 21 };
 const WGPUStringView kFragmentEntryPoint = { "ContextDevice2DFragment", 23 };
 constexpr float inv255 = 1.0f / 255.0f;
@@ -45,6 +48,13 @@ constexpr float inv255 = 1.0f / 255.0f;
 constexpr std::size_t FLOATS_PER_VERTEX = 8;
 constexpr std::size_t INITIAL_VERTEX_CAPACITY = 10000;
 
+//------------------------------------------------------------------------------
+const vtkWebGPUSlangInternals::Program& GetSlangProgram()
+{
+  static const vtkWebGPUSlangInternals::Program program{ vtkContextDevice2DSlang,
+    { "ContextDevice2DVertex", "ContextDevice2DFragment" } };
+  return program;
+}
 }
 
 vtkStandardNewMacro(vtkWebGPUContextDevice2D);
@@ -100,6 +110,10 @@ void vtkWebGPUContextDevice2D::Begin(vtkViewport* viewport)
     {
       vtkDebugMacro("WebGPU ContextDevice2D initialize");
     }
+  }
+  else if (this->Storage->PipelinesUseSlang != vtkWebGPUSlangInternals::GetGlobalRequest())
+  {
+    this->CreatePipelines();
   }
 
   this->ProjectionMatrix->Push();
@@ -355,11 +369,7 @@ bool vtkWebGPUContextDevice2D::InitializeDeviceResources()
 
   this->Storage->VertexBufferLayout = vertexBufferLayout;
 
-  this->Storage->TrianglePipeline = this->CreatePipelineWithConstants(0.0f, 0.0f);
-  this->Storage->LinePipeline =
-    this->CreatePipelineWithConstants(0.0f, 1.0f, WGPUPrimitiveTopology_LineList);
-  this->Storage->TexturedPipeline =
-    this->CreatePipelineWithConstants(1.0f, 0.0f, WGPUPrimitiveTopology_TriangleList);
+  this->CreatePipelines();
 
   // Bind Group
   std::array<WGPUBindGroupEntry, 3> bgEntries = {};
@@ -422,6 +432,17 @@ void vtkWebGPUContextDevice2D::InitializeTexture()
   samplerDesc.maxAnisotropy = 1;
 
   this->Storage->DefaultSampler = wgpuDeviceCreateSampler(device, &samplerDesc);
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUContextDevice2D::CreatePipelines()
+{
+  this->Storage->PipelinesUseSlang = vtkWebGPUSlangInternals::GetGlobalRequest();
+  this->Storage->TrianglePipeline = this->CreatePipelineWithConstants(0.0f, 0.0f);
+  this->Storage->LinePipeline =
+    this->CreatePipelineWithConstants(0.0f, 1.0f, WGPUPrimitiveTopology_LineList);
+  this->Storage->TexturedPipeline =
+    this->CreatePipelineWithConstants(1.0f, 0.0f, WGPUPrimitiveTopology_TriangleList);
 }
 
 //------------------------------------------------------------------------------
@@ -497,9 +518,12 @@ WGPURenderPipeline vtkWebGPUContextDevice2D::CreatePipelineWithConstants(
   rpDesc.multisample.count = 1;
   rpDesc.multisample.mask = 0xFFFFFFFF;
 
-  std::string key = this->Storage->PipelineCache->GetPipelineKey(&rpDesc, ContextDevice2D);
+  const char* source =
+    vtkWebGPUSlangInternals::GetPassSource(this, GetSlangProgram(), {}, ContextDevice2D,
+      this->Storage->PipelinesUseSlang, this->Storage->SlangError, "ContextDevice2D");
+  std::string key = this->Storage->PipelineCache->GetPipelineKey(&rpDesc, source);
   vtkDebugMacro("Get Pipeline Key = " << key);
-  this->Storage->PipelineCache->CreateRenderPipeline(&rpDesc, this->RenderWindow, ContextDevice2D);
+  this->Storage->PipelineCache->CreateRenderPipeline(&rpDesc, this->RenderWindow, source);
   return this->Storage->PipelineCache->GetRenderPipeline(key);
 }
 
