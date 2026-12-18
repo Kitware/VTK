@@ -82,7 +82,19 @@ fn project_edges(@builtin(global_invocation_id) id: vec3u,
     interval = clip_interval(dot(a, params.clipping_planes[i]),
       dot(b, params.clipping_planes[i]), interval);
   }
-  let transform = params.projection * params.view * params.model;
+  // Compose the model and view first, as the surface does, so large coordinates lose the same
+  // precision on both. Some drivers reorder a product of matrices despite parentheses, so multiply
+  // column by column.
+  let model_view = mat4x4<f32>(
+    params.view * params.model[0],
+    params.view * params.model[1],
+    params.view * params.model[2],
+    params.view * params.model[3]);
+  let transform = mat4x4<f32>(
+    params.projection * model_view[0],
+    params.projection * model_view[1],
+    params.projection * model_view[2],
+    params.projection * model_view[3]);
   let ca = transform * a;
   let cb = transform * b;
   // Clip before dividing by w. Expand the lateral frustum by the stroke radius.

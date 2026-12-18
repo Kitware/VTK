@@ -675,7 +675,19 @@ const TRIANGLE_VERTS = array(
           vertex.glyph_transform_row_3,
           vertex.glyph_transform_row_4,
         );
-  let model_view_projection = scene_transform.projection * scene_transform.view * actor.transform.world * glyph_transform;)",
+  // Multiply column by column, see vtkWebGPUPolyDataMapper::ReplaceVertexShaderCamera().
+  let world = actor.transform.world;
+  let model_view = mat4x4<f32>(
+    scene_transform.view * world[0],
+    scene_transform.view * world[1],
+    scene_transform.view * world[2],
+    scene_transform.view * world[3]);
+  let actor_model_view_projection = mat4x4<f32>(
+    scene_transform.projection * model_view[0],
+    scene_transform.projection * model_view[1],
+    scene_transform.projection * model_view[2],
+    scene_transform.projection * model_view[3]);
+  let model_view_projection = actor_model_view_projection * glyph_transform;)",
       /*all=*/true);
   }
 

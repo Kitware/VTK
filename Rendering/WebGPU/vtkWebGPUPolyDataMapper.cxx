@@ -4244,9 +4244,21 @@ void vtkWebGPUPolyDataMapper::ReplaceVertexShaderCamera(
   GraphicsPipelineType vtkNotUsed(pipelineType), vtkWebGPURenderer* vtkNotUsed(wgpuRenderer),
   vtkWebGPUActor* vtkNotUsed(wgpuActor), std::string& vss)
 {
+  // Compose the model and view first. Their translations largely cancel, which keeps the
+  // precision of large coordinates, and the Slang shaders compose them in the same order. Some
+  // drivers reorder a product of matrices despite parentheses, so multiply column by column.
   vtkWebGPURenderPipelineCache::Substitute(vss, "//VTK::Camera::Impl",
-    "let model_view_projection = scene_transform.projection * scene_transform.view * "
-    "actor.transform.world;",
+    R"(let world = actor.transform.world;
+  let model_view = mat4x4<f32>(
+    scene_transform.view * world[0],
+    scene_transform.view * world[1],
+    scene_transform.view * world[2],
+    scene_transform.view * world[3]);
+  let model_view_projection = mat4x4<f32>(
+    scene_transform.projection * model_view[0],
+    scene_transform.projection * model_view[1],
+    scene_transform.projection * model_view[2],
+    scene_transform.projection * model_view[3]);)",
     /*all=*/true);
 }
 
