@@ -18,7 +18,6 @@
 #include "vtkPlaneSource.h"
 #include "vtkPolyDataMapper.h"
 #include "vtkProp.h"
-#include "vtkProperty.h"
 #include "vtkRenderPassCollection.h"
 #include "vtkRenderWindow.h"
 #include "vtkRenderer.h"
@@ -162,16 +161,12 @@ int TestShadowMapPassChain(int, char*[])
   vtkNew<vtkInformation> groundKeys;
   groundKeys->Set(vtkShadowMapPass::RECEIVER(), 0);
   ground->SetPropertyKeys(groundKeys);
-  // The OpenGL mappers rebuild their shaders when the property of the actor changes, not when its
-  // keys do.
-  ground->GetProperty()->Modified();
   if (std::abs(shadowed() - lit) > 3.0)
   {
     std::cerr << "A plane that receives no shadows is shadowed." << std::endl;
     success = false;
   }
   ground->SetPropertyKeys(nullptr);
-  ground->GetProperty()->Modified();
   vtkNew<vtkInformation> cubeKeys;
   cubeKeys->Set(vtkShadowMapBakerPass::OCCLUDER(), 0);
   cube->SetPropertyKeys(cubeKeys);

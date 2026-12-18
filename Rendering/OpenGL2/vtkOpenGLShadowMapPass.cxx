@@ -26,6 +26,7 @@
 #include "vtkOverrideAttribute.h"
 #include "vtkPerspectiveTransform.h"
 #include "vtkProp.h"
+#include "vtkPropCollection.h"
 #include "vtkProperty.h"
 #include "vtkRenderState.h"
 #include "vtkShaderProgram.h"
@@ -37,6 +38,7 @@
 // debugging
 #include "vtkTimerLog.h"
 
+#include <algorithm>
 #include <cassert>
 #include <sstream>
 
@@ -79,7 +81,34 @@ vtkOpenGLShadowMapPass::vtkOpenGLShadowMapPass()
   this->ShaderHooks->Parameters = [this](vtkShaderProgram* program, vtkAbstractMapper* mapper,
                                     vtkProp* prop, vtkOpenGLVertexArrayObject* vao)
   { return this->SetShaderParameters(program, mapper, prop, vao); };
-  this->ShaderHooks->StageTime = [this]() { return this->GetShaderStageMTime(); };
+  // A subclass may override GetShaderStageMTime(): the changes of the receivers still rebuild the
+  // shaders.
+  this->ShaderHooks->StageTime = [this]()
+  { return std::max(this->GetShaderStageMTime(), this->ReceiversChanged.GetMTime()); };
+}
+
+//------------------------------------------------------------------------------
+void vtkOpenGLShadowMapPass::UpdateReceivers(vtkRenderer* renderer)
+{
+  std::unordered_map<vtkProp*, bool> receivers;
+  bool changed = false;
+  vtkPropCollection* props = renderer->GetViewProps();
+  vtkCollectionSimpleIterator it;
+  vtkProp* prop;
+  for (props->InitTraversal(it); (prop = props->GetNextProp(it));)
+  {
+    vtkInformation* keys = prop->GetPropertyKeys();
+    const bool receiver = !keys || !keys->Has(vtkShadowMapPass::RECEIVER()) ||
+      keys->Get(vtkShadowMapPass::RECEIVER()) != 0;
+    receivers[prop] = receiver;
+    auto last = this->Receivers.find(prop);
+    changed = changed || (last != this->Receivers.end() && last->second != receiver);
+  }
+  this->Receivers.swap(receivers);
+  if (changed)
+  {
+    this->ReceiversChanged.Modified();
+  }
 }
 
 //------------------------------------------------------------------------------
@@ -238,6 +267,7 @@ void vtkOpenGLShadowMapPass::Render(const vtkRenderState* s)
 
     // build the shader code
     this->BuildShaderCode();
+    this->UpdateReceivers(r);
 
     // Setup property keys for actors:
     this->ShaderHooks->Attach(s);

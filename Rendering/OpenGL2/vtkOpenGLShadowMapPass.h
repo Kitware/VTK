@@ -31,10 +31,12 @@
 #include "vtkRenderingOpenGL2Module.h" // For export macro
 #include "vtkShadowMapPass.h"
 #include "vtkSmartPointer.h"  // For ivars
+#include "vtkTimeStamp.h"     // For ivars
 #include "vtkWrappingHints.h" // For VTK_MARSHALAUTO
 
-#include <string> // For member variables.
-#include <vector> // STL Header
+#include <string>        // For member variables.
+#include <unordered_map> // For ivars
+#include <vector>        // STL Header
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkAbstractMapper;
@@ -44,6 +46,7 @@ class vtkOpenGLShadowMapBakerPass;
 class vtkOpenGLVertexArrayObject;
 class vtkOverrideAttribute;
 class vtkProp;
+class vtkRenderer;
 class vtkShaderProgram;
 
 class VTKRENDERINGOPENGL2_EXPORT VTK_MARSHALAUTO vtkOpenGLShadowMapPass : public vtkShadowMapPass
@@ -142,7 +145,18 @@ private:
 
   static bool IsReceiver(vtkAbstractMapper* mapper, vtkProp* prop);
 
+  /**
+   * Stamps ReceiversChanged when the RECEIVER key of a prop of the renderer changed since the
+   * previous frame. The mappers rebuild their shaders when the stage time of a pass changes, but
+   * not when the keys of a prop do.
+   */
+  void UpdateReceivers(vtkRenderer* renderer);
+
   vtkSmartPointer<vtkOpenGLShaderHooksForwarder> ShaderHooks;
+  // Whether each prop of the renderer was a receiver in the previous frame. The props are only
+  // compared, never dereferenced.
+  std::unordered_map<vtkProp*, bool> Receivers;
+  vtkTimeStamp ReceiversChanged;
   bool WarnedAboutRenderer = false;
 };
 
