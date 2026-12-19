@@ -1,13 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include "vtkDeserializer.h"
-#include "vtkInvoker.h"
 #include "vtkMapArrayValues.h"
-#include "vtkMarshalContext.h"
 #include "vtkNew.h"
-#include "vtkSerializer.h"
-#include "vtkSmartPointer.h"
+#include "vtkTestSerDesSession.h"
 #include "vtkVariant.h"
 
 #include <iostream>
@@ -27,54 +23,6 @@ namespace
   } while (0)
 
 /**
- * Serialize `source`, then deserialize the resulting state into a fresh object.
- * Returns nullptr when either half of the round trip fails.
- */
-vtkSmartPointer<vtkMapArrayValues> RoundTrip(vtkMapArrayValues* source)
-{
-  vtkNew<vtkMarshalContext> context;
-  vtkNew<vtkSerializer> serializer;
-  vtkNew<vtkDeserializer> deserializer;
-  vtkNew<vtkInvoker> invoker;
-  serializer->SetContext(context);
-  deserializer->SetContext(context);
-
-  if (const char* error = nullptr;
-      !context->CallRegistrars(serializer, deserializer, invoker, &error))
-  {
-    std::cerr << "Failed to call registrars: " << error << std::endl;
-    return nullptr;
-  }
-
-  const auto result = serializer->SerializeJSON(source);
-  auto idIt = result.find("Id");
-  if (idIt == result.end() || !idIt->is_number_unsigned())
-  {
-    std::cerr << "No 'Id' in serialized state." << std::endl;
-    return nullptr;
-  }
-
-  // Hand the state back under a fresh identifier so the deserializer builds a new object
-  // instead of handing back the one already registered against this id.
-  auto state = context->GetState(idIt->get<vtkTypeUInt32>());
-  const vtkTypeUInt32 newId = context->MakeId();
-  state["Id"] = newId;
-  if (!context->RegisterState(state))
-  {
-    std::cerr << "Failed to register state for deserialization." << std::endl;
-    return nullptr;
-  }
-
-  vtkSmartPointer<vtkObjectBase> restored;
-  if (!deserializer->DeserializeJSON(newId, restored))
-  {
-    std::cerr << "DeserializeJSON failed." << std::endl;
-    return nullptr;
-  }
-  return vtkMapArrayValues::SafeDownCast(restored);
-}
-
-/**
  * A default-constructed object leaves InputArrayName null. Serializing it must not crash and
  * the key must simply be absent.
  */
@@ -84,7 +32,7 @@ bool TestDefaultConstructed()
   vtkNew<vtkMapArrayValues> source;
   EXPECT(source->GetInputArrayName() == nullptr, "expected a null InputArrayName by default");
 
-  auto restored = RoundTrip(source);
+  auto restored = vtkTestSerDesSession().Send(source.Get());
   if (!restored)
   {
     std::cerr << "FAIL: round trip of a default-constructed object failed" << std::endl;
@@ -109,7 +57,7 @@ bool TestProperties()
   source->SetOutputArrayName("output");               // default "ArrayMap"
   source->SetOutputArrayType(VTK_DOUBLE);             // default VTK_INT
 
-  auto restored = RoundTrip(source);
+  auto restored = vtkTestSerDesSession().Send(source.Get());
   if (!restored)
   {
     std::cerr << "FAIL: round trip of a configured object failed" << std::endl;
@@ -145,7 +93,7 @@ bool TestMapContents()
   const int expectedSize = source->GetMapSize();
   EXPECT(expectedSize == 4, "expected 4 entries in the source map");
 
-  auto restored = RoundTrip(source);
+  auto restored = vtkTestSerDesSession().Send(source.Get());
   if (!restored)
   {
     std::cerr << "FAIL: round trip of a populated map failed" << std::endl;

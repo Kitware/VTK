@@ -3,6 +3,7 @@ set(headers
   vtkPermuteOptions.h
   vtkTestDriver.h
   vtkTestErrorObserver.h
+  vtkTestSerDesSession.h
   vtkTestingColors.h
   vtkWindowsTestUtilities.h)
 
