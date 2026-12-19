@@ -8,7 +8,6 @@
 #include "vtkAlgorithmOutput.h"
 #include "vtkBlockProperties.h"
 #include "vtkCellData.h"
-#include "vtkCommand.h"
 #include "vtkCompositeDataDisplayAttributes.h"
 #include "vtkCompositeDataIterator.h"
 #include "vtkCompositeDataSet.h"
@@ -183,9 +182,6 @@ vtkSurfaceRepresentation::vtkSurfaceRepresentation()
   this->Blocks->SetRepresentation(this);
 
   this->Actor->SetMapper(this->Mapper);
-  // A mapper delegate follows the coloring the representation sets on this one.
-  this->Mapper->AddObserver(
-    vtkCommand::ModifiedEvent, this, &vtkSurfaceRepresentation::SyncMapperDelegate);
 
   // The clipping planes belong to the contract, which owns the collection; the
   // mapper follows it from here on, including the selection's mapper so that a
@@ -226,12 +222,19 @@ int vtkSurfaceRepresentation::RequestData(vtkInformation* vtkNotUsed(request),
       ? this->GeometryDelegate.GetPointer()
       : static_cast<vtkAlgorithm*>(this->GeometryFilter.GetPointer());
     geometry->SetInputConnection(inputPort);
-    geometry->Update();
-    vtkDataObject* surface = geometry->GetOutputDataObject(0);
+    const bool updated = geometry->Update();
+    vtkDataObject* surface = updated ? geometry->GetOutputDataObject(0) : nullptr;
     this->Mapper->SetInputDataObject(surface);
     if (this->MapperDelegate)
     {
       this->MapperDelegate->SetInputDataObject(surface);
+      // Some mapper setters emit ModifiedEvent before finishing their changes.
+      this->SyncMapperDelegate();
+    }
+    if (!surface)
+    {
+      this->SelectionActor->VisibilityOff();
+      return 0;
     }
   }
   return 1;
@@ -770,9 +773,9 @@ vtkSelection* vtkSurfaceRepresentation::ConvertSelection(
           filtered->AddNode(mappedNode);
         }
       }
-      else
+      else if (!this->GeometryDelegate || !nodeProps->Has(vtkSelectionNode::PROP()))
       {
-        // No original ID arrays available — pass through as-is.
+        // Delegate-generated hardware IDs need an explicit mapping to the input.
         filtered->AddNode(node);
       }
     }

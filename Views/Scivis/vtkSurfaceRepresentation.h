@@ -278,7 +278,10 @@ public:
    *
    * The geometry delegate is an algorithm run on the representation's input in
    * place of the geometry filter; what it gives (polydata, or composite data of
-   * polydata) is what is drawn, colored and bounded. The mapper delegate draws in
+   * polydata) is what is drawn, colored and bounded. To support hardware picks,
+   * its output must carry vtkOriginalPointIds or vtkOriginalCellIds for the
+   * picked association. Composite output must preserve the order of input leaves.
+   * The mapper delegate draws in
    * place of the built-in composite mapper: it takes the geometry, and before
    * each render the coloring the representation's methods set on the built-in
    * mapper (scalar visibility and mode, array and component, color map and its

@@ -8,18 +8,27 @@
 #include "ScivisTestUtilities.h"
 #include "vtkAbstractVolumeMapper.h"
 #include "vtkActor.h"
+#include "vtkCallbackCommand.h"
+#include "vtkCellData.h"
 #include "vtkDataObject.h"
 #include "vtkElevationFilter.h"
+#include "vtkExecutive.h"
+#include "vtkIdTypeArray.h"
+#include "vtkInformation.h"
 #include "vtkNew.h"
 #include "vtkObjectFactory.h"
+#include "vtkPlaneSource.h"
 #include "vtkPointData.h"
 #include "vtkPolyData.h"
 #include "vtkPolyDataMapper.h"
 #include "vtkRTAnalyticSource.h"
 #include "vtkRenderWindow.h"
 #include "vtkScivisView.h"
+#include "vtkSelection.h"
+#include "vtkSelectionNode.h"
 #include "vtkSphereSource.h"
 #include "vtkSurfaceRepresentation.h"
+#include "vtkTriangleFilter.h"
 #include "vtkVolume.h"
 #include "vtkVolumeRepresentation.h"
 
@@ -42,6 +51,26 @@ protected:
 };
 vtkStandardNewMacro(CountingVolumeMapper);
 
+// Exercise an update failure after the delegate has already produced valid output.
+class FailableElevation : public vtkElevationFilter
+{
+public:
+  static FailableElevation* New();
+  vtkTypeMacro(FailableElevation, vtkElevationFilter);
+  vtkSetMacro(Fail, bool);
+
+protected:
+  int RequestData(
+    vtkInformation* request, vtkInformationVector** in, vtkInformationVector* out) override
+  {
+    return this->Fail ? 0 : this->Superclass::RequestData(request, in, out);
+  }
+
+private:
+  bool Fail = false;
+};
+vtkStandardNewMacro(FailableElevation);
+
 bool Named(const char* a, const char* b)
 {
   return a && b && std::strcmp(a, b) == 0;
@@ -55,7 +84,7 @@ int TestSurfaceDelegates()
 
   // The geometry delegate runs in place of the geometry filter: here it adds an
   // array the input does not have, and the range comes from the surface drawn.
-  vtkNew<vtkElevationFilter> elevation;
+  vtkNew<FailableElevation> elevation;
   surface->SetGeometryDelegate(elevation);
   CHECK(surface->GetGeometryDelegate() == elevation.GetPointer(), "the delegate was not kept");
   surface->Update();
@@ -78,6 +107,9 @@ int TestSurfaceDelegates()
   surface->ColorByPointArray("Elevation");
   surface->Update();
   CHECK(mapper->GetInputDataObject(0, 0) == drawn, "the delegate is not given the surface");
+  CHECK(drawn->GetPointData()->GetArray(0) != drawn->GetPointData()->GetArray("Elevation"),
+    "the test needs a named array other than array zero");
+  CHECK(mapper->GetArrayAccessMode() == VTK_GET_ARRAY_BY_NAME, "the delegate still selects by ID");
   CHECK(mapper->GetScalarVisibility(), "coloring by an array did not reach the delegate");
   CHECK(Named(mapper->GetArrayName(), "Elevation"), "the delegate does not draw the array");
   CHECK(mapper->GetScalarMode() == VTK_SCALAR_MODE_USE_POINT_FIELD_DATA,
@@ -87,13 +119,63 @@ int TestSurfaceDelegates()
   surface->Update();
   CHECK(!mapper->GetScalarVisibility(), "a solid color did not reach the delegate");
 
+  vtkNew<vtkCallbackCommand> expectedError;
+  elevation->GetExecutive()->AddObserver(vtkCommand::ErrorEvent, expectedError);
+  auto tag = surface->GetExecutive()->AddObserver(vtkCommand::ErrorEvent, expectedError);
+  elevation->SetFail(true);
+  CHECK(!surface->Update(), "the geometry delegate's failure was lost");
+  surface->GetExecutive()->RemoveObserver(tag);
+  CHECK(mapper->GetNumberOfInputConnections(0) == 0, "the delegate retained stale geometry");
+
   // Without delegates, the built-in stages are back.
   surface->SetMapperDelegate(nullptr);
+  CHECK(surface->GetActor()->GetMapper()->GetNumberOfInputConnections(0) == 0,
+    "the built-in mapper retained stale geometry");
   surface->SetGeometryDelegate(nullptr);
   CHECK(surface->GetActor()->GetMapper() != mapper.GetPointer(), "the delegate is still drawing");
   surface->Update();
   CHECK(!surface->GetDataRange("Elevation", vtkDataObject::FIELD_ASSOCIATION_POINTS, range),
     "the geometry filter's surface has the delegate's array");
+  return EXIT_SUCCESS;
+}
+
+int TestDelegatePick()
+{
+  vtkNew<vtkPlaneSource> plane;
+  plane->SetXResolution(2);
+  plane->Update();
+  vtkNew<vtkTriangleFilter> triangles;
+  vtkNew<vtkSurfaceRepresentation> surface;
+  surface->SetInputDataObject(plane->GetOutput());
+  surface->SetGeometryDelegate(triangles);
+  surface->Update();
+
+  // Triangle 1 belongs to input quad 0. Without a mapping it must not pick quad 1.
+  vtkNew<vtkIdTypeArray> ids;
+  ids->InsertNextValue(1);
+  vtkNew<vtkSelectionNode> node;
+  node->SetContentType(vtkSelectionNode::INDICES);
+  node->SetFieldType(vtkSelectionNode::CELL);
+  node->GetProperties()->Set(vtkSelectionNode::PROP(), surface->GetActor());
+  node->SetSelectionList(ids);
+  vtkNew<vtkSelection> pick;
+  pick->AddNode(node);
+  surface->Select(nullptr, pick);
+  CHECK(
+    surface->GetCurrentSelection()->GetNumberOfNodes() == 0, "unmapped triangle selected a quad");
+
+  vtkNew<vtkIdTypeArray> originalIds;
+  originalIds->SetName("vtkOriginalCellIds");
+  originalIds->InsertNextValue(0);
+  originalIds->InsertNextValue(1);
+  plane->GetOutput()->GetCellData()->AddArray(originalIds);
+  surface->Update();
+  surface->Select(nullptr, pick);
+  CHECK(surface->GetCurrentSelection()->GetNumberOfNodes() == 1, "mapped pick was discarded");
+  auto* mapped =
+    vtkIdTypeArray::SafeDownCast(surface->GetCurrentSelection()->GetNode(0)->GetSelectionList());
+  CHECK(mapped && mapped->GetNumberOfValues() == 1 && mapped->GetValue(0) == 0,
+    "triangle 1 did not select quad 0");
   return EXIT_SUCCESS;
 }
 
@@ -133,7 +215,8 @@ int TestVolumeDelegate()
 
 int TestScivisDelegates(int, char*[])
 {
-  if (TestSurfaceDelegates() != EXIT_SUCCESS || TestVolumeDelegate() != EXIT_SUCCESS)
+  if (TestSurfaceDelegates() != EXIT_SUCCESS || TestDelegatePick() != EXIT_SUCCESS ||
+    TestVolumeDelegate() != EXIT_SUCCESS)
   {
     return EXIT_FAILURE;
   }
