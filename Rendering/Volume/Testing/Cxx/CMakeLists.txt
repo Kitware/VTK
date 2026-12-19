@@ -73,6 +73,7 @@ set (VolumeCxxTests
   TestGPURayCastVolumeDepthPass.cxx
   TestGPURayCastVolumeGhostArrays.cxx
   TestGPURayCastVolumeGhostArraysCellData.cxx
+  TestGPURayCastVolumeLightBoxShape.cxx,NO_VALID
   TestGPURayCastVolumeLightKit.cxx
   TestGPURayCastVolumeOrientation.cxx
   TestGPURayCastVolumePicking.cxx
