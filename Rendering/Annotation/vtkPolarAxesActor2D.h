@@ -144,7 +144,7 @@ public:
 
 protected:
   vtkPolarAxesActor2D();
-  ~vtkPolarAxesActor2D() override = default;
+  ~vtkPolarAxesActor2D() override;
 
 private:
   vtkPolarAxesActor2D(const vtkPolarAxesActor2D&) = delete;
