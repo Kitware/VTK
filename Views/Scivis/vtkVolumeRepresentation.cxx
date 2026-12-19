@@ -253,19 +253,55 @@ vtkSelection* vtkVolumeRepresentation::ConvertSelection(
       }
     }
   }
-  this->SelectionActor->SetVisibility(false);
+  return filtered;
+}
+
+//------------------------------------------------------------------------------
+void vtkVolumeRepresentation::UpdateSelection(vtkSelection* selection, bool extend)
+{
+  vtkNew<vtkSelection> combined;
+  if (extend && this->CurrentSelection)
+  {
+    // Keep incoming nodes independent of the caller when merging their ID lists.
+    combined->DeepCopy(selection);
+    for (unsigned int i = 0; i < this->CurrentSelection->GetNumberOfNodes(); ++i)
+    {
+      vtkSelectionNode* node = this->CurrentSelection->GetNode(i);
+      if (node->GetContentType() == vtkSelectionNode::FRUSTUM)
+      {
+        // Each frustum has its own eight corners. Keep it as a separate node.
+        combined->AddNode(node);
+      }
+      else
+      {
+        combined->Union(node);
+      }
+    }
+    selection = combined;
+  }
+  this->HasSelectionGeometry = this->UpdateSelectionGeometry(selection);
+  this->SelectionActor->SetVisibility(this->GetVisibility() && this->HasSelectionGeometry);
+  this->Superclass::UpdateSelection(selection, false);
+}
+
+//------------------------------------------------------------------------------
+bool vtkVolumeRepresentation::UpdateSelectionGeometry(vtkSelection* selection)
+{
+  if (selection->GetNumberOfNodes() == 0)
+  {
+    return false;
+  }
   vtkAlgorithmOutput* inputPort = this->GetInternalOutputPort();
   vtkDataObject* input =
     inputPort ? inputPort->GetProducer()->GetOutputDataObject(inputPort->GetIndex()) : nullptr;
-  if (filtered->GetNumberOfNodes() == 0 || !input ||
-    !(vtkDataSet::SafeDownCast(input) || vtkCompositeDataSet::SafeDownCast(input)))
+  if (!input || !(vtkDataSet::SafeDownCast(input) || vtkCompositeDataSet::SafeDownCast(input)))
   {
-    return filtered; // kept (the base class stores it), not drawn
+    return false;
   }
   bool isPointSelection = false;
-  for (unsigned int i = 0; i < filtered->GetNumberOfNodes(); ++i)
+  for (unsigned int i = 0; i < selection->GetNumberOfNodes(); ++i)
   {
-    if (filtered->GetNode(i)->GetFieldType() == vtkSelectionNode::POINT)
+    if (selection->GetNode(i)->GetFieldType() == vtkSelectionNode::POINT)
     {
       isPointSelection = true;
     }
@@ -273,7 +309,7 @@ vtkSelection* vtkVolumeRepresentation::ConvertSelection(
   this->SelectionActor->GetProperty()->SetRepresentation(
     isPointSelection ? VTK_POINTS : VTK_WIREFRAME);
   this->SelectionExtractor->SetInputConnection(0, inputPort);
-  this->SelectionExtractor->SetInputData(1, filtered);
+  this->SelectionExtractor->SetInputData(1, selection);
   this->SelectionExtractor->Update();
   vtkDataObject* extracted = this->SelectionExtractor->GetOutputDataObject(0);
   vtkIdType count = 0;
@@ -295,12 +331,11 @@ vtkSelection* vtkVolumeRepresentation::ConvertSelection(
   }
   if (count == 0)
   {
-    return filtered;
+    return false;
   }
   this->SelectionGeometryFilter->Update();
   this->SelectionMapper->SetInputDataObject(this->SelectionGeometryFilter->GetOutputDataObject(0));
-  this->SelectionActor->SetVisibility(true);
-  return filtered;
+  return true;
 }
 
 //------------------------------------------------------------------------------
@@ -459,6 +494,7 @@ void vtkVolumeRepresentation::SetVisibility(bool val)
     return;
   }
   this->Volume->SetVisibility(val);
+  this->SelectionActor->SetVisibility(val && this->HasSelectionGeometry);
   this->Modified();
 }
 
@@ -776,6 +812,19 @@ void vtkVolumeRepresentation::SetMapperDelegate(vtkAbstractVolumeMapper* mapper)
   if (this->MapperDelegate == mapper)
   {
     return;
+  }
+  if (!mapper)
+  {
+    for (int i = 0; i < this->Volume->GetNumberOfConsumers(); ++i)
+    {
+      auto* renderer = vtkRenderer::SafeDownCast(this->Volume->GetConsumer(i));
+      if (renderer && !vtkVolumeRepresentation::CanRenderIn(renderer->GetRenderWindow()))
+      {
+        vtkErrorMacro("Cannot remove the volume mapper delegate while attached to a renderer "
+                      "that requires one.");
+        return;
+      }
+    }
   }
   this->MapperDelegate = mapper;
   if (mapper)

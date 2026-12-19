@@ -95,6 +95,27 @@ class TestVolumeHighlight(unittest.TestCase):
         selector.Clear()
         self.assertFalse(self.rep.GetSelectionActor().GetVisibility())
 
+    def test_highlight_follows_selection_and_visibility(self):
+        selector = self.view.GetSelector()
+        selector.SetModeToFrustum()
+        selector.SelectRegion(100, 100, 200, 200)
+        actor = self.rep.GetSelectionActor()
+        self.rep.Select(self.view, vtkSelection(), True)
+        self.assertEqual(self.rep.GetCurrentSelection().GetNumberOfNodes(), 1)
+        self.assertTrue(actor.GetVisibility())
+
+        self.rep.SetVisibility(False)
+        self.assertFalse(actor.GetVisibility())
+        selector.SelectRegion(120, 120, 180, 180, True)
+        self.assertEqual(self.rep.GetCurrentSelection().GetNumberOfNodes(), 2)
+        self.assertFalse(actor.GetVisibility())
+        self.rep.SetVisibility(True)
+        self.assertTrue(actor.GetVisibility())
+        self.rep.SetVisibility(False)
+        selector.Clear()
+        self.rep.SetVisibility(True)
+        self.assertFalse(actor.GetVisibility())
+
     def test_a_surface_pick_selects_nothing_in_a_volume(self):
         self.view.GetSelector().SelectRegion(100, 100, 200, 200)
         sel = self.rep.GetCurrentSelection()

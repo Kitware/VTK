@@ -204,7 +204,8 @@ public:
    * and before each render the array to draw (scalar mode and array name, as the
    * color array properties resolve them). The volume property's transfer
    * functions are the representation's as before. nullptr (the default) restores
-   * the built-in mapper.
+   * the built-in mapper. Remove the representation from views that require a
+   * delegate before clearing it.
    */
   VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
   void SetMapperDelegate(vtkAbstractVolumeMapper* mapper);
@@ -233,6 +234,7 @@ protected:
   bool RemoveFromView(vtkScivisView* view) override;
 
   vtkSelection* ConvertSelection(vtkScivisView* view, vtkSelection* selection) override;
+  void UpdateSelection(vtkSelection* selection, bool extend) override;
 
 private:
   vtkVolumeRepresentation(const vtkVolumeRepresentation&) = delete;
@@ -297,6 +299,8 @@ private:
   bool UserSetScalarOpacity;
 
   // The selection's highlight: extracted, its outer surface, drawn.
+  bool UpdateSelectionGeometry(vtkSelection* selection);
+  bool HasSelectionGeometry = false;
   vtkNew<vtkExtractSelection> SelectionExtractor;
   vtkNew<vtkGeometryFilterDispatcher> SelectionGeometryFilter;
   vtkNew<vtkCompositePolyDataMapper> SelectionMapper;

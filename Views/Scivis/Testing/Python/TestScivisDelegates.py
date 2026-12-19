@@ -17,9 +17,10 @@ from vtkmodules.vtkCommonCore import (
     VTK_FLOAT,
     VTK_POLY_DATA,
     vtkFloatArray,
+    vtkIdTypeArray,
     vtkObjectFactory,
 )
-from vtkmodules.vtkCommonDataModel import vtkDataObject
+from vtkmodules.vtkCommonDataModel import vtkDataObject, vtkSelection, vtkSelectionNode
 from vtkmodules.vtkFiltersSources import vtkSphereSource
 from vtkmodules.vtkRenderingCore import vtkWindowToImageFilter
 
@@ -179,6 +180,18 @@ class TestDelegates(unittest.TestCase):
         self.assertGreater(g, 110)
         self.assertGreater(g - max(r, b), 90)
 
+    def test_clearing_an_attached_delegate(self):
+        representation, mapper = self.volume()
+        self.view.AddRepresentation(representation)
+        errors = []
+        representation.AddObserver("ErrorEvent", lambda obj, event: errors.append(event))
+        representation.SetMapperDelegate(None)
+        self.assertEqual(errors, ["ErrorEvent"])
+        self.assertIs(representation.GetVolume().GetMapper(), mapper)
+        self.view.RemoveRepresentation(representation)
+        representation.SetMapperDelegate(None)
+        self.assertIsNone(representation.GetMapperDelegate())
+
     def test_without_a_delegate_volumes_are_refused_on_webgpu(self):
         representation, _ = self.volume()
         representation.SetMapperDelegate(None)
@@ -200,6 +213,19 @@ class TestDelegates(unittest.TestCase):
         for value, expected in zip(bounds, [-0.5, 0.5] * 3):
             self.assertAlmostEqual(value, expected, delta=0.02)
         self.assertGreater(max(centre(self.view)), 100)
+
+        # A hardware pick on a cell of the converted sphere.
+        ids = vtkIdTypeArray()
+        ids.InsertNextValue(0)
+        node = vtkSelectionNode()
+        node.SetFieldType(vtkSelectionNode.CELL)
+        node.SetContentType(vtkSelectionNode.INDICES)
+        node.GetProperties().Set(vtkSelectionNode.PROP(), representation.GetActor())
+        node.SetSelectionList(ids)
+        selection = vtkSelection()
+        selection.AddNode(node)
+        representation.Select(self.view, selection)
+        self.assertTrue(representation.GetSelectionActor().GetVisibility())
 
 
 if __name__ == "__main__":

@@ -685,6 +685,15 @@ vtkSelection* vtkSurfaceRepresentation::ConvertSelection(
     return nullptr;
   }
 
+  if (!this->GeometryDelegate &&
+    vtkExternalDataObject::SafeDownCast(this->GetInputDataObject(0, 0)))
+  {
+    // The geometry filter's original IDs refer to the converted dataset.
+    this->Converter->SetInputConnection(inputPort);
+    this->Converter->Update();
+    inputPort = this->Converter->GetOutputPort();
+  }
+
   // Filter selection nodes to only those relevant to this representation.
   // Hardware-selector results tag each node with PROP identifying the picked actor.
   // Frustum selections have no PROP and apply to all representations.
