@@ -552,6 +552,12 @@ void vtkWebGPURenderer::Clear()
   const char* shaderSource =
     vtkWebGPUSlangInternals::GetPassSource(this, GetBackgroundProgram(), {}, backgroundShaderSource,
       vtkWebGPUSlangInternals::GetGlobalRequest(), this->SlangBackgroundError, "Background");
+  // A transparent renderer (a layer over another) keeps what is below it: the colour by
+  // the blending above, and the ids, which do not blend, by not writing them. Its
+  // background would otherwise replace the scene's selection ids, and what a surface
+  // LIC reads there, with the background's.
+  bkgPipelineDescriptor.cTargets[1].writeMask =
+    this->Transparent() ? WGPUColorWriteMask_None : WGPUColorWriteMask_All;
   const auto pipelineKey =
     wgpuPipelineCache->GetPipelineKey((&bkgPipelineDescriptor), shaderSource);
   if (wgpuPipelineCache->GetRenderPipeline(pipelineKey) == nullptr)
@@ -971,18 +977,19 @@ void vtkWebGPURenderer::RecordRenderCommands()
     const bool clearWithLoadOperations = this->CanClearWithLoadOperations();
     if (clearWithLoadOperations)
     {
-      // The background quad blends to the background color, or keeps the color of a
-      // transparent renderer, writes zero ids and depth 1, and leaves the stencil alone.
+      // The background quad blends to the background color and writes zero ids, or keeps
+      // both for a transparent renderer (see Clear()), writes depth 1, and leaves the stencil
+      // alone.
       if (!this->Transparent())
       {
         auto& color = renderPassDescriptor.ColorAttachments[0];
         color.loadOp = WGPULoadOp_Clear;
         color.clearValue = { this->Background[0], this->Background[1], this->Background[2],
           this->BackgroundAlpha };
+        auto& ids = renderPassDescriptor.ColorAttachments[1];
+        ids.loadOp = WGPULoadOp_Clear;
+        ids.clearValue = { 0.0, 0.0, 0.0, 0.0 };
       }
-      auto& ids = renderPassDescriptor.ColorAttachments[1];
-      ids.loadOp = WGPULoadOp_Clear;
-      ids.clearValue = { 0.0, 0.0, 0.0, 0.0 };
       if (!this->PreserveDepthBuffer)
       {
         renderPassDescriptor.DepthStencilAttachmentInfo.depthLoadOp = WGPULoadOp_Clear;
@@ -1964,6 +1971,10 @@ void vtkWebGPURenderer::ReleaseGraphicsResources(vtkWindow* w)
   {
     this->BackgroundPass->ReleaseGraphicsResources(w);
   }
+  if (this->SurfaceLIC)
+  {
+    this->SurfaceLIC->ReleaseGraphicsResources(w);
+  }
   // These are owned references. Dropping the pointer does not release them; the
   // wgpu:: wrapper members these replaced did that in their destructor.
   vtkWebGPU::ReleaseAndNull(this->Bundle, wgpuRenderBundleRelease);
@@ -2301,7 +2312,11 @@ void vtkWebGPURenderer::ResolveDeepFramebuffer(
   pipelineDesc.cFragment.targetCount = 2;
   pipelineDesc.cTargets[0].format = this->GetColorTextureFormat();
   pipelineDesc.cTargets[1].format = wgpuRenderWindow->GetPreferredSelectorIdsTextureFormat();
-  pipelineDesc.cTargets[1].writeMask = WGPUColorWriteMask_All;
+  // The nearest translucent fragment's selection ids, unless a surface LIC reads the ids
+  // target: there they would replace what the opaque surfaces' hooks wrote for it (and
+  // selection does not work while it is on).
+  pipelineDesc.cTargets[1].writeMask =
+    this->SurfaceLIC ? WGPUColorWriteMask_None : WGPUColorWriteMask_All;
   auto* blend = pipelineDesc.EnableBlending(0);
   blend->color.srcFactor = WGPUBlendFactor_One;
   blend->color.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha;

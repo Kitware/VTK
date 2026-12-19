@@ -119,7 +119,8 @@ private:
 
   void SlangParametersChanged(vtkRenderer* renderer, vtkWebGPUConfiguration* wgpuConfiguration);
   bool UpdateSlangTextures(vtkRenderer* renderer);
-  void UploadSlangParameters(vtkWebGPUConfiguration* wgpuConfiguration);
+  void UploadSlangParameters(
+    vtkWebGPUConfiguration* wgpuConfiguration, double desiredUpdateRate = 0.0);
 };
 
 #define vtkWebGPUActor_OVERRIDE_ATTRIBUTES vtkWebGPUActor::CreateOverrideAttributes()

@@ -2,17 +2,21 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "Private/vtkWebGPUSlangInternals.h"
 
+#include "vtkActor.h"
 #include "vtkCallbackCommand.h"
 #include "vtkNew.h"
 #include "vtkObject.h"
 #include "vtkTimeStamp.h"
 #include "vtkUniforms.h"
+#include "vtkWebGPUPolyDataMapper.h"
 #include "vtkWebGPUShaderProperty.h"
 
+#include "vtkComputeThreadsSlang.h"
 #include "vtkPolyDataSurfaceSlang.h"
 
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <mutex>
 
@@ -107,6 +111,23 @@ GlobalRequest& GetGlobalRequestState()
   }();
   return state;
 }
+}
+
+//------------------------------------------------------------------------------
+vtkShaderProperty* vtkWebGPUSlangInternals::GetSlangProperty(vtkActor* actor)
+{
+  if (!actor)
+  {
+    return nullptr;
+  }
+  if (auto* mapper = vtkWebGPUPolyDataMapper::SafeDownCast(actor->GetMapper()))
+  {
+    if (auto* own = mapper->GetSlangShaderProperty())
+    {
+      return own;
+    }
+  }
+  return actor->GetShaderProperty();
 }
 
 //------------------------------------------------------------------------------
@@ -214,6 +235,55 @@ bool vtkWebGPUSlangInternals::CompileSource(const std::string& source,
     return false;
   }
   error.clear();
+  return true;
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUSlangInternals::CompileCompute(vtkShaderProperty* property,
+  const std::string& entryPoint, std::string& wgsl, std::vector<ComputeBinding>& bindings,
+  std::string& error)
+{
+  auto* wgpuProperty = vtkWebGPUShaderProperty::SafeDownCast(property);
+  const char* module = wgpuProperty ? wgpuProperty->GetSlangModule() : nullptr;
+  if (!module || !*module)
+  {
+    error = "no Slang module holds the compute entry point '" + entryPoint + "'";
+    return false;
+  }
+  std::vector<std::string> searchPaths;
+  for (int i = 0; i < wgpuProperty->GetNumberOfSlangSearchPaths(); ++i)
+  {
+    searchPaths.emplace_back(wgpuProperty->GetNthSlangSearchPath(i));
+  }
+  // vtk_compute: the dispatch's thread count and a thread's number, for the entry point
+  // to import.
+  return CompileComputeSource(module, entryPoint, { vtkComputeThreadsSlang }, searchPaths,
+    "SlangCompute-" + entryPoint, wgsl, bindings, error);
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUSlangInternals::CompileComputeSource(const std::string& source,
+  const std::string& entryPoint, const std::vector<std::string>& modules,
+  const std::vector<std::string>& searchPaths, const std::string& label, std::string& wgsl,
+  std::vector<ComputeBinding>& bindings, std::string& error)
+{
+  // The manager is shared: its last bindings and diagnostics are read under the same lock
+  // as the compile that left them.
+  std::lock_guard<std::mutex> lock(GetManagerMutex());
+  vtkSlangShaderManager* manager = GetManager();
+  wgsl = manager->CompileSourceToWGSL(source, { entryPoint }, {}, modules, {}, searchPaths, label);
+  if (wgsl.empty())
+  {
+    error = "the Slang compute entry point '" + entryPoint + "' failed to compile:\n" +
+      manager->GetLastDiagnostics();
+    return false;
+  }
+  bindings.clear();
+  for (const auto& binding : manager->GetLastBindings())
+  {
+    bindings.push_back({ binding.Name, binding.Group, binding.Index,
+      binding.Kind == vtkSlangShaderManager::Binding::StorageBuffer });
+  }
   return true;
 }
 
@@ -331,6 +401,12 @@ bool vtkWebGPUSlangInternals::CompileOnce(const Program& program, vtkShaderPrope
       const char* module = wgpuProperty->GetSlangModule();
       if (module && *module)
       {
+        // A module with compute entry points for its computed buffers imports vtk_compute,
+        // and is compiled here too.
+        if (std::strstr(module, "vtk_compute"))
+        {
+          modules.emplace_back(vtkComputeThreadsSlang);
+        }
         modules.emplace_back(module);
       }
       const auto interfaces = GetProgramInterfaces(program.Source);
@@ -383,7 +459,7 @@ bool vtkWebGPUSlangInternals::CompileOnce(const Program& program, vtkShaderPrope
         "' must be declared after the texture whose settings it uses";
       return false;
     }
-    if (!IsSampler(resource) && GetDimensions(resource) == 0)
+    if (!IsSampler(resource) && !IsBuffer(resource) && GetDimensions(resource) == 0)
     {
       error = "Slang override texture '" + resource.Field +
         "' must be a Texture1D, Texture2D, or Texture3D";
@@ -407,6 +483,12 @@ bool vtkWebGPUSlangInternals::IsSampler(const Parameters::Resource& resource)
 }
 
 //------------------------------------------------------------------------------
+bool vtkWebGPUSlangInternals::IsBuffer(const Parameters::Resource& resource)
+{
+  return resource.Kind == vtkSlangShaderManager::Binding::StorageBuffer;
+}
+
+//------------------------------------------------------------------------------
 int vtkWebGPUSlangInternals::GetDimensions(const Parameters::Resource& resource)
 {
   using Binding = vtkSlangShaderManager::Binding;
@@ -426,7 +508,8 @@ int vtkWebGPUSlangInternals::GetDimensions(const Parameters::Resource& resource)
 //------------------------------------------------------------------------------
 std::vector<std::uint8_t> vtkWebGPUSlangInternals::Pack(const Parameters& parameters,
   std::size_t block, vtkUniforms* fragment, vtkUniforms* vertex,
-  std::vector<std::string>* mismatched, std::vector<std::string>* duplicated)
+  std::vector<std::string>* mismatched, std::vector<std::string>* duplicated,
+  vtkUniforms* overrides)
 {
   std::vector<std::uint8_t> data = vtkSlangShaderManager::BlockBytes(parameters, block);
   auto isSet = [](vtkUniforms* uniforms, const char* name)
@@ -437,14 +520,16 @@ std::vector<std::uint8_t> vtkWebGPUSlangInternals::Pack(const Parameters& parame
   for (const auto& field : parameters.Blocks[block].Fields)
   {
     const char* name = field.Name.c_str();
+    const bool inOverrides = isSet(overrides, name);
     const bool inFragment = isSet(fragment, name);
     const bool inVertex = isSet(vertex, name);
-    if (!inFragment && !inVertex)
+    if (!inOverrides && !inFragment && !inVertex)
     {
       continue;
     }
-    // A field has one value for both stages, so the fragment value wins.
-    vtkUniforms* uniforms = inFragment ? fragment : vertex;
+    // An interactive override wins; then, since a field has one value for both stages,
+    // the fragment value.
+    vtkUniforms* uniforms = inOverrides ? overrides : (inFragment ? fragment : vertex);
     if (inFragment && inVertex && duplicated)
     {
       duplicated->push_back(field.Name);

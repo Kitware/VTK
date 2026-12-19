@@ -1012,7 +1012,9 @@ void vtkWebGPURenderWindow::CreateIdsAttachment()
   textureDesc.sampleCount = 1;
   textureDesc.dimension = WGPUTextureDimension_2D;
   textureDesc.format = this->PreferredSelectorIdsTextureFormat;
-  textureDesc.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc;
+  // Sampled too: a post-render step (vtkWebGPUSurfaceLIC) reads what a shader's hooks wrote.
+  textureDesc.usage =
+    WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc | WGPUTextureUsage_TextureBinding;
   textureDesc.viewFormatCount = 0;
   textureDesc.viewFormats = nullptr;
 
@@ -1736,6 +1738,19 @@ void vtkWebGPURenderWindow::CompleteEye()
   }
   this->SubmitCommandEncoder();
   this->PostRenderComputePipelines();
+  // Surface LIC of what the renderers' hooks wrote (vtkWebGPUSurfaceLIC).
+  {
+    vtkRenderer* renderer;
+    vtkCollectionSimpleIterator it;
+    for (this->Renderers->InitTraversal(it); (renderer = this->Renderers->GetNextRenderer(it));)
+    {
+      auto* wgpuRenderer = vtkWebGPURenderer::SafeDownCast(renderer);
+      if (wgpuRenderer && wgpuRenderer->GetSurfaceLIC())
+      {
+        wgpuRenderer->GetSurfaceLIC()->Execute(this, wgpuRenderer);
+      }
+    }
+  }
   this->CreateCommandEncoder();
   this->PostRasterizationRender();
 }

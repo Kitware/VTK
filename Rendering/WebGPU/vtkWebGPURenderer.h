@@ -9,6 +9,7 @@
 #include "vtkSmartPointer.h"          // for ivar
 #include "vtkWeakPtr.h"               // For vtkWeakPtr
 #include "vtkWebGPUComputePipeline.h" // for the compute pipelines used by this renderer
+#include "vtkWebGPUSurfaceLIC.h"      // for the surface LIC ivar
 #include "vtkWrappingHints.h"         // For VTK_MARSHALAUTO
 #include "vtk_wgpu.h"                 // for webgpu C API
 
@@ -407,7 +408,17 @@ public:
    */
   vtkGetMacro(RebuildRenderBundle, bool);
 
+  ///@{
+  /**
+   * Image-space LIC of what this renderer's Slang hooks wrote into the ids target, run
+   * by the window after each render (see vtkWebGPUSurfaceLIC). None by default.
+   */
+  vtkSetSmartPointerMacro(SurfaceLIC, vtkWebGPUSurfaceLIC);
+  vtkGetSmartPointerMacro(SurfaceLIC, vtkWebGPUSurfaceLIC);
+  ///@}
+
 protected:
+  vtkSmartPointer<vtkWebGPUSurfaceLIC> SurfaceLIC;
   vtkWebGPURenderer();
   ~vtkWebGPURenderer() override;
 

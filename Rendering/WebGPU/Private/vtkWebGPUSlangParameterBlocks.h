@@ -5,8 +5,10 @@
 
 #include "Private/vtkWebGPUHandle.h"
 #include "Private/vtkWebGPUSlangInternals.h"
+#include "vtkDataArray.h"
 #include "vtkSmartPointer.h"
 #include "vtkTimeStamp.h"
+#include "vtkWeakPointer.h"
 #include "vtkWebGPURenderTextureDeviceResource.h"
 
 #include <cstdint>
@@ -40,19 +42,36 @@ public:
     }
   };
 
+  /// A StructuredBuffer field's storage buffer: the shader property's device buffer
+  /// (vtkWebGPUSlangDeviceBuffers) of its SetSlangBuffer array or computed buffer.
+  struct StorageBuffer
+  {
+    std::uint32_t Binding = 0;
+    vtkWebGPU::Buffer Buffer;
+    std::uint64_t SizeBytes = 0;
+  };
+
   Parameters Plan;
   std::vector<vtkWebGPU::Buffer> UniformBuffers;
   vtkTimeStamp LastUploaded;
+  bool LastInteractive = false;
+  /// The property the uniforms were last uploaded from: another one is uploaded whatever
+  /// its MTime.
+  vtkWeakPointer<vtkShaderProperty> LastProperty;
   std::string UniformProblems;
   std::vector<Texture> Textures;
   std::string TextureProblems;
   std::string ReportedTextureProblems;
+  std::vector<StorageBuffer> StorageBuffers;
   vtkTimeStamp BindingsModified;
   std::string LayoutSignature;
 
   void Release();
 
-  // Without a reporter, the textures that cannot be bound are only recorded, for
+  // The plan's textures and storage buffers: true when a binding changed (a new
+  // texture, a buffer made or resized), so the bind group must be made again. A
+  // modified array is uploaded into its buffer without changing the binding. Without a
+  // reporter, the textures and buffers that cannot be bound are only recorded, for
   // ReportTextureProblems to warn about once the plan they were checked against is final.
   bool UpdateTextures(vtkRenderer* renderer, vtkShaderProperty* shaderProperty,
     vtkProperty* property, vtkObject* reporter);
@@ -68,8 +87,14 @@ public:
 
   void AppendBindGroupEntries(std::vector<WGPUBindGroupEntry>& entries) const;
 
-  void Upload(
-    vtkWebGPUConfiguration* configuration, vtkShaderProperty* property, vtkObject* reporter);
+  /**
+   * The property's custom uniforms into the blocks, when they changed. A
+   * vtkWebGPUShaderProperty's interactive uniforms take the place of fragment uniforms of
+   * the same names when `desiredUpdateRate` (the render window's) reaches its
+   * InteractiveUpdateRate.
+   */
+  void Upload(vtkWebGPUConfiguration* configuration, vtkShaderProperty* property,
+    vtkObject* reporter, double desiredUpdateRate = 0.0);
 };
 
 VTK_ABI_NAMESPACE_END

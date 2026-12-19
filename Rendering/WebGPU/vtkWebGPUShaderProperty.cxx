@@ -1,10 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
 // SPDX-License-Identifier: BSD-3-Clause
 #include "vtkWebGPUShaderProperty.h"
+#include "Private/vtkWebGPUSlangDeviceBuffers.h"
 #include "Private/vtkWebGPUSlangInternals.h"
+#include "vtkDataArray.h"
 #include "vtkObjectFactory.h"
 #include "vtkOverrideAttribute.h"
 #include "vtkTexture.h"
+#include "vtkUniforms.h"
 #include "vtksys/FStream.hxx"
 
 #include <sstream>
@@ -171,6 +174,164 @@ const char* vtkWebGPUShaderProperty::GetNthSlangTextureName(int n)
 {
   return n >= 0 && n < this->GetNumberOfSlangTextures() ? this->SlangTextures[n].first.c_str()
                                                         : nullptr;
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUShaderProperty::SetSlangBuffer(const char* name, vtkDataArray* array)
+{
+  if (!name)
+  {
+    return;
+  }
+  for (auto it = this->SlangBuffers.begin(); it != this->SlangBuffers.end(); ++it)
+  {
+    if (it->first == name)
+    {
+      if (!array)
+      {
+        this->SlangBuffers.erase(it);
+        this->Modified();
+      }
+      else if (it->second != array)
+      {
+        it->second = array;
+        this->Modified();
+      }
+      return;
+    }
+  }
+  if (array)
+  {
+    this->SlangBuffers.emplace_back(name, array);
+    this->Modified();
+  }
+}
+
+//------------------------------------------------------------------------------
+vtkDataArray* vtkWebGPUShaderProperty::GetSlangBuffer(const char* name)
+{
+  for (const auto& buffer : this->SlangBuffers)
+  {
+    if (name && buffer.first == name)
+    {
+      return buffer.second;
+    }
+  }
+  return nullptr;
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUShaderProperty::RemoveAllSlangBuffers()
+{
+  if (!this->SlangBuffers.empty())
+  {
+    this->SlangBuffers.clear();
+    this->Modified();
+  }
+}
+
+//------------------------------------------------------------------------------
+int vtkWebGPUShaderProperty::GetNumberOfSlangBuffers()
+{
+  return static_cast<int>(this->SlangBuffers.size());
+}
+
+//------------------------------------------------------------------------------
+const char* vtkWebGPUShaderProperty::GetNthSlangBufferName(int n)
+{
+  return n >= 0 && n < this->GetNumberOfSlangBuffers() ? this->SlangBuffers[n].first.c_str()
+                                                       : nullptr;
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUShaderProperty::SetSlangComputedBuffer(
+  const char* name, const char* entryPoint, vtkIdType numberOfValues, vtkIdType numberOfThreads)
+{
+  if (!name)
+  {
+    return;
+  }
+  for (auto it = this->SlangComputedBuffers.begin(); it != this->SlangComputedBuffers.end(); ++it)
+  {
+    if (it->Name == name)
+    {
+      if (!entryPoint)
+      {
+        this->SlangComputedBuffers.erase(it);
+        this->Modified();
+      }
+      else if (it->EntryPoint != entryPoint || it->NumberOfValues != numberOfValues ||
+        it->NumberOfThreads != numberOfThreads)
+      {
+        *it = { name, entryPoint, numberOfValues, numberOfThreads };
+        this->Modified();
+      }
+      return;
+    }
+  }
+  if (entryPoint)
+  {
+    this->SlangComputedBuffers.push_back({ name, entryPoint, numberOfValues, numberOfThreads });
+    this->Modified();
+  }
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUShaderProperty::RemoveAllSlangComputedBuffers()
+{
+  if (!this->SlangComputedBuffers.empty())
+  {
+    this->SlangComputedBuffers.clear();
+    this->Modified();
+  }
+}
+
+//------------------------------------------------------------------------------
+int vtkWebGPUShaderProperty::GetNumberOfSlangComputedBuffers()
+{
+  return static_cast<int>(this->SlangComputedBuffers.size());
+}
+
+//------------------------------------------------------------------------------
+const char* vtkWebGPUShaderProperty::GetNthSlangComputedBufferName(int n)
+{
+  return n >= 0 && n < this->GetNumberOfSlangComputedBuffers()
+    ? this->SlangComputedBuffers[n].Name.c_str()
+    : nullptr;
+}
+
+//------------------------------------------------------------------------------
+const char* vtkWebGPUShaderProperty::GetNthSlangComputedBufferEntryPoint(int n)
+{
+  return n >= 0 && n < this->GetNumberOfSlangComputedBuffers()
+    ? this->SlangComputedBuffers[n].EntryPoint.c_str()
+    : nullptr;
+}
+
+//------------------------------------------------------------------------------
+vtkIdType vtkWebGPUShaderProperty::GetNthSlangComputedBufferNumberOfValues(int n)
+{
+  return n >= 0 && n < this->GetNumberOfSlangComputedBuffers()
+    ? this->SlangComputedBuffers[n].NumberOfValues
+    : 0;
+}
+
+//------------------------------------------------------------------------------
+vtkIdType vtkWebGPUShaderProperty::GetNthSlangComputedBufferNumberOfThreads(int n)
+{
+  return n >= 0 && n < this->GetNumberOfSlangComputedBuffers()
+    ? this->SlangComputedBuffers[n].NumberOfThreads
+    : 0;
+}
+
+//------------------------------------------------------------------------------
+vtkWebGPUSlangDeviceBuffers* vtkWebGPUShaderProperty::GetSlangDeviceBuffers()
+{
+  if (!this->SlangDeviceBuffers)
+  {
+    this->SlangDeviceBuffers = std::make_shared<vtkWebGPUSlangDeviceBuffers>();
+  }
+  return this->SlangDeviceBuffers.get();
 }
 
 //------------------------------------------------------------------------------

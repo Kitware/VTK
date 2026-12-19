@@ -4,12 +4,14 @@
 
 #include "Private/vtkWebGPUBindGroupInternals.h"
 #include "Private/vtkWebGPUBindGroupLayoutInternals.h"
+#include "Private/vtkWebGPUSlangDeviceBuffers.h"
 #include "vtkProperty.h"
 #include "vtkRenderer.h"
 #include "vtkShaderProperty.h"
 #include "vtkStringFormatter.h"
 #include "vtkUniforms.h"
 #include "vtkWebGPUConfiguration.h"
+#include "vtkWebGPURenderWindow.h"
 #include "vtkWebGPUShaderProperty.h"
 #include "vtkWebGPUTexture.h"
 
@@ -24,10 +26,12 @@ void vtkWebGPUSlangParameterBlocks::Release()
   this->Plan = {};
   this->UniformBuffers.clear();
   this->LastUploaded = vtkTimeStamp();
+  this->LastProperty = nullptr;
   this->UniformProblems.clear();
   this->Textures.clear();
   this->TextureProblems.clear();
   this->ReportedTextureProblems.clear();
+  this->StorageBuffers.clear();
   this->LayoutSignature.clear();
 }
 
@@ -36,11 +40,37 @@ bool vtkWebGPUSlangParameterBlocks::UpdateTextures(vtkRenderer* renderer,
   vtkShaderProperty* shaderProperty, vtkProperty* property, vtkObject* reporter)
 {
   auto* wgpuShaderProperty = vtkWebGPUShaderProperty::SafeDownCast(shaderProperty);
+  auto* window =
+    vtkWebGPURenderWindow::SafeDownCast(renderer ? renderer->GetRenderWindow() : nullptr);
+  vtkWebGPUConfiguration* configuration = window ? window->GetWGPUConfiguration() : nullptr;
   std::vector<Texture> textures;
+  std::vector<StorageBuffer> buffers;
   std::map<std::string, vtkSmartPointer<vtkWebGPURenderTextureDeviceResource>> loaded;
   std::string problems;
   for (const auto& resource : this->Plan.Resources)
   {
+    if (vtkWebGPUSlangInternals::IsBuffer(resource))
+    {
+      // The property's device buffers: uploaded (or computed) once, whichever pipeline
+      // asks first.
+      StorageBuffer buffer;
+      buffer.Binding = resource.Index;
+      if (!wgpuShaderProperty)
+      {
+        problems += "\n  '" + resource.Field + "' needs a vtkWebGPUShaderProperty";
+      }
+      else if (configuration)
+      {
+        if (const auto* entry = wgpuShaderProperty->GetSlangDeviceBuffers()->Acquire(
+              configuration, wgpuShaderProperty, resource.Field, problems))
+        {
+          buffer.Buffer = entry->Buffer;
+          buffer.SizeBytes = entry->SizeBytes;
+        }
+      }
+      buffers.push_back(buffer);
+      continue;
+    }
     const bool sampler = vtkWebGPUSlangInternals::IsSampler(resource);
     const int dimensions = vtkWebGPUSlangInternals::GetDimensions(resource);
     const std::string& name =
@@ -83,7 +113,14 @@ bool vtkWebGPUSlangParameterBlocks::UpdateTextures(vtkRenderer* renderer,
   {
     this->ReportTextureProblems(reporter);
   }
-  if (textures == this->Textures)
+  bool buffersChanged = buffers.size() != this->StorageBuffers.size();
+  for (std::size_t i = 0; !buffersChanged && i < buffers.size(); ++i)
+  {
+    buffersChanged = buffers[i].Binding != this->StorageBuffers[i].Binding ||
+      buffers[i].Buffer.Get() != this->StorageBuffers[i].Buffer.Get();
+  }
+  this->StorageBuffers = std::move(buffers);
+  if (textures == this->Textures && !buffersChanged)
   {
     return false;
   }
@@ -101,7 +138,7 @@ void vtkWebGPUSlangParameterBlocks::ReportTextureProblems(vtkObject* reporter)
   if (!this->TextureProblems.empty())
   {
     vtkWarningWithObjectMacro(
-      reporter, << "Slang override textures cannot be bound; using the WGSL shader:"
+      reporter, << "Slang override textures or buffers cannot be bound; using the WGSL shader:"
                 << this->TextureProblems);
   }
   this->ReportedTextureProblems = this->TextureProblems;
@@ -110,6 +147,12 @@ void vtkWebGPUSlangParameterBlocks::ReportTextureProblems(vtkObject* reporter)
 //------------------------------------------------------------------------------
 bool vtkWebGPUSlangParameterBlocks::HasTexture(const Parameters::Resource& resource) const
 {
+  if (vtkWebGPUSlangInternals::IsBuffer(resource))
+  {
+    return std::any_of(this->StorageBuffers.begin(), this->StorageBuffers.end(),
+      [&resource](const StorageBuffer& buffer)
+      { return buffer.Binding == resource.Index && buffer.Buffer; });
+  }
   return std::any_of(this->Textures.begin(), this->Textures.end(),
     [&resource](const Texture& texture)
     {
@@ -132,6 +175,7 @@ void vtkWebGPUSlangParameterBlocks::CreateBuffers(
         label.c_str())));
   }
   this->LastUploaded = vtkTimeStamp();
+  this->LastProperty = nullptr;
 }
 
 //------------------------------------------------------------------------------
@@ -152,6 +196,14 @@ void vtkWebGPUSlangParameterBlocks::AppendLayoutEntries(
           ? texture.DeviceResource->MakeSamplerBindGroupLayoutEntry(texture.Binding, visibility)
           : texture.DeviceResource->MakeTextureViewBindGroupLayoutEntry(
               texture.Binding, visibility));
+    }
+  }
+  for (const auto& buffer : this->StorageBuffers)
+  {
+    if (buffer.Buffer)
+    {
+      entries.emplace_back(vtkWebGPUBindGroupLayoutInternals::LayoutEntryInitializationHelper{
+        buffer.Binding, visibility, WGPUBufferBindingType_ReadOnlyStorage });
     }
   }
   this->LayoutSignature.clear();
@@ -188,11 +240,20 @@ void vtkWebGPUSlangParameterBlocks::AppendBindGroupEntries(
           : texture.DeviceResource->MakeTextureViewBindGroupEntry(texture.Binding));
     }
   }
+  for (const auto& buffer : this->StorageBuffers)
+  {
+    if (buffer.Buffer)
+    {
+      auto bufferInit = vtkWebGPUBindGroupInternals::BindingInitializationHelper{ buffer.Binding,
+        buffer.Buffer, 0, buffer.SizeBytes };
+      entries.emplace_back(bufferInit.GetAsBinding());
+    }
+  }
 }
 
 //------------------------------------------------------------------------------
-void vtkWebGPUSlangParameterBlocks::Upload(
-  vtkWebGPUConfiguration* configuration, vtkShaderProperty* property, vtkObject* reporter)
+void vtkWebGPUSlangParameterBlocks::Upload(vtkWebGPUConfiguration* configuration,
+  vtkShaderProperty* property, vtkObject* reporter, double desiredUpdateRate)
 {
   if (this->Plan.Blocks.empty() || !property ||
     this->UniformBuffers.size() != this->Plan.Blocks.size())
@@ -201,16 +262,34 @@ void vtkWebGPUSlangParameterBlocks::Upload(
   }
   vtkUniforms* fragment = property->GetFragmentCustomUniforms();
   vtkUniforms* vertex = property->GetVertexCustomUniforms();
-  if (std::max(fragment->GetMTime(), vertex->GetMTime()) <= this->LastUploaded)
+  vtkUniforms* interactive = nullptr;
+  vtkMTimeType changed = std::max(fragment->GetMTime(), vertex->GetMTime());
+  if (auto* wgpuProperty = vtkWebGPUShaderProperty::SafeDownCast(property))
+  {
+    vtkUniforms* candidate = wgpuProperty->GetInteractiveFragmentCustomUniforms();
+    if (candidate->GetNumberOfUniforms() > 0)
+    {
+      changed = std::max(changed, candidate->GetMTime());
+      if (desiredUpdateRate >= wgpuProperty->GetInteractiveUpdateRate())
+      {
+        interactive = candidate;
+      }
+    }
+  }
+  const bool isInteractive = interactive != nullptr;
+  if (property == this->LastProperty && changed <= this->LastUploaded &&
+    isInteractive == this->LastInteractive)
   {
     return;
   }
+  this->LastInteractive = isInteractive;
+  this->LastProperty = property;
   std::vector<std::string> problems;
   std::vector<std::string> duplicated;
   for (std::size_t i = 0; i < this->Plan.Blocks.size(); ++i)
   {
-    const auto data =
-      vtkWebGPUSlangInternals::Pack(this->Plan, i, fragment, vertex, &problems, &duplicated);
+    const auto data = vtkWebGPUSlangInternals::Pack(
+      this->Plan, i, fragment, vertex, &problems, &duplicated, interactive);
     configuration->WriteBuffer(
       this->UniformBuffers[i].Get(), 0, data.data(), data.size(), "SlangUniformsUpdate");
   }

@@ -96,7 +96,12 @@ if (NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
     TestSlangMapperSelection.cxx,NO_DATA,NO_VALID
     TestSlangPassParity.cxx,NO_DATA,NO_VALID
     TestSlangSurfaceShadingTexture.cxx,NO_DATA,NO_VALID
-    TestSlangShaderTools.cxx,NO_DATA,NO_VALID)
+    TestSlangShaderTools.cxx,NO_DATA,NO_VALID
+    TestSlangStorageBuffers.cxx,NO_DATA,NO_VALID
+    TestSlangInstances.cxx,NO_DATA,NO_VALID
+    TestSlangComputedBuffers.cxx,NO_DATA,NO_VALID
+    TestSlangInteractiveUniforms.cxx,NO_DATA,NO_VALID
+    TestWebGPUSurfaceLIC.cxx,NO_DATA,NO_VALID)
 endif ()
 
 vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests

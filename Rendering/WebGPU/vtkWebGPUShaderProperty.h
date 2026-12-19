@@ -109,18 +109,22 @@
 #ifndef vtkWebGPUShaderProperty_h
 #define vtkWebGPUShaderProperty_h
 
+#include "vtkNew.h"                   // For vtkNew
 #include "vtkRenderingWebGPUModule.h" // For export macro
 #include "vtkShaderProperty.h"
 #include "vtkSmartPointer.h"  // For vtkSmartPointer
 #include "vtkWrappingHints.h" // For VTK_MARSHALAUTO
 
+#include <memory>  // For std::shared_ptr
 #include <string>  // For std::string
 #include <utility> // For std::pair
 #include <vector>  // For std::vector
 
 VTK_ABI_NAMESPACE_BEGIN
+class vtkDataArray;
 class vtkOverrideAttribute;
 class vtkTexture;
+class vtkWebGPUSlangDeviceBuffers;
 
 class VTKRENDERINGWEBGPU_EXPORT VTK_MARSHALAUTO vtkWebGPUShaderProperty : public vtkShaderProperty
 {
@@ -233,6 +237,89 @@ public:
   const char* GetNthSlangTextureName(int n);
   ///@}
 
+  ///@{
+  /**
+   * Arrays for Slang StructuredBuffer parameters (read-only storage buffers), by
+   * parameter path ("hooks.values"). The array's values are uploaded as they are
+   * (32-bit types only: float, int, unsigned int), and again whenever the array is
+   * modified. Setting nullptr removes one.
+   */
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
+  void SetSlangBuffer(const char* name, vtkDataArray* array);
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
+  vtkDataArray* GetSlangBuffer(const char* name);
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
+  void RemoveAllSlangBuffers();
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
+  int GetNumberOfSlangBuffers();
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
+  const char* GetNthSlangBufferName(int n);
+  ///@}
+
+  ///@{
+  /**
+   * A storage buffer the GPU fills, for Slang StructuredBuffer parameters as
+   * SetSlangBuffer's arrays are (by parameter path, "hooks.placed"): a compute entry
+   * point of the Slang module, `entryPoint`, runs `numberOfThreads` threads, then
+   * the buffer (`numberOfValues` 32-bit words) is bound wherever its path is.
+   *
+   * The entry point declares [numthreads(64, 1, 1)] and imports `vtk_compute`, whose
+   * `vtkComputeThreadIndex(id)` gives a thread's number from its SV_DispatchThreadID and
+   * `vtkComputeThreadCount()` the `numberOfThreads` asked for: the dispatch runs whole
+   * groups of 64, so a thread whose number is not below the count returns. Its resources
+   * are globals bound by name: the RWStructuredBuffer named as the last part of `name`
+   * ("placed") is this buffer, and any other StructuredBuffer named N is the property's
+   * buffer whose path ends in N (SetSlangBuffer's, or another computed one), looked for
+   * at every computation. It runs again when one of those inputs is uploaded or computed
+   * again, or the specification (thread count included) or the module changes: once per
+   * change, however many pipelines and frames use the buffer. Setting a null entry point
+   * removes it.
+   */
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
+  void SetSlangComputedBuffer(
+    const char* name, const char* entryPoint, vtkIdType numberOfValues, vtkIdType numberOfThreads);
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
+  void RemoveAllSlangComputedBuffers();
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
+  int GetNumberOfSlangComputedBuffers();
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
+  const char* GetNthSlangComputedBufferName(int n);
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
+  const char* GetNthSlangComputedBufferEntryPoint(int n);
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
+  vtkIdType GetNthSlangComputedBufferNumberOfValues(int n);
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
+  vtkIdType GetNthSlangComputedBufferNumberOfThreads(int n);
+  ///@}
+
+  /**
+   * The device copies of the Slang buffers (SetSlangBuffer's arrays uploaded, computed
+   * buffers computed), shared by every pipeline drawing with this property. Internal.
+   */
+  VTK_WRAPEXCLUDE VTK_MARSHALEXCLUDE(
+    VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED) vtkWebGPUSlangDeviceBuffers* GetSlangDeviceBuffers();
+
+  ///@{
+  /**
+   * Uniforms used, while the render window renders interactively, in place of the
+   * fragment custom uniforms of the same names: a level of detail that the renderer's
+   * own interactor switches, so a client renders it with no round trip to a server (a
+   * ray marcher's longer steps while the camera moves, say).
+   *
+   * A render is interactive when the render window's desired update rate is at least
+   * InteractiveUpdateRate (1 by default): an interactor style raises it to the
+   * interactor's DesiredUpdateRate (15 by default) for the length of an interaction
+   * and lowers it to the StillUpdateRate (0.0001) after.
+   */
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
+  vtkUniforms* GetInteractiveFragmentCustomUniforms()
+  {
+    return this->InteractiveFragmentCustomUniforms;
+  }
+  vtkSetMacro(InteractiveUpdateRate, double);
+  vtkGetMacro(InteractiveUpdateRate, double);
+  ///@}
+
   bool HasSlang();
 
 protected:
@@ -244,6 +331,18 @@ protected:
   std::vector<std::pair<std::string, std::string>> SlangSpecializations;
   std::vector<std::string> SlangSearchPaths;
   std::vector<std::pair<std::string, vtkSmartPointer<vtkTexture>>> SlangTextures;
+  std::vector<std::pair<std::string, vtkSmartPointer<vtkDataArray>>> SlangBuffers;
+  struct ComputedBuffer
+  {
+    std::string Name;
+    std::string EntryPoint;
+    vtkIdType NumberOfValues = 0;
+    vtkIdType NumberOfThreads = 0;
+  };
+  std::vector<ComputedBuffer> SlangComputedBuffers;
+  std::shared_ptr<vtkWebGPUSlangDeviceBuffers> SlangDeviceBuffers;
+  vtkNew<vtkUniforms> InteractiveFragmentCustomUniforms;
+  double InteractiveUpdateRate = 1.0;
 
 private:
   vtkWebGPUShaderProperty(const vtkWebGPUShaderProperty&) = delete;

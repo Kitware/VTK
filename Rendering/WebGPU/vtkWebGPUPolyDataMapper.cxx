@@ -919,12 +919,29 @@ vtkTypeUInt32 vtkWebGPUPolyDataMapper::GetTriangleFragmentDepth(
 //------------------------------------------------------------------------------
 vtkMTimeType vtkWebGPUPolyDataMapper::GetShaderStateMTime(vtkActor* actor)
 {
-  vtkMTimeType mtime = vtkWebGPUSlangInternals::GetRequestMTime(actor->GetShaderProperty());
+  vtkMTimeType mtime =
+    vtkWebGPUSlangInternals::GetRequestMTime(vtkWebGPUSlangInternals::GetSlangProperty(actor));
   if (auto* wgpuActor = vtkWebGPUActor::SafeDownCast(actor))
   {
     mtime = std::max(mtime, wgpuActor->Internals->Slang.BindingsModified.GetMTime());
   }
+  if (auto* mapper = vtkWebGPUPolyDataMapper::SafeDownCast(actor ? actor->GetMapper() : nullptr))
+  {
+    mtime = std::max(mtime, mapper->SlangShaderPropertyTime.GetMTime());
+  }
   return mtime;
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUPolyDataMapper::SetSlangShaderProperty(vtkWebGPUShaderProperty* property)
+{
+  if (this->SlangShaderProperty == property)
+  {
+    return;
+  }
+  this->SlangShaderProperty = property;
+  this->SlangShaderPropertyTime.Modified();
+  this->Modified();
 }
 
 bool vtkWebGPUPolyDataMapper::CacheActorRendererProperties(vtkActor* actor, vtkRenderer* renderer,
@@ -955,6 +972,7 @@ bool vtkWebGPUPolyDataMapper::CacheActorRendererProperties(vtkActor* actor, vtkR
     state.LastShadingFeatures = GetShadingFeatures(actor, renderer);
     state.LastShaderPropertyMTime = GetShaderStateMTime(actor);
     state.LastTriangleFragmentDepth = triangleFragmentDepth;
+    state.LastNumberOfInstances = this->NumberOfInstances;
     this->CachedActorRendererProperties[key] = state;
     return true;
   }
@@ -1003,6 +1021,11 @@ bool vtkWebGPUPolyDataMapper::CacheActorRendererProperties(vtkActor* actor, vtkR
       cacheChanged = true;
     }
     state.LastTriangleFragmentDepth = triangleFragmentDepth;
+    if (state.LastNumberOfInstances != this->NumberOfInstances)
+    {
+      cacheChanged = true;
+    }
+    state.LastNumberOfInstances = this->NumberOfInstances;
     const bool widePoints = displayProperty->GetPointSize() > 1;
     if (state.LastWidePoints != widePoints)
     {
@@ -1118,7 +1141,7 @@ vtkWebGPUPolyDataMapper::DrawCallArgs vtkWebGPUPolyDataMapper::GetDrawCallArgs(
       break;
     case vtkWebGPUCellToPrimitiveConverter::TOPOLOGY_SOURCE_POLYGONS:
       return { /*VertexOffset=*/0, /*vertexCount=*/bgInfo.VertexCount, /*InstanceOffset=*/0,
-        /*instanceCount=*/1 };
+        /*instanceCount=*/static_cast<std::uint32_t>(this->NumberOfInstances) };
     case vtkWebGPUCellToPrimitiveConverter::NUM_TOPOLOGY_SOURCE_TYPES:
     default:
       break;
@@ -3006,11 +3029,25 @@ std::vector<std::pair<std::string, std::string>> vtkWebGPUPolyDataMapper::GetSla
 }
 
 //------------------------------------------------------------------------------
+void vtkWebGPUPolyDataMapper::PrepareSlang(vtkRenderer* renderer, vtkActor* actor)
+{
+  if (this->GetNumberOfInputConnections(0) > 0 && !this->Static)
+  {
+    this->GetInputAlgorithm()->Update();
+  }
+  this->CurrentRenderer = renderer;
+  this->CurrentActor = actor;
+  this->InvokeEvent(vtkCommand::UpdateShaderEvent);
+  this->CurrentRenderer = nullptr;
+  this->CurrentActor = nullptr;
+}
+
+//------------------------------------------------------------------------------
 bool vtkWebGPUPolyDataMapper::PrepareSlangShaders(vtkWebGPUActor* wgpuActor, vtkRenderer* renderer)
 {
   auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(renderer->GetRenderWindow());
   auto* wgpuConfiguration = wgpuRenderWindow->GetWGPUConfiguration();
-  vtkShaderProperty* shaderProperty = wgpuActor->GetShaderProperty();
+  vtkShaderProperty* shaderProperty = vtkWebGPUSlangInternals::GetSlangProperty(wgpuActor);
   const std::string unsupported =
     vtkWebGPUSlangInternals::GetUnsupportedCustomizations(shaderProperty);
   if (unsupported != this->SlangUnsupportedCustomizations)
@@ -3093,7 +3130,7 @@ bool vtkWebGPUPolyDataMapper::BuildSlangShaders(vtkWebGPURenderer* wgpuRenderer,
   std::string compiled, error, customizationError;
   vtkWebGPUSlangInternals::Parameters parameters;
   if (!vtkWebGPUSlangInternals::Compile(SlangProgram(this->GetSlangProgramSource()),
-        wgpuActor->GetShaderProperty(), defines, compiled, parameters, error,
+        vtkWebGPUSlangInternals::GetSlangProperty(wgpuActor), defines, compiled, parameters, error,
         this->GetObjectDescription() + "-" + this->GetGraphicsPipelineTypeAsString(pipelineType),
         &customizationError))
   {
@@ -5748,14 +5785,18 @@ vtkWebGPUPolyDataMapper::AcquireCellAttributeComputeRenderBuffer(CellDataAttribu
 //------------------------------------------------------------------------------
 void vtkWebGPUPolyDataMapper::ComputeBounds()
 {
-  if (auto* input = this->GetInput())
-  {
-    input->GetCellsBounds(this->Bounds);
-  }
-  else
+  auto* input = this->GetInput();
+  if (!input)
   {
     vtkMath::UninitializeBounds(this->Bounds);
+    return;
   }
+  if (vtkMath::AreBoundsInitialized(this->DrawnBounds))
+  {
+    std::copy(this->DrawnBounds, this->DrawnBounds + 6, this->Bounds);
+    return;
+  }
+  input->GetCellsBounds(this->Bounds);
 }
 
 VTK_ABI_NAMESPACE_END

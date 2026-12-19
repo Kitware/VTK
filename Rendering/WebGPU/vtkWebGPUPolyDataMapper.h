@@ -10,6 +10,7 @@
 #include "vtkWeakPointer.h"                    // for ivar
 #include "vtkWebGPUCellToPrimitiveConverter.h" // for TopologySourceType
 #include "vtkWebGPUComputePipeline.h"          // for ivar
+#include "vtkWebGPUShaderProperty.h"           // for the Slang shader property ivar
 #include "vtkWrappingHints.h"                  // For VTK_MARSHALAUTO
 #include "vtk_wgpu.h"                          // for webgpu C API
 
@@ -188,6 +189,61 @@ public:
 
   static const char* GetSlangShaderSource();
 
+  ///@{
+  /**
+   * The mapper's own Slang customization (module, specializations, buffers, uniforms),
+   * used instead of the actor's shader property when set: how the data is drawn is the
+   * mapper's decision. None by default.
+   */
+  void SetSlangShaderProperty(vtkWebGPUShaderProperty* property);
+  vtkGetSmartPointerMacro(SlangShaderProperty, vtkWebGPUShaderProperty);
+  ///@}
+
+  /**
+   * Called by the actor before it binds its Slang resources each frame: brings the input
+   * up to date and fires vtkCommand::UpdateShaderEvent, so that an observer (Python's
+   * vtkmodules.util.vtkMapper.VTKPythonMapperBase, say) sets up the mapper's Slang
+   * customization from the input. Without an observer (a browser's renderer) the mapper
+   * draws the state it has.
+   */
+  virtual void PrepareSlang(vtkRenderer* renderer, vtkActor* actor);
+
+  ///@{
+  /**
+   * The renderer and actor PrepareSlang prepares, while it fires UpdateShaderEvent, for
+   * the observer to read; nullptr otherwise.
+   */
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_IS_INTERNAL)
+  vtkRenderer* GetCurrentRenderer() { return this->CurrentRenderer; }
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_IS_INTERNAL)
+  vtkActor* GetCurrentActor() { return this->CurrentActor; }
+  ///@}
+
+  ///@{
+  /**
+   * Draw the input's polygons this many times (default 1), as instances: one draw of
+   * the triangles with this instance count. Slang hooks see the instance as
+   * `VertexContext.instanceId` and `FragmentContext.instanceId` (0 to the count less one)
+   * and place each instance's points themselves (the vertex hook), so the input is a
+   * template: a mesh drawn once per instance, its points in the template's own
+   * coordinates. Only the polygons' triangle pipeline is instanced; vertices, lines and
+   * edges are drawn once. Without a vertex hook every instance lands in the same place.
+   */
+  vtkSetClampMacro(NumberOfInstances, int, 1, VTK_INT_MAX);
+  vtkGetMacro(NumberOfInstances, int);
+  ///@}
+
+  ///@{
+  /**
+   * The bounds of what the mapper draws, when a vertex hook places the points where the
+   * input does not say (instances of a template, or points moved by a shader): GetBounds()
+   * returns these, for the camera and the cullers, and the input's cells are not walked.
+   * Uninitialized (the default): the input's bounds.
+   */
+  vtkSetVector6Macro(DrawnBounds, double);
+  vtkGetVector6Macro(DrawnBounds, double);
+  ///@}
+
 protected:
   vtkWebGPUPolyDataMapper();
   ~vtkWebGPUPolyDataMapper() override;
@@ -198,6 +254,9 @@ protected:
    * simply obtains the bounds from the data-object and returns it.
    */
   void ComputeBounds() override;
+
+  int NumberOfInstances = 1;
+  double DrawnBounds[6] = { 1.0, -1.0, 1.0, -1.0, 1.0, -1.0 };
 
   /**
    * Record draw calls in the render pass encoder. It also sets the bind group, graphics pipeline to
@@ -579,6 +638,13 @@ the actor's display properties select it and it matches the required topology so
   // calls to get the input and allow for rendering of
   // other polydata when this mapper is run in batch mode
   vtkPolyData* CurrentInput = nullptr;
+  vtkSmartPointer<vtkWebGPUShaderProperty> SlangShaderProperty;
+  // What PrepareSlang prepares, while it fires UpdateShaderEvent.
+  vtkRenderer* CurrentRenderer = nullptr;
+  vtkActor* CurrentActor = nullptr;
+  // When SlangShaderProperty was last set: a property set again, even one older than the
+  // actor's state, changes the shaders.
+  vtkTimeStamp SlangShaderPropertyTime;
   // Input supplied directly by a helper mapper, such as a glyph source mesh.
   vtkPolyData* CachedInput = nullptr;
   vtkSmartPointer<vtkWebGPUTexture> ColorTextureHostResource;
@@ -831,6 +897,8 @@ private:
     vtkMTimeType LastShaderPropertyMTime = 0;
     vtkTypeUInt32 LastTriangleFragmentDepth = 0;
     bool LastIndexedTriangles = false;
+    // A render bundle records the draw's instance count.
+    int LastNumberOfInstances = 1;
     std::size_t LastPipelineGeneration = 0;
     PipelineKeys GraphicsPipelineKeys = {};
     PipelineKeys PointSelectionDepthKeys = {};

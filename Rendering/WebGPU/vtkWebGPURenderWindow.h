@@ -463,6 +463,7 @@ private:
   friend class vtkWebGPUComputeOcclusionCuller;
   friend class vtkWebGPURenderer;
   friend class vtkWebGPUFXAAFilter;
+  friend class vtkWebGPUSurfaceLIC;
 
   vtkWebGPURenderWindow(const vtkWebGPURenderWindow&) = delete;
   void operator=(const vtkWebGPURenderWindow&) = delete;
