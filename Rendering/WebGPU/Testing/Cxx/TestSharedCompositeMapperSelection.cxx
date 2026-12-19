@@ -89,7 +89,7 @@ enum class Scenario
   SelectAfterFirstRender,
   SelectBeforeFirstRender,
   DifferentPointSizes,
-  CellIds
+  CompositeIds
 };
 
 bool CheckSharedMapper(bool useBundles, Scenario scenario)
@@ -147,7 +147,7 @@ bool CheckSharedMapper(bool useBundles, Scenario scenario)
   camera->SetParallelScale(1.0);
   camera->SetClippingRange(1.0, 20.0);
 
-  if (scenario == Scenario::CellIds)
+  if (scenario == Scenario::CompositeIds)
   {
     vtkNew<vtkUnsignedIntArray> compositeIds;
     compositeIds->SetName("CompositeIds");
@@ -176,6 +176,29 @@ bool CheckSharedMapper(bool useBundles, Scenario scenario)
         hit.CompositeID != compositeIds->GetValue(i))
       {
         vtkLog(ERROR, "Cell selection lost the pickable actor, local cell id or composite id");
+        return false;
+      }
+    }
+
+    // The second triangle draws the shared corners (0 and 2) last.
+    selector->ClearBuffers();
+    selector->SetFieldAssociation(vtkDataObject::FIELD_ASSOCIATION_POINTS);
+    selector->SetArea(230, 30, 370, 170);
+    if (!selector->CaptureBuffers())
+    {
+      return false;
+    }
+    const unsigned int corners[4][2] = { { 240, 40 }, { 360, 40 }, { 360, 160 }, { 240, 160 } };
+    const int cellIds[4] = { 1, 0, 1, 1 };
+    for (int i = 0; i < 4; ++i)
+    {
+      const auto hit = selector->GetPixelInformation(corners[i]);
+      if (!hit.Valid || hit.Prop != right.Get() || hit.AttributeID != i ||
+        hit.CompositeID != compositeIds->GetValue(cellIds[i]) || hit.ProcessID != 0)
+      {
+        vtkLog(ERROR,
+          "Point " << hit.AttributeID << " returned composite id " << hit.CompositeID
+                   << " and process id " << hit.ProcessID);
         return false;
       }
     }
@@ -248,8 +271,9 @@ int TestSharedCompositeMapperSelection(int, char*[])
 {
   for (const bool useBundles : { false, true })
   {
-    for (const auto scenario : { Scenario::SelectAfterFirstRender,
-           Scenario::SelectBeforeFirstRender, Scenario::DifferentPointSizes, Scenario::CellIds })
+    for (const auto scenario :
+      { Scenario::SelectAfterFirstRender, Scenario::SelectBeforeFirstRender,
+        Scenario::DifferentPointSizes, Scenario::CompositeIds })
     {
       if (!CheckSharedMapper(useBundles, scenario))
       {
