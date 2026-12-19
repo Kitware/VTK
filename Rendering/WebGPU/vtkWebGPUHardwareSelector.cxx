@@ -10,6 +10,7 @@
 #include "vtkDataArray.h"
 #include "vtkDataObject.h"
 #include "vtkHardwareSelector.h"
+#include "vtkIdList.h"
 #include "vtkObjectFactory.h"
 #include "vtkOverrideAttribute.h"
 #include "vtkPolyData.h"
@@ -18,6 +19,7 @@
 #include "vtkWebGPURenderWindow.h"
 #include "vtkWebGPURenderer.h"
 
+#include <algorithm>
 #include <map>
 #include <utility>
 
@@ -47,11 +49,15 @@
 VTK_ABI_NAMESPACE_BEGIN
 namespace
 {
-// The attachment already contains the flat index and the local cell id. Resolve
-// optional per-cell composite ids on the captured rectangle without another GPU buffer.
-void ApplyCompositeIds(vtkWebGPURenderer* renderer, vtkTypeUInt32Array* ids)
+// Resolve optional per-cell composite IDs on the captured rectangle.
+void ApplyCompositeIds(vtkWebGPURenderer* renderer, vtkTypeUInt32Array* ids, bool pointPicking)
 {
-  std::map<std::pair<vtkTypeUInt32, vtkTypeUInt32>, vtkDataArray*> arrays;
+  struct Block
+  {
+    vtkPolyData* Mesh;
+    vtkDataArray* CompositeIds;
+  };
+  std::map<std::pair<vtkTypeUInt32, vtkTypeUInt32>, Block> blocks;
   for (vtkTypeUInt32 i = 0; auto* prop = renderer->GetPropWithId(i); ++i)
   {
     auto* actor = vtkActor::SafeDownCast(prop);
@@ -70,26 +76,47 @@ void ApplyCompositeIds(vtkWebGPURenderer* renderer, vtkTypeUInt32Array* ids)
           if (array && array->GetDataType() == VTK_UNSIGNED_INT &&
             array->GetNumberOfComponents() == 1)
           {
-            arrays.emplace(std::make_pair(i + 1, node.GetFlatIndex() + 1), array);
+            blocks.emplace(std::make_pair(i + 1, node.GetFlatIndex() + 1), Block{ mesh, array });
           }
         }
       }
     }
   }
-  if (arrays.empty())
+  if (blocks.empty())
   {
     return;
   }
+  vtkNew<vtkIdList> cells;
   // The shader reserves zero for misses and stores each id plus one.
   for (vtkIdType i = 0; i < ids->GetNumberOfTuples(); ++i)
   {
     auto* pixel = ids->GetPointer(4 * i);
-    const auto it = arrays.find({ pixel[1], pixel[2] });
-    const auto cellId = static_cast<vtkTypeInt64>(pixel[0]) - 1;
-    if (it != arrays.end() && cellId >= 0 && cellId < it->second->GetNumberOfTuples())
+    const auto it = blocks.find({ pixel[1], pixel[2] });
+    if (it == blocks.end() || pixel[0] == 0)
     {
-      pixel[2] =
-        static_cast<vtkTypeUInt32>(it->second->GetTuple1(static_cast<vtkIdType>(cellId))) + 1;
+      continue;
+    }
+    const auto& block = it->second;
+    const auto attributeId = static_cast<vtkTypeInt64>(pixel[0]) - 1;
+    auto cellId = attributeId;
+    if (pointPicking)
+    {
+      if (attributeId >= block.Mesh->GetNumberOfPoints())
+      {
+        continue;
+      }
+      block.Mesh->GetPointCells(static_cast<vtkIdType>(attributeId), cells);
+      if (cells->GetNumberOfIds() == 0)
+      {
+        continue;
+      }
+      // Break ties at shared points in VTK cell order, as with a less-equal depth test.
+      cellId = *std::max_element(cells->begin(), cells->end());
+    }
+    if (cellId >= 0 && cellId < block.CompositeIds->GetNumberOfTuples())
+    {
+      const auto compositeId = block.CompositeIds->GetTuple1(static_cast<vtkIdType>(cellId));
+      pixel[2] = static_cast<vtkTypeUInt32>(compositeId) + 1;
     }
   }
 }
@@ -138,9 +165,10 @@ bool vtkWebGPUHardwareSelector::CaptureBuffers()
     // Map a subset of the IDs texture into a buffer and copy the values into this->IdBuffer.
     wgpuRenderWindow->GetIdsData(
       this->Area[0], this->Area[1], this->Area[2], this->Area[3], this->IdBuffer);
-    if (!this->ActorPassOnly && this->FieldAssociation == vtkDataObject::FIELD_ASSOCIATION_CELLS)
+    if (!this->ActorPassOnly)
     {
-      ApplyCompositeIds(renderer, this->IdBuffer);
+      ApplyCompositeIds(renderer, this->IdBuffer,
+        this->FieldAssociation == vtkDataObject::FIELD_ASSOCIATION_POINTS);
     }
     SAVE_SELECTION;
     this->BuildPropHitList(this->PixBuffer[ACTOR_PASS]);
