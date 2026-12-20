@@ -27,3 +27,9 @@ vtk_add_test_module_javascript_node(
   testSkipProperty.mjs
   testStates.mjs
   testStandaloneInterface.mjs)
+
+# Volume mapper factory overrides and serialization need both implementations.
+if (TARGET VTK::RenderingVolumeOpenGL2 AND TARGET VTK::RenderingVolumeWebGPU)
+  vtk_add_test_module_javascript_node(
+    testVolumeMappers.mjs,NO_DATA)
+endif ()

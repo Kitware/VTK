@@ -39,6 +39,12 @@ foreach (shader_file IN LISTS shader_files)
   list(APPEND private_headers ${header})
 endforeach ()
 
+set(serialization_helper_sources)
+if (VTK_WRAP_SERIALIZATION)
+  list(APPEND serialization_helper_sources
+    vtkWebGPUVolumeRayCastMapperSerDesHelper.cxx)
+endif ()
+
 vtk_object_factory_declare(
   BASE "vtkGPUVolumeRayCastMapper"
   OVERRIDE "vtkWebGPUVolumeRayCastMapper")
@@ -50,7 +56,8 @@ vtk_object_factory_configure(
 
 vtk_module_add_module(VTK::RenderingVolumeWebGPU
   CLASSES ${classes}
-  SOURCES ${sources} ${private_sources} ${vtk_object_factory_source}
+  SOURCES ${sources} ${private_sources} ${serialization_helper_sources}
+          ${vtk_object_factory_source}
   PRIVATE_HEADERS ${private_headers} ${vtk_object_factory_header})
 
 vtk_module_compile_features(VTK::RenderingVolumeWebGPU PUBLIC cxx_std_17)

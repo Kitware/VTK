@@ -33,3 +33,4 @@ TEST_DEPENDS
   VTK::RenderingSlang
   VTK::TestingCore
   VTK::TestingRendering
+INCLUDE_MARSHAL
