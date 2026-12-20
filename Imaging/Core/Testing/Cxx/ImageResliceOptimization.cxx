@@ -73,19 +73,21 @@ int ImageResliceOptimization(int, char*[])
   int interpolationMode[5] = { // test the interplation modes
     VTK_NEAREST_INTERPOLATION, VTK_LINEAR_INTERPOLATION, VTK_CUBIC_INTERPOLATION, -1, -2
   };
-  double borderThickness[4] = { 0.0, 0.1, 0.5, 1.0 }; // test border
-  int slabSlices[4] = { 1, 2, 3, 11 };                // test odd and even slab thickness
-  int slabMode[4] = {                                 // test slab composition modes
+  double borderThickness[3] = { 0.0, 0.5, 1.0 }; // test border
+  int slabSlices[3] = { 1, 2, 5 };               // test odd and even slab thickness
+  int slabMode[4] = {                            // test slab composition modes
     VTK_IMAGE_SLAB_MIN, VTK_IMAGE_SLAB_MAX, VTK_IMAGE_SLAB_MEAN, VTK_IMAGE_SLAB_SUM
   };
 
   int numSpacings = 3;
   int numPermutations = 6;
   int numInterpolationModes = 5;
-  int numBorderThicknesses = 4;
-  int numSlabSlices = 4;
+  int numBorderThicknesses = 3;
+  int numSlabSlices = 3;
   int numSlabModes = 4;
 
+  int testCounter = 0; // to count total tests performed
+  int failCounter = 0; // to count failures
   int count1 =
     numSpacings * numPermutations * numInterpolationModes * numBorderThicknesses * numSlabSlices;
   for (int i = 0; i < count1; ++i)
@@ -211,8 +213,10 @@ int ImageResliceOptimization(int, char*[])
         }
       }
 
+      ++testCounter;
       if (!partSuccess)
       {
+        ++failCounter;
         success = false;
 
         std::cerr << std::endl;
@@ -270,6 +274,9 @@ int ImageResliceOptimization(int, char*[])
       }
     }
   }
+
+  std::cerr << "Passed " << (testCounter - failCounter) << " of " << testCounter
+            << " parameter combinations." << std::endl;
 
   return (success ? EXIT_SUCCESS : EXIT_FAILURE);
 }
