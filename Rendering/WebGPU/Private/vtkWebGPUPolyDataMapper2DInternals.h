@@ -144,6 +144,8 @@ class VTKRENDERINGWEBGPU_NO_EXPORT vtkWebGPUPolyDataMapper2DInternals
   vtkWebGPU::BindGroupLayout SlangBindGroupLayout;
   vtkWebGPU::BindGroup SlangBindGroup;
   vtkMTimeType LastShaderPropertyMTime = 0;
+  // The format the graphics pipelines draw into.
+  WGPUTextureFormat LastColorTextureFormat = WGPUTextureFormat_Undefined;
   bool SlangEnabled = false;
   bool SlangTextured = false;
   bool SlangTextureSupported = true;

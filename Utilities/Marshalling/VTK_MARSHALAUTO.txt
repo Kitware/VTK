@@ -945,6 +945,7 @@ Rendering/WebGPU/vtkWebGPUShadowMapBakerPass.h
 Rendering/WebGPU/vtkWebGPUShadowMapPass.h
 Rendering/WebGPU/vtkWebGPUSkybox.h
 Rendering/WebGPU/vtkWebGPUSSAAPass.h
+Rendering/WebGPU/vtkWebGPUSSAOPass.h
 Rendering/WebGPU/vtkWebGPUSurfaceLIC.h
 Rendering/WebGPU/vtkWebGPUTexture.h
 Rendering/WebGPU/vtkWebGPUTextureDeviceResource.h

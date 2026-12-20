@@ -111,9 +111,19 @@ void vtkWebGPUContextDevice2D::Begin(vtkViewport* viewport)
       vtkDebugMacro("WebGPU ContextDevice2D initialize");
     }
   }
-  else if (this->Storage->PipelinesUseSlang != vtkWebGPUSlangInternals::GetGlobalRequest())
+  else
   {
-    this->CreatePipelines();
+    WGPUTextureFormat colorFormat;
+    bool writeCoverage;
+    this->GetColorTarget(colorFormat, writeCoverage);
+    if (this->Storage->PipelinesUseSlang != vtkWebGPUSlangInternals::GetGlobalRequest() ||
+      this->Storage->PipelinesColorFormat != colorFormat ||
+      this->Storage->PipelinesWriteCoverage != writeCoverage)
+    {
+      // The renderer draws overlays into the render window or into the texture of an image
+      // processing stage, depending on its passes and FXAA, which can change between frames.
+      this->CreatePipelines();
+    }
   }
 
   this->ProjectionMatrix->Push();
@@ -435,9 +445,19 @@ void vtkWebGPUContextDevice2D::InitializeTexture()
 }
 
 //------------------------------------------------------------------------------
+void vtkWebGPUContextDevice2D::GetColorTarget(WGPUTextureFormat& format, bool& writeCoverage)
+{
+  auto* wgpuRenderer = vtkWebGPURenderer::SafeDownCast(this->Renderer);
+  format = wgpuRenderer ? wgpuRenderer->GetOverlayColorTextureFormat()
+                        : this->RenderWindow->GetOffscreenColorTextureFormat();
+  writeCoverage = wgpuRenderer && wgpuRenderer->DrawsOverlaysIntoImageProcessingStage();
+}
+
+//------------------------------------------------------------------------------
 void vtkWebGPUContextDevice2D::CreatePipelines()
 {
   this->Storage->PipelinesUseSlang = vtkWebGPUSlangInternals::GetGlobalRequest();
+  this->GetColorTarget(this->Storage->PipelinesColorFormat, this->Storage->PipelinesWriteCoverage);
   this->Storage->TrianglePipeline = this->CreatePipelineWithConstants(0.0f, 0.0f);
   this->Storage->LinePipeline =
     this->CreatePipelineWithConstants(0.0f, 1.0f, WGPUPrimitiveTopology_LineList);
@@ -455,10 +475,7 @@ WGPURenderPipeline vtkWebGPUContextDevice2D::CreatePipelineWithConstants(
     return nullptr;
   }
 
-  auto* wgpuRenderer = vtkWebGPURenderer::SafeDownCast(this->Renderer);
-  WGPUTextureFormat colorFormat = wgpuRenderer
-    ? wgpuRenderer->GetColorTextureFormat()
-    : this->RenderWindow->GetOffscreenColorTextureFormat();
+  const WGPUTextureFormat colorFormat = this->Storage->PipelinesColorFormat;
 
   std::array<WGPUConstantEntry, 2> constants = {
     {
@@ -489,12 +506,16 @@ WGPURenderPipeline vtkWebGPUContextDevice2D::CreatePipelineWithConstants(
   rpDesc.vertex.constantCount = static_cast<uint32_t>(constants.size());
   rpDesc.vertex.constants = constants.data();
 
-  static WGPUBlendState blendState = {};
+  WGPUBlendState blendState = {};
   blendState.color.srcFactor = WGPUBlendFactor_SrcAlpha;
   blendState.color.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha;
   blendState.color.operation = WGPUBlendOperation_Add;
-  blendState.alpha.srcFactor = WGPUBlendFactor_Zero;
-  blendState.alpha.dstFactor = WGPUBlendFactor_One;
+  // The alpha of the render window is left alone. A stage texture starts out transparent, and
+  // its stage composites it over the frame below by its alpha, so the overlay writes its coverage.
+  blendState.alpha.srcFactor =
+    this->Storage->PipelinesWriteCoverage ? WGPUBlendFactor_One : WGPUBlendFactor_Zero;
+  blendState.alpha.dstFactor =
+    this->Storage->PipelinesWriteCoverage ? WGPUBlendFactor_OneMinusSrcAlpha : WGPUBlendFactor_One;
   blendState.alpha.operation = WGPUBlendOperation_Add;
 
   rpDesc.cTargets[0].blend = &blendState;
@@ -523,6 +544,12 @@ WGPURenderPipeline vtkWebGPUContextDevice2D::CreatePipelineWithConstants(
       this->Storage->PipelinesUseSlang, this->Storage->SlangError, "ContextDevice2D");
   std::string key = this->Storage->PipelineCache->GetPipelineKey(&rpDesc, source);
   vtkDebugMacro("Get Pipeline Key = " << key);
+  // The pipelines are rebuilt whenever the overlay target changes, so reuse those of a target seen
+  // before rather than creating them again.
+  if (WGPURenderPipeline pipeline = this->Storage->PipelineCache->GetRenderPipeline(key))
+  {
+    return pipeline;
+  }
   this->Storage->PipelineCache->CreateRenderPipeline(&rpDesc, this->RenderWindow, source);
   return this->Storage->PipelineCache->GetRenderPipeline(key);
 }

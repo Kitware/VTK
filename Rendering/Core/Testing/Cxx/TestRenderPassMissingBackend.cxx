@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
 // SPDX-License-Identifier: BSD-3-Clause
 
-// The rendering backends implement vtkCameraPass, vtkClearRGBPass, vtkToneMappingPass,
-// vtkShadowMapPass and vtkShadowMapBakerPass. Checks
-// that the passes created through the object factory render without warning, and that a subclass
-// deriving from a core class directly warns once that it renders nothing.
+// The rendering backends implement vtkCameraPass, vtkClearRGBPass, vtkSSAOPass, vtkToneMappingPass,
+// vtkShadowMapPass and vtkShadowMapBakerPass. Checks that the passes created through the object
+// factory render without warning, and that a subclass deriving from a core class directly warns
+// once that it renders nothing.
 
 #include "vtkActor.h"
 #include "vtkCameraPass.h"
@@ -18,6 +18,7 @@
 #include "vtkRenderState.h"
 #include "vtkRenderWindow.h"
 #include "vtkRenderer.h"
+#include "vtkSSAOPass.h"
 #include "vtkSequencePass.h"
 #include "vtkShadowMapBakerPass.h"
 #include "vtkShadowMapPass.h"
@@ -70,6 +71,14 @@ public:
   vtkTypeMacro(DirectToneMappingPass, vtkToneMappingPass);
 };
 vtkStandardNewMacro(DirectToneMappingPass);
+
+class DirectSSAOPass : public vtkSSAOPass
+{
+public:
+  static DirectSSAOPass* New();
+  vtkTypeMacro(DirectSSAOPass, vtkSSAOPass);
+};
+vtkStandardNewMacro(DirectSSAOPass);
 
 // The object factory must return the implementation of the backend, not the core class.
 bool IsBackendImplementation(vtkRenderPass* pass, const char* coreClass)
@@ -148,15 +157,19 @@ int TestRenderPassMissingBackend(int, char*[])
   sequence->SetPasses(passes);
   vtkNew<vtkCameraPass> camera;
   camera->SetDelegatePass(sequence);
+  vtkNew<vtkSSAOPass> ssao;
+  ssao->SetDelegatePass(camera);
   vtkNew<vtkToneMappingPass> toneMapping;
-  toneMapping->SetDelegatePass(camera);
+  toneMapping->SetDelegatePass(ssao);
   renderer->SetPass(toneMapping);
 
   vtkNew<vtkTest::ErrorObserver> clearObserver;
   vtkNew<vtkTest::ErrorObserver> cameraObserver;
+  vtkNew<vtkTest::ErrorObserver> ssaoObserver;
   vtkNew<vtkTest::ErrorObserver> toneMappingObserver;
   clear->AddObserver(vtkCommand::WarningEvent, clearObserver);
   camera->AddObserver(vtkCommand::WarningEvent, cameraObserver);
+  ssao->AddObserver(vtkCommand::WarningEvent, ssaoObserver);
   toneMapping->AddObserver(vtkCommand::WarningEvent, toneMappingObserver);
   renderWindow->Render();
 
@@ -183,9 +196,11 @@ int TestRenderPassMissingBackend(int, char*[])
   success &= HasNoWarning(shadowsObserver, "vtkShadowMapPass");
   success &= HasNoWarning(bakerObserver, "vtkShadowMapBakerPass");
   success &= IsBackendImplementation(camera, "vtkCameraPass");
+  success &= IsBackendImplementation(ssao, "vtkSSAOPass");
   success &= IsBackendImplementation(toneMapping, "vtkToneMappingPass");
   success &= HasNoWarning(clearObserver, "vtkClearRGBPass");
   success &= HasNoWarning(cameraObserver, "vtkCameraPass");
+  success &= HasNoWarning(ssaoObserver, "vtkSSAOPass");
   success &= HasNoWarning(toneMappingObserver, "vtkToneMappingPass");
 
   // VTK_DEPRECATED_IN_9_8_0 Remove these checks with the warning.
@@ -196,6 +211,7 @@ int TestRenderPassMissingBackend(int, char*[])
   success &= WarnsOnce<DirectShadowMapBakerPass>(
     renderer, "vtkShadowMapBakerPass", "vtkOpenGLShadowMapBakerPass");
   success &= WarnsOnce<DirectShadowMapPass>(renderer, "vtkShadowMapPass", "vtkOpenGLShadowMapPass");
+  success &= WarnsOnce<DirectSSAOPass>(renderer, "vtkSSAOPass", "vtkWebGPUSSAOPass");
 
   return success ? EXIT_SUCCESS : EXIT_FAILURE;
 }

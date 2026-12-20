@@ -158,6 +158,10 @@ public:
   // Whether the pipelines above were built from the Slang shader, and its last reported error.
   bool PipelinesUseSlang = false;
   std::string SlangError;
+  // The color target the pipelines above were built for, and whether they write coverage into its
+  // alpha, which they do only for the color texture of an image processing stage.
+  WGPUTextureFormat PipelinesColorFormat = WGPUTextureFormat_Undefined;
+  bool PipelinesWriteCoverage = false;
 
   vtkWebGPULinearAllocator VertexAllocator{ "Context2D Dynamic VBO" };
   WGPUBuffer ColorBuffer = nullptr;

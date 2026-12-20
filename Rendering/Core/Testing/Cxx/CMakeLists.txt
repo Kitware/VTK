@@ -173,6 +173,7 @@ set(cxx_tests
   TestResizingWindowToImageFilter.cxx,NO_DATA
   TestResizingWindowToImageFilterScaleFactors.cxx,NO_DATA,NO_VALID
   TestSSAAPass.cxx
+  TestSSAOPassOcclusion.cxx,NO_DATA,NO_VALID
   TestScalarModeToggle.cxx,NO_DATA
   TestSelectVisiblePoints.cxx,NO_VALID
   TestShadowMapPassChain.cxx,NO_DATA,NO_VALID

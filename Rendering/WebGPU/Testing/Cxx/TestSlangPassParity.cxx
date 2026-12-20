@@ -101,6 +101,28 @@ void AddSphere(vtkRenderer* renderer)
   renderer->AddActor(actor);
 }
 
+// A sphere resting on a floor, occluded by the renderer's own SSAO with blur.
+void AmbientOcclusion(vtkRenderer* renderer)
+{
+  AddSphere(renderer);
+  vtkNew<vtkPlaneSource> floor;
+  floor->SetOrigin(-1.0, -0.5, 1.0);
+  floor->SetPoint1(1.0, -0.5, 1.0);
+  floor->SetPoint2(-1.0, -0.5, -1.0);
+  vtkNew<vtkPolyDataMapper> mapper;
+  mapper->SetInputConnection(floor->GetOutputPort());
+  vtkNew<vtkActor> actor;
+  actor->SetMapper(mapper);
+  renderer->AddActor(actor);
+  renderer->GetActiveCamera()->Elevation(30.0);
+  // Frame the scene so that the contact of the sphere with the floor is in view.
+  renderer->ResetCamera();
+  renderer->UseSSAOOn();
+  renderer->SetSSAORadius(0.2);
+  renderer->SetSSAOKernelSize(32);
+  renderer->SSAOBlurOn();
+}
+
 void TranslucentSpheres(vtkRenderer* renderer)
 {
   const double colors[3][3] = { { 1.0, 0.3, 0.2 }, { 0.2, 0.9, 0.3 }, { 0.3, 0.4, 1.0 } };
@@ -474,6 +496,7 @@ int TestSlangPassParity(int, char*[])
       [](vtkRenderer* renderer) { Textured(renderer, true); } },
     { "present and depth readback", { "ColorCopy", "DepthCopy" }, AddSphere, true },
     { "deep framebuffer resolve", { "DeepFramebufferResolve" }, TranslucentSpheres },
+    { "screen-space ambient occlusion", { "SSAO", "SSAOCombine" }, AmbientOcclusion },
     { "context 2D", { "ContextDevice2D" }, Context2D },
     { "deep framebuffer resolve around opaque geometry", { "DeepFramebufferResolve" },
       TranslucentSpheresAroundOpaque },
@@ -524,6 +547,24 @@ int TestSlangPassParity(int, char*[])
     vtkWebGPUShaderProperty::GlobalUseSlangOn();
     Grab(renWin, variant.Frames, slang, slangDepth, slangProps);
     vtkWebGPUShaderProperty::GlobalUseSlangOff();
+
+    if (renderer->GetUseSSAO())
+    {
+      // A shader that left every pixel visible would match too, so the occlusion must show.
+      vtkNew<vtkUnsignedCharArray> unoccluded;
+      std::vector<float> unoccludedDepth;
+      int unoccludedProps = 0;
+      renderer->UseSSAOOff();
+      Grab(renWin, variant.Frames, unoccluded, unoccludedDepth, unoccludedProps);
+      renderer->UseSSAOOn();
+      const double occluded = DifferingFraction(wgsl, unoccluded, 1);
+      std::cout << variant.Name << ": " << 100 * occluded << "% of pixels occluded\n";
+      if (occluded < 0.01)
+      {
+        result = Fail(
+          variant.Name + ": only " + std::to_string(100 * occluded) + "% of pixels are occluded");
+      }
+    }
 
     if (wgslProps != slangProps)
     {

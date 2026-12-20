@@ -44,6 +44,7 @@ vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   TestComputeOcclusionCulling.cxx,NO_DATA,NO_VALID
   TestComputeOcclusionCullingResize.cxx,NO_DATA,NO_VALID
   TestComputeOcclusionCullingSkyboxBlur.cxx,NO_DATA,NO_VALID
+  TestComputeOcclusionCullingSSAO.cxx,NO_DATA,NO_VALID
   TestComputeOcclusionCullingToneMapping.cxx,NO_DATA,NO_VALID
   TestComputeModifyPointColors.cxx,NO_DATA,NO_SERDES
   TestComputeModifyCellColors.cxx,NO_DATA,NO_SERDES
@@ -82,6 +83,7 @@ vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   TestWebGPUContext2D.cxx,NO_DATA,NO_VALID
   TestWebGPUPolyDataMapper2DLines.cxx,NO_DATA,NO_VALID
   TestWebGPUShadowMapPassOtherRenderer.cxx,NO_DATA,NO_VALID,NO_SERDES
+  TestSSAOPassContextOverlay.cxx,NO_DATA,NO_VALID
   TestToneMappingSSAAPass.cxx,NO_DATA,NO_VALID
   TestTriangleStrips.cxx,NO_SERDES
   TestRenderWindowResize.cxx,NO_DATA,NO_VALID)
@@ -150,6 +152,7 @@ target_link_libraries(vtkRenderingWebGPUCxxTests
 
 set_property(TEST
   VTK::RenderingWebGPUCxx-TestComputeOcclusionCullingSkyboxBlur
+  VTK::RenderingWebGPUCxx-TestComputeOcclusionCullingSSAO
   VTK::RenderingWebGPUCxx-TestSurfaceBoundaryEdges
   VTK::RenderingWebGPUCxx-TestSurfaceBoundaryEdgesFolded
   VTK::RenderingWebGPUCxx-TestSurfaceBoundaryEdgesFallback
@@ -164,6 +167,7 @@ set_property(TEST
   VTK::RenderingWebGPUCxx-TestTriangleEdgeFlagsCoincidentPoints
   VTK::RenderingWebGPUCxx-TestEdgeFlagsTopologyCache
   VTK::RenderingWebGPUCxx-TestShadowMaps
+  VTK::RenderingWebGPUCxx-TestSSAOPassContextOverlay
   VTK::RenderingWebGPUCxx-TestToneMappingSSAAPass
   VTK::RenderingWebGPUCxx-TestTriangleStrips
   VTK::RenderingWebGPUCxx-TestStereoCompositorModes

@@ -49,6 +49,7 @@
 #include "vtkWebGPUPolyDataMapper.h"
 #include "vtkWebGPUPolyDataMapper2D.h"
 #include "vtkWebGPURenderWindow.h"
+#include "vtkWebGPUSSAOPass.h"
 #include "vtkWebGPUTexture.h"
 
 #include "vtkCamera.h"
@@ -62,6 +63,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <unordered_map>
+#include <unordered_set>
 
 VTK_ABI_NAMESPACE_BEGIN
 
@@ -492,6 +495,19 @@ WGPUTextureFormat vtkWebGPURenderer::GetColorTextureFormat()
 }
 
 //------------------------------------------------------------------------------
+WGPUTextureFormat vtkWebGPURenderer::GetOverlayColorTextureFormat()
+{
+  if (this->DeferOverlayProps)
+  {
+    // RenderDeferredProps() draws them into the render window.
+    auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(this->RenderWindow);
+    return wgpuRenderWindow ? wgpuRenderWindow->GetOffscreenColorTextureFormat()
+                            : WGPUTextureFormat_Undefined;
+  }
+  return this->GetColorTextureFormat();
+}
+
+//------------------------------------------------------------------------------
 void vtkWebGPURenderer::Clear()
 {
   if (!this->DrawBackgroundInClearPass || this->RenderStage != RenderStageEnum::RecordingCommands)
@@ -900,9 +916,16 @@ void vtkWebGPURenderer::DeviceRender()
 
   this->DrawBackgroundInClearPass = true;
 
-  if (this->DeferPropsForFXAA)
+  if (this->DeferOverlayProps)
   {
-    this->ApplyFXAA();
+    if (this->ApplyFXAAToFrame)
+    {
+      this->ApplyFXAA();
+    }
+    else
+    {
+      this->RenderPostRasterizationNow();
+    }
     this->RenderDeferredProps();
   }
 
@@ -972,7 +995,18 @@ void vtkWebGPURenderer::RenderPostRasterizationNow()
 //------------------------------------------------------------------------------
 void vtkWebGPURenderer::RecordRenderCommands()
 {
-  this->DeferredProps.clear();
+  // A culler records the props that were visible in the previous frame first, and they are left out
+  // of the recording of the rest of the frame, so their overlays must still be drawn.
+  this->MergeDeferredProps = this->KeepDeferredProps;
+  if (!this->MergeDeferredProps)
+  {
+    this->DeferredProps.clear();
+    if (!this->EncodingPropList)
+    {
+      this->PropOrderBeforeSplit.clear();
+    }
+  }
+  this->KeepDeferredProps = this->EncodingPropList;
   if (auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(this->RenderWindow))
   {
     // This comes before the load operations are chosen, which must keep the blurred background.
@@ -1260,6 +1294,24 @@ void vtkWebGPURenderer::ConfigurePasses()
   {
     this->Pass->Render(&s);
   }
+  this->OccludeOpaqueGeometryOnly = false;
+  if (this->Pass == nullptr && this->UseSSAO && !this->Selector)
+  {
+    this->OccludeOpaqueGeometryOnly = true;
+    // As the OpenGL renderer, occlude the geometry with the SSAO settings of the renderer. The
+    // pass only adds its image processing stage here; the renderer draws the props itself.
+    if (!this->SSAOPass)
+    {
+      vtkNew<vtkOpaquePass> ssaoDelegate;
+      this->SSAOPass = vtkSmartPointer<vtkWebGPUSSAOPass>::New();
+      this->SSAOPass->SetDelegatePass(ssaoDelegate);
+    }
+    this->SSAOPass->SetRadius(this->SSAORadius);
+    this->SSAOPass->SetBias(this->SSAOBias);
+    this->SSAOPass->SetKernelSize(this->SSAOKernelSize);
+    this->SSAOPass->SetBlur(this->SSAOBlur);
+    this->SSAOPass->Render(&s);
+  }
   // vtkRenderer::AllocateTime() sets the background prop when the skybox is blurred.
   if (this->BackgroundProp)
   {
@@ -1363,10 +1415,11 @@ void vtkWebGPURenderer::UpdateBuffers()
       this->PreviousLightCount = this->LightIDs.size();
     }
   }
-  const bool deferProps = this->ShouldApplyFXAA();
-  if (this->DeferPropsForFXAA != deferProps)
+  this->ApplyFXAAToFrame = this->ShouldApplyFXAA();
+  const bool deferProps = this->ShouldDeferOverlayProps();
+  if (this->DeferOverlayProps != deferProps)
   {
-    this->DeferPropsForFXAA = deferProps;
+    this->DeferOverlayProps = deferProps;
     this->RebuildRenderBundle = true;
   }
   this->UpdateGeometry(); // mappers prepare geometry SSBO and pipeline layout.
@@ -1453,10 +1506,25 @@ int vtkWebGPURenderer::UpdateGeometry(vtkFrameBufferObjectBase* /*fbo=nullptr*/)
 
   const bool renderVolumes =
     hasTranslucentPolygonalGeometry == 0 || !this->UseDepthPeelingForVolumes;
-  if (this->DeferPropsForFXAA && this->RenderStage == RenderStageEnum::RecordingCommands)
+  if (this->DeferOverlayProps && this->RenderStage == RenderStageEnum::RecordingCommands)
   {
-    this->DeferredProps.assign(this->PropArray.begin(), this->PropArray.end());
-    this->DeferredPropsIncludeVolumes = renderVolumes;
+    // The recording of the rest of a culled frame leaves out the props of the culler's recording,
+    // but skip any it draws again so that each overlay is drawn once.
+    std::unordered_set<vtkProp*> deferred;
+    if (this->MergeDeferredProps)
+    {
+      for (const DeferredProp& entry : this->DeferredProps)
+      {
+        deferred.insert(entry.Prop);
+      }
+    }
+    for (vtkProp* prop : this->PropArray)
+    {
+      if (!this->MergeDeferredProps || deferred.insert(prop).second)
+      {
+        this->DeferredProps.push_back({ prop, renderVolumes });
+      }
+    }
   }
   else
   {
@@ -2001,6 +2069,9 @@ void vtkWebGPURenderer::ReleaseGraphicsResources(vtkWindow* w)
     this->FXAAFilter->ReleaseGraphicsResources();
   }
   this->DeferredProps.clear();
+  this->KeepDeferredProps = false;
+  this->MergeDeferredProps = false;
+  this->PropOrderBeforeSplit.clear();
   this->Superclass::ReleaseGraphicsResources(w);
   if (w && this->Pass)
   {
@@ -2009,6 +2080,10 @@ void vtkWebGPURenderer::ReleaseGraphicsResources(vtkWindow* w)
   if (w && this->BackgroundPass)
   {
     this->BackgroundPass->ReleaseGraphicsResources(w);
+  }
+  if (w && this->SSAOPass)
+  {
+    this->SSAOPass->ReleaseGraphicsResources(w);
   }
   if (this->SurfaceLIC)
   {
@@ -2092,6 +2167,10 @@ WGPUCommandBuffer vtkWebGPURenderer::EncodePropListRenderCommand(vtkProp** propL
   // list, we're going to replace the list so that only the props we're interested in are rendered.
   // We need to backup the original list though to restore it afterwards
   std::vector<vtkProp*> propArrayBackup = this->PropArray;
+  if (this->DeferOverlayProps)
+  {
+    this->PropOrderBeforeSplit = propArrayBackup;
+  }
 
   this->PropArray.resize(listLength);
   for (int i = 0; i < listLength; i++)
@@ -2099,7 +2178,9 @@ WGPUCommandBuffer vtkWebGPURenderer::EncodePropListRenderCommand(vtkProp** propL
     this->PropArray[i] = propList[i];
   }
 
+  this->EncodingPropList = true;
   this->RecordRenderCommands();
+  this->EncodingPropList = false;
 
   // Restoring
   this->PropArray = propArrayBackup;
@@ -2376,7 +2457,10 @@ void vtkWebGPURenderer::ResolveDeepFramebuffer(
   pipelineDesc.primitive.topology = WGPUPrimitiveTopology_TriangleStrip;
 
   pipelineDesc.cFragment.targetCount = 2;
-  pipelineDesc.cTargets[0].format = this->GetColorTextureFormat();
+  pipelineDesc.cTargets[0].format =
+    this->DeepFramebufferResolveFormat != WGPUTextureFormat_Undefined
+    ? this->DeepFramebufferResolveFormat
+    : this->GetColorTextureFormat();
   pipelineDesc.cTargets[1].format = wgpuRenderWindow->GetPreferredSelectorIdsTextureFormat();
   // The nearest translucent fragment's selection ids, unless a surface LIC reads the ids
   // target: there they would replace what the opaque surfaces' hooks wrote for it (and
@@ -2457,28 +2541,44 @@ void vtkWebGPURenderer::EndRecording()
   wgpuRenderPassEncoderEnd(renderEncoder);
   vtkWebGPU::ReleaseAndNull(this->WGPURenderEncoder, wgpuRenderPassEncoderRelease);
 
-  if (auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(this->RenderWindow))
+  // A culler records the props that were visible in the previous frame first, and the frame is
+  // recorded again afterwards into the same textures and fragment lists. Resolve them once, from
+  // that recording: the deep framebuffer and a stage may both blend over what is below them.
+  auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(this->RenderWindow);
+  if (wgpuRenderWindow == nullptr || this->EncodingPropList)
   {
-    int vpWidth, vpHeight, vpOriginX, vpOriginY;
-    this->GetTiledSizeAndOrigin(&vpWidth, &vpHeight, &vpOriginX, &vpOriginY);
-    if (auto* window = this->GetVTKWindow())
-    {
-      int* actSize = window->GetActualSize();
-      vpOriginY = actSize[1] - vpOriginY - vpHeight;
-    }
+    return;
+  }
+  int vpWidth, vpHeight, vpOriginX, vpOriginY;
+  this->GetTiledSizeAndOrigin(&vpWidth, &vpHeight, &vpOriginX, &vpOriginY);
+  if (auto* window = this->GetVTKWindow())
+  {
+    int* actSize = window->GetActualSize();
+    vpOriginY = actSize[1] - vpOriginY - vpHeight;
+  }
+  // As the OpenGL renderer, UseSSAO occludes the opaque geometry only: the translucent fragments
+  // are resolved over the render window once the SSAO stage has resolved into it.
+  const bool translucentOverStages =
+    this->OccludeOpaqueGeometryOnly && !this->ImageProcessingStages.empty();
+  if (!translucentOverStages)
+  {
     this->ResolveDeepFramebuffer(this->GetColorTextureView(),
       wgpuRenderWindow->GetHardwareSelectorAttachmentView(),
       wgpuRenderWindow->GetDepthStencilTexture(), vpOriginX, vpOriginY, vpWidth, vpHeight);
   }
-
   if (!this->ImageProcessingStages.empty())
   {
-    if (auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(this->RenderWindow))
-    {
-      this->ResolveImageProcessingStages(this->ImageProcessingStages,
-        wgpuRenderWindow->GetOffscreenColorAttachmentView(),
-        wgpuRenderWindow->GetOffscreenColorTextureFormat());
-    }
+    this->ResolveImageProcessingStages(this->ImageProcessingStages,
+      wgpuRenderWindow->GetOffscreenColorAttachmentView(),
+      wgpuRenderWindow->GetOffscreenColorTextureFormat());
+  }
+  if (translucentOverStages)
+  {
+    this->DeepFramebufferResolveFormat = wgpuRenderWindow->GetOffscreenColorTextureFormat();
+    this->ResolveDeepFramebuffer(wgpuRenderWindow->GetOffscreenColorAttachmentView(),
+      wgpuRenderWindow->GetHardwareSelectorAttachmentView(),
+      wgpuRenderWindow->GetDepthStencilTexture(), vpOriginX, vpOriginY, vpWidth, vpHeight);
+    this->DeepFramebufferResolveFormat = WGPUTextureFormat_Undefined;
   }
 }
 
@@ -2570,6 +2670,15 @@ bool vtkWebGPURenderer::ShouldApplyFXAA()
     this->GetFXAAViewport(origin, size);
 }
 
+bool vtkWebGPURenderer::ShouldDeferOverlayProps()
+{
+  // The same condition as ConfigurePasses() adding the stage of UseSSAO.
+  const bool builtInSSAO =
+    this->UseSSAO && !this->Selector && !this->Pass && !this->PropArray.empty();
+  return builtInSSAO || this->ShouldApplyFXAA();
+}
+
+//------------------------------------------------------------------------------
 void vtkWebGPURenderer::ApplyFXAA()
 {
   auto* window = vtkWebGPURenderWindow::SafeDownCast(this->RenderWindow);
@@ -2608,13 +2717,13 @@ void vtkWebGPURenderer::RenderDeferredProps()
   }
 
   WGPUCommandEncoderDescriptor encoderDescriptor = WGPU_COMMAND_ENCODER_DESCRIPTOR_INIT;
-  encoderDescriptor.label = WGPUStringView{ "FXAA deferred props", WGPU_STRLEN };
+  encoderDescriptor.label = WGPUStringView{ "Deferred overlay props", WGPU_STRLEN };
   vtkWebGPU::CommandEncoder encoder = vtkWebGPU::CommandEncoder::Acquire(
     wgpuDeviceCreateCommandEncoder(window->GetDevice(), &encoderDescriptor));
   vtkWebGPURenderPassDescriptorInternals passDescriptor(
     { window->GetOffscreenColorAttachmentView(), window->GetHardwareSelectorAttachmentView() },
     window->GetDepthStencilView(), false, false, false);
-  passDescriptor.label = WGPUStringView{ "FXAA deferred props", WGPU_STRLEN };
+  passDescriptor.label = WGPUStringView{ "Deferred overlay props", WGPU_STRLEN };
   vtkWebGPU::RenderPassEncoder propEncoder = vtkWebGPU::RenderPassEncoder::Acquire(
     wgpuCommandEncoderBeginRenderPass(encoder, &passDescriptor));
 
@@ -2627,22 +2736,39 @@ void vtkWebGPURenderer::RenderDeferredProps()
   wgpuRenderPassEncoderSetBindGroup(propEncoder, 0, this->SceneBindGroup, 0, nullptr);
   this->ActiveCamera->UpdateViewport(this);
   int unfilteredPropsRendered = 0;
-  // The deferred props are those of PropArray, in its order, so their indices are prop ids.
-  if (this->DeferredPropsIncludeVolumes)
+  // The deferred props are in the order of PropArray, which a culler may have set. When a culler
+  // split them between two recordings, draw them in the order it gave them before.
+  if (this->MergeDeferredProps && !this->PropOrderBeforeSplit.empty())
   {
-    for (std::size_t i = 0; i < this->DeferredProps.size(); ++i)
+    std::unordered_map<vtkProp*, std::size_t> order;
+    for (std::size_t i = 0; i < this->PropOrderBeforeSplit.size(); ++i)
     {
-      vtkProp* prop = this->DeferredProps[i];
-      if (prop->GetVisibility())
+      order.emplace(this->PropOrderBeforeSplit[i], i);
+    }
+    const std::size_t last = this->PropOrderBeforeSplit.size();
+    std::stable_sort(this->DeferredProps.begin(), this->DeferredProps.end(),
+      [&order, last](const DeferredProp& a, const DeferredProp& b)
       {
-        this->CurrentPropId = static_cast<vtkTypeUInt32>(i);
-        unfilteredPropsRendered += prop->RenderVolumetricGeometry(this);
-      }
+        const auto ia = order.find(a.Prop);
+        const auto ib = order.find(b.Prop);
+        return (ia != order.end() ? ia->second : last) < (ib != order.end() ? ib->second : last);
+      });
+  }
+  this->PropOrderBeforeSplit.clear();
+  this->MergeDeferredProps = false;
+  // The indices of the deferred props are their prop ids.
+  for (std::size_t i = 0; i < this->DeferredProps.size(); ++i)
+  {
+    vtkProp* prop = this->DeferredProps[i].Prop;
+    if (this->DeferredProps[i].Volumes && prop->GetVisibility())
+    {
+      this->CurrentPropId = static_cast<vtkTypeUInt32>(i);
+      unfilteredPropsRendered += prop->RenderVolumetricGeometry(this);
     }
   }
   for (std::size_t i = 0; i < this->DeferredProps.size(); ++i)
   {
-    vtkProp* prop = this->DeferredProps[i];
+    vtkProp* prop = this->DeferredProps[i].Prop;
     if (!prop->GetVisibility())
     {
       continue;

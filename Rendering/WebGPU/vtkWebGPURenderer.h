@@ -27,6 +27,7 @@ class vtkOverrideAttribute;
 VTK_ABI_NAMESPACE_BEGIN
 
 class vtkHexagonalBokehBlurPass;
+class vtkSSAOPass;
 class vtkWebGPUComputeOcclusionCuller;
 class vtkWebGPUFXAAFilter;
 class vtkWebGPUDeepFramebuffer;
@@ -186,6 +187,26 @@ public:
   WGPUTextureView GetColorTextureView();
   WGPUTextureFormat GetColorTextureFormat();
   ///@}
+
+  /**
+   * Get the format of the color attachment that the overlay props of this renderer are drawn
+   * into. With FXAA, or with UseSSAO and no render pass, the renderer draws them into the render
+   * window after the rest of the frame, past its image processing stages; otherwise it is
+   * GetColorTextureFormat().
+   */
+  WGPUTextureFormat GetOverlayColorTextureFormat();
+
+  /**
+   * Whether the overlay props of this renderer are drawn into the color texture of an image
+   * processing stage rather than into the render window. That texture starts out transparent and
+   * a stage may composite it over the frame below by its alpha, so overlays drawn into it must
+   * write their coverage into its alpha.
+   */
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_IS_INTERNAL)
+  bool DrawsOverlaysIntoImageProcessingStage() const
+  {
+    return !this->DeferOverlayProps && !this->ImageProcessingStages.empty();
+  }
 
   /**
    * Add the stage of an image processing pass of the WebGPU backend, such as
@@ -557,6 +578,10 @@ private:
 
   bool GetFXAAViewport(int origin[2], int size[2]);
   bool ShouldApplyFXAA();
+  // Whether the renderer draws its overlay props and volumes into the render window once the rest
+  // of the frame has been drawn: FXAA filters that frame, and the SSAO of UseSSAO occludes it by
+  // the depth of the geometry, neither of which applies to the overlays.
+  bool ShouldDeferOverlayProps();
   void ApplyFXAA();
   void RenderDeferredProps();
 
@@ -600,9 +625,25 @@ private:
    */
   std::vector<vtkProp3D*> PostRasterizationProps;
 
-  std::vector<vtkSmartPointer<vtkProp>> DeferredProps;
-  bool DeferPropsForFXAA = false;
-  bool DeferredPropsIncludeVolumes = false;
+  // The props whose overlays, and volumes when Volumes is set, RenderDeferredProps() draws.
+  struct DeferredProp
+  {
+    vtkSmartPointer<vtkProp> Prop;
+    bool Volumes;
+  };
+  std::vector<DeferredProp> DeferredProps;
+  bool DeferOverlayProps = false;
+  // Whether FXAA applies to this frame, decided with DeferOverlayProps in UpdateBuffers(), before a
+  // culler may have emptied PropArray.
+  bool ApplyFXAAToFrame = false;
+  // Whether the last recording was the one EncodePropListRenderCommand() makes for a culler, whose
+  // deferred props the recording of the rest of the frame adds to, and whether the current
+  // recording adds to them.
+  bool KeepDeferredProps = false;
+  bool MergeDeferredProps = false;
+  // The props in the order a culler gave them before EncodePropListRenderCommand() split them
+  // between the two recordings, so that their overlays keep that order.
+  std::vector<vtkProp*> PropOrderBeforeSplit;
   std::unique_ptr<vtkWebGPUFXAAFilter> FXAAFilter;
 
   /**
@@ -669,10 +710,21 @@ private:
   std::vector<vtkWebGPUImageProcessingStage*> ImageProcessingStages;
   // Blurs the background prop, which is only set when SkyboxBlurEnabled is true.
   vtkSmartPointer<vtkHexagonalBokehBlurPass> BackgroundPass;
+  // Applies UseSSAO when the renderer has no render pass of its own.
+  vtkSmartPointer<vtkSSAOPass> SSAOPass;
   std::vector<vtkWebGPUImageProcessingStage*> BackgroundImageProcessingStages;
   bool DrawingBackground = false;
   // Whether BeginKeepingBackground() drew the background, and the buffers preserved before.
   bool BackgroundRecorded = false;
+  // Whether EncodePropListRenderCommand() is recording props for a culler. The frame is recorded
+  // again afterwards, and its deep framebuffer and image processing stages are resolved once, from
+  // that recording.
+  bool EncodingPropList = false;
+  // Whether the SSAO stage of UseSSAO is active, which occludes the opaque geometry only.
+  bool OccludeOpaqueGeometryOnly = false;
+  // The format of the target the deep framebuffer resolves into when it is not that of
+  // GetColorTextureFormat().
+  WGPUTextureFormat DeepFramebufferResolveFormat = WGPUTextureFormat_Undefined;
   vtkTypeBool PreserveColorBufferBeforeBackground = false;
   vtkTypeBool PreserveDepthBufferBeforeBackground = false;
   // Depth attachment of RecordBackground(), which does not use the depth of the window.
