@@ -26,7 +26,6 @@
 #include "vtkObjectFactory.h"
 #include "vtkPlaneSource.h"
 #include "vtkPointData.h"
-#include "vtkPointSource.h"
 #include "vtkPoints.h"
 #include "vtkPolyData.h"
 #include "vtkPolyDataMapper.h"
@@ -476,12 +475,27 @@ Scene FloatTexture2D(vtkRenderer* renderer)
 
 Scene PointCloud(vtkRenderer* renderer)
 {
-  vtkNew<vtkPointSource> points;
-  points->SetNumberOfPoints(4000);
-  points->SetRadius(1.0);
-  points->SetDistributionToShell();
+  // The mapper tests a point's depth and stores its color in two steps, so which of two points
+  // of one pixel is kept differs from frame to frame, with either shader. This tilted lattice
+  // puts each point on a pixel of its own.
+  constexpr int side = 30;
+  vtkNew<vtkPoints> points;
+  vtkNew<vtkCellArray> verts;
+  for (int j = 0; j < side; ++j)
+  {
+    for (int i = 0; i < side; ++i)
+    {
+      const double x = -0.8 + 1.6 * i / (side - 1);
+      const double y = -0.8 + 1.6 * j / (side - 1);
+      const vtkIdType id = points->InsertNextPoint(x, y, 0.6 * x);
+      verts->InsertNextCell(1, &id);
+    }
+  }
+  vtkNew<vtkPolyData> lattice;
+  lattice->SetPoints(points);
+  lattice->SetVerts(verts);
   vtkNew<vtkElevationFilter> elevation;
-  elevation->SetInputConnection(points->GetOutputPort());
+  elevation->SetInputData(lattice);
   elevation->SetLowPoint(0, -1, 0);
   elevation->SetHighPoint(0, 1, 0);
   vtkNew<vtkWebGPUComputePointCloudMapper> mapper;
