@@ -67,6 +67,7 @@ set(classes
   vtkOpenGLRenderWindow
   vtkOpenGLRenderer
   vtkOpenGLSSAAPass
+  vtkOpenGLSSAOPass
   vtkOpenGLShaderCache
   vtkOpenGLShaderProperty
   vtkOpenGLShadowMapBakerPass
@@ -98,7 +99,6 @@ set(classes
   vtkPixelBufferObject
   vtkPointFillPass
   vtkRenderbuffer
-  vtkSSAOPass
   vtkShader
   vtkShaderProgram
   vtkSimpleMotionBlurPass
@@ -253,6 +253,7 @@ set(opengl_overrides
   PolyDataMapper2D
   Property
   SSAAPass
+  SSAOPass
   ShaderProperty
   ShadowMapBakerPass
   ShadowMapPass

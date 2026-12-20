@@ -28,6 +28,7 @@
 #include "vtkOpenGLQuadHelper.h"
 #include "vtkOpenGLRenderUtilities.h"
 #include "vtkOpenGLRenderWindow.h"
+#include "vtkOpenGLSSAOPass.h"
 #include "vtkOpenGLShaderCache.h"
 #include "vtkOpenGLShadowMapPass.h"
 #include "vtkOpenGLSkybox.h"
@@ -44,7 +45,6 @@
 #include "vtkRenderPass.h"
 #include "vtkRenderState.h"
 #include "vtkRenderTimerLog.h"
-#include "vtkSSAOPass.h"
 #include "vtkShaderProgram.h"
 #include "vtkShaderProperty.h"
 #include "vtkShadowMapBakerPass.h"
@@ -627,7 +627,8 @@ void vtkOpenGLRenderer::DeviceRenderOpaqueGeometry(vtkFrameBufferObjectBase* fbo
     {
       if (!this->SSAOPass)
       {
-        this->SSAOPass = vtkSSAOPass::New();
+        // The OpenGL implementation, whatever the object factory prefers.
+        this->SSAOPass = vtkOpenGLSSAOPass::New();
         vtkNew<vtkOpaquePass> opaqueP;
         this->SSAOPass->SetDelegatePass(opaqueP);
       }

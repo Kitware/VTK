@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
 // SPDX-License-Identifier: BSD-3-Clause
 
-#include "vtkSSAOPass.h"
+#include "vtkOpenGLSSAOPass.h"
 
 #include "vtkInformation.h"
 #include "vtkMatrix4x4.h"
@@ -10,6 +10,7 @@
 #include "vtkOpenGLCamera.h"
 #include "vtkOpenGLError.h"
 #include "vtkOpenGLFramebufferObject.h"
+#include "vtkOpenGLImageProcessingPass.h"
 #include "vtkOpenGLPolyDataMapper.h"
 #include "vtkOpenGLQuadHelper.h"
 #include "vtkOpenGLRenderUtilities.h"
@@ -18,22 +19,128 @@
 #include "vtkOpenGLShaderCache.h"
 #include "vtkOpenGLState.h"
 #include "vtkOpenGLVertexArrayObject.h"
+#include "vtkOverrideAttribute.h"
 #include "vtkRenderState.h"
 #include "vtkRenderer.h"
 #include "vtkShaderProgram.h"
+#include "vtkTextureObject.h"
 #include "vtkVolume.h"
 #include "vtkVolumeProperty.h"
 
-#include <random>
 #include <sstream>
 
 VTK_ABI_NAMESPACE_BEGIN
-vtkStandardNewMacro(vtkSSAOPass);
+
+// Renders the delegate into the framebuffer object the way the image processing passes do, and
+// registers the shader hooks of its owner with the props meanwhile.
+class vtkOpenGLSSAOPass::vtkDelegateRenderer : public vtkOpenGLImageProcessingPass
+{
+public:
+  static vtkDelegateRenderer* New();
+  vtkTypeMacro(vtkDelegateRenderer, vtkOpenGLImageProcessingPass);
+  void Render(const vtkRenderState*) override {}
+
+  bool PreReplaceShaderValues(std::string& vertexShader, std::string& geometryShader,
+    std::string& fragmentShader, vtkAbstractMapper* mapper, vtkProp* prop) override
+  {
+    return !this->Owner ||
+      this->Owner->PreReplaceShaderValues(
+        vertexShader, geometryShader, fragmentShader, mapper, prop);
+  }
+  bool PostReplaceShaderValues(std::string& vertexShader, std::string& geometryShader,
+    std::string& fragmentShader, vtkAbstractMapper* mapper, vtkProp* prop) override
+  {
+    return !this->Owner ||
+      this->Owner->PostReplaceShaderValues(
+        vertexShader, geometryShader, fragmentShader, mapper, prop);
+  }
+  bool SetShaderParameters(vtkShaderProgram* program, vtkAbstractMapper* mapper, vtkProp* prop,
+    vtkOpenGLVertexArrayObject* VAO) override
+  {
+    return !this->Owner || this->Owner->SetShaderParameters(program, mapper, prop, VAO);
+  }
+  vtkMTimeType GetShaderStageMTime() override
+  {
+    return this->Owner ? this->Owner->GetShaderStageMTime() : 0;
+  }
+
+  // RenderDelegate() adds the props the delegate rendered to this count.
+  void ResetNumberOfRenderedProps() { this->NumberOfRenderedProps = 0; }
+
+  void PreRenderProp(vtkProp* prop) override
+  {
+    this->Superclass::PreRenderProp(prop);
+    if (this->Owner)
+    {
+      this->Owner->PreRenderProp(prop);
+    }
+  }
+  void PostRenderProp(vtkProp* prop) override
+  {
+    this->Superclass::PostRenderProp(prop);
+    if (this->Owner)
+    {
+      this->Owner->PostRenderProp(prop);
+    }
+  }
+
+  using vtkOpenGLImageProcessingPass::PostRender;
+  using vtkOpenGLImageProcessingPass::PreRender;
+  using vtkOpenGLImageProcessingPass::RenderDelegate;
+
+  // Not reference counted: the owner clears it when it is destroyed.
+  vtkOpenGLSSAOPass* Owner = nullptr;
+};
+vtkStandardNewMacro(vtkOpenGLSSAOPass::vtkDelegateRenderer);
+
+vtkStandardNewMacro(vtkOpenGLSSAOPass);
 
 //------------------------------------------------------------------------------
-void vtkSSAOPass::PrintSelf(ostream& os, vtkIndent indent)
+vtkOverrideAttribute* vtkOpenGLSSAOPass::CreateOverrideAttributes()
+{
+  auto* renderingBackendAttribute =
+    vtkOverrideAttribute::CreateAttributeChain("RenderingBackend", "OpenGL", nullptr);
+  return renderingBackendAttribute;
+}
+
+//------------------------------------------------------------------------------
+vtkOpenGLSSAOPass::vtkOpenGLSSAOPass()
+  : DelegateRenderer(vtkSmartPointer<vtkDelegateRenderer>::New())
+{
+  this->DelegateRenderer->Owner = this;
+  this->DepthFormat = vtkTextureObject::Float32;
+}
+
+//------------------------------------------------------------------------------
+vtkOpenGLSSAOPass::~vtkOpenGLSSAOPass()
+{
+  this->DelegateRenderer->Owner = nullptr;
+  this->DelegateRenderer->SetDelegatePass(nullptr);
+}
+
+//------------------------------------------------------------------------------
+vtkMTimeType vtkOpenGLSSAOPass::GetShaderStageMTime()
+{
+  return 0;
+}
+
+//------------------------------------------------------------------------------
+void vtkOpenGLSSAOPass::SetActiveDrawBuffers(unsigned int count)
+{
+  this->DelegateRenderer->SetActiveDrawBuffers(count);
+}
+
+//------------------------------------------------------------------------------
+unsigned int vtkOpenGLSSAOPass::GetActiveDrawBuffers()
+{
+  return this->DelegateRenderer->GetActiveDrawBuffers();
+}
+
+//------------------------------------------------------------------------------
+void vtkOpenGLSSAOPass::PrintSelf(ostream& os, vtkIndent indent)
 {
   this->Superclass::PrintSelf(os, indent);
+  os << indent << "ActiveDrawBuffers: " << this->GetActiveDrawBuffers() << endl;
 
   os << indent << "FrameBufferObject:";
   if (this->FrameBufferObject != nullptr)
@@ -92,7 +199,7 @@ void vtkSSAOPass::PrintSelf(ostream& os, vtkIndent indent)
 }
 
 //------------------------------------------------------------------------------
-void vtkSSAOPass::InitializeGraphicsResources(vtkOpenGLRenderWindow* renWin, int w, int h)
+void vtkOpenGLSSAOPass::InitializeGraphicsResources(vtkOpenGLRenderWindow* renWin, int w, int h)
 {
   if (this->ColorTexture == nullptr)
   {
@@ -160,38 +267,7 @@ void vtkSSAOPass::InitializeGraphicsResources(vtkOpenGLRenderWindow* renWin, int
 }
 
 //------------------------------------------------------------------------------
-void vtkSSAOPass::ComputeKernel()
-{
-  std::uniform_real_distribution<float> randomFloats(0.0, 1.0);
-  std::default_random_engine generator;
-
-  this->Kernel.resize(3 * this->KernelSize);
-
-  for (unsigned int i = 0; i < this->KernelSize; ++i)
-  {
-    float sample[3] = { randomFloats(generator) * 2.f - 1.f, randomFloats(generator) * 2.f - 1.f,
-      randomFloats(generator) };
-
-    // reject the sample if not in the hemisphere
-    if (vtkMath::Norm(sample) > 1.0)
-    {
-      i--;
-      continue;
-    }
-
-    // more samples closer to the point
-    float scale = i / static_cast<float>(this->KernelSize);
-    scale = 0.1f + 0.9f * scale * scale; // lerp
-    vtkMath::MultiplyScalar(sample, scale);
-
-    this->Kernel[3 * i] = sample[0];
-    this->Kernel[3 * i + 1] = sample[1];
-    this->Kernel[3 * i + 2] = sample[2];
-  }
-}
-
-//------------------------------------------------------------------------------
-bool vtkSSAOPass::SetShaderParameters(vtkShaderProgram* vtkNotUsed(program),
+bool vtkOpenGLSSAOPass::SetShaderParameters(vtkShaderProgram* vtkNotUsed(program),
   vtkAbstractMapper* mapper, vtkProp* vtkNotUsed(prop), vtkOpenGLVertexArrayObject* vtkNotUsed(VAO))
 {
   if (vtkOpenGLPolyDataMapper::SafeDownCast(mapper) != nullptr ||
@@ -207,11 +283,8 @@ bool vtkSSAOPass::SetShaderParameters(vtkShaderProgram* vtkNotUsed(program),
 }
 
 //------------------------------------------------------------------------------
-void vtkSSAOPass::PreRenderProp(vtkProp* prop)
+void vtkOpenGLSSAOPass::PreRenderProp(vtkProp* prop)
 {
-  // Create information and add the vtkOpenGLRenderPass information key
-  this->Superclass::PreRenderProp(prop);
-
   vtkVolume* volume = vtkVolume::SafeDownCast(prop);
   if (volume)
   {
@@ -227,11 +300,8 @@ void vtkSSAOPass::PreRenderProp(vtkProp* prop)
 }
 
 //------------------------------------------------------------------------------
-void vtkSSAOPass::PostRenderProp(vtkProp* prop)
+void vtkOpenGLSSAOPass::PostRenderProp(vtkProp* prop)
 {
-  // Clean the vtkOpenGLRenderPass information key
-  this->Superclass::PostRenderProp(prop);
-
   // Clean the GLDepthMaskOverride information key
   vtkVolume* volume = vtkVolume::SafeDownCast(prop);
   if (volume)
@@ -242,9 +312,10 @@ void vtkSSAOPass::PostRenderProp(vtkProp* prop)
 }
 
 //------------------------------------------------------------------------------
-void vtkSSAOPass::RenderDelegate(const vtkRenderState* s, int w, int h)
+void vtkOpenGLSSAOPass::RenderDelegate(const vtkRenderState* s, int w, int h)
 {
-  this->PreRender(s);
+  this->DelegateRenderer->SetDelegatePass(this->DelegatePass);
+  this->DelegateRenderer->PreRender(s);
 
   this->FrameBufferObject->GetContext()->GetState()->PushFramebufferBindings();
   this->FrameBufferObject->Bind();
@@ -282,18 +353,24 @@ void vtkSSAOPass::RenderDelegate(const vtkRenderState* s, int w, int h)
   // Render the delegate with a render state that is aware of the framebuffer,
   // so that camera-based delegate passes (vtkCameraPass) use the framebuffer
   // origin (0, 0) rather than the renderer's tiled (viewport) origin.
-  this->Superclass::RenderDelegate(s, w, h, w, h, this->FrameBufferObject, this->ColorTexture);
+  this->DelegateRenderer->ResetNumberOfRenderedProps();
+  this->DelegateRenderer->RenderDelegate(
+    s, w, h, w, h, this->FrameBufferObject, this->ColorTexture);
+  this->NumberOfRenderedProps += this->DelegateRenderer->GetNumberOfRenderedProps();
 
   this->FrameBufferObject->RemoveColorAttachments(3);
   this->FrameBufferObject->RemoveDepthAttachment();
 
   this->FrameBufferObject->GetContext()->GetState()->PopFramebufferBindings();
 
-  this->PostRender(s);
+  this->DelegateRenderer->PostRender(s);
+  // Only this pass owns its delegate, so that changing it releases the previous one.
+  this->DelegateRenderer->SetDelegatePass(nullptr);
 }
 
 //------------------------------------------------------------------------------
-void vtkSSAOPass::RenderSSAO(vtkOpenGLRenderWindow* renWin, vtkMatrix4x4* projection, int w, int h)
+void vtkOpenGLSSAOPass::RenderSSAO(
+  vtkOpenGLRenderWindow* renWin, vtkMatrix4x4* projection, int w, int h)
 {
   if (this->SSAOQuadHelper && this->SSAOQuadHelper->ShaderChangeValue < this->GetMTime())
   {
@@ -418,7 +495,7 @@ void vtkSSAOPass::RenderSSAO(vtkOpenGLRenderWindow* renWin, vtkMatrix4x4* projec
 }
 
 //------------------------------------------------------------------------------
-void vtkSSAOPass::RenderCombine(vtkOpenGLRenderWindow* renWin)
+void vtkOpenGLSSAOPass::RenderCombine(vtkOpenGLRenderWindow* renWin)
 {
   vtkOpenGLState* ostate = renWin->GetState();
 
@@ -502,7 +579,7 @@ void vtkSSAOPass::RenderCombine(vtkOpenGLRenderWindow* renWin)
 }
 
 //------------------------------------------------------------------------------
-void vtkSSAOPass::Render(const vtkRenderState* s)
+void vtkOpenGLSSAOPass::Render(const vtkRenderState* s)
 {
   vtkOpenGLClearErrorMacro();
 
@@ -517,7 +594,7 @@ void vtkSSAOPass::Render(const vtkRenderState* s)
 
   if (this->DelegatePass == nullptr)
   {
-    vtkWarningMacro("no delegate in vtkSSAOPass.");
+    vtkWarningMacro("no delegate in vtkOpenGLSSAOPass.");
     return;
   }
 
@@ -575,7 +652,7 @@ void vtkSSAOPass::Render(const vtkRenderState* s)
 }
 
 //------------------------------------------------------------------------------
-bool vtkSSAOPass::PreReplaceShaderValues(std::string& vtkNotUsed(vertexShader),
+bool vtkOpenGLSSAOPass::PreReplaceShaderValues(std::string& vtkNotUsed(vertexShader),
   std::string& vtkNotUsed(geometryShader), std::string& fragmentShader, vtkAbstractMapper* mapper,
   vtkProp* vtkNotUsed(prop))
 {
@@ -622,7 +699,7 @@ bool vtkSSAOPass::PreReplaceShaderValues(std::string& vtkNotUsed(vertexShader),
 }
 
 //------------------------------------------------------------------------------
-bool vtkSSAOPass::PostReplaceShaderValues(std::string& vtkNotUsed(vertexShader),
+bool vtkOpenGLSSAOPass::PostReplaceShaderValues(std::string& vtkNotUsed(vertexShader),
   std::string& vtkNotUsed(geometryShader), std::string& fragmentShader, vtkAbstractMapper* mapper,
   vtkProp* vtkNotUsed(prop))
 {
@@ -702,9 +779,10 @@ bool vtkSSAOPass::PostReplaceShaderValues(std::string& vtkNotUsed(vertexShader),
 }
 
 //------------------------------------------------------------------------------
-void vtkSSAOPass::ReleaseGraphicsResources(vtkWindow* w)
+void vtkOpenGLSSAOPass::ReleaseGraphicsResources(vtkWindow* w)
 {
   this->Superclass::ReleaseGraphicsResources(w);
+  this->DelegateRenderer->SetDelegatePass(nullptr);
 
   if (this->SSAOQuadHelper)
   {

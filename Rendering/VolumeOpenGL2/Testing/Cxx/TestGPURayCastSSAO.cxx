@@ -17,6 +17,7 @@
 #include "vtkSSAOPass.h"
 #include "vtkSphereSource.h"
 #include "vtkTestUtilities.h"
+#include "vtkTextureObject.h"
 #include "vtkVolume.h"
 #include "vtkVolume16Reader.h"
 #include "vtkVolumeProperty.h"
