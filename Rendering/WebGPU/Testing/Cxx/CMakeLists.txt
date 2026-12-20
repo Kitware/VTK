@@ -77,7 +77,8 @@ vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   TestWebGPUContextDevice2DText.cxx
   TestWebGPUContext2D.cxx,NO_DATA,NO_VALID
   TestToneMappingSSAAPass.cxx,NO_DATA,NO_VALID
-  TestTriangleStrips.cxx,NO_SERDES)
+  TestTriangleStrips.cxx,NO_SERDES
+  TestRenderWindowResize.cxx,NO_DATA,NO_VALID)
 
 if (NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
   # A browser always renders into its canvas, so there is no window to do without there.

@@ -89,6 +89,17 @@ public:
 
   void Start() override;
 
+  ///@{
+  /**
+   * Set the size of the window in pixels. A size set while a frame is being rendered
+   * (possible when the frame suspends on an asynchronous WebGPU call) is deferred to the
+   * next Render() call. Until then, GetSize() continues to report the current size,
+   * so the viewport and scissor match the attachments used by the frame in flight.
+   */
+  void SetSize(int width, int height) override;
+  void SetSize(int a[2]) override { this->SetSize(a[0], a[1]); }
+  ///@}
+
   /**
    * Update the system, if needed, at end of render process
    */
@@ -701,6 +712,8 @@ private:
   WGPUTexture SurfaceTexture = nullptr;
   WGPUCommandEncoder CommandEncoder = nullptr;
   int SurfaceConfiguredSize[2];
+  int PendingSize[2] = { 0, 0 };
+  bool HasPendingSize = false;
   WGPUTextureFormat PreferredSurfaceTextureFormat = WGPUTextureFormat_BGRA8Unorm;
   WGPUTextureFormat PreferredSelectorIdsTextureFormat = WGPUTextureFormat_RGBA32Uint;
   WGPUTextureFormat OffscreenColorTextureFormat = WGPUTextureFormat_RGBA8Unorm;
