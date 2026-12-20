@@ -17,6 +17,7 @@
 #include "vtkRenderWindow.h"
 #include "vtkRenderer.h"
 #include "vtkScalarsToColors.h"
+#include "vtkSmartPointer.h"
 #include "vtkTexture.h"
 #include "vtkTransform.h"
 
@@ -26,7 +27,6 @@ VTK_ABI_NAMESPACE_BEGIN
 vtkCxxSetObjectMacro(vtkActor, Texture, vtkTexture);
 vtkCxxSetObjectMacro(vtkActor, Mapper, vtkMapper);
 vtkCxxSetObjectMacro(vtkActor, BackfaceProperty, vtkProperty);
-vtkCxxSetObjectMacro(vtkActor, Property, vtkProperty);
 
 vtkObjectFactoryNewMacro(vtkActor);
 
@@ -36,7 +36,7 @@ vtkObjectFactoryNewMacro(vtkActor);
 vtkActor::vtkActor()
 {
   this->Mapper = nullptr;
-  this->Property = nullptr;
+  this->Property = vtkProperty::New();
   this->BackfaceProperty = nullptr;
   this->Texture = nullptr;
 
@@ -52,11 +52,8 @@ vtkActor::vtkActor()
 //------------------------------------------------------------------------------
 vtkActor::~vtkActor()
 {
-  if (this->Property != nullptr)
-  {
-    this->Property->UnRegister(this);
-    this->Property = nullptr;
-  }
+  this->Property->UnRegister(this);
+  this->Property = nullptr;
 
   if (this->BackfaceProperty != nullptr)
   {
@@ -107,12 +104,6 @@ vtkTypeBool vtkActor::HasOpaqueGeometry()
     return 0;
   }
 
-  // make sure we have a property
-  if (!this->Property)
-  {
-    // force creation of a property
-    this->GetProperty();
-  }
   bool hasOpaque = (this->Property->GetOpacity() >= 1.0);
 
   // are we using an opaque texture, if any?
@@ -139,13 +130,6 @@ vtkTypeBool vtkActor::HasTranslucentPolygonalGeometry()
   if (this->ForceTranslucent)
   {
     return 1;
-  }
-
-  // make sure we have a property
-  if (!this->Property)
-  {
-    // force creation of a property
-    this->GetProperty();
   }
 
   if (this->Property->GetOpacity() < 1.0)
@@ -186,13 +170,6 @@ int vtkActor::RenderOpaqueGeometry(vtkViewport* vp)
   if (!this->Mapper)
   {
     return 0;
-  }
-
-  // make sure we have a property
-  if (!this->Property)
-  {
-    // force creation of a property
-    this->GetProperty();
   }
 
   // Should we render during the opaque pass?
@@ -253,13 +230,6 @@ int vtkActor::RenderTranslucentPolygonalGeometry(vtkViewport* vp)
   }
 
   this->InTranslucentPass = true;
-
-  // make sure we have a property
-  if (!this->Property)
-  {
-    // force creation of a property
-    this->GetProperty();
-  }
 
   // Should we render during the translucent pass?
   if (this->HasTranslucentPolygonalGeometry() && !ren->GetSelector())
@@ -327,10 +297,7 @@ void vtkActor::ReleaseGraphicsResources(vtkWindow* win)
   }
 
   // pass this information to the properties
-  if (this->Property)
-  {
-    this->Property->ReleaseGraphicsResources(renWin);
-  }
+  this->Property->ReleaseGraphicsResources(renWin);
   if (this->BackfaceProperty)
   {
     this->BackfaceProperty->ReleaseGraphicsResources(renWin);
@@ -344,14 +311,25 @@ vtkProperty* vtkActor::MakeProperty()
 }
 
 //------------------------------------------------------------------------------
+void vtkActor::SetProperty(vtkProperty* property)
+{
+  vtkSmartPointer<vtkProperty> p = property;
+  // ensure property never goes to nullptr.
+  if (p == nullptr)
+  {
+    p.TakeReference(this->MakeProperty());
+    if (p == nullptr)
+    {
+      // fallback if someone overrode MakeProperty that returned nullptr.
+      p.TakeReference(vtkProperty::New());
+    }
+  }
+  vtkSetObjectBodyMacro(Property, vtkProperty, p);
+}
+
+//------------------------------------------------------------------------------
 vtkProperty* vtkActor::GetProperty()
 {
-  if (this->Property == nullptr)
-  {
-    vtkProperty* p = this->MakeProperty();
-    this->SetProperty(p);
-    p->Delete();
-  }
   return this->Property;
 }
 
@@ -467,11 +445,8 @@ vtkMTimeType vtkActor::GetMTime()
   vtkMTimeType mTime = this->Superclass::GetMTime();
   vtkMTimeType time;
 
-  if (this->Property != nullptr)
-  {
-    time = this->Property->GetMTime();
-    mTime = (time > mTime ? time : mTime);
-  }
+  time = this->Property->GetMTime();
+  mTime = (time > mTime ? time : mTime);
 
   if (this->BackfaceProperty != nullptr)
   {
@@ -525,15 +500,8 @@ void vtkActor::PrintSelf(ostream& os, vtkIndent indent)
     os << indent << "Mapper: (none)\n";
   }
 
-  if (this->Property)
-  {
-    os << indent << "Property:\n";
-    this->Property->PrintSelf(os, indent.GetNextIndent());
-  }
-  else
-  {
-    os << indent << "Property: (none)\n";
-  }
+  os << indent << "Property:\n";
+  this->Property->PrintSelf(os, indent.GetNextIndent());
 
   if (this->BackfaceProperty)
   {

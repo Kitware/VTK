@@ -226,12 +226,6 @@ void vtkQuadricLODActor::Render(vtkRenderer* ren, vtkMapper* vtkNotUsed(m))
     vtkDebugMacro("----Full render (best,allowed): " << bestTime << "," << allowedTime);
   }
 
-  // render the property
-  if (!this->Property)
-  {
-    // force creation of a property
-    this->GetProperty();
-  }
   this->Property->Render(this, ren);
 
   if (this->BackfaceProperty)

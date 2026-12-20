@@ -139,12 +139,6 @@ void vtkLODActor::Render(vtkRenderer* ren, vtkMapper* vtkNotUsed(m))
     }
   }
 
-  // render the property
-  if (!this->Property)
-  {
-    // force creation of a property
-    this->GetProperty();
-  }
   this->Property->Render(this, ren);
   if (this->BackfaceProperty)
   {

@@ -27,6 +27,7 @@ set(cxx_tests
   TestActorLightingFlag.cxx
   TestActorOpacityDataObjectTreeMTime.cxx,NO_VALID
   TestActorOpacityDataSetMTime.cxx,NO_VALID
+  TestActorPropertySetGet.cxx,NO_DATA,NO_VALID
   TestAnimationScene.cxx
   TestAreaSelections.cxx
   TestAssemblyBounds.cxx,NO_VALID
