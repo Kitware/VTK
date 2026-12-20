@@ -1334,13 +1334,19 @@ int vtkImageReslice::RequestInformationBase(
   borderMode = (this->Mirror ? VTK_IMAGE_BORDER_MIRROR : borderMode);
   interpolator->SetBorderMode(borderMode);
 
-  // set the tolerance according to the border mode, use infinite
-  // (or at least very large) tolerance for wrap and mirror
-  static double mintol = VTK_INTERPOLATE_FLOOR_TOL;
-  static double maxtol = 2.0 * VTK_INT_MAX;
-  double tol = (this->Border ? this->BorderThickness : 0.0);
-  tol = ((borderMode == VTK_IMAGE_BORDER_CLAMP) ? tol : maxtol);
-  tol = ((tol > mintol) ? tol : mintol);
+  // this basic tolerance accounts for roundoff errors in coordinate calculations
+  double tol = VTK_INTERPOLATE_FLOOR_TOL;
+  if (borderMode != VTK_IMAGE_BORDER_CLAMP)
+  {
+    // in wrap mode and mirror mode there are no "bounds" and instead the
+    // image repeats infinitely, so use tolerance larger than any VTK image
+    tol += static_cast<double>(VTK_INT_MAX) - static_cast<double>(VTK_INT_MIN);
+  }
+  else if (this->Border && this->BorderThickness >= 0.0)
+  {
+    // if border is on (the default), add the border thickness
+    tol += this->BorderThickness;
+  }
   interpolator->SetTolerance(tol);
 
   return 1;
@@ -2275,9 +2281,10 @@ void vtkImageResliceExecute(vtkImageReslice* self, vtkDataArray* scalars,
         int inExtY = inExt[3] - inExt[2] + 1;
         int inExtZ = inExt[5] - inExt[4] + 1;
 
-        F upperBoundX = inExt[1] + static_cast<F>(0.5);
-        F upperBoundY = inExt[3] + static_cast<F>(0.5);
-        F upperBoundZ = inExt[5] + static_cast<F>(0.5);
+        // bound is extent + 0.5, plus a tolerance for roundoff error
+        F upperBoundX = inExt[1] + static_cast<F>(0.5 + VTK_INTERPOLATE_FLOOR_TOL);
+        F upperBoundY = inExt[3] + static_cast<F>(0.5 + VTK_INTERPOLATE_FLOOR_TOL);
+        F upperBoundZ = inExt[5] + static_cast<F>(0.5 + VTK_INTERPOLATE_FLOOR_TOL);
 
         int startIdX = idXmin;
         int endIdX = idXmin - 1;
@@ -2295,8 +2302,10 @@ void vtkImageResliceExecute(vtkImageReslice* self, vtkDataArray* scalars,
           int inIdY = vtkInterpolationMath::Round(inPoint[1]) - inExt[2];
           int inIdZ = vtkInterpolationMath::Round(inPoint[2]) - inExt[4];
 
-          // force upper bound check to be inclusive, rather than exclusive,
-          // to match the behavior of the vtkImageInterpolator bounds check
+          // since .5 rounds up to the next integer, and our bounds are
+          // extent + 0.5, a value at the uppper bound rounds to an integer
+          // that is just out of bounds, which is not what we want, so we
+          // also do a floating-point bounds check here
           if (inIdX == inExtX && inPoint[0] <= upperBoundX)
           {
             --inIdX;

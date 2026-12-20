@@ -63,8 +63,11 @@ int ImageResliceOptimization(int, char*[])
     { 0.0, 0.0, -1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0 }
   };
 
-  double spacings[2][3] = { // test different input spacings
-    { 0.5, 1.0, 3.0 }, { 1.0, 1.0, 1.0 }
+  double spacings[3][3] = {
+    // test various input spacings
+    { 1.0, 1.0, 1.0 }, // baseline
+    { 0.5, 1.0, 3.0 }, // simple fractions with exact binary representations
+    { 0.3, 0.7071067811865476, 3.141592653589793 } // repeating fractions and irrationals
   };
 
   int interpolationMode[5] = { // test the interplation modes
@@ -76,7 +79,7 @@ int ImageResliceOptimization(int, char*[])
     VTK_IMAGE_SLAB_MIN, VTK_IMAGE_SLAB_MAX, VTK_IMAGE_SLAB_MEAN, VTK_IMAGE_SLAB_SUM
   };
 
-  int numSpacings = 2;
+  int numSpacings = 3;
   int numPermutations = 6;
   int numInterpolationModes = 5;
   int numBorderThicknesses = 4;
