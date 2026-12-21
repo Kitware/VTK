@@ -32,9 +32,13 @@ set(classes
   vtkImageToStructuredGrid
   vtkImageToStructuredPoints
   vtkInformationDataObjectMetaDataKey
+  vtkInformationDoubleVectorMetaDataKey
   vtkInformationExecutivePortKey
   vtkInformationExecutivePortVectorKey
   vtkInformationIntegerRequestKey
+  vtkInformationIntegerVectorMetaDataKey
+  vtkInformationStringVectorMetaDataKey
+  vtkInformationStringVectorRequestKey
   vtkMoleculeAlgorithm
   vtkMultiBlockDataSetAlgorithm
   vtkMultiTimeStepAlgorithm

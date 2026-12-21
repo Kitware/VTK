@@ -459,9 +459,13 @@ Common/ExecutionModel/vtkForEach.h
 Common/ExecutionModel/vtkImageProgressIterator.h
 Common/ExecutionModel/vtkImageToStructuredPoints.h
 Common/ExecutionModel/vtkInformationDataObjectMetaDataKey.h
+Common/ExecutionModel/vtkInformationDoubleVectorMetaDataKey.h
 Common/ExecutionModel/vtkInformationExecutivePortKey.h
 Common/ExecutionModel/vtkInformationExecutivePortVectorKey.h
 Common/ExecutionModel/vtkInformationIntegerRequestKey.h
+Common/ExecutionModel/vtkInformationIntegerVectorMetaDataKey.h
+Common/ExecutionModel/vtkInformationStringVectorMetaDataKey.h
+Common/ExecutionModel/vtkInformationStringVectorRequestKey.h
 Common/ExecutionModel/vtkOverlappingAMRAlgorithm.h
 Common/ExecutionModel/vtkParallelReader.h
 Common/ExecutionModel/vtkProgressObserver.h

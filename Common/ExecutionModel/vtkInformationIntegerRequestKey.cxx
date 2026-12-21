@@ -11,7 +11,9 @@ vtkInformationIntegerRequestKey::vtkInformationIntegerRequestKey(
   const char* name, const char* location)
   : vtkInformationIntegerKey(name, location)
 {
-  this->DataKey = nullptr;
+  // The data object's information is not the pipeline's: the key itself can hold the
+  // value there. Subclasses may name a key of their own.
+  this->DataKey = this;
 }
 
 //------------------------------------------------------------------------------
