@@ -1146,9 +1146,10 @@ void writeSecondOutput(inout FragmentOutput output, float3 near_point, float3 ra
 FragmentOutput fragmentMain(float4 frag_coord : SV_Position)
 {
     // From version 3 marchVolume() finds an isosurface only between samples that clip() keeps, and
-    // version 4 has the scatter() hook. The coordinator asks the same of the module when this
+    // its revision 1 has the scatter() hook. The coordinator asks the same of the module when this
     // program fails to compile.
-    static_assert(kVolumeInterfaceVersion >= 4, "slangkit_volume is older than version 4");
+    static_assert(kVolumeInterfaceVersion == 3 && kVolumeInterfaceRevision >= 1,
+                  "written for slangkit_volume 3.1");
     uint   id_volume   = 0u;
     float3 id_coord    = float3(0.f);
     float  id_t        = 0.f;

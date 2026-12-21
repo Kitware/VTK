@@ -53,7 +53,8 @@ called on every sample a light passes through, so samples they reject or make tr
 shadow, and `lit()` runs after the volumetric model. `scatter()` is called for each light and
 each octave a sample is lit by, with the value of SlangKit's Henyey-Greenstein phase function and
 the fraction of the light that reaches the sample, so a type can replace the phase function or
-deepen or lift the shadows. This needs a SlangKit whose `kVolumeInterfaceVersion` is 4 or newer.
+deepen or lift the shadows. This needs a SlangKit whose `kVolumeInterfaceVersion` is 3 and whose
+`kVolumeInterfaceRevision` is 1 or more.
 With a selected type the light texture is
 rebuilt every frame, since a hook may depend on the camera or on its own uniforms. The light pass
 is compiled as a separate program, so a hook that is only valid in a fragment stage, for example

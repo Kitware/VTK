@@ -126,10 +126,13 @@ with search paths compiles again whenever it is modified, since the files it imp
 watched: the program it compiled before is dropped and SlangKit reads the imported files again.
 Another property that selects the same keeps its own program.
 `VolumeSample::volume` is the index of the volume in the pass. A module or type that does not
-compile reports an error through that volume's mapper and the default types are used. A
-SlangKit whose `slangkit_volume` is older than `kVolumeInterfaceVersion` 4 has no `scatter()`,
-no `IVolumeShaderHooks` at all, or draws an isosurface across the samples that `clip()` rejects:
-the ray caster then fails to compile, the error says so, and the WGSL shaders draw the frame. A module
+compile reports an error through that volume's mapper and the default types are used. The
+ray caster is written for a `slangkit_volume` whose `kVolumeInterfaceVersion` is 3 and whose
+`kVolumeInterfaceRevision` is 1 or more. An older one has no `scatter()`, no
+`IVolumeShaderHooks` at all, or draws an isosurface across the samples that `clip()` rejects,
+and another version changes what the ray caster uses. A SlangKit from before the revisions,
+which has no `kVolumeInterfaceRevision`, is not taken either, whatever its version. The ray
+caster then fails to compile, the error says so, and the WGSL shaders draw the frame. A module
 that Slang compiles into WGSL that WebGPU does not take, such as one that samples a texture with
 `Sample()` where only `SampleLevel()` is allowed, declares an integer texture, or has more
 textures than the adapter binds, is found when the bind group of its fields and its pipeline are

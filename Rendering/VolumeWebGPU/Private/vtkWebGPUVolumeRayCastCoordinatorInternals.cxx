@@ -204,8 +204,10 @@ vtkMTimeType SlangBindingTime(vtkRenderer* renderer, vtkWebGPUShaderProperty* pr
   return time;
 }
 
-/// The version of slangkit_volume that has what the ray caster uses.
-constexpr int SlangVolumeInterfaceVersion = 4;
+/// The interface of slangkit_volume that the ray caster is written for. Another version differs
+/// in what the ray caster uses, and a lower revision of this one has no scatter().
+constexpr int SlangVolumeInterfaceVersion = 3;
+constexpr int SlangVolumeInterfaceRevision = 1;
 
 /// End the validation error scope that the caller pushed, and return what WebGPU found wrong
 /// with what was created inside it: nothing when it took everything. Slang accepts modules whose
@@ -245,24 +247,28 @@ std::string PopValidationScope(vtkWebGPURenderWindow* window)
   return outcome.Message;
 }
 
-/// Whether SlangKit's volume module is older than the ray caster needs. The ray caster then fails
-/// to compile with errors about the names that the module does not have, which do not say why.
-bool SlangVolumeModuleIsOlder()
+/// Whether SlangKit's volume module has another interface than the ray caster is written for. The
+/// ray caster then fails to compile with errors about the names that the module does not have,
+/// which do not say why. A module from before the revisions has no kVolumeInterfaceRevision, and
+/// the error names it.
+bool SlangVolumeModuleDiffers()
 {
   const std::string probe = "import slangkit_volume;\n"
                             "[shader(\"fragment\")]\n"
                             "float4 fragmentMain() : SV_Target\n"
                             "{\n"
-                            "    static_assert(kVolumeInterfaceVersion >= " +
+                            "    static_assert(kVolumeInterfaceVersion == " +
     std::to_string(SlangVolumeInterfaceVersion) +
-    ", \"slangkit_volume is older\");\n"
+    " && kVolumeInterfaceRevision >= " + std::to_string(SlangVolumeInterfaceRevision) +
+    ", \"slangkit_volume differs\");\n"
     "    return float4(0.f);\n"
     "}\n";
   std::string wgsl;
   std::string error;
   return !vtkWebGPUSlangInternals::CompileSource(
            probe, { "fragmentMain" }, {}, wgsl, error, "VolumeInterfaceVersion") &&
-    error.find("slangkit_volume is older") != std::string::npos;
+    (error.find("slangkit_volume differs") != std::string::npos ||
+      error.find("kVolumeInterfaceRevision") != std::string::npos);
 }
 
 /// A pipeline constant, named for the WGSL shaders and by its id for the Slang ones, whose
@@ -3487,10 +3493,11 @@ void vtkWebGPUVolumeRayCastCoordinator::vtkInternals::UpdateSlangRayCast(
       {
         program.WGSL.clear();
         program.Parameters = {};
-        if (SlangVolumeModuleIsOlder())
+        if (SlangVolumeModuleDiffers())
         {
-          error = "SlangKit's slangkit_volume module is older than version " +
-            std::to_string(SlangVolumeInterfaceVersion) + ", which the ray caster needs";
+          error = "SlangKit's slangkit_volume module is not interface version " +
+            std::to_string(SlangVolumeInterfaceVersion) + " at revision " +
+            std::to_string(SlangVolumeInterfaceRevision) + " or newer, which the ray caster needs";
         }
         program.Error = error + "; using the WGSL shaders.";
       }
