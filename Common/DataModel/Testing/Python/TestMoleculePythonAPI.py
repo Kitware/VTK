@@ -430,5 +430,73 @@ class TestEmptyMolecule(unittest.TestCase):
         self.assertEqual(len(mol.bonds), 0)
 
 
+class TestAlgorithmCall(unittest.TestCase):
+    """A molecule is a sequence of atoms, but algorithm(molecule) takes it whole."""
+
+    def test_call_with_molecule(self):
+        from vtkmodules.vtkFiltersCore import vtkPassThrough
+
+        out = vtkPassThrough()(_build_water())
+        self.assertIsInstance(out, vtkMolecule)
+        self.assertEqual(out.GetNumberOfAtoms(), 3)
+        self.assertEqual(out.GetNumberOfBonds(), 2)
+
+    def test_call_with_list_of_molecules(self):
+        from vtkmodules.vtkFiltersCore import vtkPassThrough
+
+        out = vtkPassThrough()([_build_water()])
+        self.assertEqual(out.GetNumberOfAtoms(), 3)
+
+    def test_call_with_empty_molecule(self):
+        from vtkmodules.vtkFiltersCore import vtkPassThrough
+
+        out = vtkPassThrough()(vtkMolecule())
+        self.assertEqual(out.GetNumberOfAtoms(), 0)
+
+    def test_call_with_no_inputs(self):
+        """An algorithm that gets an empty list raises RuntimeError."""
+        from vtkmodules.vtkCommonCore import vtkObject
+        from vtkmodules.vtkFiltersCore import vtkPassThrough
+
+        # The algorithm reports an error; don't let it fail the test.
+        display = vtkObject.GetGlobalWarningDisplay()
+        vtkObject.GlobalWarningDisplayOff()
+        try:
+            with self.assertRaises(RuntimeError):
+                vtkPassThrough()([])
+        finally:
+            vtkObject.SetGlobalWarningDisplay(display)
+
+    def test_call_failure_after_success(self):
+        """A failed call raises, also after a successful call left an output."""
+        from vtkmodules.vtkCommonCore import vtkObject
+        from vtkmodules.vtkCommonDataModel import vtkImageData
+        from vtkmodules.vtkFiltersCore import vtkPassThrough
+
+        f = vtkPassThrough()
+        image = vtkImageData()
+        image.SetDimensions(2, 1, 1)
+        self.assertEqual(f(image).GetNumberOfPoints(), 2)
+        display = vtkObject.GetGlobalWarningDisplay()
+        vtkObject.GlobalWarningDisplayOff()
+        try:
+            with self.assertRaises(RuntimeError):
+                f([])
+        finally:
+            vtkObject.SetGlobalWarningDisplay(display)
+        # The algorithm still works afterwards.
+        self.assertEqual(f(image).GetNumberOfPoints(), 2)
+
+    def test_call_bond_perceiver(self):
+        try:
+            from vtkmodules.vtkDomainsChemistry import vtkSimpleBondPerceiver
+        except ImportError:
+            self.skipTest("vtkDomainsChemistry not built")
+        mol = vtkMolecule()
+        mol.AppendAtom(1, 0.0, 0.0, 0.0)
+        mol.AppendAtom(1, 0.7, 0.0, 0.0)
+        self.assertEqual(vtkSimpleBondPerceiver()(mol).GetNumberOfBonds(), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -25,6 +25,7 @@ Adds iteration, len, repr, and convenient accessors::
 """
 
 from collections import namedtuple
+import warnings
 
 from vtkmodules.vtkCommonDataModel import (
     vtkDirectedAcyclicGraph,
@@ -114,7 +115,9 @@ class _GraphMixin:
 
         Returns an ``nx.DiGraph`` for directed graphs or ``nx.Graph`` for
         undirected graphs.  Vertex and edge data arrays are copied as
-        node/edge attributes.
+        node/edge attributes: numbers as Python numbers, multi-component
+        arrays as tuples, and string arrays as strings. Other arrays are
+        skipped with a warning.
         """
         try:
             import networkx as nx
@@ -123,8 +126,6 @@ class _GraphMixin:
                 "networkx is required for to_networkx(). "
                 "Install it with: pip install networkx"
             )
-
-        from vtkmodules.util.numpy_support import vtk_to_numpy
 
         if self.IsA("vtkDirectedGraph"):
             G = nx.DiGraph()
@@ -135,32 +136,16 @@ class _GraphMixin:
         G.add_nodes_from(range(n_verts))
 
         # Copy vertex data
-        vd = self.GetVertexData()
-        for i in range(vd.GetNumberOfArrays()):
-            arr = vd.GetAbstractArray(i)
-            name = arr.GetName()
-            np_arr = vtk_to_numpy(arr)
-            if np_arr.ndim > 1:
-                attrs = {v: tuple(np_arr[v]) for v in range(n_verts)}
-            else:
-                attrs = {v: np_arr[v].item() for v in range(n_verts)}
-            nx.set_node_attributes(G, attrs, name)
+        vertex_arrays = _arrays_to_attributes(self.GetVertexData(), "vertex", n_verts)
+        for name, values in vertex_arrays:
+            nx.set_node_attributes(G, dict(enumerate(values)), name)
 
         # Build edge list with attributes
-        ed = self.GetEdgeData()
-        edge_arrays = []
-        for i in range(ed.GetNumberOfArrays()):
-            arr = ed.GetAbstractArray(i)
-            edge_arrays.append((arr.GetName(), vtk_to_numpy(arr)))
-
+        edge_arrays = _arrays_to_attributes(
+            self.GetEdgeData(), "edge", self.GetNumberOfEdges())
         edge_list = []
         for s, t, eid in self.edges:
-            attrs = {}
-            for name, np_arr in edge_arrays:
-                if np_arr.ndim > 1:
-                    attrs[name] = tuple(np_arr[eid])
-                else:
-                    attrs[name] = np_arr[eid].item()
+            attrs = {name: values[eid] for name, values in edge_arrays}
             edge_list.append((s, t, attrs))
 
         G.add_edges_from(edge_list)
@@ -235,6 +220,13 @@ class _MutableGraphMixin(_GraphMixin):
         Nodes must be contiguous integers ``0..N-1``.  Use
         ``networkx.convert_node_labels_to_integers()`` first if needed.
 
+        Every node and edge attribute becomes a vertex or edge data array:
+        strings become a ``vtkStringArray``, numbers (and tuples of numbers)
+        a numeric array, and booleans a signed char array. Where an
+        attribute is missing on some nodes or edges, numbers are NaN and
+        strings are empty. Attributes of other types are skipped with a
+        warning.
+
         Existing vertices, edges, and data are replaced.
         """
         try:
@@ -255,37 +247,27 @@ class _MutableGraphMixin(_GraphMixin):
                 "Use networkx.convert_node_labels_to_integers() first."
             )
 
-        # Set edges
-        if nx_graph.number_of_edges() > 0:
-            edge_arr = np.array(list(nx_graph.edges()), dtype=np.int64)
-            self.edges = edge_arr
+        # edges(data=True) gives each edge with its attributes, also for
+        # multigraphs, whose parallel edges share their end points.
+        edge_records = list(nx_graph.edges(data=True))
+        edges_list = [(u, v) for u, v, _ in edge_records]
+
+        # Convert the attributes before changing this graph, so that one that
+        # can't be converted leaves it as it was.
+        vdata = _attributes_to_arrays([nx_graph.nodes[v] for v in range(n)], "node")
+        edata = _attributes_to_arrays([attrs for _, _, attrs in edge_records], "edge")
+
+        if edges_list:
+            self.edges = np.array(edges_list, dtype=np.int64)
         else:
-            # Empty edge list — just add vertices
             self.edges = np.empty((0, 2), dtype=np.int64)
-            for _ in range(n):
-                self.AddVertex()
+        # Setting the edges makes vertices up to the largest id in the edge
+        # list. Add the nodes after it, which have no edges.
+        for _ in range(n - self.GetNumberOfVertices()):
+            self.AddVertex()
 
-        # Collect and set vertex data
-        if n > 0:
-            # Discover attribute names from first node
-            first_attrs = nx_graph.nodes[0]
-            if first_attrs:
-                vdata = {}
-                for name in first_attrs:
-                    vdata[name] = np.array([nx_graph.nodes[v][name] for v in range(n)])
-                self.vertex_data = vdata
-
-        # Collect and set edge data
-        if nx_graph.number_of_edges() > 0:
-            edges_list = list(nx_graph.edges())
-            first_edge_attrs = nx_graph.edges[edges_list[0]]
-            if first_edge_attrs:
-                edata = {}
-                for name in first_edge_attrs:
-                    edata[name] = np.array(
-                        [nx_graph.edges[e][name] for e in edges_list]
-                    )
-                self.edge_data = edata
+        self.vertex_data = vdata
+        self.edge_data = edata
 
 
 def _set_arrays(dsa, arrays, num_tuples):
@@ -297,14 +279,147 @@ def _set_arrays(dsa, arrays, num_tuples):
 
     dsa.SetNumberOfTuples(num_tuples)
     for name, arr in arrays.items():
-        if isinstance(arr, numpy.ndarray):
-            vtk_arr = numpy_to_vtk(arr)
-        elif isinstance(arr, vtkAbstractArray):
+        if isinstance(arr, vtkAbstractArray):
             vtk_arr = arr
         else:
-            vtk_arr = numpy_to_vtk(numpy.asarray(arr))
+            arr = numpy.asarray(arr)
+            if arr.dtype.kind in "US":
+                vtk_arr = _strings_to_vtk(arr.tolist())
+            else:
+                if arr.dtype == numpy.bool_:
+                    # VTK has no bool array; store as signed char.
+                    arr = arr.astype(numpy.int8)
+                vtk_arr = numpy_to_vtk(arr)
         vtk_arr.SetName(name)
         dsa.AddArray(vtk_arr)
+
+
+# Marks an attribute that a networkx node or edge doesn't have.
+_MISSING = object()
+
+
+def _strings_to_vtk(values):
+    from vtkmodules.vtkCommonCore import vtkStringArray
+
+    vtk_arr = vtkStringArray()
+    vtk_arr.SetNumberOfValues(len(values))
+    for i, value in enumerate(values):
+        vtk_arr.SetValue(i, value)
+    return vtk_arr
+
+
+def _attributes_to_arrays(attr_dicts, what):
+    """Turn networkx attribute dicts (one per node or edge) into VTK arrays.
+
+    Returns ``{name: array}`` with a named VTK array for every attribute
+    that any node or edge has, in the order they first appear. Everything
+    is converted here, before the graph changes, so an attribute that
+    can't be converted is skipped with a warning instead of leaving the
+    graph half built.
+    """
+    import numpy
+
+    from vtkmodules.util.numpy_support import numpy_to_vtk
+
+    names = {}
+    for attrs in attr_dicts:
+        for name in attrs:
+            names.setdefault(name, None)
+
+    arrays = {}
+    for name in names:
+        def skip(reason):
+            warnings.warn("Skipping %s attribute %r: %s" % (what, name, reason),
+                          stacklevel=4)
+
+        values = [attrs.get(name, _MISSING) for attrs in attr_dicts]
+        present = [v for v in values if v is not _MISSING]
+        missing = len(present) < len(values)
+
+        if all(isinstance(v, str) for v in present):
+            vtk_arr = _strings_to_vtk(["" if v is _MISSING else v for v in values])
+        else:
+            try:
+                array = numpy.array(present)
+            except ValueError:  # ragged sequences
+                array = None
+            if array is None or array.dtype.kind not in "biuf" or array.ndim > 2:
+                skip("only numbers, sequences of numbers and strings can be "
+                     "converted to VTK arrays.")
+                continue
+            if array.ndim == 2 and array.shape[1] == 0:
+                skip("its values are empty.")
+                continue
+            if array.dtype == numpy.float16:
+                # VTK has no half-precision array.
+                array = array.astype(numpy.float32)
+            elif array.dtype == numpy.bool_:
+                # VTK has no bool array; store as signed char.
+                array = array.astype(numpy.int8)
+            if missing:
+                # Missing values are NaN, so the array becomes floating point.
+                as_float = array.astype(numpy.float64)
+                if array.dtype.kind in "iu" and not numpy.array_equal(
+                        as_float.astype(array.dtype), array):
+                    skip("it is missing on some %ss, which would be NaN, and "
+                         "some of its integers have no exact floating point "
+                         "value." % what)
+                    continue
+                full = numpy.full((len(values),) + array.shape[1:], numpy.nan)
+                full[[v is not _MISSING for v in values]] = as_float
+                array = full
+            try:
+                vtk_arr = numpy_to_vtk(array, deep=True)
+            except (AssertionError, TypeError, ValueError) as e:
+                skip("%s" % e)
+                continue
+        vtk_arr.SetName(str(name))
+        arrays[str(name)] = vtk_arr
+    return arrays
+
+
+def _arrays_to_attributes(dsa, what, count):
+    """Return ``[(name, values)]`` for the arrays of a vtkDataSetAttributes.
+
+    The values are Python objects, one per tuple: numbers or strings, and
+    tuples of them for multi-component arrays. Arrays with fewer than
+    ``count`` tuples are skipped with a warning.
+    """
+    from vtkmodules.util.numpy_support import vtk_to_numpy
+
+    result = []
+    for i in range(dsa.GetNumberOfArrays()):
+        arr = dsa.GetAbstractArray(i)
+        name = arr.GetName()
+        if arr.IsA("vtkStringArray"):
+            flat = [arr.GetValue(j) for j in range(arr.GetNumberOfValues())]
+            nc = arr.GetNumberOfComponents()
+            if nc == 1:
+                values = flat
+            else:
+                values = [tuple(flat[j:j + nc]) for j in range(0, len(flat), nc)]
+        else:
+            try:
+                np_arr = vtk_to_numpy(arr)
+            except (AssertionError, TypeError, ValueError, AttributeError):
+                np_arr = None
+            if np_arr is None:
+                warnings.warn(
+                    "Skipping %s array %r: %s can't be converted."
+                    % (what, name, arr.GetClassName()),
+                    stacklevel=3)
+                continue
+            values = np_arr.tolist()
+            if np_arr.ndim > 1:
+                values = [tuple(v) for v in values]
+        if len(values) < count:
+            warnings.warn(
+                "Skipping %s array %r: it has %d values for %d %ss."
+                % (what, name, len(values), count, what),
+                stacklevel=3)
+            continue
+        result.append((name, values))
+    return result
 
 
 class _TreeMixin(_GraphMixin):
