@@ -283,8 +283,6 @@ if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "fedora[0-9]*_aarch64")
 
     # Numerical issue?
     "^VTK::ImagingColorCxx-TestRGBToLAB$"
-    # "incoherent result" from HTG line intersection. numerical?
-    "^VTK::FiltersParallelDIY2Cxx-MPI-TestProbeLineFilter$"
     "^VTK::IOHDFCxx-TestHDFWriter$"
 
     # Baseline failures.
