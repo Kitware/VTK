@@ -22,13 +22,14 @@
 
 #include "vtkCommonDataModelModule.h" // For export macro
 #include "vtkImplicitFunction.h"
-#include "vtkNew.h" // For vtkNew
+#include "vtkNew.h"           // For vtkNew
+#include "vtkWrappingHints.h" // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkImplicitBoolean;
 class vtkPlane;
 
-class VTKCOMMONDATAMODEL_EXPORT vtkFrustum : public vtkImplicitFunction
+class VTKCOMMONDATAMODEL_EXPORT VTK_MARSHALAUTO vtkFrustum : public vtkImplicitFunction
 {
 public:
   static vtkFrustum* New();

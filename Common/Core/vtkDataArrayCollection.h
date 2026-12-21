@@ -13,11 +13,12 @@
 
 #include "vtkCollection.h"
 #include "vtkCommonCoreModule.h" // For export macro
+#include "vtkWrappingHints.h"    // For VTK_MARSHALAUTO
 
 #include "vtkDataArray.h" // Needed for inline methods
 
 VTK_ABI_NAMESPACE_BEGIN
-class VTKCOMMONCORE_EXPORT vtkDataArrayCollection : public vtkCollection
+class VTKCOMMONCORE_EXPORT VTK_MARSHALAUTO vtkDataArrayCollection : public vtkCollection
 {
 public:
   static vtkDataArrayCollection* New();

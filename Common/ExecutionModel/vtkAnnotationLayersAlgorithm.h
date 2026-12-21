@@ -24,11 +24,13 @@
 #include "vtkAlgorithm.h"
 #include "vtkAnnotationLayers.h"           // makes things a bit easier
 #include "vtkCommonExecutionModelModule.h" // For export macro
+#include "vtkWrappingHints.h"              // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkDataSet;
 
-class VTKCOMMONEXECUTIONMODEL_EXPORT vtkAnnotationLayersAlgorithm : public vtkAlgorithm
+class VTKCOMMONEXECUTIONMODEL_EXPORT VTK_MARSHALAUTO vtkAnnotationLayersAlgorithm
+  : public vtkAlgorithm
 {
 public:
   static vtkAnnotationLayersAlgorithm* New();

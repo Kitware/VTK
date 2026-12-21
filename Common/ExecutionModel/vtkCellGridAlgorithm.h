@@ -22,13 +22,14 @@
 #include "vtkAlgorithm.h"
 #include "vtkCellGrid.h"                   // makes things a bit easier
 #include "vtkCommonExecutionModelModule.h" // For export macro
+#include "vtkWrappingHints.h"              // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkDataSet;
 class vtkCellAttribute;
 class vtkCellGrid;
 
-class VTKCOMMONEXECUTIONMODEL_EXPORT vtkCellGridAlgorithm : public vtkAlgorithm
+class VTKCOMMONEXECUTIONMODEL_EXPORT VTK_MARSHALAUTO vtkCellGridAlgorithm : public vtkAlgorithm
 {
 public:
   static vtkCellGridAlgorithm* New();

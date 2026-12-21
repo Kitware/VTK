@@ -13,11 +13,12 @@
 
 #include "vtkCollection.h"
 #include "vtkCommonDataModelModule.h" // For export macro
+#include "vtkWrappingHints.h"         // For VTK_MARSHALAUTO
 
 #include "vtkDataObject.h" // Needed for inline methods
 
 VTK_ABI_NAMESPACE_BEGIN
-class VTKCOMMONDATAMODEL_EXPORT vtkDataObjectCollection : public vtkCollection
+class VTKCOMMONDATAMODEL_EXPORT VTK_MARSHALAUTO vtkDataObjectCollection : public vtkCollection
 {
 public:
   static vtkDataObjectCollection* New();

@@ -29,12 +29,13 @@
 
 #include "vtkImageAlgorithm.h"
 #include "vtkImagingCoreModule.h" // For export macro
+#include "vtkWrappingHints.h"     // For VTK_MARSHALAUTO
 
 // Forward Declarations
 VTK_ABI_NAMESPACE_BEGIN
 class vtkExtractStructuredGridHelper;
 
-class VTKIMAGINGCORE_EXPORT vtkExtractVOI : public vtkImageAlgorithm
+class VTKIMAGINGCORE_EXPORT VTK_MARSHALAUTO vtkExtractVOI : public vtkImageAlgorithm
 {
 public:
   vtkTypeMacro(vtkExtractVOI, vtkImageAlgorithm);

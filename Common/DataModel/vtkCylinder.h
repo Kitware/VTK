@@ -28,9 +28,10 @@
 
 #include "vtkCommonDataModelModule.h" // For export macro
 #include "vtkImplicitFunction.h"
+#include "vtkWrappingHints.h" // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
-class VTKCOMMONDATAMODEL_EXPORT vtkCylinder : public vtkImplicitFunction
+class VTKCOMMONDATAMODEL_EXPORT VTK_MARSHALAUTO vtkCylinder : public vtkImplicitFunction
 {
 public:
   vtkTypeMacro(vtkCylinder, vtkImplicitFunction);

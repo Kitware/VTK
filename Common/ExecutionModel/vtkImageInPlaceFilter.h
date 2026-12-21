@@ -15,9 +15,11 @@
 
 #include "vtkCommonExecutionModelModule.h" // For export macro
 #include "vtkImageAlgorithm.h"
+#include "vtkWrappingHints.h" // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
-class VTKCOMMONEXECUTIONMODEL_EXPORT vtkImageInPlaceFilter : public vtkImageAlgorithm
+class VTKCOMMONEXECUTIONMODEL_EXPORT VTK_MARSHALAUTO vtkImageInPlaceFilter
+  : public vtkImageAlgorithm
 {
 public:
   vtkTypeMacro(vtkImageInPlaceFilter, vtkImageAlgorithm);

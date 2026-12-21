@@ -20,11 +20,12 @@
 
 #include "vtkPolyDataAlgorithm.h"
 #include "vtkRenderingVolumeModule.h" // For export macro
+#include "vtkWrappingHints.h"         // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkVolumeMapper;
 
-class VTKRENDERINGVOLUME_EXPORT vtkVolumeOutlineSource : public vtkPolyDataAlgorithm
+class VTKRENDERINGVOLUME_EXPORT VTK_MARSHALAUTO vtkVolumeOutlineSource : public vtkPolyDataAlgorithm
 {
 public:
   static vtkVolumeOutlineSource* New();

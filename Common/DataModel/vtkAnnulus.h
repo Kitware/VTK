@@ -27,14 +27,15 @@
 
 #include "vtkCommonDataModelModule.h" // For export macro
 #include "vtkImplicitFunction.h"
-#include "vtkNew.h"    // For vtkNew
-#include "vtkVector.h" // For vtkVector3d
+#include "vtkNew.h"           // For vtkNew
+#include "vtkVector.h"        // For vtkVector3d
+#include "vtkWrappingHints.h" // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkCylinder;
 class vtkImplicitBoolean;
 
-class VTKCOMMONDATAMODEL_EXPORT vtkAnnulus : public vtkImplicitFunction
+class VTKCOMMONDATAMODEL_EXPORT VTK_MARSHALAUTO vtkAnnulus : public vtkImplicitFunction
 {
 public:
   static vtkAnnulus* New();

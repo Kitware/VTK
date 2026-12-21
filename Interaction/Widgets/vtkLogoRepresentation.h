@@ -19,6 +19,7 @@
 
 #include "vtkBorderRepresentation.h"
 #include "vtkInteractionWidgetsModule.h" // For export macro
+#include "vtkWrappingHints.h"            // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkImageData;
@@ -30,7 +31,8 @@ class vtkPolyDataMapper2D;
 class vtkTexturedActor2D;
 class vtkProperty2D;
 
-class VTKINTERACTIONWIDGETS_EXPORT vtkLogoRepresentation : public vtkBorderRepresentation
+class VTKINTERACTIONWIDGETS_EXPORT VTK_MARSHALAUTO vtkLogoRepresentation
+  : public vtkBorderRepresentation
 {
 public:
   /**

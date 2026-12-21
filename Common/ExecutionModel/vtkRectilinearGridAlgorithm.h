@@ -24,12 +24,14 @@
 #include "vtkAlgorithm.h"
 #include "vtkCommonExecutionModelModule.h" // For export macro
 #include "vtkRectilinearGrid.h"            // makes things a bit easier
+#include "vtkWrappingHints.h"              // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkDataSet;
 class vtkRectilinearGrid;
 
-class VTKCOMMONEXECUTIONMODEL_EXPORT vtkRectilinearGridAlgorithm : public vtkAlgorithm
+class VTKCOMMONEXECUTIONMODEL_EXPORT VTK_MARSHALAUTO vtkRectilinearGridAlgorithm
+  : public vtkAlgorithm
 {
 public:
   static vtkRectilinearGridAlgorithm* New();

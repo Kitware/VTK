@@ -16,9 +16,10 @@
 
 #include "vtkImageReslice.h"
 #include "vtkImagingCoreModule.h" // For export macro
+#include "vtkWrappingHints.h"     // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
-class VTKIMAGINGCORE_EXPORT vtkImagePermute : public vtkImageReslice
+class VTKIMAGINGCORE_EXPORT VTK_MARSHALAUTO vtkImagePermute : public vtkImageReslice
 {
 public:
   static vtkImagePermute* New();

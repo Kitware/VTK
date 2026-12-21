@@ -15,6 +15,7 @@
 
 #include "vtkActor2D.h"
 #include "vtkRenderingAnnotationModule.h" // For export macro
+#include "vtkWrappingHints.h"             // For VTK_MARSHALAUTO
 
 #include "vtkSetGet.h"       // for macros
 #include "vtkSmartPointer.h" // for smart pointer
@@ -27,7 +28,7 @@ class vtkAxisActor2D;
 class vtkPoints;
 class vtkTextProperty;
 
-class VTKRENDERINGANNOTATION_EXPORT vtkRadialGridActor2D : public vtkActor2D
+class VTKRENDERINGANNOTATION_EXPORT VTK_MARSHALAUTO vtkRadialGridActor2D : public vtkActor2D
 {
 public:
   static vtkRadialGridActor2D* New();

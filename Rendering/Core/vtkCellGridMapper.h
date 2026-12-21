@@ -22,6 +22,7 @@
 #include "vtkMapper.h"
 #include "vtkRenderingCoreModule.h" // For export macro.
 #include "vtkUnsignedCharArray.h"   // For API.
+#include "vtkWrappingHints.h"       // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkCellGrid;
@@ -29,7 +30,7 @@ class vtkCellAttribute;
 class vtkDataObject;
 class vtkRenderer;
 
-class VTKRENDERINGCORE_EXPORT vtkCellGridMapper : public vtkMapper
+class VTKRENDERINGCORE_EXPORT VTK_MARSHALAUTO vtkCellGridMapper : public vtkMapper
 {
 public:
   static vtkCellGridMapper* New();

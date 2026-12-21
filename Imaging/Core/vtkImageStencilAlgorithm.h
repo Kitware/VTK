@@ -17,11 +17,12 @@
 
 #include "vtkAlgorithm.h"
 #include "vtkImagingCoreModule.h" // For export macro
+#include "vtkWrappingHints.h"     // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkImageStencilData;
 
-class VTKIMAGINGCORE_EXPORT vtkImageStencilAlgorithm : public vtkAlgorithm
+class VTKIMAGINGCORE_EXPORT VTK_MARSHALAUTO vtkImageStencilAlgorithm : public vtkAlgorithm
 {
 public:
   static vtkImageStencilAlgorithm* New();

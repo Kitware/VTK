@@ -17,9 +17,10 @@
 
 #include "vtkContourLineInterpolator.h"
 #include "vtkInteractionWidgetsModule.h" // For export macro
+#include "vtkWrappingHints.h"            // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
-class VTKINTERACTIONWIDGETS_EXPORT vtkLinearContourLineInterpolator
+class VTKINTERACTIONWIDGETS_EXPORT VTK_MARSHALAUTO vtkLinearContourLineInterpolator
   : public vtkContourLineInterpolator
 {
 public:

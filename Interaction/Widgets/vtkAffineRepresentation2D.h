@@ -31,6 +31,7 @@
 
 #include "vtkAffineRepresentation.h"
 #include "vtkInteractionWidgetsModule.h" // For export macro
+#include "vtkWrappingHints.h"            // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkProperty2D;
@@ -44,7 +45,8 @@ class vtkLeaderActor2D;
 class vtkTextMapper;
 class vtkActor2D;
 
-class VTKINTERACTIONWIDGETS_EXPORT vtkAffineRepresentation2D : public vtkAffineRepresentation
+class VTKINTERACTIONWIDGETS_EXPORT VTK_MARSHALAUTO vtkAffineRepresentation2D
+  : public vtkAffineRepresentation
 {
 public:
   /**

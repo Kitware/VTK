@@ -26,6 +26,7 @@
 #include "vtkAlgorithm.h"
 #include "vtkCommonExecutionModelModule.h" // For export macro
 #include "vtkSmartPointer.h"               //needed for a private variable
+#include "vtkWrappingHints.h"              // For VTK_MARSHALAUTO
 
 #include "vtkDataObject.h" // needed for the smart pointer
 #include <vector>          //needed for a private variable
@@ -33,7 +34,7 @@
 VTK_ABI_NAMESPACE_BEGIN
 class vtkInformationDoubleVectorKey;
 class vtkMultiBlockDataSet;
-class VTKCOMMONEXECUTIONMODEL_EXPORT vtkMultiTimeStepAlgorithm : public vtkAlgorithm
+class VTKCOMMONEXECUTIONMODEL_EXPORT VTK_MARSHALAUTO vtkMultiTimeStepAlgorithm : public vtkAlgorithm
 {
 public:
   static vtkMultiTimeStepAlgorithm* New();

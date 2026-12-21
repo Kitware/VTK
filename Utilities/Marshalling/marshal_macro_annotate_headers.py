@@ -6,10 +6,16 @@ This script opts in vtk classes for automatic marshalling.
 
 Headers that already use these marshal macros are untouched.
 
+`ignore_reasons.json` optionally records why a header in `ignore.txt` is not
+marshalled. Each entry maps a header to a reason code from the file's `reasons`
+table and an optional free-form `note`. Headers without an entry have not been
+reviewed yet.
+
 Tip: Run clang-format on all modified files before commit.
 """
 
 import argparse
+import json
 import os
 import pathlib
 import re
@@ -28,6 +34,8 @@ VTK_DIR = SCRIPT_DIR.parent.parent
 MARSHALAUTO_TXT = SCRIPT_DIR.joinpath("VTK_MARSHALAUTO.txt")
 MARSHALMANUAL_TXT = SCRIPT_DIR.joinpath("VTK_MARSHALMANUAL.txt")
 IGNORE_TXT = SCRIPT_DIR.joinpath("ignore.txt")
+IGNORE_REASONS_JSON = SCRIPT_DIR.joinpath("ignore_reasons.json")
+IGNORE_REASON_ENTRY_KEYS = {"reason", "note"}
 
 headers = {IGNORE_TXT: set(), MARSHALAUTO_TXT: set(), MARSHALMANUAL_TXT: set()}
 module_dirs = set()
@@ -123,6 +131,65 @@ def get_status():
                         print(
                             f"ERROR: {header} is missing from {IGNORE_TXT}")
                         success &= False
+
+    return success
+
+
+def format_ignore_reasons(ignore_reasons):
+    """
+    Return the canonical text of `ignore_reasons.json`.
+
+    Parameters
+    ----------
+    ignore_reasons : dict
+        The parsed contents of `ignore_reasons.json`.
+
+    Returns
+    -------
+    str
+        The JSON text with two-space indentation, sorted keys and a trailing newline.
+    """
+    return json.dumps(ignore_reasons, indent=2, sort_keys=True) + "\n"
+
+
+def check_ignore_reasons():
+    """
+    Validate `ignore_reasons.json` against `ignore.txt`.
+
+    Returns
+    -------
+    bool
+        True if every entry names a header from `ignore.txt`, uses a known reason code
+        and only has known keys, and the file is in canonical form. False otherwise.
+    """
+    if not IGNORE_REASONS_JSON.exists():
+        return True
+
+    text = IGNORE_REASONS_JSON.read_text(encoding='utf8')
+    try:
+        ignore_reasons = json.loads(text)
+    except json.JSONDecodeError as e:
+        print(f"ERROR: {IGNORE_REASONS_JSON} is not valid JSON: {e}")
+        return False
+
+    success = True
+    reasons = ignore_reasons.get("reasons", {})
+    for line, entry in ignore_reasons.get("headers", {}).items():
+        header = VTK_DIR.joinpath(*line.split('/'))
+        if header not in headers[IGNORE_TXT]:
+            print(f"ERROR: {line} has an entry in {IGNORE_REASONS_JSON} but is not in {IGNORE_TXT}")
+            success &= False
+        if entry.get("reason") not in reasons:
+            print(f"ERROR: {line} in {IGNORE_REASONS_JSON} has unknown reason {entry.get('reason')!r}")
+            success &= False
+        unknown_keys = set(entry) - IGNORE_REASON_ENTRY_KEYS
+        if unknown_keys:
+            print(f"ERROR: {line} in {IGNORE_REASONS_JSON} has unknown keys {sorted(unknown_keys)}")
+            success &= False
+
+    if text != format_ignore_reasons(ignore_reasons):
+        print(f"ERROR: {IGNORE_REASONS_JSON} is not formatted. Run this script with --update.")
+        success &= False
 
     return success
 
@@ -250,6 +317,14 @@ def update():
         ignore_files.append('')
         f.write('\n'.join(ignore_files))
 
+    # Drop reasons for headers that are no longer ignored, and rewrite the file in canonical form.
+    if IGNORE_REASONS_JSON.exists():
+        ignore_reasons = json.loads(IGNORE_REASONS_JSON.read_text(encoding='utf8'))
+        ignore_reasons["headers"] = {
+            line: entry for line, entry in ignore_reasons.get("headers", {}).items()
+            if line in ignore_files}
+        IGNORE_REASONS_JSON.write_text(format_ignore_reasons(ignore_reasons), encoding='utf8')
+
     return True
 
 
@@ -276,7 +351,8 @@ if __name__ == "__main__":
                 headers[IGNORE_TXT].add(header)
 
     if args.test:
-        if not get_status():
+        status_ok = get_status()
+        if not check_ignore_reasons() or not status_ok:
             sys.exit(1)
     elif args.update and not update():
         sys.exit(1)

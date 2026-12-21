@@ -12,11 +12,12 @@
 
 #include "vtkCommonExecutionModelModule.h" // For export macro
 #include "vtkPiecewiseFunctionAlgorithm.h"
+#include "vtkWrappingHints.h" // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkPiecewiseFunction;
 
-class VTKCOMMONEXECUTIONMODEL_EXPORT vtkPiecewiseFunctionShiftScale
+class VTKCOMMONEXECUTIONMODEL_EXPORT VTK_MARSHALAUTO vtkPiecewiseFunctionShiftScale
   : public vtkPiecewiseFunctionAlgorithm
 {
 public:
