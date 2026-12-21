@@ -786,7 +786,6 @@ Rendering/Core/vtkViewport.h
 Rendering/Core/vtkVisibilitySort.h
 Rendering/Core/vtkVolume.h
 Rendering/Core/vtkVolumeCollection.h
-Rendering/Core/vtkVolumeProperty.h
 Rendering/Core/vtkVolumetricPass.h
 Rendering/Core/vtkWindowLevelLookupTable.h
 Rendering/Core/vtkWindowToImageFilter.h

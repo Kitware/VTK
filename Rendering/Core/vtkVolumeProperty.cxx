@@ -380,6 +380,30 @@ vtkColorTransferFunction* vtkVolumeProperty::GetRGBTransferFunction(int index)
 }
 
 //------------------------------------------------------------------------------
+vtkPiecewiseFunction* vtkVolumeProperty::GetStoredGrayTransferFunction(int index)
+{
+  if (index < 0 || index >= VTK_MAX_VRCOMP)
+  {
+    vtkErrorMacro("Invalid index");
+    return nullptr;
+  }
+
+  return this->GrayTransferFunction[index];
+}
+
+//------------------------------------------------------------------------------
+vtkColorTransferFunction* vtkVolumeProperty::GetStoredRGBTransferFunction(int index)
+{
+  if (index < 0 || index >= VTK_MAX_VRCOMP)
+  {
+    vtkErrorMacro("Invalid index");
+    return nullptr;
+  }
+
+  return this->RGBTransferFunction[index];
+}
+
+//------------------------------------------------------------------------------
 // Set the scalar opacity of a volume to a transfer function
 void vtkVolumeProperty::SetScalarOpacity(int index, vtkPiecewiseFunction* function)
 {

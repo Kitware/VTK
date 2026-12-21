@@ -48,7 +48,7 @@
 #include "vtkObject.h"
 #include "vtkRenderingCoreModule.h" // For export macro
 #include "vtkSmartPointer.h"        // Needed for vtkSmartPointer
-#include "vtkWrappingHints.h"       // For VTK_MARSHALAUTO
+#include "vtkWrappingHints.h"       // For VTK_MARSHALMANUAL
 
 // STL includes
 #include <set>           // For labelmap labels set
@@ -61,7 +61,7 @@ class vtkImageData;
 class vtkPiecewiseFunction;
 class vtkTimeStamp;
 
-class VTKRENDERINGCORE_EXPORT VTK_MARSHALAUTO vtkVolumeProperty : public vtkObject
+class VTKRENDERINGCORE_EXPORT VTK_MARSHALMANUAL vtkVolumeProperty : public vtkObject
 {
 public:
   static vtkVolumeProperty* New();
@@ -174,6 +174,19 @@ public:
     SetColor(index, function);
   }
   int GetNumberOfRGBTransferFunctions() { return VTK_MAX_VRCOMP; }
+
+  ///@{
+  /**
+   * Get the stored gray or RGB transfer function of the given component.
+   * Unlike GetGrayTransferFunction() and GetRGBTransferFunction(), these never
+   * create a default transfer function.
+   * @param index component index, in the range [0, VTK_MAX_VRCOMP).
+   * @return the stored transfer function, or `nullptr` if none is stored or
+   * the index is out of range.
+   */
+  vtkPiecewiseFunction* GetStoredGrayTransferFunction(int index);
+  vtkColorTransferFunction* GetStoredRGBTransferFunction(int index);
+  ///@}
 
   /**
    * Set the opacity of a volume to an opacity transfer function based
