@@ -12,6 +12,7 @@
 #include "vtkWebGPUContextDevice2D.h"
 #include "vtkWebGPUHandle.h"
 #include "vtkWebGPURenderWindow.h"
+#include <array>
 #include <unordered_map>
 #include <webgpu/webgpu.h>
 
@@ -163,6 +164,8 @@ public:
   WGPUBuffer MatrixUniformBuffer = nullptr;
   WGPUBindGroup TransformBindGroup;
   WGPUPipelineLayout PipelineLayout = nullptr;
+  // The layout points into the attributes, which outlive it so that the pipelines can be rebuilt.
+  std::array<WGPUVertexAttribute, 3> VertexAttributes = {};
   WGPUVertexBufferLayout VertexBufferLayout;
 
   WGPUTexture DummyTexture = nullptr;

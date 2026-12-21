@@ -348,7 +348,7 @@ bool vtkWebGPUContextDevice2D::InitializeDeviceResources()
   pipelineLayoutDesc.label = WGPUStringView{ "Context2DPipelineLayout", WGPU_STRLEN };
   this->Storage->PipelineLayout = wgpuDeviceCreatePipelineLayout(device, &pipelineLayoutDesc);
 
-  std::array<WGPUVertexAttribute, 3> vertexAttributes = {};
+  auto& vertexAttributes = this->Storage->VertexAttributes;
   vertexAttributes[0].shaderLocation = 0;
   vertexAttributes[0].format = WGPUVertexFormat_Float32x2;
   vertexAttributes[0].offset = 0;
