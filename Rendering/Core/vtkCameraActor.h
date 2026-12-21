@@ -69,7 +69,7 @@ public:
   /**
    * Get the bounds for this Actor as (Xmin,Xmax,Ymin,Ymax,Zmin,Zmax).
    */
-  double* GetBounds() override;
+  double* GetBounds() VTK_SIZEHINT(6) override;
 
   /**
    * Get the actors mtime plus consider its properties and texture if set.

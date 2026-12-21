@@ -105,7 +105,7 @@ public:
   /**
    * Get the spatial bounding box of the octree.
    */
-  double* GetBounds() override
+  double* GetBounds() VTK_SIZEHINT(6) override
   {
     this->GetBounds(this->Bounds);
     return this->Bounds;

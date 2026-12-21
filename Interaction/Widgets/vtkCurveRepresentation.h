@@ -207,7 +207,7 @@ public:
   void StartWidgetInteraction(double e[2]) override;
   void WidgetInteraction(double e[2]) override;
   void EndWidgetInteraction(double e[2]) override;
-  double* GetBounds() override;
+  double* GetBounds() VTK_SIZEHINT(6) override;
   ///@}
 
   ///@{

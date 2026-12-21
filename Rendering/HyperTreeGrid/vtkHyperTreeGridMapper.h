@@ -73,7 +73,7 @@ public:
    * if UseCameraFrustum is on.
    * Bounds take block visibility into account for composite inputs.
    */
-  double* GetBounds() override;
+  double* GetBounds() VTK_SIZEHINT(6) override;
   void GetBounds(double bounds[6]) override;
   void GetBoundsComposite(double bounds[6]);
   ///@}

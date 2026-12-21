@@ -297,7 +297,7 @@ public:
    */
   void Render(vtkRenderer*, vtkActor*) override;
   void ReleaseGraphicsResources(vtkWindow*) override;
-  double* GetBounds() override;
+  double* GetBounds() VTK_SIZEHINT(6) override;
   void GetBounds(double bounds[6]) override { Superclass::GetBounds(bounds); }
   int FillInputPortInformation(int port, vtkInformation* info) override;
   bool GetSupportsSelection() override { return true; }

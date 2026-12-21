@@ -332,7 +332,7 @@ public:
    * (xmin,xmax, ymin,ymax, zmin,zmax). In a distributed graph, this
    * computes the bounds around the local part of the graph.
    */
-  double* GetBounds();
+  double* GetBounds() VTK_SIZEHINT(6);
   void GetBounds(double bounds[6]);
   ///@}
 

@@ -72,7 +72,7 @@ public:
    * Get the spatial bounds of the entire octree space. Sets
    * bounds array to xmin, xmax, ymin, ymax, zmin, zmax.
    */
-  double* GetBounds() override;
+  double* GetBounds() VTK_SIZEHINT(6) override;
   void GetBounds(double* bounds) override;
   ///@}
 

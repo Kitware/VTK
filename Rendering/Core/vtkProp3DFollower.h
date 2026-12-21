@@ -98,7 +98,7 @@ public:
   /**
    * Return the bounds of this vtkProp3D.
    */
-  double* GetBounds() override;
+  double* GetBounds() VTK_SIZEHINT(6) override;
 
   ///@{
   /**

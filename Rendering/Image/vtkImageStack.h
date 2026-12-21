@@ -89,7 +89,7 @@ public:
   /**
    * Get the combined bounds of all of the images.
    */
-  double* GetBounds() override;
+  double* GetBounds() VTK_SIZEHINT(6) override;
   void GetBounds(double bounds[6]) { this->vtkProp3D::GetBounds(bounds); }
   ///@}
 

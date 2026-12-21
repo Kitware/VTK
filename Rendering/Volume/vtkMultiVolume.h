@@ -78,7 +78,7 @@ public:
    * ymin, ymax, zmin, zmax] but also keeps cached the bounds in data coordinates
    * (vtkMultiVolume::DataBounds).
    */
-  double* GetBounds() override;
+  double* GetBounds() VTK_SIZEHINT(6) override;
 
   /**
    * \sa vtkVolume

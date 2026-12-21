@@ -122,7 +122,7 @@ public:
   int ComputeInteractionState(int X, int Y, int modify = 0) override;
   void StartWidgetInteraction(double eventPosition[2]) override;
   void WidgetInteraction(double eventPosition[2]) override;
-  double* GetBounds() override;
+  double* GetBounds() VTK_SIZEHINT(6) override;
   ///@}
 
   ///@{

@@ -103,7 +103,7 @@ public:
   int RenderTranslucentPolygonalGeometry(vtkViewport* vp) override;
 
   void ReleaseGraphicsResources(vtkWindow* win) override;
-  double* GetBounds() override;
+  double* GetBounds() VTK_SIZEHINT(6) override;
   using Superclass::GetBounds;
 
   /**
