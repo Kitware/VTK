@@ -11,8 +11,9 @@
  * here rather than by pulling in an implementation's own copy of `webgpu.h`,
  * which would redefine the whole standard API.
  *
- * Each declaration must match the implementation's layout exactly; both are
- * plain `WGPUChainedStruct` extensions and have been stable across releases.
+ * Each declaration must match the implementation's exactly. Dawn's extensions
+ * are in vtkWebGPUDawnExtensions.h: Dawn renumbers them between releases, so a
+ * configuration with `VTK_USE_DAWN_WEBGPU` checks them against the Dawn found.
  *
  * This is a private implementation header; it is not installed.
  */
@@ -45,23 +46,8 @@ typedef struct VTKWGPUEmscriptenSurfaceSourceCanvasHTMLSelector
 #endif // __EMSCRIPTEN__
 
 #if VTK_USE_DAWN_WEBGPU
-// Reports the adapter's power preference. Chained onto WGPUAdapterInfo by Dawn.
-#define VTK_WGPUSType_DawnAdapterPropertiesPowerPreference ((WGPUSType)0x00050008)
-
-typedef struct VTKWGPUDawnAdapterPropertiesPowerPreference
-{
-  WGPUChainedStruct chain;
-  WGPUPowerPreference powerPreference;
-} VTKWGPUDawnAdapterPropertiesPowerPreference;
-
-#define VTK_WGPU_DAWN_ADAPTER_PROPERTIES_POWER_PREFERENCE_INIT                                     \
-  VTKWGPUDawnAdapterPropertiesPowerPreference                                                      \
-  {                                                                                                \
-    /*.chain=*/{ /*.next=*/nullptr,                                                                \
-      /*.sType=*/VTK_WGPUSType_DawnAdapterPropertiesPowerPreference },                             \
-      /*.powerPreference=*/WGPUPowerPreference_Undefined                                           \
-  }
-#endif // VTK_USE_DAWN_WEBGPU
+#include "vtkWebGPUDawnExtensions.h" // for Dawn's extensions
+#endif
 
 #endif
 // VTK-HeaderTest-Exclude: vtkWebGPUImplExtensions.h

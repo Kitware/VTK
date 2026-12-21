@@ -1,0 +1,13 @@
+// SPDX-FileCopyrightText: Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
+// SPDX-License-Identifier: BSD-3-Clause
+
+#ifndef vtkGUISupportQtWebGPUConfigure_h
+#define vtkGUISupportQtWebGPUConfigure_h
+
+/* This header contains build settings for the vtkGUISupportQtWebGPU module. */
+
+/* 1 when QVTKWebGPUWidget is a QRhiWidget (Qt 6.7 or newer), 0 when it is a */
+/* QWidget that paints each image read back from the GPU.                   */
+#cmakedefine01 VTK_QTWEBGPU_USE_QRHIWIDGET
+
+#endif

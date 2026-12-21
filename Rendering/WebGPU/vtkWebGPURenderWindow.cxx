@@ -635,6 +635,12 @@ WGPUTextureView vtkWebGPURenderWindow::GetOffscreenColorAttachmentView()
 }
 
 //------------------------------------------------------------------------------
+WGPUTexture vtkWebGPURenderWindow::GetOffscreenColorAttachmentTexture()
+{
+  return this->ColorAttachment.Texture;
+}
+
+//------------------------------------------------------------------------------
 WGPUTextureView vtkWebGPURenderWindow::GetHardwareSelectorAttachmentView()
 {
   return this->IdsAttachment.View;
@@ -1847,6 +1853,8 @@ void vtkWebGPURenderWindow::Frame()
   this->WGPUConfiguration->ProcessEvents();
 #endif
   this->EyeCompleted = false;
+
+  this->InvokeEvent(vtkCommand::WindowFrameEvent, nullptr);
 }
 
 //------------------------------------------------------------------------------

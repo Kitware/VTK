@@ -785,6 +785,7 @@ Rendering/WebGPU/vtkWebGPUContextDevice2D.h
 Rendering/WebGPU/vtkWebGPUDeepFramebuffer.h
 Rendering/WebGPU/vtkWebGPUHelpers.h
 Rendering/WebGPU/vtkWebGPUProcTable.h
+Rendering/WebGPU/vtkWebGPUSharedTexture.h
 Rendering/WebGPU/vtkWebGPUUniforms.h
 Rendering/WebXR/vtkWebXR.h
 Rendering/WebXR/vtkWebXRUtilities.h

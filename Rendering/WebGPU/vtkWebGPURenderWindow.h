@@ -135,6 +135,14 @@ public:
    * Complete the right eye and compose supported stereo modes on the GPU.
    */
   void StereoRenderComplete() override;
+
+  /**
+   * Submit the frame and, with a surface, present it. Then invoke
+   * vtkCommand::WindowFrameEvent, as vtkGenericOpenGLRenderWindow does, so that
+   * an application showing the offscreen image elsewhere knows when it changed.
+   * That includes an image drawn with SetRGBACharPixelData() followed by
+   * Frame(), as interactor styles draw rubber bands, with no render around it.
+   */
   void Frame() override;
 
   const char* GetRenderingBackend() override;
@@ -304,6 +312,21 @@ public:
    * Get a view of the color attachment used in the offscreen render target.
    */
   WGPUTextureView GetOffscreenColorAttachmentView();
+
+  /**
+   * Get the size in pixels of the color attachment used in the offscreen render target, which
+   * holds the last image; 0 by 0 when there is none. The attachment takes the window's size at the
+   * start of a render or of SetPixelData(), so after a resize it keeps the old size until then,
+   * while GetActualSize() reports the new one.
+   */
+  void GetOffscreenColorAttachmentSize(int size[2]);
+
+  /**
+   * Get the color attachment used in the offscreen render target. Once a render has finished it
+   * holds the rendered image, in GetOffscreenColorTextureFormat(), with the first row at the top.
+   * It is recreated when the render window is resized.
+   */
+  WGPUTexture GetOffscreenColorAttachmentTexture();
   WGPUTextureView GetHardwareSelectorAttachmentView();
 
   /**
@@ -501,7 +524,6 @@ private:
    * after the main rasterization pass
    */
   void PostRasterizationRender();
-  void GetOffscreenColorAttachmentSize(int size[2]);
 
   struct ComponentMapping
   {

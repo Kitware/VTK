@@ -22,6 +22,12 @@ That option makes Dawn a hard requirement: point `Dawn_DIR` at the installation,
 and configuration fails with an error if Dawn cannot be found there. The option
 is unavailable on Emscripten.
 
+Dawn changes these extensions between releases; it renumbers its features when
+it removes one, for instance. Configuration therefore compares VTK's declarations
+with the Dawn found and fails if they differ. At runtime, load the Dawn that VTK
+was configured with: Dawn reports no version that VTK could check, and another
+release may give the same values to other features.
+
 Leaving it `OFF` does not stop a Dawn library from being loaded at runtime; it
 only means the extensions are not declared. The rest of this section builds a
 Dawn and configures with those extensions enabled.
