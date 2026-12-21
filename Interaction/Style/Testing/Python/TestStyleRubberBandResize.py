@@ -18,21 +18,26 @@ from vtkmodules.vtkRenderingCore import (vtkActor, vtkPolyDataMapper, vtkRenderW
 import vtkmodules.vtkRenderingOpenGL2  # noqa: F401
 
 
+# One window for every drag: a new window and its OpenGL context per drag is slow with
+# software OpenGL.
+sphere = vtkSphereSource()
+mapper = vtkPolyDataMapper()
+mapper.SetInputConnection(sphere.GetOutputPort())
+actor = vtkActor()
+actor.SetMapper(mapper)
+renderer = vtkRenderer()
+renderer.AddActor(actor)
+window = vtkRenderWindow()
+window.SetOffScreenRendering(True)
+window.AddRenderer(renderer)
+interactor = vtkRenderWindowInteractor()
+interactor.SetRenderWindow(window)
+
+
 def drag(style_class, sizes):
     """Press at sizes[0], move at sizes[1], release at sizes[2]."""
-    sphere = vtkSphereSource()
-    mapper = vtkPolyDataMapper()
-    mapper.SetInputConnection(sphere.GetOutputPort())
-    actor = vtkActor()
-    actor.SetMapper(mapper)
-    renderer = vtkRenderer()
-    renderer.AddActor(actor)
-    window = vtkRenderWindow()
-    window.SetOffScreenRendering(True)
-    window.AddRenderer(renderer)
     window.SetSize(*sizes[0])
-    interactor = vtkRenderWindowInteractor()
-    interactor.SetRenderWindow(window)
+    renderer.ResetCamera()
     style = style_class()
     interactor.SetInteractorStyle(style)
     if isinstance(style, vtkInteractorStyleRubberBandPick):
@@ -59,3 +64,5 @@ for style_class in (vtkInteractorStyleRubberBand2D, vtkInteractorStyleRubberBand
     # Points of the polygon recorded near the top of a tall window, then drawn into a
     # wide one of the same number of pixels.
     drag(style_class, [(150, 400), (150, 400), (400, 150)])
+
+window.Finalize()
