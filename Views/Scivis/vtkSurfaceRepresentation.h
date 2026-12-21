@@ -36,16 +36,19 @@
 
 #include "vtkNew.h" // For ivars
 #include "vtkScivisDataRepresentation.h"
+#include "vtkSmartPointer.h"      // For ivars
 #include "vtkViewsScivisModule.h" // For export macro
 #include "vtkWrappingHints.h"     // For VTK_MARSHALAUTO
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkActor;
+class vtkAlgorithm;
 class vtkBlockProperties;
 class vtkCompositePolyDataMapper;
 class vtkDataArray;
 class vtkExtractSelection;
 class vtkGeometryFilterDispatcher;
+class vtkMapper;
 class vtkProperty;
 class vtkScalarsToColors;
 class vtkScivisView;
@@ -267,6 +270,35 @@ public:
   vtkActor* GetSelectionActor();
   ///@}
 
+  ///@{
+  /**
+   * Stages to draw with in place of the built-in ones, for data the built-in
+   * ones do not draw, or draw another way (a Python data object holding
+   * higher-order data, shaded per pixel by a Python WebGPU mapper).
+   *
+   * The geometry delegate is an algorithm run on the representation's input in
+   * place of the geometry filter; what it gives (polydata, or composite data of
+   * polydata) is what is drawn, colored and bounded. To support hardware picks,
+   * its output must carry vtkOriginalPointIds or vtkOriginalCellIds for the
+   * picked association. Composite output must preserve the order of input leaves.
+   * The mapper delegate draws in
+   * place of the built-in composite mapper: it takes the geometry, and before
+   * each render the coloring the representation's methods set on the built-in
+   * mapper (scalar visibility and mode, array and component, color map and its
+   * range, color mode, interpolation before mapping, clipping planes). Per-block
+   * properties apply to the built-in mapper only. nullptr (the default) restores
+   * the built-in stage.
+   */
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
+  void SetGeometryDelegate(vtkAlgorithm* algorithm);
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
+  vtkAlgorithm* GetGeometryDelegate();
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
+  void SetMapperDelegate(vtkMapper* mapper);
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
+  vtkMapper* GetMapperDelegate();
+  ///@}
+
 protected:
   vtkSurfaceRepresentation();
   ~vtkSurfaceRepresentation() override;
@@ -300,10 +332,17 @@ private:
    */
   vtkDataArray* GetRenderedScalars(int& fieldAssoc);
 
+  /**
+   * Give the mapper delegate the built-in mapper's coloring.
+   */
+  void SyncMapperDelegate();
+
   vtkNew<vtkGeometryFilterDispatcher> GeometryFilter;
   vtkNew<vtkCompositePolyDataMapper> Mapper;
   vtkNew<vtkActor> Actor;
   vtkNew<vtkBlockProperties> Blocks;
+  vtkSmartPointer<vtkAlgorithm> GeometryDelegate;
+  vtkSmartPointer<vtkMapper> MapperDelegate;
   int RepresentationValue;
 
   vtkNew<vtkExtractSelection> SelectionExtractor;

@@ -3,6 +3,7 @@
 
 #include "vtkVolumeRepresentation.h"
 
+#include "vtkAbstractVolumeMapper.h"
 #include "vtkAlgorithmOutput.h"
 #include "vtkCellData.h"
 #include "vtkColorTransferFunction.h"
@@ -79,6 +80,20 @@ int vtkVolumeRepresentation::RequestData(vtkInformation* vtkNotUsed(request),
   if (inputPort)
   {
     this->VolumeMapper->SetInputConnection(inputPort);
+    if (vtkAbstractVolumeMapper* delegate = this->MapperDelegate)
+    {
+      // The delegate draws what the built-in mapper would have.
+      delegate->SetInputConnection(inputPort);
+      delegate->SetScalarMode(this->VolumeMapper->GetScalarMode());
+      if (this->VolumeMapper->GetArrayAccessMode() == VTK_GET_ARRAY_BY_NAME)
+      {
+        delegate->SelectScalarArray(this->VolumeMapper->GetArrayName());
+      }
+      else
+      {
+        delegate->SelectScalarArray(this->VolumeMapper->GetArrayId());
+      }
+    }
 
     if (!this->DefaultTransferFunctionsCreated)
     {
@@ -181,6 +196,10 @@ vtkMTimeType vtkVolumeRepresentation::GetMTime()
 {
   vtkMTimeType mTime = this->Superclass::GetMTime();
   mTime = std::max(mTime, this->VolumeMapper->GetMTime());
+  if (this->MapperDelegate)
+  {
+    mTime = std::max(mTime, this->MapperDelegate->GetMTime());
+  }
   // vtkVolume::GetMTime() already accounts for the volume property, which in
   // turn accounts for the transfer functions.
   mTime = std::max(mTime, this->Volume->GetMTime());
@@ -516,10 +535,38 @@ vtkSmartVolumeMapper* vtkVolumeRepresentation::GetVolumeMapper()
 }
 
 //------------------------------------------------------------------------------
+void vtkVolumeRepresentation::SetMapperDelegate(vtkAbstractVolumeMapper* mapper)
+{
+  if (this->MapperDelegate == mapper)
+  {
+    return;
+  }
+  this->MapperDelegate = mapper;
+  if (mapper)
+  {
+    mapper->SetClippingPlanes(this->GetClippingPlanes());
+    if (this->VolumeMapper->GetNumberOfInputConnections(0) > 0)
+    {
+      mapper->SetInputConnection(this->VolumeMapper->GetInputConnection(0, 0));
+    }
+  }
+  this->Volume->SetMapper(
+    mapper ? mapper : static_cast<vtkAbstractVolumeMapper*>(this->VolumeMapper.GetPointer()));
+  this->Modified();
+}
+
+//------------------------------------------------------------------------------
+vtkAbstractVolumeMapper* vtkVolumeRepresentation::GetMapperDelegate()
+{
+  return this->MapperDelegate;
+}
+
+//------------------------------------------------------------------------------
 void vtkVolumeRepresentation::PrintSelf(ostream& os, vtkIndent indent)
 {
   this->Superclass::PrintSelf(os, indent);
   os << indent << "VolumeMapper: " << this->VolumeMapper << "\n";
+  os << indent << "MapperDelegate: " << this->MapperDelegate.GetPointer() << "\n";
   os << indent << "Volume: " << this->Volume << "\n";
   os << indent << "VolumeProperty: " << this->VolumeProperty << "\n";
 }

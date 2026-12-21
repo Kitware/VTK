@@ -7,6 +7,7 @@ vtk_add_test_cxx(vtkViewsScivisCxxTests tests
   TestScivisExporter.cxx,NO_VALID
   TestScivisViewCamera.cxx,NO_VALID
   TestScivisViewSelection.cxx,NO_VALID
+  TestScivisDelegates.cxx,NO_VALID
   TestSurfaceRepresentation.cxx
   TestSurfaceRepresentationColoring.cxx,NO_VALID
   TestScivisScalarBars.cxx,NO_VALID

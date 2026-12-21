@@ -22,9 +22,12 @@
  * @par Internal pipeline:
  * @verbatim
  * Input (vtkImageData / vtkUnstructuredGrid)
- *   -> vtkSmartVolumeMapper
+ *   -> vtkSmartVolumeMapper (or the mapper delegate)
  *     -> vtkVolume
  * @endverbatim
+ *
+ * A mapper delegate (SetMapperDelegate()) draws in place of vtkSmartVolumeMapper,
+ * given the same input, clipping planes and array to draw.
  *
  * @sa vtkScivisDataRepresentation vtkScivisView vtkSurfaceRepresentation
  */
@@ -34,6 +37,7 @@
 
 #include "vtkNew.h" // For ivars
 #include "vtkScivisDataRepresentation.h"
+#include "vtkSmartPointer.h"      // For ivars
 #include "vtkViewsScivisModule.h" // For export macro
 #include "vtkWrappingHints.h"     // For VTK_MARSHALAUTO
 
@@ -41,6 +45,7 @@ VTK_ABI_NAMESPACE_BEGIN
 class vtkColorTransferFunction;
 class vtkDataArray;
 class vtkDataSet;
+class vtkAbstractVolumeMapper;
 class vtkPiecewiseFunction;
 class vtkScalarsToColors;
 class vtkSmartVolumeMapper;
@@ -166,6 +171,22 @@ public:
   vtkSmartVolumeMapper* GetVolumeMapper();
   ///@}
 
+  ///@{
+  /**
+   * A volume mapper that draws in place of the built-in vtkSmartVolumeMapper:
+   * one for data or a backend the built-in mapper does not support (a Python
+   * mapper rendering data of its own, say). It takes the representation's
+   * input, the clipping planes, and before each render the array to draw
+   * (scalar mode and array, as the coloring methods set them on the built-in
+   * mapper). The volume property's transfer functions are the representation's
+   * as before. nullptr (the default) restores the built-in mapper.
+   */
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
+  void SetMapperDelegate(vtkAbstractVolumeMapper* mapper);
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
+  vtkAbstractVolumeMapper* GetMapperDelegate();
+  ///@}
+
 protected:
   vtkVolumeRepresentation();
   ~vtkVolumeRepresentation() override;
@@ -204,6 +225,7 @@ private:
   bool IsColoringBy(const char* arrayName, int scalarMode);
 
   vtkNew<vtkSmartVolumeMapper> VolumeMapper;
+  vtkSmartPointer<vtkAbstractVolumeMapper> MapperDelegate;
   vtkNew<vtkVolume> Volume;
   vtkNew<vtkVolumeProperty> VolumeProperty;
   bool DefaultTransferFunctionsCreated;
