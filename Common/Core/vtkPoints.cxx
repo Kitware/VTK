@@ -239,6 +239,17 @@ void vtkPoints::DeepCopy(vtkPoints* da)
 }
 
 //------------------------------------------------------------------------------
+// Deep copy of data, with optional preservation of source data type.
+void vtkPoints::DeepCopyWithoutTypeConversion(vtkPoints* da)
+{
+  if (da != nullptr)
+  {
+    this->SetDataType(da->GetDataType());
+    this->DeepCopy(da);
+  }
+}
+
+//------------------------------------------------------------------------------
 // Shallow copy of data (i.e. via reference counting). Checks
 // consistency to make sure this operation makes sense.
 void vtkPoints::ShallowCopy(vtkPoints* da)
