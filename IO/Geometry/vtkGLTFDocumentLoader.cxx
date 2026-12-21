@@ -30,11 +30,14 @@
 #include "vtkQuaternion.h"
 #include "vtkStringFormatter.h"
 #include "vtkTransform.h"
+#include "vtkUnsignedCharArray.h"
 #include "vtkUnsignedShortArray.h"
 
 #include "vtksys/SystemTools.hxx"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <limits>
 #include <numeric>
 #include <sstream>
@@ -58,6 +61,107 @@
 VTK_ABI_NAMESPACE_BEGIN
 namespace
 {
+//------------------------------------------------------------------------------
+void PrepareGaussianSplattingArrays(vtkPolyData* geometry)
+{
+  vtkPointData* pointData = geometry->GetPointData();
+  const vtkIdType numberOfPoints = geometry->GetNumberOfPoints();
+
+  // Match VTK quaternion order
+  vtkDataArray* rotation = pointData->GetArray("KHR_gaussian_splatting:ROTATION");
+  if (rotation)
+  {
+    if (rotation->GetNumberOfComponents() == 4)
+    {
+      for (vtkIdType i = 0; i < rotation->GetNumberOfTuples(); ++i)
+      {
+        double tuple[4];
+        rotation->GetTuple(i, tuple);
+        std::rotate(tuple, tuple + 3, tuple + 4);
+        rotation->SetTuple(i, tuple);
+      }
+    }
+  }
+
+  // Create base colors from the degree-zero spherical harmonic coefficient.
+  vtkFloatArray* sh0 =
+    vtkFloatArray::SafeDownCast(pointData->GetArray("KHR_gaussian_splatting:SH_DEGREE_0_COEF_0"));
+  if (sh0 && sh0->GetNumberOfComponents() == 3 && sh0->GetNumberOfTuples() == numberOfPoints)
+  {
+    vtkNew<vtkUnsignedCharArray> colorArray;
+    colorArray->SetName("color");
+    colorArray->SetNumberOfComponents(3);
+    colorArray->SetNumberOfTuples(sh0->GetNumberOfTuples());
+    for (vtkIdType i = 0; i < sh0->GetNumberOfTuples(); ++i)
+    {
+      float value[3];
+      sh0->GetTypedTuple(i, value);
+
+      unsigned char rgb[3];
+      for (int j = 0; j < 3; ++j)
+      {
+        // It is assumed the color space specified in the file is srgb_rec709_display
+        // A conversion might be needed if the color space differs.
+        rgb[j] = static_cast<unsigned char>(
+          std::clamp(0.5 + value[j] / std::sqrt(4.0 * vtkMath::Pi()), 0.0, 1.0) * 255.0);
+      }
+      colorArray->SetTypedTuple(i, rgb);
+    }
+
+    // COLOR_0 is glTF's standard per-vertex color. Splat files can include it as a fallback
+    // for viewers that draw the primitive as a plain point cloud. The splat colors, "color",
+    // derived from KHR_gaussian_splatting:SH_DEGREE_0_COEF_0, replace it as the active scalars,
+    // which removes it, so add it back as a named array.
+    vtkSmartPointer<vtkDataArray> fallbackColor = pointData->GetScalars();
+    pointData->SetScalars(colorArray);
+    if (fallbackColor)
+    {
+      fallbackColor->SetName("COLOR_0");
+      pointData->AddArray(fallbackColor);
+    }
+  }
+
+  // glTF stores one RGB array per coefficient. Pack each complete degree into
+  // the mapper's RGB-interleaved unsigned-char layout, ordered by m = -l,...,+l.
+  const char* names[] = { "sh_degree_1", "sh_degree_2", "sh_degree_3" };
+  for (int degree = 1; degree <= 3; ++degree)
+  {
+    const int count = 2 * degree + 1;
+    std::array<vtkDataArray*, 7> coefficients{};
+    for (int coefficient = 0; coefficient < count; ++coefficient)
+    {
+      const std::string name = "KHR_gaussian_splatting:SH_DEGREE_" + vtk::to_string(degree) +
+        "_COEF_" + vtk::to_string(coefficient);
+      auto* array = pointData->GetArray(name.c_str());
+      if (!array || array->GetNumberOfComponents() != 3 ||
+        array->GetNumberOfTuples() != numberOfPoints)
+      {
+        // Higher degrees require every coefficient in the preceding degrees.
+        return;
+      }
+      coefficients[coefficient] = array;
+    }
+
+    vtkNew<vtkUnsignedCharArray> encoded;
+    encoded->SetName(names[degree - 1]);
+    encoded->SetNumberOfComponents(3 * count);
+    encoded->SetNumberOfTuples(numberOfPoints);
+    for (vtkIdType point = 0; point < encoded->GetNumberOfTuples(); ++point)
+    {
+      for (int coefficient = 0; coefficient < count; ++coefficient)
+      {
+        for (int channel = 0; channel < 3; ++channel)
+        {
+          const double value = coefficients[coefficient]->GetComponent(point, channel);
+          encoded->SetTypedComponent(point, 3 * coefficient + channel,
+            static_cast<unsigned char>(127.5 * (std::clamp(value, -1.0, 1.0) + 1.0)));
+        }
+      }
+    }
+    pointData->AddArray(encoded);
+  }
+}
+
 //------------------------------------------------------------------------------
 vtkIdType GetNumberOfCellsForPrimitive(int mode, int cellSize, int numberOfIndices)
 {
@@ -1278,6 +1382,11 @@ bool vtkGLTFDocumentLoader::BuildPolyDataFromPrimitive(Primitive& primitive)
       attributePair.second->SetName(attributePair.first.c_str());
       pointData->AddArray(attributePair.second);
     }
+  }
+
+  if (!primitive.ExtensionMetaData.KHRGaussianSplattingMetaData.Kernel.empty())
+  {
+    PrepareGaussianSplattingArrays(primitive.Geometry);
   }
 
   // Add morph targets

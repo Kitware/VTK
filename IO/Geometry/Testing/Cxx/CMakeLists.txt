@@ -6,6 +6,7 @@ vtk_add_test_cxx(vtkIOGeometryCxxTests tests
   TestFLUENTReader.cxx,NO_VALID
   TestFLUENTReaderSharedFaces.cxx,NO_VALID
   TestGLTFReaderMalformed.cxx,NO_VALID
+  TestGLTFReaderMultiplePrimitives.cxx,NO_VALID,NO_DATA
   TestOBJReaderDouble.cxx
   TestOBJPolyDataWriter.cxx
   TestOBJReaderColorArray.cxx,NO_VALID
@@ -125,6 +126,11 @@ vtk_add_test_cxx(vtkIOGeometryCxxTests tests
 )
 vtk_add_test_cxx(vtkIOGeometryCxxTests tests
   TestAVSucdReaderBinary,TestAVSucdReader.cxx DATA{${_vtk_build_TEST_INPUT_DATA_DIRECTORY}/Data/cellsnd.bin.inp}
+)
+
+vtk_add_test_cxx(vtkIOGeometryCxxTests tests
+  TestGLTFReaderGaussianSphericalHarmonics.cxx,NO_VALID,NO_OUTPUT
+  DATA{../../../../Testing/Data/GaussianSplatting/hornedlizard_small_d3.glb}
 )
 
 vtk_add_test_cxx(vtkIOGeometryCxxTests tests

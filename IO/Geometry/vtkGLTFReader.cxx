@@ -475,6 +475,7 @@ bool BuildMultiBlockDatasetFromMesh(vtkGLTFDocumentLoader::Model& m, unsigned in
     }
     AddInfoToFieldData(morphingWeights, jointMats, globalTransform,
       vtkPolyData::SafeDownCast(meshDataSet->GetBlock(blockId))->GetFieldData());
+    blockId++;
   }
   return true;
 }
@@ -693,23 +694,27 @@ int vtkGLTFReader::RequestInformation(
       this->Textures.clear();
     }
 
-    this->InitializeLoader();
-    if (!this->Loader->LoadModelMetaDataFromStream(this->Stream, this->URILoader))
+    // Load model metadata if not done previously
+    if (!this->IsMetaDataLoaded)
     {
-      vtkErrorMacro("Error loading model metadata from stream");
-      return 0;
+      this->InitializeLoader();
+      if (!this->Loader->LoadModelMetaDataFromStream(this->Stream, this->URILoader))
+      {
+        vtkErrorMacro("Error loading model metadata from stream");
+        return 0;
+      }
+
+      this->LastStreamTimeStamp = this->Stream->GetMTime();
+
+      vtkNew<vtkEventForwarderCommand> forwarder;
+      forwarder->SetTarget(this);
+      this->Loader->AddObserver(vtkCommand::ProgressEvent, forwarder);
+
+      this->CreateAnimationSelection();
+      this->CreateSceneNamesArray();
+      this->SetCurrentScene(this->Loader->GetInternalModel()->DefaultScene);
+      this->IsMetaDataLoaded = true;
     }
-
-    this->LastStreamTimeStamp = this->Stream->GetMTime();
-
-    vtkNew<vtkEventForwarderCommand> forwarder;
-    forwarder->SetTarget(this);
-    this->Loader->AddObserver(vtkCommand::ProgressEvent, forwarder);
-
-    this->CreateAnimationSelection();
-    this->CreateSceneNamesArray();
-    this->SetCurrentScene(this->Loader->GetInternalModel()->DefaultScene);
-    this->IsMetaDataLoaded = true;
   }
   else if (this->FileName)
   {
