@@ -34,14 +34,8 @@ public:
   void PrintSelf(ostream& os, vtkIndent indent) override;
 
   /**
-   * The super class repeatedly renders the frame for different passes.
-   * We do not wish to do that as it is quite expensive. This class
-   * leverages webgpu features to achieve selection within a single pass.
-   *
-   * A selection of points draws one frame that holds only points. Any other
-   * selection draws nothing and reads the ids of the last frame, unless that
-   * frame was drawn for a selection of points: then an ordinary frame is drawn
-   * first.
+   * Render the current scene in a single offscreen selection pass and read
+   * the requested region of the ID attachment.
    */
   bool CaptureBuffers() override;
 

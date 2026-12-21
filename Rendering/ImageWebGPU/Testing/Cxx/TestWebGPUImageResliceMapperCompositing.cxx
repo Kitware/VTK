@@ -1053,10 +1053,13 @@ bool TestOcclusionCullerWithSharedSlice()
   std::fill(values, values + image->GetNumberOfPoints(), 64);
 
   bool passed = true;
-  // Without the culler first, to show that the scene is what it is meant to be. Render bundles
-  // stay on: behind this culler and without them, the renderer is left with a list of props
-  // that the ids of the frame do not index, and a selection names no prop, whatever the mapper.
-  for (const bool withCuller : { false, true })
+  struct Configuration
+  {
+    bool WithCuller;
+    bool WithBundles;
+  };
+  const Configuration configurations[] = { { false, true }, { true, true }, { true, false } };
+  for (const auto& configuration : configurations)
   {
     vtkNew<vtkImageResliceMapper> mapper;
     mapper->SetInputData(image);
@@ -1091,7 +1094,7 @@ bool TestOcclusionCullerWithSharedSlice()
       continue;
     }
     vtkNew<vtkWebGPUComputeOcclusionCuller> culler;
-    if (withCuller)
+    if (configuration.WithCuller)
     {
       // The culler uses the device of the window.
       wgpuWindow->Initialize();
@@ -1099,9 +1102,9 @@ bool TestOcclusionCullerWithSharedSlice()
       renderer->GetCullers()->RemoveAllItems();
       renderer->GetCullers()->AddItem(culler);
     }
-    wgpuRenderer->SetUseRenderBundles(true);
+    wgpuRenderer->SetUseRenderBundles(configuration.WithBundles);
 
-    // Draws a frame and selects the cells in its middle, which reads the ids that frame wrote.
+    // Select the cells in the middle of the scene after each display frame.
     const auto check = [&](const std::string& when)
     {
       window->Render();
@@ -1116,8 +1119,11 @@ bool TestOcclusionCullerWithSharedSlice()
       const bool right =
         webGPUMapper != nullptr && webGPUMapper->GetGPUResliceActive() && found == stacks[1].Get();
       std::cout << (right ? "passed " : "FAILED ") << "slice in two stacks "
-                << (withCuller ? "behind an occlusion culler, " : "without a culler, ")
-                << "with render bundles, " << when << ": the selection finds "
+                << (configuration.WithCuller ? "behind an occlusion culler, "
+                                             : "without a culler, ")
+                << (configuration.WithBundles ? "with render bundles, "
+                                              : "without render bundles, ")
+                << when << ": the selection finds "
                 << (found == stacks[1].Get()      ? "the second stack"
                        : found == stacks[0].Get() ? "the first stack"
                                                   : "neither stack")

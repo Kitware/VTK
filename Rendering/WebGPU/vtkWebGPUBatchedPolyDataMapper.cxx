@@ -162,6 +162,18 @@ void vtkWebGPUBatchedPolyDataMapper::RenderPiece(vtkRenderer* renderer, vtkActor
   {
     case vtkWebGPURenderer::RenderStageEnum::SyncDeviceResources:
     {
+      if (std::none_of(this->VTKPolyDataToBatchElement.begin(),
+            this->VTKPolyDataToBatchElement.end(),
+            [](const auto& entry) { return entry.second->Visibility; }))
+      {
+        // No visible mesh can supply the position buffer required by the bind group.
+        if (this->GetMTime() > this->ResourcesSyncTimeStamp)
+        {
+          this->ReleaseGraphicsResources(renderer->GetRenderWindow());
+          this->ResourcesSyncTimeStamp.Modified();
+        }
+        break;
+      }
       const bool translucent = actor->HasTranslucentPolygonalGeometry();
       // Edge flags can change (or be removed) without modifying the mapper. Include
       // point-data MTime so the converter can refresh its cached topology in that case.
@@ -218,37 +230,33 @@ void vtkWebGPUBatchedPolyDataMapper::RenderPiece(vtkRenderer* renderer, vtkActor
         break;
       }
       this->MeshAttributeDynamicOffsets.resize(1);
-      if (wgpuRenderer->GetUseRenderBundles())
+      auto drawBatch = [&](auto encoder)
       {
         this->CurrentDrawMeshId = 0;
-        for (auto& iter : this->VTKPolyDataToBatchElement)
+        for (const auto& iter : this->VTKPolyDataToBatchElement)
         {
           if (!iter.second->Visibility)
           {
             continue;
           }
-          this->MeshAttributeDynamicOffsets[0] =
-            static_cast<std::uint32_t>(this->CurrentDrawMeshId) *
-            this->CompositeDataPropertyStorage.BindingSize;
-          this->RecordDrawCommands(renderer, actor, wgpuRenderer->GetRenderBundleEncoder());
+          // Non-pickable blocks still occupy slots in the visible mesh buffers.
+          if (!wgpuRenderer->GetSelector() || iter.second->Pickability)
+          {
+            this->MeshAttributeDynamicOffsets[0] =
+              static_cast<std::uint32_t>(this->CurrentDrawMeshId) *
+              this->CompositeDataPropertyStorage.BindingSize;
+            this->RecordDrawCommands(renderer, actor, encoder);
+          }
           this->CurrentDrawMeshId++;
         }
+      };
+      if (wgpuRenderer->GetUseRenderBundles())
+      {
+        drawBatch(wgpuRenderer->GetRenderBundleEncoder());
       }
       else
       {
-        this->CurrentDrawMeshId = 0;
-        for (auto& iter : this->VTKPolyDataToBatchElement)
-        {
-          if (!iter.second->Visibility)
-          {
-            continue;
-          }
-          this->MeshAttributeDynamicOffsets[0] =
-            static_cast<std::uint32_t>(this->CurrentDrawMeshId) *
-            this->CompositeDataPropertyStorage.BindingSize;
-          this->RecordDrawCommands(renderer, actor, wgpuRenderer->GetRenderPassEncoder());
-          this->CurrentDrawMeshId++;
-        }
+        drawBatch(wgpuRenderer->GetRenderPassEncoder());
       }
       break;
     }
@@ -962,10 +970,14 @@ void vtkWebGPUBatchedPolyDataMapper::ReplaceFragmentShaderColors(GraphicsPipelin
 }
 
 //------------------------------------------------------------------------------
-void vtkWebGPUBatchedPolyDataMapper::ReplaceFragmentShaderPicking(
-  GraphicsPipelineType vtkNotUsed(pipelineType), vtkWebGPURenderer* wgpuRenderer,
-  vtkWebGPUActor* vtkNotUsed(wgpuActor), std::string& fss)
+void vtkWebGPUBatchedPolyDataMapper::ReplaceFragmentShaderPicking(GraphicsPipelineType pipelineType,
+  vtkWebGPURenderer* wgpuRenderer, vtkWebGPUActor* wgpuActor, std::string& fss)
 {
+  if (this->BuildingPointSelectionDepthPass)
+  {
+    this->Superclass::ReplaceFragmentShaderPicking(pipelineType, wgpuRenderer, wgpuActor, fss);
+    return;
+  }
   const std::string attributeId = vtkWebGPUPolyDataMapper::IsSelectingPoints(wgpuRenderer)
     ? std::string("vertex.point_id + 1 - composite_data_properties.point_id_offset_for_selector")
     : std::string("vertex.cell_id + 1 - composite_data_properties.cell_id_offset_for_selector");

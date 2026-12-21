@@ -9,6 +9,7 @@
 #include "vtkCamera.h"        // for manipulating the camera
 #include "vtkMatrix4x4.h"     // for the view projection matrix
 #include "vtkObjectFactory.h" // for vtk standard new macro
+#include "vtkProp.h"
 #include "vtkRendererCollection.h"
 #include "vtkStringFormatter.h"
 #include "vtkWebGPUComputeBuffer.h"
@@ -207,6 +208,22 @@ double vtkWebGPUComputeOcclusionCuller::Cull(
       "continue.");
 
     return listLength;
+  }
+
+  // The depth pass draws props and removes them from the list. A selection needs
+  // the same list when drawing the IDs and when looking up the selected props.
+  if (renderer->GetSelector())
+  {
+    if (!initialized)
+    {
+      return listLength;
+    }
+    double totalTime = 0;
+    for (int i = 0; i < listLength; ++i)
+    {
+      totalTime += propList[i]->GetRenderTimeMultiplier();
+    }
+    return totalTime;
   }
 
   if (!this->Initialized)

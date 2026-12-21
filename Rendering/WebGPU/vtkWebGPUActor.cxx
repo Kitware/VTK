@@ -189,7 +189,8 @@ void vtkWebGPUActor::Render(vtkRenderer* renderer, vtkMapper* mapper)
         internals.Slang.ReportTextureProblems(this);
         this->UploadSlangParameters(wgpuConfiguration,
           renderer->GetRenderWindow() ? renderer->GetRenderWindow()->GetDesiredUpdateRate() : 0.0);
-        bool updateBuffers = this->CacheActorRenderOptions();
+        bool updateBuffers =
+          this->CacheActorRenderOptions(vtkWebGPUPolyDataMapper::IsSelectingPoints(wgpuRenderer));
         updateBuffers |= this->CacheActorShadeOptions();
         updateBuffers |= this->CacheActorTransforms();
         updateBuffers |= this->CacheActorId();
@@ -430,11 +431,12 @@ bool vtkWebGPUActor::CacheActorTransforms()
 }
 
 //------------------------------------------------------------------------------
-bool vtkWebGPUActor::CacheActorRenderOptions()
+bool vtkWebGPUActor::CacheActorRenderOptions(bool selectingPoints)
 {
   auto& internals = (*this->Internals);
   auto* displayProperty = this->GetProperty();
   auto& ro = internals.CachedActorInfo.RenderOpts;
+  const float pointSize = vtkWebGPUActorInternals::GetPointSize(displayProperty, selectingPoints);
 
   // Global coincident-topology settings have no actor/property MTime. Compare the
   // effective GPU values too, so toggling the mode or changing its parameters
@@ -469,9 +471,9 @@ bool vtkWebGPUActor::CacheActorRenderOptions()
     this->GetMTime() > internals.RenderOptionsLastUpdated ||
     ro.CoinPolygonFactor != polygonFactor || ro.CoinPolygonOffset != polygonOffset ||
     ro.CoinLineFactor != lineFactor || ro.CoinLineOffset != lineOffset ||
-    ro.CoinPointOffset != pointOffset)
+    ro.CoinPointOffset != pointOffset || ro.PointSize != pointSize)
   {
-    ro.PointSize = displayProperty->GetPointSize();
+    ro.PointSize = pointSize;
     ro.LineWidth = displayProperty->GetLineWidth();
     ro.EdgeWidth = displayProperty->GetEdgeWidth();
     ro.EdgeOpacity = displayProperty->GetEdgeOpacity();

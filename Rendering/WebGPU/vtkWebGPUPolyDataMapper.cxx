@@ -859,12 +859,13 @@ void vtkWebGPUPolyDataMapper::SynchronizeActorPipelines(vtkRenderer* renderer, v
     ++this->PipelineGeneration;
   }
   // Both checks below compare these two with the values cached for the actor.
-  const bool translucent = actor->HasTranslucentPolygonalGeometry();
+  const bool usesDeepFramebuffer =
+    this->UsesDeepFramebuffer(wgpuRenderer, vtkWebGPUActor::SafeDownCast(actor));
   const vtkTypeUInt32 triangleFragmentDepth =
     this->GetTriangleFragmentDepth(wgpuRenderer, vtkWebGPUActor::SafeDownCast(actor));
   // setup graphics pipeline
-  const bool rebuildPipelines =
-    this->GetNeedToRebuildGraphicsPipelines(actor, renderer, translucent, triangleFragmentDepth);
+  const bool rebuildPipelines = this->GetNeedToRebuildGraphicsPipelines(
+    actor, renderer, usesDeepFramebuffer, triangleFragmentDepth);
   if (rebuildPipelines)
   {
     vtkLog(TRACE, "rebuild graphics pipelines");
@@ -882,7 +883,8 @@ void vtkWebGPUPolyDataMapper::SynchronizeActorPipelines(vtkRenderer* renderer, v
     this->SetupGraphicsPipelines(wgpuRenderWindow->GetDevice(), renderer, actor);
   }
   // invalidate render bundle when any of the cached properties of an actor have changed.
-  if (this->CacheActorRendererProperties(actor, renderer, translucent, triangleFragmentDepth))
+  if (this->CacheActorRendererProperties(
+        actor, renderer, usesDeepFramebuffer, triangleFragmentDepth))
   {
     wgpuRenderer->InvalidateBundle();
   }
@@ -945,7 +947,7 @@ void vtkWebGPUPolyDataMapper::SetSlangShaderProperty(vtkWebGPUShaderProperty* pr
 }
 
 bool vtkWebGPUPolyDataMapper::CacheActorRendererProperties(vtkActor* actor, vtkRenderer* renderer,
-  bool hasTranslucentPolygonalGeometry, vtkTypeUInt32 triangleFragmentDepth)
+  bool usesDeepFramebuffer, vtkTypeUInt32 triangleFragmentDepth)
 {
   const auto key = std::make_pair(actor, renderer);
   auto it = this->CachedActorRendererProperties.find(key);
@@ -964,8 +966,9 @@ bool vtkWebGPUPolyDataMapper::CacheActorRendererProperties(vtkActor* actor, vtkR
     state.LastActorFrontfaceCulling = displayProperty->GetFrontfaceCulling();
     state.LastRepresentation = displayProperty->GetRepresentation();
     state.LastVertexVisibility = displayProperty->GetVertexVisibility();
-    state.LastHasRenderingTranslucentGeometry = hasTranslucentPolygonalGeometry;
-    state.LastWidePoints = displayProperty->GetPointSize() > 1;
+    state.LastUsesDeepFramebuffer = usesDeepFramebuffer;
+    state.LastWidePoints =
+      vtkWebGPUActorInternals::GetPointSize(displayProperty, this->SelectingPoints) > 1;
     state.LastWideLines = displayProperty->GetLineWidth() > 1;
     state.LastLineJoin = displayProperty->GetLineJoin();
     state.LastSelectingPoints = this->SelectingPoints;
@@ -1000,11 +1003,11 @@ bool vtkWebGPUPolyDataMapper::CacheActorRendererProperties(vtkActor* actor, vtkR
       cacheChanged = true;
     }
     state.LastVertexVisibility = displayProperty->GetVertexVisibility();
-    if (state.LastHasRenderingTranslucentGeometry != hasTranslucentPolygonalGeometry)
+    if (state.LastUsesDeepFramebuffer != usesDeepFramebuffer)
     {
       cacheChanged = true;
     }
-    state.LastHasRenderingTranslucentGeometry = hasTranslucentPolygonalGeometry;
+    state.LastUsesDeepFramebuffer = usesDeepFramebuffer;
     const vtkMTimeType shaderPropertyMTime = GetShaderStateMTime(actor);
     if (state.LastShaderPropertyMTime != shaderPropertyMTime)
     {
@@ -1026,7 +1029,8 @@ bool vtkWebGPUPolyDataMapper::CacheActorRendererProperties(vtkActor* actor, vtkR
       cacheChanged = true;
     }
     state.LastNumberOfInstances = this->NumberOfInstances;
-    const bool widePoints = displayProperty->GetPointSize() > 1;
+    const bool widePoints =
+      vtkWebGPUActorInternals::GetPointSize(displayProperty, this->SelectingPoints) > 1;
     if (state.LastWidePoints != widePoints)
     {
       cacheChanged = true;
@@ -1264,7 +1268,8 @@ std::vector<vtkWebGPUPolyDataMapper::ActivePipeline>
 vtkWebGPUPolyDataMapper::CollectActivePipelines(vtkActor* actor, int representation)
 {
   auto* displayProperty = actor->GetProperty();
-  const float pointSize = displayProperty->GetPointSize();
+  const float pointSize =
+    vtkWebGPUActorInternals::GetPointSize(displayProperty, this->SelectingPoints);
   const float lineWidth = displayProperty->GetLineWidth();
   const auto lineJoinType = displayProperty->GetLineJoin();
   const bool showVertices = displayProperty->GetVertexVisibility();
@@ -2768,7 +2773,8 @@ void vtkWebGPUPolyDataMapper::SetupGraphicsPipelines(
   basicBGLayoutEntries.emplace_back(meshAttributeLayout.Get());
 
   auto* displayProperty = actor->GetProperty();
-  const float pointSize = displayProperty->GetPointSize();
+  const float pointSize =
+    vtkWebGPUActorInternals::GetPointSize(displayProperty, this->SelectingPoints);
   const int representation = displayProperty->GetRepresentation();
   const bool showVertices = displayProperty->GetVertexVisibility();
 
@@ -5581,7 +5587,7 @@ bool vtkWebGPUPolyDataMapper::IsPipelineForHomogeneousCellSize(GraphicsPipelineT
 
 //------------------------------------------------------------------------------
 bool vtkWebGPUPolyDataMapper::GetNeedToRebuildGraphicsPipelines(vtkActor* actor,
-  vtkRenderer* renderer, bool hasTranslucentPolygonalGeometry, vtkTypeUInt32 triangleFragmentDepth)
+  vtkRenderer* renderer, bool usesDeepFramebuffer, vtkTypeUInt32 triangleFragmentDepth)
 {
   if (this->RebuildGraphicsPipelines)
   {
@@ -5617,7 +5623,8 @@ bool vtkWebGPUPolyDataMapper::GetNeedToRebuildGraphicsPipelines(vtkActor* actor,
   {
     return true;
   }
-  if (it->second.LastWidePoints != (displayProperty->GetPointSize() > 1))
+  if (it->second.LastWidePoints !=
+    (vtkWebGPUActorInternals::GetPointSize(displayProperty, this->SelectingPoints) > 1))
   {
     return true;
   }
@@ -5638,7 +5645,7 @@ bool vtkWebGPUPolyDataMapper::GetNeedToRebuildGraphicsPipelines(vtkActor* actor,
     return true;
   }
   // The fragment shader writes to the deep framebuffer only for translucent actors.
-  if (it->second.LastHasRenderingTranslucentGeometry != hasTranslucentPolygonalGeometry)
+  if (it->second.LastUsesDeepFramebuffer != usesDeepFramebuffer)
   {
     return true;
   }
