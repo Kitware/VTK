@@ -104,6 +104,13 @@ bool ReceivesShadows(bool rendererHasShadows, vtkProp* prop)
     (actor == nullptr || actor->GetProperty()->GetLighting());
 }
 
+bool NeedsShadowTransmittance(vtkActor* actor)
+{
+  // A glyph helper's block can be opaque even when the glyph actor draws a translucent pass.
+  return vtkGlyph3DMapper::SafeDownCast(actor->GetMapper()) != nullptr ||
+    actor->HasTranslucentPolygonalGeometry();
+}
+
 std::string BuildPBRLightingSource(const PBRShaderFeatures& features)
 {
   std::ostringstream code;
@@ -709,6 +716,12 @@ vtkTypeUInt32 vtkWebGPUPolyDataMapper::GetShadingFeatures(vtkActor* actor, vtkRe
     features |= wgpuRenderer->HasImageBasedLighting() ? 0x4u : 0u;
     // The layout of every pipeline changes with the shadows, the shaders of the receivers too.
     features |= wgpuRenderer->HasShadows() ? 0x10u : 0u;
+    // A texture can become translucent even when the deep framebuffer is disabled.
+    if (wgpuRenderer->HasShadows() && vtkWebGPUShadowMaps::DrawsDepthOnly(actor) &&
+      ::NeedsShadowTransmittance(actor))
+    {
+      features |= 1u << 31;
+    }
     if (::ReceivesShadows(wgpuRenderer->HasShadows(), actor))
     {
       // LightsPrimitives() reads the sphere and tube flags when the shaders are built.
@@ -2864,12 +2877,8 @@ void vtkWebGPUPolyDataMapper::SetupGraphicsPipelines(
   // ones leave shader replacements out, which its own shader code may need to compile.
   const bool buildShadowMapPipelines =
     wgpuRenderer->HasShadows() && vtkWebGPUShadowMaps::DrawsDepthOnly(actor);
-  // The helper of a glyph mapper draws the blocks of a composite dataset with an actor of its own,
-  // which has the opacity of the block: the actor of the glyph mapper chooses the passes, and
-  // may be translucent when this one is not.
-  const bool buildTransmittancePipelines = buildShadowMapPipelines &&
-    (actor->HasTranslucentPolygonalGeometry() ||
-      vtkGlyph3DMapper::SafeDownCast(actor->GetMapper()) != nullptr);
+  const bool buildTransmittancePipelines =
+    buildShadowMapPipelines && ::NeedsShadowTransmittance(actor);
 
   if (actor->GetProperty()->GetBackfaceCulling())
   {
