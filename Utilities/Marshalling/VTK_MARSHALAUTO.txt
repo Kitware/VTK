@@ -965,6 +965,7 @@ Views/Infovis/vtkTreeHeatmapItem.h
 Views/Scivis/vtkBlockProperties.h
 Views/Scivis/vtkGridAxesRepresentation.h
 Views/Scivis/vtkLookupTableManager.h
+Views/Scivis/vtkPointLabelRepresentation.h
 Views/Scivis/vtkScivisDataRepresentation.h
 Views/Scivis/vtkScivisExporter.h
 Views/Scivis/vtkScivisRepresentation.h

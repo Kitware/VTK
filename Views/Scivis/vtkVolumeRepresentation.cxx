@@ -30,6 +30,7 @@
 #include "vtkSelection.h"
 #include "vtkSelectionNode.h"
 #include "vtkSmartVolumeMapper.h"
+#include "vtkStringFormatter.h"
 #include "vtkVolume.h"
 #include "vtkVolumeProperty.h"
 
@@ -688,9 +689,9 @@ std::string vtkVolumeRepresentation::ApplyColorArray()
   {
     return std::string();
   }
-  return std::to_string(fieldAssoc) + ":" + (scalars->GetName() ? scalars->GetName() : "") + ":" +
-    std::to_string(this->VolumeMapper->GetVectorMode()) + ":" +
-    std::to_string(this->VolumeMapper->GetVectorComponent());
+  return vtk::to_string(fieldAssoc) + ":" + (scalars->GetName() ? scalars->GetName() : "") + ":" +
+    vtk::to_string(this->VolumeMapper->GetVectorMode()) + ":" +
+    vtk::to_string(this->VolumeMapper->GetVectorComponent());
 }
 
 //------------------------------------------------------------------------------
@@ -886,10 +887,7 @@ bool vtkVolumeRepresentation::GetExternalRenderedArray(
       index = summary->FindArray(wanted, vtkDO::FIELD_ASSOCIATION_CELLS);
     }
   }
-  if (index < 0)
-  {
-    index = 0;
-  }
+  index = std::max(index, 0);
   name = summary->GetArrayName(index);
   association = summary->GetArrayAssociation(index);
   components = summary->GetArrayNumberOfComponents(index);
@@ -940,7 +938,7 @@ std::string vtkVolumeRepresentation::ApplyExternalColorArray()
   }
   this->ExternalRenderedArray = name;
   const int component = components == 1 ? 0 : this->ColorArrayComponent;
-  return std::to_string(association) + ":" + name + ":" + std::to_string(component);
+  return vtk::to_string(association) + ":" + name + ":" + vtk::to_string(component);
 }
 
 //------------------------------------------------------------------------------
