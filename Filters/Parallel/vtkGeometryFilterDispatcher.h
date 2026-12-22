@@ -193,6 +193,12 @@ public:
    * If on, the output polygonal dataset will have a celldata array that
    * holds the cell index of the original 3D cell that produced each output
    * cell. This is useful for picking but it takes memory. The default is on.
+   *
+   * The array is named "vtkOriginalCellIds". It is not always a vtkIdTypeArray:
+   * for a polydata passed through without triangulation it is an implicit
+   * (affine) array, and filters that copy it make a
+   * vtkAOSDataArrayTemplate<vtkIdType>. Read it as a vtkDataArray or with
+   * vtkArrayDispatch.
    */
   void SetPassThroughCellIds(bool);
   vtkGetMacro(PassThroughCellIds, bool);
@@ -204,6 +210,12 @@ public:
    * If on, the output polygonal dataset will have a pointdata array that
    * holds the point index of the original vertex that produced each output
    * vertex. This is useful for picking but it takes memory. The default is on.
+   *
+   * The array is named "vtkOriginalPointIds". It is not always a vtkIdTypeArray:
+   * for a polydata passed through without triangulation it is an implicit
+   * (affine) array, and filters that copy it make a
+   * vtkAOSDataArrayTemplate<vtkIdType>. Read it as a vtkDataArray or with
+   * vtkArrayDispatch.
    */
   void SetPassThroughPointIds(bool);
   vtkGetMacro(PassThroughPointIds, bool);
