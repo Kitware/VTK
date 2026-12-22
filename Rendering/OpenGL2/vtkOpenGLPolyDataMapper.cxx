@@ -3689,8 +3689,8 @@ void vtkOpenGLPolyDataMapper::UpdateMaximumPointCellIds(vtkRenderer* ren, vtkAct
   vtkIdType maxPointId = this->CurrentInput->GetPoints()->GetNumberOfPoints() - 1;
   if (this->CurrentInput && this->CurrentInput->GetPointData())
   {
-    vtkIdTypeArray* pointArrayId = this->PointIdArrayName
-      ? vtkArrayDownCast<vtkIdTypeArray>(
+    vtkAOSDataArrayTemplate<vtkIdType>* pointArrayId = this->PointIdArrayName
+      ? vtkArrayDownCast<vtkAOSDataArrayTemplate<vtkIdType>>(
           this->CurrentInput->GetPointData()->GetArray(this->PointIdArrayName))
       : nullptr;
     if (pointArrayId)
@@ -3725,8 +3725,8 @@ void vtkOpenGLPolyDataMapper::UpdateMaximumPointCellIds(vtkRenderer* ren, vtkAct
 
   if (this->CurrentInput && this->CurrentInput->GetCellData())
   {
-    vtkIdTypeArray* cellArrayId = this->CellIdArrayName
-      ? vtkArrayDownCast<vtkIdTypeArray>(
+    vtkAOSDataArrayTemplate<vtkIdType>* cellArrayId = this->CellIdArrayName
+      ? vtkArrayDownCast<vtkAOSDataArrayTemplate<vtkIdType>>(
           this->CurrentInput->GetCellData()->GetArray(this->CellIdArrayName))
       : nullptr;
     if (cellArrayId)
@@ -4728,7 +4728,7 @@ namespace
 struct CompositeProcessFunctor
 {
   template <typename TCompArray, typename TProcArray>
-  void operator()(TCompArray* compArray, TProcArray* procArray, vtkIdTypeArray* idArray,
+  void operator()(TCompArray* compArray, TProcArray* procArray, vtkDataArray* idArray,
     std::map<std::tuple<unsigned int, unsigned int, vtkIdType>, std::vector<vtkIdType>>&
       selectionCache)
   {
@@ -4736,9 +4736,10 @@ struct CompositeProcessFunctor
     TCompRange compRange = compArray ? vtk::DataArrayValueRange<1>(compArray) : TCompRange();
     using TProcRange = vtk::detail::ValueRange<TProcArray, 1>;
     TProcRange procRange = procArray ? vtk::DataArrayValueRange<1>(procArray) : TProcRange();
+    const auto idRange = vtk::DataArrayValueRange<1>(idArray);
     for (vtkIdType i = 0; i < idArray->GetNumberOfTuples(); i++)
     {
-      vtkIdType val = idArray->GetValue(i);
+      const auto val = static_cast<vtkIdType>(idRange[i]);
       const unsigned int procId = procArray ? procRange[i] : 0;
       const unsigned int compIndex = compArray ? compRange[i] : 0;
       selectionCache[std::make_tuple(procId, compIndex, val)].push_back(i);
@@ -4762,13 +4763,15 @@ void vtkOpenGLPolyDataMapper::BuildSelectionCache(
       ? static_cast<vtkDataSetAttributes*>(poly->GetPointData())
       : static_cast<vtkDataSetAttributes*>(poly->GetCellData());
 
-    auto idArray = vtkIdTypeArray::SafeDownCast(attr->GetArray(arrayName));
+    // Any integral array: the original ids from vtkGeometryFilterDispatcher can be an implicit
+    // array or a vtkAOSDataArrayTemplate<vtkIdType>, not only a vtkIdTypeArray.
+    vtkDataArray* idArray = attr->GetArray(arrayName);
     vtkDataArray* compositeArray = attr->GetArray(this->CompositeIdArrayName);
     vtkDataArray* processArray = attr->GetArray(this->ProcessIdArrayName);
 
     // a selection cache is built here to map a tuple (process id, composite id, value id) to the
     // the selected id. This will speed up look-ups at runtime.
-    if (idArray && idArray->GetNumberOfComponents() == 1)
+    if (idArray && idArray->IsIntegral() && idArray->GetNumberOfComponents() == 1)
     {
       using UIntArrays =
         vtkTypeList::Create<vtkAOSDataArrayTemplate<unsigned int>, vtkConstantArray<unsigned int>>;
@@ -5034,8 +5037,8 @@ void vtkOpenGLPolyDataMapper::ProcessSelectorPixelBuffers(
 
   if (currPass == vtkHardwareSelector::POINT_ID_LOW24)
   {
-    vtkIdTypeArray* pointArrayId = this->PointIdArrayName
-      ? vtkArrayDownCast<vtkIdTypeArray>(pd->GetArray(this->PointIdArrayName))
+    vtkAOSDataArrayTemplate<vtkIdType>* pointArrayId = this->PointIdArrayName
+      ? vtkArrayDownCast<vtkAOSDataArrayTemplate<vtkIdType>>(pd->GetArray(this->PointIdArrayName))
       : nullptr;
 
     // do we need to do anything to the point id data?
@@ -5066,8 +5069,8 @@ void vtkOpenGLPolyDataMapper::ProcessSelectorPixelBuffers(
 
   if (currPass == vtkHardwareSelector::POINT_ID_HIGH24)
   {
-    vtkIdTypeArray* pointArrayId = this->PointIdArrayName
-      ? vtkArrayDownCast<vtkIdTypeArray>(pd->GetArray(this->PointIdArrayName))
+    vtkAOSDataArrayTemplate<vtkIdType>* pointArrayId = this->PointIdArrayName
+      ? vtkArrayDownCast<vtkAOSDataArrayTemplate<vtkIdType>>(pd->GetArray(this->PointIdArrayName))
       : nullptr;
 
     // do we need to do anything to the point id data?
@@ -5134,8 +5137,8 @@ void vtkOpenGLPolyDataMapper::ProcessSelectorPixelBuffers(
   // process the cellid array?
   if (currPass == vtkHardwareSelector::CELL_ID_LOW24)
   {
-    vtkIdTypeArray* cellArrayId = this->CellIdArrayName
-      ? vtkArrayDownCast<vtkIdTypeArray>(cd->GetArray(this->CellIdArrayName))
+    vtkAOSDataArrayTemplate<vtkIdType>* cellArrayId = this->CellIdArrayName
+      ? vtkArrayDownCast<vtkAOSDataArrayTemplate<vtkIdType>>(cd->GetArray(this->CellIdArrayName))
       : nullptr;
     unsigned char* clowdata = sel->GetPixelBuffer(vtkHardwareSelector::CELL_ID_LOW24);
 
@@ -5171,8 +5174,8 @@ void vtkOpenGLPolyDataMapper::ProcessSelectorPixelBuffers(
 
   if (currPass == vtkHardwareSelector::CELL_ID_HIGH24)
   {
-    vtkIdTypeArray* cellArrayId = this->CellIdArrayName
-      ? vtkArrayDownCast<vtkIdTypeArray>(cd->GetArray(this->CellIdArrayName))
+    vtkAOSDataArrayTemplate<vtkIdType>* cellArrayId = this->CellIdArrayName
+      ? vtkArrayDownCast<vtkAOSDataArrayTemplate<vtkIdType>>(cd->GetArray(this->CellIdArrayName))
       : nullptr;
     unsigned char* chighdata = sel->GetPixelBuffer(vtkHardwareSelector::CELL_ID_HIGH24);
 

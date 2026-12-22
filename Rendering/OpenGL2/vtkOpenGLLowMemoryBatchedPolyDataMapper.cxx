@@ -3,6 +3,7 @@
 
 #include "vtkOpenGLLowMemoryBatchedPolyDataMapper.h"
 
+#include "vtkAOSDataArrayTemplate.h"
 #include "vtkArrayDispatch.h"
 #include "vtkCellData.h"
 #include "vtkColorTransferFunction.h"
@@ -524,8 +525,8 @@ void vtkOpenGLLowMemoryBatchedPolyDataMapper::ProcessCompositePixelBuffers(vtkHa
   // do we need to do anything to the point id data?
   if (currPass == vtkHardwareSelector::POINT_ID_LOW24)
   {
-    vtkIdTypeArray* pointArrayId = this->PointIdArrayName
-      ? vtkArrayDownCast<vtkIdTypeArray>(pd->GetArray(this->PointIdArrayName))
+    vtkAOSDataArrayTemplate<vtkIdType>* pointArrayId = this->PointIdArrayName
+      ? vtkArrayDownCast<vtkAOSDataArrayTemplate<vtkIdType>>(pd->GetArray(this->PointIdArrayName))
       : nullptr;
 
     // do we need to do anything to the point id data?
@@ -567,8 +568,8 @@ void vtkOpenGLLowMemoryBatchedPolyDataMapper::ProcessCompositePixelBuffers(vtkHa
 
   if (currPass == vtkHardwareSelector::POINT_ID_HIGH24)
   {
-    vtkIdTypeArray* pointArrayId = this->PointIdArrayName
-      ? vtkArrayDownCast<vtkIdTypeArray>(pd->GetArray(this->PointIdArrayName))
+    vtkAOSDataArrayTemplate<vtkIdType>* pointArrayId = this->PointIdArrayName
+      ? vtkArrayDownCast<vtkAOSDataArrayTemplate<vtkIdType>>(pd->GetArray(this->PointIdArrayName))
       : nullptr;
 
     // do we need to do anything to the point id data?
@@ -627,8 +628,8 @@ void vtkOpenGLLowMemoryBatchedPolyDataMapper::ProcessCompositePixelBuffers(vtkHa
 
   if (currPass == vtkHardwareSelector::CELL_ID_LOW24)
   {
-    vtkIdTypeArray* cellArrayId = this->CellIdArrayName
-      ? vtkArrayDownCast<vtkIdTypeArray>(cd->GetArray(this->CellIdArrayName))
+    vtkAOSDataArrayTemplate<vtkIdType>* cellArrayId = this->CellIdArrayName
+      ? vtkArrayDownCast<vtkAOSDataArrayTemplate<vtkIdType>>(cd->GetArray(this->CellIdArrayName))
       : nullptr;
     unsigned char* clowdata = sel->GetPixelBuffer(vtkHardwareSelector::CELL_ID_LOW24);
     bool hasHighCellIds = sel->HasHighCellIds();
@@ -669,8 +670,8 @@ void vtkOpenGLLowMemoryBatchedPolyDataMapper::ProcessCompositePixelBuffers(vtkHa
 
   if (currPass == vtkHardwareSelector::CELL_ID_HIGH24)
   {
-    vtkIdTypeArray* cellArrayId = this->CellIdArrayName
-      ? vtkArrayDownCast<vtkIdTypeArray>(cd->GetArray(this->CellIdArrayName))
+    vtkAOSDataArrayTemplate<vtkIdType>* cellArrayId = this->CellIdArrayName
+      ? vtkArrayDownCast<vtkAOSDataArrayTemplate<vtkIdType>>(cd->GetArray(this->CellIdArrayName))
       : nullptr;
     unsigned char* chighdata = sel->GetPixelBuffer(vtkHardwareSelector::CELL_ID_HIGH24);
 

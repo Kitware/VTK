@@ -75,6 +75,7 @@ vtk_add_test_cxx(vtkRenderingOpenGL2CxxTests tests
   TestPointGaussianMapperPLYInput.cxx,NO_DATA,NO_VALID,NO_SERDES
   TestPointGaussianMapperSphericalHarmonics.cxx,NO_DATA,NO_VALID,NO_SERDES
   TestPointGaussianSelection.cxx,NO_DATA
+  TestPolyDataMapperOriginalIdArrays.cxx,NO_DATA,NO_VALID,NO_SERDES
   TestProgramPointSize.cxx
   TestPropPicker2Renderers.cxx,NO_DATA
   TestRemoveActorNonCurrentContext.cxx
