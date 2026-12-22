@@ -1303,11 +1303,21 @@ int vtkImageReslice::RequestInformationBase(
   this->UsePermuteExecute = 0;
   if (this->Optimization)
   {
-    if (this->OptimizedTransform == nullptr && this->SlabSliceSpacingFraction == 1.0 &&
-      interpolator->IsSeparable() && vtkIsPermutationMatrix(this->IndexMatrix))
+    // the "PermuteExecute" optimization is available if
+    // 1) the IndexMatrix is used (i.e. OptimizedTransform is null)
+    // 2) the IndexMatrix is a permutation matrix
+    // 3) the interpolator is separable along x, y, and z directions
+    // 4) if slab is enabled, slab sample spacing is equal to slice spacing
+    if (this->OptimizedTransform == nullptr && vtkIsPermutationMatrix(this->IndexMatrix) &&
+      interpolator->IsSeparable() &&
+      (this->SlabNumberOfSlices <= 1 || this->SlabSliceSpacingFraction == 1.0))
     {
       this->UsePermuteExecute = 1;
-      if (vtkCanUseNearestNeighbor(this->IndexMatrix, outWholeExt))
+      // we can further optimize to nearest-neighbor if
+      // 1) the matrix places the samples exactly at input sample positions
+      // 2) if slab is enabled, slab slice count must be odd
+      if (vtkCanUseNearestNeighbor(this->IndexMatrix, outWholeExt) &&
+        (this->SlabNumberOfSlices <= 1 || this->SlabNumberOfSlices % 2 == 1))
       {
         interpolationMode = VTK_NEAREST_INTERPOLATION;
       }
@@ -1324,13 +1334,19 @@ int vtkImageReslice::RequestInformationBase(
   borderMode = (this->Mirror ? VTK_IMAGE_BORDER_MIRROR : borderMode);
   interpolator->SetBorderMode(borderMode);
 
-  // set the tolerance according to the border mode, use infinite
-  // (or at least very large) tolerance for wrap and mirror
-  static double mintol = VTK_INTERPOLATE_FLOOR_TOL;
-  static double maxtol = 2.0 * VTK_INT_MAX;
-  double tol = (this->Border ? this->BorderThickness : 0.0);
-  tol = ((borderMode == VTK_IMAGE_BORDER_CLAMP) ? tol : maxtol);
-  tol = ((tol > mintol) ? tol : mintol);
+  // this basic tolerance accounts for roundoff errors in coordinate calculations
+  double tol = VTK_INTERPOLATE_FLOOR_TOL;
+  if (borderMode != VTK_IMAGE_BORDER_CLAMP)
+  {
+    // in wrap mode and mirror mode there are no "bounds" and instead the
+    // image repeats infinitely, so use tolerance larger than any VTK image
+    tol += static_cast<double>(VTK_INT_MAX) - static_cast<double>(VTK_INT_MIN);
+  }
+  else if (this->Border && this->BorderThickness >= 0.0)
+  {
+    // if border is on (the default), add the border thickness
+    tol += this->BorderThickness;
+  }
   interpolator->SetTolerance(tol);
 
   return 1;
@@ -2020,7 +2036,7 @@ void vtkImageResliceExecute(vtkImageReslice* self, vtkDataArray* scalars,
   if (interpolationMode == VTK_NEAREST_INTERPOLATION && borderMode == VTK_IMAGE_BORDER_CLAMP &&
     !(newtrans || perspective || convertScalars || rescaleScalars) &&
     inputScalarType == outData->GetScalarType() && fullSize == scalars->GetNumberOfTuples() &&
-    self->GetBorder() == 1 && nsamples <= 1)
+    self->GetBorder() && self->GetBorderThickness() == 0.5 && nsamples <= 1)
   {
     optimizeNearest = true;
   }
@@ -2265,6 +2281,11 @@ void vtkImageResliceExecute(vtkImageReslice* self, vtkDataArray* scalars,
         int inExtY = inExt[3] - inExt[2] + 1;
         int inExtZ = inExt[5] - inExt[4] + 1;
 
+        // bound is extent + 0.5, plus a tolerance for roundoff error
+        F upperBoundX = inExt[1] + static_cast<F>(0.5 + VTK_INTERPOLATE_FLOOR_TOL);
+        F upperBoundY = inExt[3] + static_cast<F>(0.5 + VTK_INTERPOLATE_FLOOR_TOL);
+        F upperBoundZ = inExt[5] + static_cast<F>(0.5 + VTK_INTERPOLATE_FLOOR_TOL);
+
         int startIdX = idXmin;
         int endIdX = idXmin - 1;
         bool isInBounds = false;
@@ -2280,6 +2301,23 @@ void vtkImageResliceExecute(vtkImageReslice* self, vtkDataArray* scalars,
           int inIdX = vtkInterpolationMath::Round(inPoint[0]) - inExt[0];
           int inIdY = vtkInterpolationMath::Round(inPoint[1]) - inExt[2];
           int inIdZ = vtkInterpolationMath::Round(inPoint[2]) - inExt[4];
+
+          // since .5 rounds up to the next integer, and our bounds are
+          // extent + 0.5, a value at the uppper bound rounds to an integer
+          // that is just out of bounds, which is not what we want, so we
+          // also do a floating-point bounds check here
+          if (inIdX == inExtX && inPoint[0] <= upperBoundX)
+          {
+            --inIdX;
+          }
+          if (inIdY == inExtY && inPoint[1] <= upperBoundY)
+          {
+            --inIdY;
+          }
+          if (inIdZ == inExtZ && inPoint[2] <= upperBoundZ)
+          {
+            --inIdZ;
+          }
 
           if (inIdX >= 0 && inIdX < inExtX && inIdY >= 0 && inIdY < inExtY && inIdZ >= 0 &&
             inIdZ < inExtZ)
@@ -2777,9 +2815,9 @@ void vtkReslicePermuteExecute(vtkImageReslice* self, vtkDataArray* scalars,
     {
       *tmpm2++ = *tmpm1++;
     }
-    smatrix[0][3] -= 0.5 * smatrix[0][2] * nsamples;
-    smatrix[1][3] -= 0.5 * smatrix[1][2] * nsamples;
-    smatrix[2][3] -= 0.5 * smatrix[2][2] * nsamples;
+    smatrix[0][3] -= 0.5 * smatrix[0][2] * (nsamples - 1);
+    smatrix[1][3] -= 0.5 * smatrix[1][2] * (nsamples - 1);
+    smatrix[2][3] -= 0.5 * smatrix[2][2] * (nsamples - 1);
     newmat = smatrix;
     for (int jj = 0; jj < 6; ++jj)
     {
