@@ -281,6 +281,8 @@ int vtkSurfaceRepresentation::RequestData(vtkInformation* vtkNotUsed(request),
     }
   }
   this->ApplyColorArray();
+  // The color array is resolved on the built-in mapper; a delegate follows it.
+  this->SyncMapperDelegate();
   return 1;
 }
 
