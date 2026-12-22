@@ -20,6 +20,7 @@ vtk_add_test_cxx(vtkImagingCoreCxxTests tests
   ImageReslice.cxx
   ImageResliceDirection.cxx
   ImageResliceGap.cxx
+  ImageResliceOptimization.cxx,NO_VALID,NO_DATA
   ImageResliceOriented.cxx
   ImageWeightedSum.cxx,NO_VALID
   ImportExport.cxx,NO_VALID

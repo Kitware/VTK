@@ -1047,7 +1047,7 @@ void vtkImageSincInterpolatorPrecomputeWeights(const F newmat[16], const int out
     F maxBounds = bounds[2 * k + 1];
 
     // the kernel size should not exceed the input dimension
-    int m = sizes[j];
+    int m = sizes[k];
     int m2 = ((m - 1) >> 1);
     int step = m;
     int inCount = maxExt - minExt + 1;
@@ -1057,7 +1057,7 @@ void vtkImageSincInterpolatorPrecomputeWeights(const F newmat[16], const int out
     F f1, f2;
     vtkInterpolationMath::Floor(matrow[j], f1);
     vtkInterpolationMath::Floor(matrow[3], f2);
-    if (f1 == 0 && f2 == 0 && !blur[j])
+    if (f1 == 0 && f2 == 0 && !blur[k])
     {
       step = 1;
     }
@@ -1126,7 +1126,7 @@ void vtkImageSincInterpolatorPrecomputeWeights(const F newmat[16], const int out
       else
       {
         F g[VTK_SINC_KERNEL_SIZE_MAX];
-        vtkSincInterpWeights(kernel[j], g, f, m);
+        vtkSincInterpWeights(kernel[k], g, f, m);
 
         if (step == m)
         {
