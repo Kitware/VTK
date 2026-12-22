@@ -48,6 +48,11 @@ public:
 
   static std::string GetUnsupportedCustomizations(vtkShaderProperty* property);
 
+  /**
+   * Whether `program` has a type parameter for the interface `interfaceName`.
+   */
+  static bool TakesSpecialization(const Program& program, const char* interfaceName);
+
   static std::string GetIgnoredSpecializations(const Program& program, vtkShaderProperty* property);
 
   static void ReportIgnoredSpecializations(vtkObject* reporter, const Program& program,

@@ -79,8 +79,76 @@ by id on the Slang programs.
 The pass compiles them through SlangKit when the global switch
 (`vtkWebGPUShaderProperty::SetGlobalUseSlang`, or `VTK_WEBGPU_SLANG=1`) or the shader property of
 any volume in the pass (`UseSlang`, a Slang module or a specialization) asks for it, since one
-pipeline draws every volume. They render like the WGSL programs and take no customization yet; if
-one fails to compile, the pass reports the error once and uses the WGSL.
+pipeline draws every volume. With their default types they render like the WGSL programs; if one
+fails to compile, the pass reports the error once and uses the WGSL.
+
+### Shader hooks
+
+The ray caster has one type parameter, `H : IVolumeShaderHooks`, the interface of
+`slangkit_volume` for a user's module. A volume's `vtkWebGPUShaderProperty` selects the type with
+`SetSlangSpecialization("IVolumeShaderHooks", ...)`, and `DefaultVolumeShaderHooks`, which changes
+nothing, is used otherwise. Both marches call the type at the same points of a sample:
+
+| Method      | Runs                                                              |
+|-------------|-------------------------------------------------------------------|
+| `clip()`    | Before a sample is read, in every blend mode; `false` skips it    |
+| `opacity()` | After the opacity transfer function, before the step correction  |
+| `color()`   | After the color transfer function, on samples that are not clear |
+| `lit()`     | After lighting                                                    |
+| `output()`  | Once per ray that the volumes cover, on its composited color      |
+
+`opacity()`, `color()` and `lit()` run where a sample is classified: when compositing, on an
+isosurface and on a slice. The intensity projections and the additive and average blend modes
+call `clip()` and `output()` only. An isosurface is found between two samples that `clip()` both
+keeps, so none is drawn across the samples it rejects. The opacity of a label of a label map does
+not pass through `opacity()`. `VolumeSample::gradient` is the gradient of the scalar when the march computed one,
+for lighting or for gradient opacity, and zero otherwise: an isosurface or a slice that is lit by
+the gradient of the opacity (`ComputeNormalFromOpacity`) computes none.
+
+`marchVolume` takes the type as an argument. The WGSL-shaped march calls it through
+`hookSample()`, `hookOpacity()` and `classify()`: with independent components `opacity()` runs
+once per component, and `color()` and `lit()` once on the color the components blend into.
+
+The fields of the type are one more bind group, group 1, laid out by
+`vtkWebGPUSlangParameterBlocks` as for the polydata mappers: plain fields in a uniform buffer
+(`hookBlock`, binding 32), set from the fragment custom uniforms named `hooks.<field>`, and
+textures and samplers in the same group, set with `SetSlangTexture`. A type without fields has no
+second group. The pass keeps one compiled program per module, set of types and output kind, and
+the pipeline key holds the program and the layout of the group.
+
+One program draws every volume of the pass, so the types of the first volume that selects one
+for `IVolumeShaderHooks`, with the values of that volume's shader property, apply to all of them;
+that volume's mapper warns once when two volumes select different types. A type selected for
+another interface counts for nothing, and the mapper of the volume that selects it warns once.
+Either warning comes again when what it warns of goes away and is selected again. A property
+with search paths compiles again whenever it is modified, since the files it imports are not
+watched: the program it compiled before is dropped and SlangKit reads the imported files again.
+Another property that selects the same keeps its own program.
+`VolumeSample::volume` is the index of the volume in the pass. A module or type that does not
+compile reports an error through that volume's mapper and the default types are used. A
+SlangKit whose `slangkit_volume` is older than `kVolumeInterfaceVersion` 3 has no
+`IVolumeShaderHooks`, or draws an isosurface across the samples that `clip()` rejects: the ray
+caster then fails to compile, the error says so, and the WGSL shaders draw the frame. A module
+that Slang compiles into WGSL that WebGPU does not take, such as one that samples a texture with
+`Sample()` where only `SampleLevel()` is allowed, declares an integer texture, or has more
+textures than the adapter binds, is found when the bind group of its fields and its pipeline are
+created inside a validation error scope: the mapper reports what WebGPU said and the default
+types are used. A rejection of the bind group is kept with the property and tried again when
+the property or what one of its textures binds changes, as it does with the texture's input, and
+on another device.
+WGSL that is turned down is kept with the program. A pipeline that is turned down is kept by its
+key, which holds the layout of the fields, so the types are used again once the property binds
+textures and samplers that make a pipeline WebGPU takes.
+The default types that cover for a module are the program of a pass without hooks, compiled
+without `VTK_VOLUME_HOOKS_SELECTED`. A texture
+field without a texture warns, and the frame is drawn with the WGSL shaders. The cell
+classification program takes no customization, so the cells that the transfer functions empty are
+skipped before any hook runs, also where another volume of the pass keeps the ray from skipping
+(the default types still sample them there, as the WGSL ray caster does).
+For a `vtkMultiVolume` the shader property is that of the `vtkMultiVolume`, as in the OpenGL
+mapper, not those of the volumes on its ports. The program of a selected type is compiled with
+`VTK_VOLUME_HOOKS_SELECTED`, which turns off the cell skipping of the maximum and minimum
+intensity projections: their bound counts on samples that `clip()` may hide.
 
 The vertex stage draws the world space box that bounds every input, keeping the
 faces that point away from the camera so that one ray is cast per covered pixel

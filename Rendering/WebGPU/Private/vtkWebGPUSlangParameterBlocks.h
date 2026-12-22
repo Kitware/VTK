@@ -22,7 +22,7 @@ class vtkRenderer;
 class vtkShaderProperty;
 class vtkWebGPUConfiguration;
 
-class VTKRENDERINGWEBGPU_NO_EXPORT vtkWebGPUSlangParameterBlocks
+class VTKRENDERINGWEBGPU_EXPORT vtkWebGPUSlangParameterBlocks
 {
 public:
   using Parameters = vtkWebGPUSlangInternals::Parameters;

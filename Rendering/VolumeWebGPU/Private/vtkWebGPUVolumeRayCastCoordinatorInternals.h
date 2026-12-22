@@ -14,23 +14,28 @@
 
 #include "vtkWebGPUVolumeRayCastCoordinator.h"
 
-#include "Private/vtkWebGPUHandle.h" // for the reference counted handle wrappers
+#include "Private/vtkWebGPUHandle.h"               // for the reference counted handle wrappers
+#include "Private/vtkWebGPUSlangParameterBlocks.h" // for the fields of a volume's Slang types
 #include "Private/vtkWebGPUVolumeBrickPool.h"
 #include "Private/vtkWebGPUVolumeRayCastContribution.h"
 
+#include "vtkWeakPointer.h" // for the shader property a Slang program was compiled for
 #include "vtk_wgpu.h"
 
 #include <array>
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 VTK_ABI_NAMESPACE_BEGIN
 
 class vtkRenderer;
 class vtkWebGPURenderWindow;
+class vtkWebGPUShaderProperty;
 
 class vtkWebGPUVolumeRayCastCoordinator::vtkInternals
 {
@@ -108,10 +113,16 @@ private:
   void UpdatePropIds(vtkRenderer* renderer);
   void UpdateTableLayout();
   void UpdateBindGroup(vtkWebGPURenderWindow* window);
-  void EnsurePipeline(vtkWebGPURenderWindow* window);
+  /// Find or build the pipeline of this frame. False when it is one of a Slang program that
+  /// WebGPU turns down, which the caller then replaces with another program.
+  bool EnsurePipeline(vtkWebGPURenderWindow* window);
   /// Whether the pass runs the Slang programs: asked for by the global switch or by the shader
   /// property of any volume in it, since every volume is drawn by the one pipeline.
   bool UsesSlang() const;
+  /// Compile the Slang ray caster with the types that a volume's shader property selects, and
+  /// keep the buffer and the textures that hold their fields up to date.
+  void UpdateSlangRayCast(vtkWebGPURenderWindow* window, vtkRenderer* renderer);
+  void ReleaseSlangHooks();
   void EnsurePlaceholders(vtkWebGPURenderWindow* window);
   void RecordRenderPass(vtkWebGPURenderWindow* window);
 
@@ -263,17 +274,22 @@ private:
     std::uint32_t PoolKind = 0;
     /// Whether the volume is one texture rather than bricks in a pool.
     bool WholeVolume = false;
-    /// Whether the pipeline runs the Slang program rather than the WGSL one.
-    bool Slang = false;
+    /// The Slang program the pipeline runs, or nullptr when it runs the WGSL one.
+    const void* SlangProgram = nullptr;
+    /// What the bind group of the Slang types' fields holds.
+    std::string SlangHookLayout;
 
     bool operator<(const PipelineKey& other) const
     {
+      // Pointers to unrelated objects only have an order through their addresses.
+      const auto program = reinterpret_cast<std::uintptr_t>(this->SlangProgram);
+      const auto otherProgram = reinterpret_cast<std::uintptr_t>(other.SlangProgram);
       return std::tie(this->ColorFormat, this->RenderToImage, this->VolumeCount, this->BlendMode,
                this->PassFeatures, this->VolumeFeatures, this->ComponentLimit, this->PoolKind,
-               this->WholeVolume, this->Slang) <
+               this->WholeVolume, program, this->SlangHookLayout) <
         std::tie(other.ColorFormat, other.RenderToImage, other.VolumeCount, other.BlendMode,
           other.PassFeatures, other.VolumeFeatures, other.ComponentLimit, other.PoolKind,
-          other.WholeVolume, other.Slang);
+          other.WholeVolume, otherProgram, other.SlangHookLayout);
     }
   };
   /// What this frame needs of its pipeline, worked out with the uniforms.
@@ -286,6 +302,59 @@ private:
   /// The last Slang failure reported, so that a broken compile is reported once rather than
   /// every frame.
   std::string SlangError;
+
+  /// The ray caster compiled from Slang. A failed compile has no WGSL, and one whose types
+  /// failed to compile has the default types and the reason.
+  struct SlangRayCastProgram
+  {
+    std::string WGSL;
+    vtkWebGPUSlangInternals::Parameters Parameters;
+    std::string Error;
+    /// What WebGPU said of the WGSL when it did not take it, or of the bind group of the fields
+    /// of the default types. Slang accepts modules whose WGSL is not valid, such as one that
+    /// samples a texture with derivatives in a branch.
+    mutable std::string Rejection;
+    /// A program compiled with search paths is that of one shader property at the time it was
+    /// last modified. It is kept until that property is modified again or is gone.
+    bool Watches = false;
+    vtkWeakPointer<vtkObject> Watched;
+    vtkMTimeType WatchedTime = 0;
+  };
+  /// Kept by what they were compiled for, since the pipelines refer to them.
+  std::map<std::string, SlangRayCastProgram> SlangRayCastPrograms;
+  /// The one this frame draws with, or nullptr when it draws with the WGSL shaders.
+  const SlangRayCastProgram* SlangRayCast = nullptr;
+  /// What WebGPU said of the pipelines of Slang programs that it did not take. A pipeline is of
+  /// a program and of what is bound to its fields, so the same program is tried again with
+  /// another texture or sampler.
+  std::map<PipelineKey, std::string> SlangRejectedPipelines;
+  /// What this frame's pipeline is built for when it draws the given Slang program, whose fields
+  /// have the given layout, or the WGSL shaders when there is no program.
+  PipelineKey MakePipelineKey(vtkWebGPURenderWindow* window, const SlangRayCastProgram* program,
+    const std::string& hookLayout) const;
+  /// What WebGPU said of the pipeline of a program with the textures of a shader property, when
+  /// it turned that pipeline down before. nullptr when it has not.
+  const std::string* SlangPipelineRejection(vtkWebGPURenderWindow* window, vtkRenderer* renderer,
+    const SlangRayCastProgram& program, vtkWebGPUShaderProperty* property);
+  /// What was last reported and through which mapper, so that each is told once of what goes
+  /// wrong with its types rather than every frame. The mappers are only compared.
+  std::string SlangRayCastError;
+  const void* SlangRayCastErrorReporter = nullptr;
+  std::set<std::pair<const void*, std::string>> SlangIgnoredSelections;
+  const void* SlangConflictReporter = nullptr;
+  /// The fields of the Slang types that a volume's shader property selects, bound as a group of
+  /// their own after the pass's.
+  vtkWebGPUSlangParameterBlocks SlangHooks;
+  /// The shader property whose values the fields hold. Only compared, never dereferenced.
+  const void* SlangHookProperty = nullptr;
+  /// What WebGPU said of the bind group of a property's fields when it did not take it, with the
+  /// property and the time it and its textures had last changed. The types are tried again once
+  /// that time moves, since another texture may be one that WebGPU takes.
+  std::string SlangBindingRejection;
+  const void* SlangBindingRejectedProperty = nullptr;
+  vtkMTimeType SlangBindingRejectedTime = 0;
+  vtkWebGPU::BindGroupLayout SlangHookBindGroupLayout;
+  vtkWebGPU::BindGroup SlangHookBindGroup;
 
   bool DepthAvailable = false;
   /// Renderer viewport in framebuffer pixels: origin x, origin y, width, height.

@@ -6,8 +6,23 @@
 // pieces. VTK_RENDER_TO_IMAGE picks the second fragment output: the first hit depth for
 // vtkGPUVolumeRayCastMapper's RenderToImage, the selection ids otherwise. The pipeline constants
 // keep the WGSL names and are set by their ids.
+//
+// H is the IVolumeShaderHooks type that a volume's vtkWebGPUShaderProperty selects, and the hook
+// block holds its fields. Both marches call it at the same points of a sample.
 
 import slangkit_volume;
+
+type_param H : IVolumeShaderHooks;
+typealias Default_IVolumeShaderHooks = DefaultVolumeShaderHooks;
+
+// The intensity projections step over the cells that cannot move the value a ray is sure to
+// reach. A clip() can take away the samples that value was counted on, so a program that is
+// compiled for a selected type visits every cell.
+#ifdef VTK_VOLUME_HOOKS_SELECTED
+static const bool HOOKS_SELECTED = true;
+#else
+static const bool HOOKS_SELECTED = false;
+#endif
 
 static const uint MAX_VOLUMES = 12u;
 static const uint MAX_LIGHTS = 6u;
@@ -178,6 +193,8 @@ struct Page
 [vk::binding(15, 0)] Texture2DArray<float4>        label_transfer;
 [vk::binding(16, 0)] StructuredBuffer<float2>      cell_ranges;
 [vk::binding(17, 0)] Texture3D<float4>             pool_short;
+
+[vk::binding(32, 1)] ConstantBuffer<VolumeHookBlock<H>> hookBlock;
 
 [vk::constant_id(0)] const uint VOLUME_COUNT = 1u;
 [vk::constant_id(1)] const uint BLEND_MODE = 0u;
@@ -382,11 +399,6 @@ float4 labelTransferAt(uint volume_index, uint label, float normalized)
     float y = (float(label) + 0.5f) / globals.label_rows;
     return label_transfer.SampleLevel(transfer_function_sampler,
                                       float3(clamp(normalized, 0.f, 1.f), y, float(volume_index)), 0.f);
-}
-
-float sampleScalar(uint volume_index, float3 tex_coord)
-{
-    return sampleVector(volume_index, tex_coord)[volumes.entries[volume_index].primary_component];
 }
 
 uint croppingRegion(uint volume_index, float3 tex_coord)
@@ -688,23 +700,63 @@ int findIsoInterval(float value)
     return index;
 }
 
-float4 classify(uint volume_index, float normalized, float3 tex_coord)
+//------------------------------------------------------------------------------
+// Shader hooks
+//------------------------------------------------------------------------------
+
+VolumeSample hookSample(uint volume_index, float3 tex_coord, float t, float step)
 {
-    uint   component = volumes.entries[volume_index].primary_component;
-    float  value     = clamp(normalized, 0.f, 1.f);
-    float  opacity   = opacityOf(volume_index, component, value);
-    float3 color     = colorOf(volume_index, component, value);
-    uint   flags     = volumes.entries[volume_index].flags;
-    if (volumeHas(flags, VOLUME_FLAG_SHADE) && opacity > 0.f)
+    VolumeSample s = VolumeSample();
+    s.volume       = volume_index;
+    s.texCoord     = tex_coord;
+    s.position     = mul(volumes.entries[volume_index].volume_matrix, float4(tex_coord, 1.f)).xyz;
+    s.t            = t;
+    s.step         = step;
+    s.component    = volumes.entries[volume_index].primary_component;
+    return s;
+}
+
+float hookOpacity(inout VolumeSample s, uint component, float normalized, float opacity)
+{
+    s.component  = component;
+    s.normalized = normalized;
+    s.opacity    = opacity;
+    hookBlock.hooks.opacity(s);
+    return s.opacity;
+}
+
+float4 classify(VolumeSample s, float normalized)
+{
+    uint volume_index = s.volume;
+    uint component    = volumes.entries[volume_index].primary_component;
+    uint flags        = volumes.entries[volume_index].flags;
+    float value       = clamp(normalized, 0.f, 1.f);
+    float opacity     = hookOpacity(s, component, value, opacityOf(volume_index, component, value));
+    s.color           = colorOf(volume_index, component, value);
+    if (opacity > 0.f)
     {
-        int3   brick    = int3(floor(voxelOf(volume_index, tex_coord) / volumes.entries[volume_index].brick_size));
-        Page   page     = pageAt(volume_index, brick);
-        float3 gradient = computeGradient(volume_index, tex_coord, brick, page);
-        if (volumeHas(flags, VOLUME_FLAG_NORMAL_FROM_OPACITY))
-            gradient = computeOpacityGradient(volume_index, tex_coord, brick, page);
-        color = shadeSample(volume_index, color, tex_coord, gradient);
+        bool   shades = volumeHas(flags, VOLUME_FLAG_SHADE);
+        float3 normal = float3(0.f);
+        if (shades)
+        {
+            int3 brick = int3(floor(voxelOf(volume_index, s.texCoord) / volumes.entries[volume_index].brick_size));
+            Page page  = pageAt(volume_index, brick);
+            if (volumeHas(flags, VOLUME_FLAG_NORMAL_FROM_OPACITY))
+            {
+                normal = computeOpacityGradient(volume_index, s.texCoord, brick, page);
+            }
+            else
+            {
+                s.gradient = computeGradient(volume_index, s.texCoord, brick, page);
+                normal     = s.gradient;
+            }
+        }
+        hookBlock.hooks.color(s);
+        if (shades)
+            s.color = shadeSample(volume_index, s.color, s.texCoord, normal);
+        hookBlock.hooks.lit(s);
     }
-    return float4(color, opacity);
+    return float4(s.color, opacity);
 }
 
 float4 finalColor(float3 color, float alpha)
@@ -871,6 +923,9 @@ void writeSecondOutput(inout FragmentOutput output, float3 near_point, float3 ra
 [shader("fragment")]
 FragmentOutput fragmentMain(float4 frag_coord : SV_Position)
 {
+    // From version 3 marchVolume() finds an isosurface only between samples that clip() keeps.
+    // The coordinator asks the same of the module when this program fails to compile.
+    static_assert(kVolumeInterfaceVersion >= 3, "slangkit_volume is older than version 3");
     uint   id_volume   = 0u;
     float3 id_coord    = float3(0.f);
     float  id_t        = 0.f;
@@ -988,9 +1043,13 @@ FragmentOutput fragmentMain(float4 frag_coord : SV_Position)
             if ((pageOf(chosen, tex_coord).flags & PAGE_RESIDENT) == 0u || cropped(chosen, tex_coord) ||
                 masked(chosen, tex_coord))
                 continue;
-            float  scalar     = sampleScalar(chosen, tex_coord);
+            VolumeSample hooked = hookSample(chosen, tex_coord, nearest, 0.f);
+            if (!hookBlock.hooks.clip(hooked))
+                continue;
+            hooked.values     = sampleVector(chosen, tex_coord);
+            float  scalar     = hooked.values[volumes.entries[chosen].primary_component];
             float  normalized = normalizeComponent(chosen, volumes.entries[chosen].primary_component, scalar);
-            float4 s          = classify(chosen, normalized, tex_coord);
+            float4 s          = classify(hooked, normalized);
             compositeFrontToBack(slice_color, slice_alpha, s.rgb, s.a);
             if (!seen_any)
             {
@@ -1010,7 +1069,17 @@ FragmentOutput fragmentMain(float4 frag_coord : SV_Position)
 
         if (slice_alpha <= 0.f)
             discard;
-        output.color = finalColor(min(slice_color, float3(1.f)), min(slice_alpha, 1.f));
+        VolumeResult slice    = VolumeResult();
+        slice.color           = float4(min(slice_color, float3(1.f)), min(slice_alpha, 1.f));
+        slice.covered         = true;
+        slice.hit             = seen_any;
+        slice.tHit            = seen_t;
+        slice.texCoordHit     = seen_coord;
+        slice.visible         = id_found;
+        slice.tVisible        = id_t;
+        slice.texCoordVisible = id_coord;
+        hookBlock.hooks.output(slice);
+        output.color = finalColor(slice.color.rgb, slice.color.a);
         writeSecondOutput(output, near_point, ray_direction, seen_volume, seen_coord, seen_t, seen_any,
                           id_volume, id_coord, id_found);
         return output;
@@ -1027,6 +1096,7 @@ FragmentOutput fragmentMain(float4 frag_coord : SV_Position)
     bool  compositing  = BLEND_MODE == BLEND_COMPOSITE;
     bool  skip_empty   = compositing && passHas(FLAG_SKIP_EMPTY);
     bool  skip_settled = !adaptive && passHas(FLAG_SKIP_EMPTY) && !passHas(FLAG_PER_VOLUME_BLEND) &&
+                        !HOOKS_SELECTED &&
                         (BLEND_MODE == BLEND_MAXIMUM_INTENSITY || BLEND_MODE == BLEND_MINIMUM_INTENSITY);
     bool  isosurface   = BLEND_MODE == BLEND_ISOSURFACE;
     float jitter       = passHas(FLAG_JITTER) ? jitterHash(frag_coord.xy) * globals.jitter_scale : 0.f;
@@ -1050,13 +1120,14 @@ FragmentOutput fragmentMain(float4 frag_coord : SV_Position)
         m.adaptive        = adaptive;
         m.minStepFactor   = globals.min_step_factor;
         m.maxStepFactor   = globals.max_step_factor;
-        m.skipEmpty       = passHas(FLAG_SKIP_EMPTY);
+        m.skipEmpty       = passHas(FLAG_SKIP_EMPTY) && (compositing || !HOOKS_SELECTED);
         m.emptyThreshold  = globals.empty_threshold;
         m.normalFromOpacity = volumeHas(flags, VOLUME_FLAG_NORMAL_FROM_OPACITY);
         m.averageMinimum  = globals.average_range_minimum;
         m.averageMaximum  = globals.average_range_maximum;
+        m.textureToWorld  = volumes.entries[0].volume_matrix;
         VolumeResult r = marchVolume(FirstVolumeSampler(), FirstVolumeTransfer(), FirstVolumeCells(),
-                                     FirstVolumeHooks(), ray, m);
+                                     FirstVolumeHooks(), hookBlock.hooks, ray, m);
         seen_any    = r.hit;
         seen_t      = r.tHit;
         seen_coord  = r.texCoordHit;
@@ -1127,6 +1198,11 @@ FragmentOutput fragmentMain(float4 frag_coord : SV_Position)
                     float2 cell = cellAt(i, voxel);
                     if (skip_empty && cell.x <= globals.empty_threshold)
                     {
+                        // A hook does not see the cell when another volume keeps the ray from
+                        // skipping, as it does not when the ray skips it. The default types
+                        // still sample it there, as the WGSL ray caster does.
+                        if (HOOKS_SELECTED)
+                            page_of[i].flags = 0u;
                         skip_to = min(skip_to, t + volumeBlockExit(i, origin_of[i], direction_of[i], t,
                                                                    volumes.entries[i].cell_size));
                         if (!adaptive)
@@ -1183,12 +1259,21 @@ FragmentOutput fragmentMain(float4 frag_coord : SV_Position)
                 float3 tex_coord = origin_of[i] + t * direction_of[i];
                 if (cropped(i, tex_coord) || masked(i, tex_coord))
                     continue;
+                VolumeSample hooked = hookSample(i, tex_coord, t, step);
+                if (!hookBlock.hooks.clip(hooked))
+                {
+                    // An isosurface is found between two samples that are both kept.
+                    iso_seen[i] = 0u;
+                    continue;
+                }
                 uint   flags      = volumes.entries[i].flags;
                 uint   components = componentCount(volumes.entries[i].num_components);
                 float4 values     = sampleBrick(i, voxel_of[i], brick_of[i], page_of[i]);
                 uint   primary    = volumes.entries[i].primary_component;
                 float  scalar     = values[primary];
                 float  normalized = normalizeComponent(i, primary, scalar);
+                hooked.values     = values;
+                hooked.normalized = normalized;
 
                 if (isosurface)
                 {
@@ -1216,7 +1301,7 @@ FragmentOutput fragmentMain(float4 frag_coord : SV_Position)
                     iso_interval[i] = interval;
                     if (crossed)
                     {
-                        float4 s = classify(i, normalizeComponent(i, primary, crossing), tex_coord);
+                        float4 s = classify(hooked, normalizeComponent(i, primary, crossing));
                         compositeFrontToBack(state.color, state.alpha, s.rgb, s.a);
                     }
                     continue;
@@ -1298,12 +1383,13 @@ FragmentOutput fragmentMain(float4 frag_coord : SV_Position)
                             volumes.entries[i].gradient_opacity_scale[primary];
                     float4 s = transfer2DAt(i, primary, normalized, y);
                     color    = s.rgb;
-                    opacity  = s.a;
+                    opacity  = hookOpacity(hooked, primary, normalized, s.a);
                 }
                 else if (!volumeHas(flags, VOLUME_FLAG_INDEPENDENT_COMPONENTS))
                 {
-                    uint last = components - 1u;
-                    opacity   = opacityOf(i, last, normalizeComponent(i, last, values[last]));
+                    uint  last       = components - 1u;
+                    float last_value = normalizeComponent(i, last, values[last]);
+                    opacity = hookOpacity(hooked, last, last_value, opacityOf(i, last, last_value));
                     if (components == 2u)
                         color = colorOf(i, 0u, normalizeComponent(i, 0u, values[0]));
                     else
@@ -1324,7 +1410,7 @@ FragmentOutput fragmentMain(float4 frag_coord : SV_Position)
                 }
                 else if (components == 1u)
                 {
-                    opacity = opacityOf(i, 0u, normalized);
+                    opacity = hookOpacity(hooked, 0u, normalized, opacityOf(i, 0u, normalized));
                     color   = colorOf(i, 0u, normalized);
                     if (opacity > 0.f)
                     {
@@ -1347,7 +1433,7 @@ FragmentOutput fragmentMain(float4 frag_coord : SV_Position)
                     for (uint c = 0u; c < components; c++)
                     {
                         float value             = normalizeComponent(i, c, values[c]);
-                        float component_opacity = opacityOf(i, c, value);
+                        float component_opacity = hookOpacity(hooked, c, value, opacityOf(i, c, value));
                         if (component_opacity > 0.f)
                             component_opacity = correctOpacity(component_opacity, step, unit, 0.9999f) *
                                                 gradientOpacityOf(i, c, gradient, spacing);
@@ -1388,9 +1474,16 @@ FragmentOutput fragmentMain(float4 frag_coord : SV_Position)
                     continue;
                 opacity = clamp(opacity, 0.f, 1.f);
 
-                float3 sample_color = color;
+                hooked.component  = primary;
+                hooked.normalized = normalized;
+                hooked.gradient   = gradient;
+                hooked.color      = color;
+                hooked.opacity    = opacity;
+                hookBlock.hooks.color(hooked);
                 if (volumeHas(flags, VOLUME_FLAG_SHADE))
-                    sample_color = shadeSample(i, color, tex_coord, shading_gradient);
+                    hooked.color = shadeSample(i, hooked.color, tex_coord, shading_gradient);
+                hookBlock.hooks.lit(hooked);
+                float3 sample_color = hooked.color;
 
                 if (!seen_any)
                 {
@@ -1463,6 +1556,22 @@ FragmentOutput fragmentMain(float4 frag_coord : SV_Position)
             state.color = min(state.color, float3(1.f));
             state.alpha = min(state.alpha, 1.f);
         }
+
+        // A projection that gets here kept a value. Compositing and isosurfaces cover a ray once a
+        // sample shows on it, as marchVolume() has it.
+        VolumeResult r    = VolumeResult();
+        r.color           = float4(state.color, state.alpha);
+        r.covered         = (!compositing && !isosurface) || state.alpha > 0.f || seen_any;
+        r.hit             = seen_any;
+        r.tHit            = seen_t;
+        r.texCoordHit     = seen_coord;
+        r.visible         = id_found;
+        r.tVisible        = id_t;
+        r.texCoordVisible = id_coord;
+        if (r.covered)
+            hookBlock.hooks.output(r);
+        state.color = r.color.rgb;
+        state.alpha = r.color.a;
     }
 
     if (!seen_any && passHas(FLAG_CLAMP_DEPTH_TO_BACKFACE) && t_last > 0.f)
