@@ -97,7 +97,7 @@ private:
     vtkWebGPU::BindGroup RenderBindGroup;
     Parameters LastParameters{};
     WGPUBuffer LastPositions = nullptr;
-    vtkMTimeType LastPointsTime = 0;
+    std::vector<vtkMTimeType> LastPointsTimes;
     std::uint64_t Generation = 0;
     std::uint64_t BufferBytes = 0;
     bool ProjectedValid = false;
@@ -111,7 +111,8 @@ private:
   std::uint32_t MaximumStorageBuffersPerShaderStage = std::numeric_limits<std::uint32_t>::max();
   std::array<std::uint32_t, 2> LastStorageBufferCounts{};
   std::uint64_t Generation = 0;
-  vtkMTimeType PointsTime = 0;
+  // The points MTime of each mesh. A maximum would miss points replaced by an older array.
+  std::vector<vtkMTimeType> PointsTimes;
   bool Valid = true;
   bool ResourcesValid = true;
   bool TopologyDirty = false;

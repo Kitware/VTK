@@ -209,13 +209,30 @@ vtkCellGraphicsPrimitiveMap::PrimitiveDescriptor vtkCellGraphicsPrimitiveMap::Pr
           result.VertexIDs->InsertNextValue(idC);
           if (ef)
           {
-            double ef0 = 0, ef1 = 0, ef2 = 0;
-            ef->GetTuple(idA, &ef0);
-            ef->GetTuple(idB, &ef1);
-            ef->GetTuple(idC, &ef2);
-            const int mask =
-              static_cast<int>(ef0) + static_cast<int>(ef1) * 2 + static_cast<int>(ef2) * 4;
-            result.EdgeArray->InsertNextValue(static_cast<uint8_t>(boundaryMask & mask));
+            // A boundary edge runs forward to its end vertex and takes its flag from the point
+            // it starts at. The ear clip drops vertices coincident with the one before them,
+            // so that is the last point not coincident with the end.
+            const auto edgeVisible = [&](int end)
+            {
+              double last[3];
+              double p[3];
+              points->GetPoint(pts[end], last);
+              const int size = static_cast<int>(npts);
+              int start = (end + size - 1) % size;
+              for (; start != end; start = (start + size - 1) % size)
+              {
+                points->GetPoint(pts[start], p);
+                if (p[0] != last[0] || p[1] != last[1] || p[2] != last[2])
+                {
+                  break;
+                }
+              }
+              return ef->GetComponent(pts[start], 0) != 0;
+            };
+            const int mask = ((boundaryMask & 1) && edgeVisible(b) ? 1 : 0) |
+              ((boundaryMask & 2) && edgeVisible(c) ? 2 : 0) |
+              ((boundaryMask & 4) && edgeVisible(a) ? 4 : 0);
+            result.EdgeArray->InsertNextValue(static_cast<uint8_t>(mask));
           }
           else
           {

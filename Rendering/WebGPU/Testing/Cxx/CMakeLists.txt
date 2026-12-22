@@ -56,6 +56,8 @@ vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   TestComputePointCloudMapperResize.cxx,NO_DATA,NO_SERDES
   TestComputeTexture.cxx,NO_DATA,NO_VALID
   TestEdgeFlagsTriangleStrips.cxx,NO_DATA,NO_VALID
+  TestTriangleEdgeFlagsCoincidentPoints.cxx,NO_DATA,NO_VALID
+  TestEdgeFlagsTopologyCache.cxx,NO_DATA,NO_VALID
   TestFastCellToGraphicsPrimitiveConversion.cxx,NO_DATA,NO_VALID
   TestHardwareWindowOwnership.cxx,NO_DATA,NO_VALID
   TestRenderBundleReuse.cxx,NO_DATA,NO_VALID
@@ -150,6 +152,8 @@ set_property(TEST
   VTK::RenderingWebGPUCxx-TestDeepFramebufferOpaqueOcclusion
   VTK::RenderingWebGPUCxx-TestDeepFramebufferRenderPasses
   VTK::RenderingWebGPUCxx-TestEdgeFlagsTriangleStrips
+  VTK::RenderingWebGPUCxx-TestTriangleEdgeFlagsCoincidentPoints
+  VTK::RenderingWebGPUCxx-TestEdgeFlagsTopologyCache
   VTK::RenderingWebGPUCxx-TestToneMappingSSAAPass
   VTK::RenderingWebGPUCxx-TestTriangleStrips
   VTK::RenderingWebGPUCxx-TestStereoCompositorModes

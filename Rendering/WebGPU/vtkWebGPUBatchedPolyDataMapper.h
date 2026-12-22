@@ -18,9 +18,12 @@
 
 #include <cstdint> // for std::uintptr_t
 #include <memory>  // for unique_ptr
+#include <utility> // for std::pair
+#include <vector>  // for std::vector
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkCompositePolyDataMapper;
+class vtkDataArray;
 class vtkPolyData;
 
 class VTKRENDERINGWEBGPU_EXPORT vtkWebGPUBatchedPolyDataMapper : public vtkWebGPUPolyDataMapper
@@ -170,6 +173,9 @@ protected:
   int CanUseTextureMapForColoring(vtkDataObject*) override;
 
 private:
+  // The visible meshes of the batch, in the order of their topology.
+  std::vector<vtkPolyData*> GetVisibleMeshes() const;
+
   vtkWebGPUBatchedPolyDataMapper(const vtkWebGPUBatchedPolyDataMapper&) = delete;
   void operator=(const vtkWebGPUBatchedPolyDataMapper&) = delete;
 
@@ -208,6 +214,8 @@ private:
   vtkTimeStamp ResourcesSyncTimeStamp;
   bool SyncedForPointSelection = false;
   bool SyncedForTranslucentGeometry = false;
+  // The coordinate array of each visible mesh and its MTime at the last synchronization.
+  std::vector<std::pair<vtkDataArray*, vtkMTimeType>> SyncedPoints;
   // The representation and vertex visibility that the topology buffers were last updated for.
   int TopologyRepresentation = -1;
   bool TopologyVertexVisibility = false;
