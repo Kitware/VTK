@@ -78,6 +78,7 @@ vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   TestWebGPUContextDevice2DSprites.cxx
   TestWebGPUContextDevice2DText.cxx
   TestWebGPUContext2D.cxx,NO_DATA,NO_VALID
+  TestWebGPUPolyDataMapper2DLines.cxx,NO_DATA,NO_VALID
   TestToneMappingSSAAPass.cxx,NO_DATA,NO_VALID
   TestTriangleStrips.cxx,NO_SERDES
   TestRenderWindowResize.cxx,NO_DATA,NO_VALID)
