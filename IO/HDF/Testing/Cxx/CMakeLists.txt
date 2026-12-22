@@ -38,9 +38,23 @@ if (TARGET VTK::ParallelMPI)
     ${shared_test_sources}
   )
 
-  # Some configuration generator tests can take more time
-  set_tests_properties(VTK::IOHDFCxx-TestHDFWriterCompositeMixedConfigs PROPERTIES TIMEOUT 500)
-  set_tests_properties(VTK::IOHDFCxx-MPI-TestHDFWriterCompositeMixedConfigs PROPERTIES TIMEOUT 500)
+  # Multi-Configuration tests can take more time
+  foreach (configuration_test IN LISTS configuration_tests)
+    string(REGEX REPLACE "\\.cxx.*$" "" test_name "${configuration_test}")
+    if (NOT VTK_TEST_TIMEOUT_${test_name})
+      set(VTK_TEST_TIMEOUT_${test_name} 500)
+    endif ()
+    set_tests_properties(
+      VTK::IOHDFCxx-${test_name}
+      VTK::IOHDFCxx-MPI-${test_name}
+      PROPERTIES TIMEOUT ${VTK_TEST_TIMEOUT_${test_name}})
+  endforeach ()
+
+  if (NOT VTK_TEST_TIMEOUT_TestHDFWriterDistributed)
+    set(VTK_TEST_TIMEOUT_TestHDFWriterDistributed 500)
+  endif ()
+  set_tests_properties(VTK::IOHDFCxx-MPI-TestHDFWriterDistributed
+    PROPERTIES TIMEOUT ${VTK_TEST_TIMEOUT_TestHDFWriterDistributed})
 endif()
 
 vtk_test_cxx_executable(vtkIOHDFCxxTests tests ${shared_test_sources})
