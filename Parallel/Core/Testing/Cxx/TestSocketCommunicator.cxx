@@ -9,9 +9,19 @@
 #include "vtkSocketController.h"
 #include "vtkTesting.h"
 
-#include <sstream>
-
+#include <chrono>
 #include <iostream>
+#include <sstream>
+#include <thread>
+
+namespace
+{
+// The test driver starts the server, then the client 0.1 s later. Under load the server may not
+// be listening yet, so the client retries. Both sides give up after this long, so a lost
+// connection fails the test quickly instead of hanging until ctest's timeout.
+constexpr int ConnectionTimeoutSeconds = 60;
+constexpr int Port = 10240;
+}
 
 #define MESSAGE(x)                                                                                 \
   do                                                                                               \
@@ -120,13 +130,39 @@ int main(int argc, char* argv[])
   comm->LogToFile(stream.str().c_str());
   if (is_server)
   {
-    MESSAGE("Waiting on 10240");
-    controller->WaitForConnection(10240);
+    MESSAGE("Waiting on " << Port);
+    vtkNew<vtkServerSocket> serverSocket;
+    if (serverSocket->CreateServer(Port) != 0)
+    {
+      MESSAGE("ERROR: Cannot listen on port " << Port);
+      return EXIT_FAILURE;
+    }
+    if (!comm->WaitForConnection(serverSocket, ConnectionTimeoutSeconds * 1000UL))
+    {
+      MESSAGE("ERROR: No client connected within " << ConnectionTimeoutSeconds << " s");
+      return EXIT_FAILURE;
+    }
   }
   else
   {
-    MESSAGE("Connecting to 10240");
-    controller->ConnectTo("localhost", 10240);
+    MESSAGE("Connecting to " << Port);
+    const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(ConnectionTimeoutSeconds);
+    // Each failed attempt reports errors; hide them while retrying.
+    const vtkTypeBool warnings = vtkObject::GetGlobalWarningDisplay();
+    vtkObject::GlobalWarningDisplayOff();
+    bool connected = false;
+    while (!(connected = controller->ConnectTo("localhost", Port)) &&
+      std::chrono::steady_clock::now() < deadline)
+    {
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    vtkObject::SetGlobalWarningDisplay(warnings);
+    if (!connected)
+    {
+      MESSAGE("ERROR: Cannot connect within " << ConnectionTimeoutSeconds << " s");
+      return EXIT_FAILURE;
+    }
   }
   if (!comm->Handshake())
   {
