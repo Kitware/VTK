@@ -39,9 +39,7 @@
     extends: .manylinux_2_28_x86_64
 
     variables:
-        # 314t does not support building with stdthread
-        # https://gitlab.kitware.com/vtk/vtk/-/work_items/20276
-        CMAKE_CONFIGURATION: wheel_linux314t_x86_64
+        CMAKE_CONFIGURATION: wheel_linux314t_x86_64_stdthread
         PYTHON_PREFIX: /opt/python/cp314-cp314t
 
 .wheel_linux314t_x86_64_osmesa:
@@ -50,7 +48,7 @@
         - .wheel_linux_osmesa_addon
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux314t_x86_64_osmesa
+        CMAKE_CONFIGURATION: wheel_linux314t_x86_64_stdthread_osmesa
 
 .wheel_linux314t_x86_64_egl:
     extends:
@@ -58,7 +56,7 @@
         - .wheel_linux_egl_addon
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux314t_x86_64_egl
+        CMAKE_CONFIGURATION: wheel_linux314t_x86_64_stdthread_egl
 
 .wheel_linux_abi3_x86_64:
     extends: .manylinux_2_28_x86_64
@@ -118,9 +116,7 @@
     extends: .manylinux_2_28_aarch64
 
     variables:
-        # 314t does not support building with stdthread
-        # https://gitlab.kitware.com/vtk/vtk/-/work_items/20276
-        CMAKE_CONFIGURATION: wheel_linux314t_aarch64
+        CMAKE_CONFIGURATION: wheel_linux314t_aarch64_stdthread
         PYTHON_PREFIX: /opt/python/cp314-cp314t
 
 .wheel_linux314t_aarch64_osmesa:
@@ -129,7 +125,7 @@
         - .wheel_linux_osmesa_addon
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux314t_aarch64_osmesa
+        CMAKE_CONFIGURATION: wheel_linux314t_aarch64_stdthread_osmesa
 
 .wheel_linux314t_aarch64_egl:
     extends:
@@ -137,7 +133,7 @@
         - .wheel_linux_egl_addon
 
     variables:
-        CMAKE_CONFIGURATION: wheel_linux314t_aarch64_egl
+        CMAKE_CONFIGURATION: wheel_linux314t_aarch64_stdthread_egl
 
 .wheel_linux_abi3_aarch64:
     extends: .manylinux_2_28_aarch64

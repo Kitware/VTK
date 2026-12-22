@@ -29,9 +29,7 @@
     extends: .wheel_windows_x86_64
 
     variables:
-        # 314t does not support building with stdthread
-        # https://gitlab.kitware.com/vtk/vtk/-/work_items/20276
-        CMAKE_CONFIGURATION: wheel_windows314t_x86_64
+        CMAKE_CONFIGURATION: wheel_windows314t_x86_64_stdthread
         PYTHON_VERSION_SUFFIX: "3.14t"
 
 .wheel_windows314t_x86_64_osmesa:
@@ -40,7 +38,7 @@
         - .wheel_windows_osmesa_addon
 
     variables:
-        CMAKE_CONFIGURATION: wheel_windows314t_x86_64_osmesa
+        CMAKE_CONFIGURATION: wheel_windows314t_x86_64_stdthread_osmesa
 
 .wheel_windows_abi3_x86_64:
     extends: .wheel_windows_x86_64
