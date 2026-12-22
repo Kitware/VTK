@@ -153,6 +153,23 @@ int vtkWrapSerDes_IsAllowable(const HierarchyInfo* hinfo, const ClassInfo* class
     *reason = "Property does not have public getter and setter functions.";
     return UNALLOWABLE;
   }
+  /* An object filled through an out-parameter has no instance to serialize. */
+  if (vtkWrap_IsVTKObjectBaseType(hinfo, propertyInfo->ClassName) &&
+    vtkWrapSerDes_MethodTypeMatches(methBitFlags, VTK_METHOD_GET_RHS) &&
+    !vtkWrapSerDes_MethodTypeMatches(methBitFlags, VTK_METHOD_GET))
+  {
+    *reason = "The object is only returned through an out-parameter";
+    return UNALLOWABLE;
+  }
+  /* Only a vtkCollection can traverse its items without GetNumberOfXs() and GetX(i). */
+  if ((vtkWrapSerDes_IsCollectionLike(methBitFlags) ||
+        vtkWrapSerDes_IsCollectionLikeNoDiscard(methBitFlags)) &&
+    !vtkWrapSerDes_MethodTypeMatches(methBitFlags, VTK_METHOD_GET_IDX) &&
+    !vtkWrap_IsTypeOf(hinfo, classInfo->Name, "vtkCollection"))
+  {
+    *reason = "Collection-like property without an indexed getter";
+    return UNALLOWABLE;
+  }
   /* these are allowable method types */
   if (vtkWrapSerDes_MethodTypeMatches(methBitFlags, VTK_METHOD_GET | VTK_METHOD_SET) ||
     vtkWrapSerDes_MethodTypeMatches(methBitFlags, VTK_METHOD_GET_MULTI | VTK_METHOD_SET_MULTI) ||
