@@ -17,8 +17,8 @@
 
 #include "vtkCommonMiscModule.h" // For export macro
 #include "vtkObject.h"
-
 #include "vtkWrappingHints.h"
+
 #include <vector> // for std::vector
 
 VTK_ABI_NAMESPACE_BEGIN
