@@ -94,8 +94,18 @@ public:
   ~vtkPythonObjectMap();
 
   void add(vtkObjectBase* key, PyObject* value);
-  void remove(vtkObjectBase* key);
+  // Returns true if the last entry for the key was erased.
+  bool remove(vtkObjectBase* key);
 };
+
+// Guards ObjectMap and GhostMap, since free-threaded Python has no GIL to do it.
+// Never run Python code, release a VTK reference, or remove an observer while
+// holding it: all of these can re-enter the functions that take it.
+static std::mutex& vtkPythonObjectMapMutex()
+{
+  static std::mutex mutex;
+  return mutex;
+}
 
 // Call Delete instead of relying on vtkSmartPointer, so that crashes
 // caused by deletion are easier to follow in the debug stack trace
@@ -113,7 +123,6 @@ vtkPythonObjectMap::~vtkPythonObjectMap()
 
 void vtkPythonObjectMap::add(vtkObjectBase* key, PyObject* value)
 {
-  key->Register(nullptr);
   iterator i = this->find(key);
   if (i == this->end())
   {
@@ -126,25 +135,15 @@ void vtkPythonObjectMap::add(vtkObjectBase* key, PyObject* value)
   }
 }
 
-void vtkPythonObjectMap::remove(vtkObjectBase* key)
+bool vtkPythonObjectMap::remove(vtkObjectBase* key)
 {
   iterator i = this->find(key);
-  if (i != this->end())
+  if (i != this->end() && !--i->second.second)
   {
-    // Save the object. The iterator will become invalid if the iterator is
-    // erased.
-    vtkObjectBase* obj = i->first;
-    // Remove it from the map if necessary.
-    if (!--i->second.second)
-    {
-      this->erase(i);
-    }
-    // Remove a reference to the object. This must be done *after* removing it
-    // from the map (if needed) because if there's a callback which reacts when
-    // the reference is dropped, it might call RemoveObjectFromMap as well. If
-    // it still exists in the map at that point, this becomes an infinite loop.
-    obj->Delete();
+    this->erase(i);
+    return true;
   }
+  return false;
 }
 
 // Keep weak pointers to VTK objects that python no longer has
@@ -159,6 +158,21 @@ class vtkPythonGhostMap : public std::map<vtkObjectBase*, PyVTKObjectGhost>
 public:
   // Ghosts that have no DeleteEvent observer to evict them
   std::set<vtkObjectBase*> Unobserved;
+
+  // Move the ghost for ptr out of the map.  The caller then owns its
+  // references to vtk_class and vtk_dict.
+  bool take(vtkObjectBase* ptr, PyVTKObjectGhost& ghost)
+  {
+    iterator i = this->find(ptr);
+    if (i == this->end())
+    {
+      return false;
+    }
+    ghost = i->second;
+    this->Unobserved.erase(ptr);
+    this->erase(i);
+    return true;
+  }
 };
 
 // Keep track of all the VTK classes that python knows about.
@@ -351,18 +365,14 @@ void vtkPythonUtil::GhostDeleteCallback(vtkObject*, unsigned long, void* clientD
   }
   vtkObjectBase* ptr = static_cast<vtkObjectBase*>(clientData);
   vtkPythonScopeGilEnsurer gilEnsurer(true);
-  vtkPythonGhostMap::iterator i = vtkPythonMap->GhostMap->find(ptr);
-  if (i != vtkPythonMap->GhostMap->end())
+  PyVTKObjectGhost ghost;
   {
-    // Erase before DECREF: the DECREF cascade can re-enter VTK Python and
-    // walk the GhostMap.
-    PyObject* class_obj = (PyObject*)i->second.vtk_class;
-    PyObject* dict_obj = i->second.vtk_dict;
-    vtkPythonMap->GhostMap->Unobserved.erase(ptr);
-    vtkPythonMap->GhostMap->erase(i);
-    Py_DECREF(class_obj);
-    Py_DECREF(dict_obj);
+    std::scoped_lock<std::mutex> lock(vtkPythonObjectMapMutex());
+    vtkPythonMap->GhostMap->take(ptr, ghost);
   }
+  // DECREF after unlocking: the cascade can re-enter VTK Python
+  Py_XDECREF((PyObject*)ghost.vtk_class);
+  Py_XDECREF(ghost.vtk_dict);
 }
 
 //------------------------------------------------------------------------------
@@ -380,6 +390,7 @@ void vtkPythonUtil::GhostObserverDeleteCallback(void* clientData)
   }
   vtkObjectBase* ptr = static_cast<vtkObjectBase*>(clientData);
   vtkPythonScopeGilEnsurer gilEnsurer(true);
+  std::scoped_lock<std::mutex> lock(vtkPythonObjectMapMutex());
   vtkPythonGhostMap::iterator i = vtkPythonMap->GhostMap->find(ptr);
   if (i != vtkPythonMap->GhostMap->end() && i->second.observer_tag != 0)
   {
@@ -396,7 +407,14 @@ void vtkPythonUtil::AddObjectToMap(PyObject* obj, vtkObjectBase* ptr)
 #endif
 
   ((PyVTKObject*)obj)->vtk_ptr = ptr;
-  vtkPythonMap->ObjectMap->add(ptr, obj);
+  ptr->Register(nullptr);
+#if defined(Py_GIL_DISABLED) && PY_VERSION_HEX >= 0x030E0000
+  PyUnstable_EnableTryIncRef(obj);
+#endif
+  {
+    std::scoped_lock<std::mutex> lock(vtkPythonObjectMapMutex());
+    vtkPythonMap->ObjectMap->add(ptr, obj);
+  }
 
 #ifdef VTKPYTHONDEBUG
   vtkGenericWarningMacro("Added object to map obj= " << obj << " " << ptr);
@@ -412,142 +430,165 @@ void vtkPythonUtil::RemoveObjectFromMap(PyObject* obj)
   vtkGenericWarningMacro("Deleting an object from map obj = " << pobj << " " << pobj->vtk_ptr);
 #endif
 
-  if (vtkPythonMap && vtkPythonMap->ObjectMap->count(pobj->vtk_ptr))
+  if (!vtkPythonMap)
   {
-    vtkWeakPointerBase wptr;
+    return;
+  }
 
-    // check for customized class or dict
-    if (pobj->vtk_class->py_type != Py_TYPE((PyObject*)pobj) || PyDict_Size(pobj->vtk_dict))
+  // check for customized class or dict
+  bool customized =
+    pobj->vtk_class->py_type != Py_TYPE((PyObject*)pobj) || PyDict_Size(pobj->vtk_dict);
+
+  vtkWeakPointerBase wptr;
+  bool erased = false;
+  {
+    std::scoped_lock<std::mutex> lock(vtkPythonObjectMapMutex());
+    if (!vtkPythonMap->ObjectMap->count(pobj->vtk_ptr))
+    {
+      return;
+    }
+    if (customized)
     {
       wptr = pobj->vtk_ptr;
     }
+    erased = vtkPythonMap->ObjectMap->remove(pobj->vtk_ptr);
+  }
 
-    vtkPythonMap->ObjectMap->remove(pobj->vtk_ptr);
+  // Remove the reference to the object. This must be done *after* removing it
+  // from the map, because a callback which reacts when the reference is dropped
+  // might call RemoveObjectFromMap as well.
+  pobj->vtk_ptr->Delete();
 
-    // if the VTK object still exists, then make a ghost
-    if (wptr.GetPointer())
+  // if the VTK object still exists, then make a ghost
+  if (!erased || !wptr.GetPointer())
+  {
+    return;
+  }
+
+  // List of attrs to be deleted
+  std::vector<PyObject*> delList;
+
+  {
+    std::scoped_lock<std::mutex> lock(vtkPythonObjectMapMutex());
+    vtkPythonGhostMap* ghosts = vtkPythonMap->GhostMap;
+
+    // Another thread may have wrapped the object again, or destroyed it
+    if (vtkPythonMap->ObjectMap->count(pobj->vtk_ptr) || !wptr.GetPointer())
     {
-      vtkPythonGhostMap* ghosts = vtkPythonMap->GhostMap;
+      return;
+    }
 
-      // List of attrs to be deleted
-      std::vector<PyObject*> delList;
-
-      // Erase a ghost and save its attrs for deletion
-      auto discard = [&](vtkPythonGhostMap::iterator i)
+    // Erase a ghost and save its attrs for deletion
+    auto discard = [&](vtkObjectBase* key)
+    {
+      PyVTKObjectGhost ghost;
+      if (ghosts->take(key, ghost))
       {
-        delList.push_back((PyObject*)i->second.vtk_class);
-        delList.push_back(i->second.vtk_dict);
-        ghosts->Unobserved.erase(i->first);
-        ghosts->erase(i);
-      };
-
-      // Erase ghosts of VTK objects that have been deleted.  Ghosts with a
-      // DeleteEvent observer are evicted by GhostDeleteCallback, so only the
-      // others need to be checked.  Checking every ghost each time a ghost
-      // is added would make the cost quadratic in the number of ghosts.
-      auto u = ghosts->Unobserved.begin();
-      while (u != ghosts->Unobserved.end())
-      {
-        vtkPythonGhostMap::iterator i = ghosts->find(*u++);
-        if (i != ghosts->end() && !i->second.vtk_ptr.GetPointer())
-        {
-          discard(i);
-        }
+        delList.push_back((PyObject*)ghost.vtk_class);
+        delList.push_back(ghost.vtk_dict);
       }
+    };
 
-      // A ghost at this address can only belong to a deleted object, because
-      // FindObject consumes a live ghost when its object is wrapped again.
-      vtkPythonGhostMap::iterator old = ghosts->find(pobj->vtk_ptr);
-      if (old != ghosts->end())
+    // Erase ghosts of VTK objects that have been deleted.  Ghosts with a
+    // DeleteEvent observer are evicted by GhostDeleteCallback, so only the
+    // others need to be checked.  Checking every ghost each time a ghost
+    // is added would make the cost quadratic in the number of ghosts.
+    auto u = ghosts->Unobserved.begin();
+    while (u != ghosts->Unobserved.end())
+    {
+      vtkPythonGhostMap::iterator i = ghosts->find(*u++);
+      if (i != ghosts->end() && !i->second.vtk_ptr.GetPointer())
       {
-        discard(old);
-      }
-
-      // Add this new ghost to the map
-      PyVTKObjectGhost& g = (*ghosts)[pobj->vtk_ptr];
-      g.vtk_ptr = wptr;
-      g.vtk_class = Py_TYPE((PyObject*)pobj);
-      g.vtk_dict = pobj->vtk_dict;
-      Py_INCREF((PyObject*)g.vtk_class);
-      Py_INCREF(g.vtk_dict);
-
-      // AddObserver only exists on vtkObject, so non-vtkObject vtkObjectBase
-      // ghosts are checked by the sweep above instead.
-      if (vtkObject* vobj = vtkObject::SafeDownCast(pobj->vtk_ptr))
-      {
-        vtkNew<vtkCallbackCommand> cmd;
-        cmd->SetCallback(&vtkPythonUtil::GhostDeleteCallback);
-        cmd->SetClientData(pobj->vtk_ptr);
-        cmd->SetClientDataDeleteCallback(&vtkPythonUtil::GhostObserverDeleteCallback);
-        g.observer_tag = vobj->AddObserver(vtkCommand::DeleteEvent, cmd);
-      }
-      else
-      {
-        ghosts->Unobserved.insert(pobj->vtk_ptr);
-      }
-
-      // Delete attrs of erased objects.  Must be done at the end.
-      for (size_t j = 0; j < delList.size(); j++)
-      {
-        Py_DECREF(delList[j]);
+        discard(i->first);
       }
     }
+
+    // A ghost at this address can only belong to a deleted object, because
+    // FindObject consumes a live ghost when its object is wrapped again.
+    discard(pobj->vtk_ptr);
+
+    // Add this new ghost to the map
+    PyVTKObjectGhost& g = (*ghosts)[pobj->vtk_ptr];
+    g.vtk_ptr = wptr;
+    g.vtk_class = Py_TYPE((PyObject*)pobj);
+    g.vtk_dict = pobj->vtk_dict;
+    Py_INCREF((PyObject*)g.vtk_class);
+    Py_INCREF(g.vtk_dict);
+
+    // AddObserver only exists on vtkObject, so non-vtkObject vtkObjectBase
+    // ghosts are checked by the sweep above instead.
+    if (vtkObject* vobj = vtkObject::SafeDownCast(pobj->vtk_ptr))
+    {
+      vtkNew<vtkCallbackCommand> cmd;
+      cmd->SetCallback(&vtkPythonUtil::GhostDeleteCallback);
+      cmd->SetClientData(pobj->vtk_ptr);
+      cmd->SetClientDataDeleteCallback(&vtkPythonUtil::GhostObserverDeleteCallback);
+      g.observer_tag = vobj->AddObserver(vtkCommand::DeleteEvent, cmd);
+    }
+    else
+    {
+      ghosts->Unobserved.insert(pobj->vtk_ptr);
+    }
+  }
+
+  // Delete attrs of erased objects.  Must be done at the end.
+  for (size_t j = 0; j < delList.size(); j++)
+  {
+    Py_DECREF(delList[j]);
   }
 }
 
 //------------------------------------------------------------------------------
 PyObject* vtkPythonUtil::FindObject(vtkObjectBase* ptr)
 {
-  PyObject* obj = nullptr;
-
-  if (ptr && vtkPythonMap)
-  {
-    vtkPythonObjectMap::iterator i = vtkPythonMap->ObjectMap->find(ptr);
-    if (i != vtkPythonMap->ObjectMap->end())
-    {
-      obj = i->second.first;
-    }
-    if (obj)
-    {
-      Py_INCREF(obj);
-      return obj;
-    }
-  }
-  else
+  if (!ptr || !vtkPythonMap)
   {
     Py_INCREF(Py_None);
     return Py_None;
   }
 
-  // search weak list for object, resurrect if it is there
-  vtkPythonGhostMap::iterator j = vtkPythonMap->GhostMap->find(ptr);
-  if (j != vtkPythonMap->GhostMap->end())
+  PyVTKObjectGhost ghost;
   {
-    PyObject* class_obj = (PyObject*)j->second.vtk_class;
-    PyObject* dict_obj = j->second.vtk_dict;
-    if (j->second.vtk_ptr.GetPointer())
+    std::scoped_lock<std::mutex> lock(vtkPythonObjectMapMutex());
+    vtkPythonObjectMap::iterator i = vtkPythonMap->ObjectMap->find(ptr);
+    if (i != vtkPythonMap->ObjectMap->end())
     {
-      // Detach the delete observer before we consume the ghost, otherwise it
-      // would fire later on this same C++ object's eventual destruction and
-      // try to evict an entry that's already gone.
-      if (unsigned long tag = j->second.observer_tag)
+      PyObject* obj = i->second.first;
+#if defined(Py_GIL_DISABLED) && PY_VERSION_HEX >= 0x030E0000
+      // fails if another thread is deallocating the wrapper
+      if (PyUnstable_TryIncRef(obj))
       {
-        // Clear the tag first, so GhostObserverDeleteCallback ignores this
-        j->second.observer_tag = 0;
-        if (vtkObject* vobj = vtkObject::SafeDownCast(ptr))
-        {
-          vobj->RemoveObserver(tag);
-        }
+        return obj;
       }
-      obj = PyVTKObject_FromPointer(j->second.vtk_class, j->second.vtk_dict, ptr);
+#else
+      Py_INCREF(obj);
+      return obj;
+#endif
     }
-    // Erase before DECREF: if the ghost is stale, releasing its dict can run
-    // Python code that adds a ghost, and the sweep there would erase this one.
-    vtkPythonMap->GhostMap->Unobserved.erase(ptr);
-    vtkPythonMap->GhostMap->erase(j);
-    Py_DECREF(class_obj);
-    Py_DECREF(dict_obj);
+
+    // search weak list for object, resurrect if it is there
+    if (!vtkPythonMap->GhostMap->take(ptr, ghost))
+    {
+      return nullptr;
+    }
   }
+
+  PyObject* obj = nullptr;
+  if (ghost.vtk_ptr.GetPointer())
+  {
+    // Detach the delete observer since the ghost is consumed, otherwise it
+    // would fire later on this same C++ object's eventual destruction.
+    if (ghost.observer_tag)
+    {
+      if (vtkObject* vobj = vtkObject::SafeDownCast(ptr))
+      {
+        vobj->RemoveObserver(ghost.observer_tag);
+      }
+    }
+    obj = PyVTKObject_FromPointer(ghost.vtk_class, ghost.vtk_dict, ptr);
+  }
+  Py_DECREF((PyObject*)ghost.vtk_class);
+  Py_DECREF(ghost.vtk_dict);
 
   return obj;
 }
