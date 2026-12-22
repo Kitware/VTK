@@ -1119,13 +1119,18 @@ void vtkPythonUtil::RemoveNamespaceFromMap(PyObject* obj)
 {
   if (vtkPythonMap && PyVTKNamespace_Check(obj))
   {
-    const char* name = PyVTKNamespace_GetName(obj);
-    vtkPythonNamespaceMap::iterator it = vtkPythonMap->NamespaceMap->find(name);
-    if (it != vtkPythonMap->NamespaceMap->end() && it->second == obj)
+    // Match on the object, not on its name: the garbage collector may already
+    // have cleared the module dict, and then PyModule_GetName() returns null.
+    vtkPythonNamespaceMap::iterator it = vtkPythonMap->NamespaceMap->begin();
+    for (; it != vtkPythonMap->NamespaceMap->end(); ++it)
     {
-      // The map has a pointer to the object, but does not hold a
-      // reference, therefore there is no decref.
-      vtkPythonMap->NamespaceMap->erase(it);
+      if (it->second == obj)
+      {
+        // The map has a pointer to the object, but does not hold a
+        // reference, therefore there is no decref.
+        vtkPythonMap->NamespaceMap->erase(it);
+        break;
+      }
     }
   }
 }
