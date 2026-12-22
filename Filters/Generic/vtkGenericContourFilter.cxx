@@ -389,4 +389,16 @@ int vtkGenericContourFilter::FillInputPortInformation(int port, vtkInformation* 
   info->Set(vtkAlgorithm::INPUT_REQUIRED_DATA_TYPE(), "vtkGenericDataSet");
   return 1;
 }
+
+//------------------------------------------------------------------------------
+void vtkGenericContourFilter::SetContourValues(const std::vector<double>& values)
+{
+  this->ContourValues->SetContourValues(values);
+}
+
+//------------------------------------------------------------------------------
+std::vector<double> vtkGenericContourFilter::GetContourValues()
+{
+  return this->ContourValues->GetContourValues();
+}
 VTK_ABI_NAMESPACE_END

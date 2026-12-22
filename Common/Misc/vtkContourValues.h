@@ -19,6 +19,8 @@
 #include "vtkObject.h"
 #include "vtkWrappingHints.h"
 
+#include <vector> // for std::vector
+
 VTK_ABI_NAMESPACE_BEGIN
 class vtkDoubleArray;
 
@@ -55,6 +57,15 @@ public:
    * allocated memory of size GetNumberOfContours().
    */
   void GetValues(double* contourValues);
+
+  ///@{
+  /**
+   * All the contour values at once, as a list.  Setting the values this
+   * object already has changes nothing, so it does not modify the object.
+   */
+  void SetContourValues(const std::vector<double>& values);
+  std::vector<double> GetContourValues();
+  ///@}
 
   vtkGetObjectMacro(Contours, vtkDoubleArray);
   void SetContours(vtkDoubleArray*);

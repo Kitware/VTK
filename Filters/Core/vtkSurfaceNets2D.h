@@ -123,6 +123,8 @@
 #include "vtkPolyDataAlgorithm.h"
 #include "vtkWrappingHints.h" // For VTK_MARSHALAUTO
 
+#include <vector> // For std::vector
+
 VTK_ABI_NAMESPACE_BEGIN
 
 class vtkImageData;
@@ -228,6 +230,15 @@ public:
   {
     this->Labels->GenerateValues(numContours, rangeStart, rangeEnd);
   }
+  ///@}
+
+  ///@{
+  /**
+   * All of the labels at once, as a list.  Setting the values the filter
+   * already has does not modify it.
+   */
+  void SetLabelValues(const std::vector<double>& values) { this->Labels->SetContourValues(values); }
+  std::vector<double> GetLabelValues() { return this->Labels->GetContourValues(); }
   ///@}
 
   ///@{

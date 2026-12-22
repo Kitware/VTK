@@ -4,6 +4,8 @@
 #include "vtkDoubleArray.h"
 #include "vtkObjectFactory.h"
 
+#include <algorithm>
+
 VTK_ABI_NAMESPACE_BEGIN
 vtkStandardNewMacro(vtkContourValues);
 
@@ -49,6 +51,27 @@ double vtkContourValues::GetValue(int i)
 double* vtkContourValues::GetValues()
 {
   return this->Contours->GetPointer(0);
+}
+
+//------------------------------------------------------------------------------
+void vtkContourValues::SetContourValues(const std::vector<double>& values)
+{
+  const vtkIdType count = static_cast<vtkIdType>(values.size());
+  if (count == this->Contours->GetMaxId() + 1 &&
+    std::equal(values.begin(), values.end(), this->Contours->GetPointer(0)))
+  {
+    return;
+  }
+  this->Contours->SetNumberOfValues(count);
+  std::copy(values.begin(), values.end(), this->Contours->GetPointer(0));
+  this->Modified();
+}
+
+//------------------------------------------------------------------------------
+std::vector<double> vtkContourValues::GetContourValues()
+{
+  const double* values = this->Contours->GetPointer(0);
+  return std::vector<double>(values, values + this->Contours->GetMaxId() + 1);
 }
 
 // Fill a supplied list with contour values. Make sure you've

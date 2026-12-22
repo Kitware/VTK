@@ -25,6 +25,7 @@ vtk_add_test_python(
   TestContour3DLinearGridCompositeInput.py
   TestContour3DLinearGridInterpolateAttributes.py,NO_VALID
   TestContour3DLinearGridScalarTree.py
+  TestContourValuesList.py,NO_DATA,NO_VALID
   TestConvertToPolyhedra.py
   TestDecimatePolylineMaximumError.py
   TestElevationFilter.py

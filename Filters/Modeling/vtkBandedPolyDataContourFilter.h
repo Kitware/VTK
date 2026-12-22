@@ -34,6 +34,8 @@
 
 #include "vtkContourValues.h" // Needed for inline methods
 
+#include <vector> // For std::vector
+
 VTK_ABI_NAMESPACE_BEGIN
 class vtkPoints;
 class vtkCellArray;
@@ -72,6 +74,18 @@ public:
   vtkIdType GetNumberOfContours();
   void GenerateValues(int numContours, double range[2]);
   void GenerateValues(int numContours, double rangeStart, double rangeEnd);
+  ///@}
+
+  ///@{
+  /**
+   * All of the contour values at once, as a list.  Setting the values the filter
+   * already has does not modify it.
+   */
+  void SetContourValues(const std::vector<double>& values)
+  {
+    this->ContourValues->SetContourValues(values);
+  }
+  std::vector<double> GetContourValues() { return this->ContourValues->GetContourValues(); }
   ///@}
 
   ///@{

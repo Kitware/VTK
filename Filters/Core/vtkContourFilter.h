@@ -334,17 +334,12 @@ inline void vtkContourFilter::GenerateValues(int numContours, double rangeStart,
 }
 
 /**
- * Convenience method to set all of the contour values at once.
- * Loops over the vector elements and calls SetValue()
+ * Set all of the contour values at once.  Setting the values the filter
+ * already has does not modify it.
  */
 inline void vtkContourFilter::SetContourValues(const std::vector<double>& values)
 {
-  int numContours = static_cast<int>(values.size());
-  this->SetNumberOfContours(numContours);
-  for (int i = 0; i < numContours; i++)
-  {
-    this->SetValue(i, values[i]);
-  }
+  this->ContourValues->SetContourValues(values);
 }
 
 /**
@@ -354,14 +349,7 @@ inline void vtkContourFilter::SetContourValues(const std::vector<double>& values
  */
 inline std::vector<double> vtkContourFilter::GetContourValues()
 {
-  std::vector<double> contours;
-  int numContours = this->GetNumberOfContours();
-  contours.reserve(numContours);
-  for (int i = 0; i < numContours; i++)
-  {
-    contours.push_back(this->GetValue(i));
-  }
-  return contours;
+  return this->ContourValues->GetContourValues();
 }
 
 VTK_ABI_NAMESPACE_END
