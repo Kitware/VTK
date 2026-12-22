@@ -69,8 +69,11 @@ ResolveOutput resolveFragmentMain(float4 position : SV_Position)
     abufferNodes.GetDimensions(nodes, stride);
 
     uint2 coord = uint2(position.xy);
-    uint  pixel = coord.x + coord.y * uint(scene_transform.viewport.z);
-    if (pixel >= heads)
+    // The row stride the fragments were stored with, which is not the width of the viewport when the
+    // renderer covers part of the window or a render pass draws at another size.
+    uint  width = abufferCounter[2].load();
+    uint  pixel = coord.x + coord.y * width;
+    if (coord.x >= width || pixel >= heads)
         discard;
     float opaqueDepthValue = opaqueDepth.Load(int3(int2(coord), 0));
 
