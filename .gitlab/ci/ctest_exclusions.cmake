@@ -959,6 +959,20 @@ if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "fedora42_x86_64_webgpu")
     "^VTK::RenderingWebGPUCxx-TestComputeFrustumCulling$")
 endif ()
 
+# The webgpu configurations build with VTK_USE_SLANG. The parity tests compile
+# every Slang and WGSL variant they compare, with the cold shader cache of a
+# fresh CI job, and take close to or over the default timeout: run them with the
+# longer one. On D3D12 the volume parity test took about 6 minutes.
+if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "webgpu")
+  list(APPEND test_slow
+    "^VTK::RenderingVolumeWebGPUCxx-TestSlangVolumeParity$"
+    "^VTK::RenderingWebGPUCxx-TestSlangMapperParity$"
+    "^VTK::RenderingWebGPUCxx-TestSlangSurfaceShadingParity$")
+  if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "windows")
+    set(test_slow_timeout 600)
+  endif ()
+endif ()
+
 if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "windows" AND
     "$ENV{CMAKE_CONFIGURATION}" MATCHES "debug")
   # Timeouts from debug builds (even with 5 minute limits). See #19212

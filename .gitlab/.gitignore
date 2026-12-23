@@ -34,6 +34,9 @@
 /*d3dcompiler*
 /*opengl32sw*
 /*qt*
+# ci/download_slangkit.cmake
+/slangkit*
+/SlangKit*
 # ci/sccache.sh
 /sccache*
 # ci/download_tbb.cmake
