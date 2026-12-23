@@ -391,6 +391,8 @@ void vtkOpenGLSSAOPass::RenderSSAO(
               "uniform sampler2D texDepth;\n"
               "uniform float kernelRadius;\n"
               "uniform float kernelBias;\n"
+              "uniform float intensityShift;\n"
+              "uniform float intensityScale;\n"
               "uniform vec3 samples["
            << this->KernelSize
            << "];\n"
@@ -401,7 +403,6 @@ void vtkOpenGLSSAOPass::RenderSSAO(
 
     std::stringstream ssImpl;
     ssImpl
-      << std::scientific
       << "\n"
          "  float occlusion = 0.0;\n"
          "  float depth = texture(texDepth, texCoord).r;\n"
@@ -439,8 +440,8 @@ void vtkOpenGLSSAOPass::RenderSSAO(
          "      occlusion = occlusion / float(kernelSize);\n"
          "    }\n"
          "  }\n"
-         "  gl_FragData[0] = vec4(vec3(1.0 - clamp((occlusion - ("
-      << this->IntensityShift << ")) * (" << this->IntensityScale << "), 0.0, 1.0)), 1.0); \n";
+         "  gl_FragData[0] = vec4(vec3(1.0 - clamp((occlusion - intensityShift) * intensityScale, "
+         "0.0, 1.0)), 1.0);\n";
 
     vtkShaderProgram::Substitute(FSSource, "//VTK::FSQ::Impl", ssImpl.str());
 
@@ -471,6 +472,10 @@ void vtkOpenGLSSAOPass::RenderSSAO(
   this->SSAOQuadHelper->Program->SetUniformi("texDepth", this->DepthTexture->GetTextureUnit());
   this->SSAOQuadHelper->Program->SetUniformf("kernelRadius", this->Radius);
   this->SSAOQuadHelper->Program->SetUniformf("kernelBias", this->Bias);
+  // Uniforms rather than constants: with a scale of 0, some drivers remove everything the occlusion
+  // depends on from the shader, including the texture coordinates that the quad binds.
+  this->SSAOQuadHelper->Program->SetUniformf("intensityShift", this->IntensityShift);
+  this->SSAOQuadHelper->Program->SetUniformf("intensityScale", this->IntensityScale);
   this->SSAOQuadHelper->Program->SetUniformMatrix("matProjection", projection);
 
   int size[2] = { w, h };
