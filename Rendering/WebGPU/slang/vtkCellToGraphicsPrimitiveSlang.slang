@@ -131,11 +131,25 @@ void polygon_to_triangle(uint3 workgroup_id : SV_GroupID, uint local_invocation_
             m       = m + 1u;
         }
     }
+    // closing_run is the local index where the vertices coincident with the first one begin.
+    uint closing_run = cell_size;
     if (m >= 2u) {
         float3 pf = pointAt(connectivity[input_offset + ring[0]]);
         float3 pl = pointAt(connectivity[input_offset + ring[m - 1u]]);
-        if (pf.x == pl.x && pf.y == pl.y && pf.z == pl.z)
-            m = m - 1u;
+        if (pf.x == pl.x && pf.y == pl.y && pf.z == pl.z) {
+            closing_run = ring[m - 1u];
+            m           = m - 1u;
+        }
+    }
+    // An edge takes its flag from the point it starts at. The vertices dropped after ring[k]
+    // coincide with it, so the edge to the next distinct vertex, or to the closing run, starts at
+    // the last of them. edge_flag_points[k] is the id of that point.
+    uint edge_flag_points[kMaxPoly] = {};
+    for (uint k = 0u; k < m; k++) {
+        uint next_start = closing_run;
+        if (k + 1u < m)
+            next_start = ring[k + 1u];
+        edge_flag_points[k] = connectivity[input_offset + next_start - 1u];
     }
 
     uint tris_emitted    = 0u;
@@ -197,7 +211,9 @@ void polygon_to_triangle(uint3 workgroup_id : SV_GroupID, uint local_invocation_
 
             if (is_ear) {
                 writeTriangle(primitive_counts[cell_id] + tris_emitted, cell_id,
-                              float(boundaryMask(a, b, c, m) & visibleEdgeMask(pa_id, pb_id, pc_id)),
+                              float(boundaryMask(a, b, c, m) &
+                                    visibleEdgeMask(edge_flag_points[a], edge_flag_points[b],
+                                                    edge_flag_points[c])),
                               pa_id, pb_id, pc_id, output_offset);
                 tris_emitted++;
                 nxt[a] = c;
@@ -219,7 +235,9 @@ void polygon_to_triangle(uint3 workgroup_id : SV_GroupID, uint local_invocation_
             uint pb_id = connectivity[input_offset + ring[b]];
             uint pc_id = connectivity[input_offset + ring[c]];
             writeTriangle(primitive_counts[cell_id] + tris_emitted, cell_id,
-                          float(boundaryMask(a, b, c, m) & visibleEdgeMask(pa_id, pb_id, pc_id)),
+                          float(boundaryMask(a, b, c, m) &
+                                visibleEdgeMask(edge_flag_points[a], edge_flag_points[b],
+                                                edge_flag_points[c])),
                           pa_id, pb_id, pc_id, output_offset);
             tris_emitted++;
         }
