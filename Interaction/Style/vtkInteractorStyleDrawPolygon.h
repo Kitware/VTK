@@ -66,6 +66,8 @@ protected:
   bool DrawPolygonPixels;
 
   vtkUnsignedCharArray* PixelArray;
+  // The window size that PixelArray was saved at.
+  int PixelArraySize[2] = { 0, 0 };
 
 private:
   vtkInteractorStyleDrawPolygon(const vtkInteractorStyleDrawPolygon&) = delete;
