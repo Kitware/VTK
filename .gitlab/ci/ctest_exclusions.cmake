@@ -464,6 +464,7 @@ if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "macos")
     "^VTK::RenderingImageCxx-OpenGL-TestImageResliceMapperInterpolation$"
     "^VTK::RenderingImageCxx-OpenGL-TestImageSliceMapperBackground$"
     "^VTK::RenderingImageCxx-OpenGL-TestImageSliceMapperBackgroundSerDes$"
+    "^VTK::RenderingCoreCxx-OpenGL-TestSSAOPassOcclusion$"
     "^VTK::RenderingOpenGL2Cxx-TestSSAOPass(SerDes)?$"
     "^VTK::RenderingOpenGL2Cxx-TestSSAOPassWithRenderer(SerDes)?$"
     "^VTK::RenderingVolumeCxx-OpenGL-TestGPURayCastAverageIP$"
