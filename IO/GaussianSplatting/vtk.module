@@ -24,5 +24,8 @@ PRIVATE_DEPENDS
   VTK::zlib
 TEST_DEPENDS
   VTK::CommonMisc
+  VTK::InteractionStyle
+  VTK::RenderingOpenGL2
   VTK::TestingCore
+  VTK::TestingRendering
   VTK::zlib
