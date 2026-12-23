@@ -11,6 +11,7 @@ imports. A module that cannot be imported fails the build.
 
 import argparse
 import importlib
+import os
 import pprint
 
 
@@ -26,6 +27,15 @@ def main():
     parser.add_argument("-o", "--output", required=True)
     parser.add_argument("modules", nargs="+")
     args = parser.parse_args()
+
+    # Python on Windows does not look for DLLs in PATH. As generate_pyi does,
+    # add its directories, to find third-party ones such as the OpenXR loader.
+    if os.name == "nt":
+        for path in os.environ.get("PATH", "").split(os.pathsep):
+            try:
+                os.add_dll_directory(path)
+            except OSError:  # an empty, relative or missing directory
+                pass
 
     names = {}
     for module_name in args.modules:
