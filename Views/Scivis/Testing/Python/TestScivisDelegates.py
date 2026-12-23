@@ -18,6 +18,7 @@ from vtkmodules.vtkCommonCore import (
     VTK_POLY_DATA,
     vtkFloatArray,
     vtkIdTypeArray,
+    vtkObject,
     vtkObjectFactory,
 )
 from vtkmodules.vtkCommonDataModel import vtkDataObject, vtkSelection, vtkSelectionNode
@@ -27,7 +28,7 @@ from vtkmodules.vtkRenderingCore import vtkWindowToImageFilter
 VTK_SCALAR_MODE_USE_CELL_FIELD_DATA = 4  # vtkAbstractMapper.h
 
 try:
-    import vtkmodules.vtkRenderingWebGPU  # noqa: F401  registers the WebGPU classes
+    from vtkmodules.vtkRenderingWebGPU import vtkWebGPUConfiguration  # registers the classes too
     from vtkmodules.util.vtkWebGPUVolumeMapper import VTKPythonWebGPUVolumeMapperBase
     from vtkmodules.vtkFiltersPython import vtkPythonDataObject
 except ImportError as e:  # a build without WebGPU, its Python volume mapper or FiltersPython
@@ -109,6 +110,17 @@ class Haze(VTKPythonWebGPUVolumeMapperBase):
         self.SetImage(self._image, w, h)
 
 
+def has_webgpu_device():
+    """Whether this machine has a WebGPU device. A wheel may have WebGPU and run
+    where there is none."""
+    display = vtkObject.GetGlobalWarningDisplay()
+    vtkObject.SetGlobalWarningDisplay(0)    # a missing adapter is not an error here
+    try:
+        return vtkWebGPUConfiguration().Initialize()
+    finally:
+        vtkObject.SetGlobalWarningDisplay(display)
+
+
 def webgpu_view():
     view = ScivisView(background=(0.0, 0.0, 0.0))
     view.render_window.SetOffScreenRendering(True)
@@ -134,6 +146,10 @@ class TestDelegates(unittest.TestCase):
         self.view = webgpu_view()
         if self.view.render_window.GetRenderingBackend() != "WebGPU":
             self.skipTest("no WebGPU render window here")
+
+    def needs_device(self):
+        if not has_webgpu_device():
+            self.skipTest("no WebGPU device here")
 
     def volume(self):
         source = BlobSource()
@@ -166,6 +182,7 @@ class TestDelegates(unittest.TestCase):
         self.assertEqual(representation.GetColorTransferFunction().GetRange(), (-1.0, 0.0))
 
     def test_the_delegate_draws_on_webgpu(self):
+        self.needs_device()
         representation, mapper = self.volume()
         self.view.AddRepresentation(representation)
         self.view.ResetCamera()
@@ -202,6 +219,7 @@ class TestDelegates(unittest.TestCase):
         self.assertEqual(errors, ["ErrorEvent"])
 
     def test_a_surface_draws_what_external_data_converts_to(self):
+        self.needs_device()
         source = BlobSource()
         representation = SurfaceRepresentation(color=(1.0, 1.0, 1.0))
         representation.SetInputConnection(source.GetOutputPort())
