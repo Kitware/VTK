@@ -1,6 +1,8 @@
 #!/usr/bin/env python
 #
 # This test checks that the vtk module imports its names lazily.
+import os
+import subprocess
 import sys
 
 # Before anything else imports VTK modules: getting one class from the vtk
@@ -22,6 +24,26 @@ class TestLazyVTKNamespace(vtkTesting.vtkTest):
             self.skipTest("the vtk module was built without its name table")
         self.assertIn("vtkmodules.vtkFiltersSources", LOADED_AFTER_SPHERE)
         self.assertLess(len(LOADED_AFTER_SPHERE), len(vtkmodules.__all__))
+
+    def testEagerImport(self):
+        if not LAZY:
+            self.skipTest("the vtk module was built without its name table")
+        # Count the modules in the name table that `import vtk` leaves out.
+        # vtkpython's sys.executable may not exist; sys.orig_argv[0] does.
+        code = ("import sys, vtk\n"
+                "from vtkmodules._vtk_names import names\n"
+                "print(sum('vtkmodules.' + m not in sys.modules"
+                " for m in set(names.values())))\n")
+        def not_loaded(eager):
+            env = dict(os.environ)
+            env.pop("VTK_EAGER_IMPORT", None)
+            if eager:
+                env["VTK_EAGER_IMPORT"] = "1"
+            result = subprocess.run([sys.orig_argv[0], "-c", code], env=env,
+                                    capture_output=True, text=True, check=True)
+            return int(result.stdout.split()[-1])
+        self.assertGreater(not_loaded(False), 0)
+        self.assertEqual(not_loaded(True), 0)
 
     def testSameObjects(self):
         self.assertIs(vtkSphereSource, sphere_from_module)

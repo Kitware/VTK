@@ -139,6 +139,15 @@ configure_file(
 list(APPEND _vtk_python_files
   "${CMAKE_BINARY_DIR}/${VTK_PYTHON_SITE_PACKAGES_SUFFIX}/vtkmodules/generate_pyi.py")
 
+# Writes the table of names for `vtk.py` (see below). It is only used while
+# building, so it is not installed.
+configure_file(
+  "${CMAKE_CURRENT_SOURCE_DIR}/vtkmodules/generate_vtk_names.py"
+  "${CMAKE_BINARY_DIR}/${VTK_PYTHON_SITE_PACKAGES_SUFFIX}/vtkmodules/generate_vtk_names.py"
+  COPYONLY)
+list(APPEND _vtk_python_files
+  "${CMAKE_BINARY_DIR}/${VTK_PYTHON_SITE_PACKAGES_SUFFIX}/vtkmodules/generate_vtk_names.py")
+
 if (BUILD_SHARED_LIBS)
   install(
     FILES       "${CMAKE_BINARY_DIR}/${VTK_PYTHON_SITE_PACKAGES_SUFFIX}/vtkmodules/generate_pyi.py"
@@ -348,8 +357,9 @@ add_custom_target(vtk_python_copy ALL
     ${_vtk_python_zip})
 
 # The table of names that lets `vtk.py` import lazily. Building it imports
-# every wrapped module, so skip it when the modules cannot be imported at
-# build time. Without it, `vtk.py` imports everything up front.
+# every wrapped module, and a module that cannot be imported fails the build.
+# Skip it when the modules cannot be imported at build time at all. Without
+# it, `vtk.py` imports everything up front.
 if (BUILD_SHARED_LIBS AND
     NOT CMAKE_CROSSCOMPILING AND
     NOT "DISABLE" IN_LIST vtk_python_interpreter_args)
@@ -370,13 +380,13 @@ if (BUILD_SHARED_LIBS AND
   add_custom_command(
     OUTPUT  "${_vtk_names_file}"
     COMMAND ${_vtk_names_python} # Do not quote; may contain arguments.
-            "${CMAKE_CURRENT_SOURCE_DIR}/generate_vtk_names.py"
+            -m vtkmodules.generate_vtk_names
             -o "${_vtk_names_file}"
             ${_vtk_python_library_names}
     WORKING_DIRECTORY
             "${CMAKE_BINARY_DIR}/${VTK_PYTHON_SITE_PACKAGES_SUFFIX}"
     DEPENDS ${_vtk_names_module_targets}
-            "${CMAKE_CURRENT_SOURCE_DIR}/generate_vtk_names.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/vtkmodules/generate_vtk_names.py"
             vtk_python_copy
     COMMENT "Creating the name table for the vtk module"
     ${_vtk_python_depends_args})

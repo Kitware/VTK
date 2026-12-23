@@ -1,18 +1,17 @@
 """Write vtkmodules/_vtk_names.py, the table that lets the `vtk` module
 import each name lazily.
 
-Usage: generate_vtk_names.py -o <output> <module> [<module> ...]
+Usage: python -m vtkmodules.generate_vtk_names -o <output> <module> [...]
 
-The modules are given in the order `vtk.py` used to star-import them. When a
-name is exported by more than one module, the last one wins, as it did with
-the star imports.
+Run it from the site-packages directory of the build tree. The modules are
+given in the order `vtk.py` used to star-import them. When a name is
+exported by more than one module, the last one wins, as it did with the star
+imports. A module that cannot be imported fails the build.
 """
 
 import argparse
 import importlib
-import os
 import pprint
-import sys
 
 
 def public_names(module):
@@ -28,21 +27,9 @@ def main():
     parser.add_argument("modules", nargs="+")
     args = parser.parse_args()
 
-    # Run from the build tree's site-packages. Put it first so that the
-    # source tree's vtkmodules directory next to this script is not found.
-    sys.path[0] = os.getcwd()
-
     names = {}
-    unscanned = []
     for module_name in args.modules:
-        try:
-            module = importlib.import_module("vtkmodules." + module_name)
-        except ImportError as e:
-            # The vtk module searches these when a name is not in the table.
-            print(f"warning: cannot import vtkmodules.{module_name}: {e}",
-                  file=sys.stderr)
-            unscanned.append(module_name)
-            continue
+        module = importlib.import_module("vtkmodules." + module_name)
         for name in public_names(module):
             names[name] = module_name
 
@@ -53,8 +40,6 @@ def main():
         f.write("names = ")
         f.write(pprint.pformat(names, width=100))
         f.write("\n")
-        f.write("# Modules that could not be imported at build time.\n")
-        f.write(f"unscanned = {unscanned!r}\n")
 
 
 if __name__ == "__main__":
