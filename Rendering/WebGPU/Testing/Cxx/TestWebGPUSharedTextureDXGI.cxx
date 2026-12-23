@@ -4,7 +4,7 @@
 // Copies an off-screen render into a Direct3D 11 texture shared through an NT handle, with
 // vtkWebGPUSharedTexture, then reads the texture back with Direct3D 11, which sees it as another
 // graphics API would. The copy keeps the alpha of the image, 0 for the renderers' backgrounds,
-// unless the shared texture is made opaque. Windows only.
+// unless the shared texture is made opaque. Then renders straight into the texture. Windows only.
 
 #include "vtkNew.h"
 #include "vtkRenderWindow.h"
@@ -13,6 +13,7 @@
 #include "vtkWebGPUConfiguration.h"
 #include "vtkWebGPURenderWindow.h"
 #include "vtkWebGPUSharedTexture.h"
+#include "vtkWebGPUSharedTextureTestHelpers.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -215,6 +216,13 @@ int TestWebGPUSharedTextureDXGI(int, char*[])
       {
         result = EXIT_FAILURE;
       }
+    }
+    if (result == EXIT_SUCCESS &&
+      !TestRenderIntoSharedTexture(webgpuRenWin, top, bottom, shared,
+        [&](int row, const unsigned char* color, int alpha, const char* what)
+        { return CheckRow(device, context, texture, row, color, alpha, what); }))
+    {
+      result = EXIT_FAILURE;
     }
     // Memory imported this way has no semaphore to hand over.
     if (result == EXIT_SUCCESS && shared->TakeVkSemaphoreFD() != -1)

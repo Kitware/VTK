@@ -3,7 +3,8 @@
 
 // Copies an off-screen render into an IOSurface with vtkWebGPUSharedTexture, then reads the
 // IOSurface on the CPU, which sees it as another graphics API would. The copy keeps the alpha of
-// the image, 0 for the renderers' backgrounds, unless the shared texture is made opaque.
+// the image, 0 for the renderers' backgrounds, unless the shared texture is made opaque. Then
+// renders straight into the IOSurface.
 
 #include "vtkNew.h"
 #include "vtkRenderWindow.h"
@@ -11,6 +12,7 @@
 #include "vtkTesting.h"
 #include "vtkWebGPURenderWindow.h"
 #include "vtkWebGPUSharedTexture.h"
+#include "vtkWebGPUSharedTextureTestHelpers.h"
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOSurface/IOSurface.h>
@@ -134,6 +136,13 @@ int TestWebGPUSharedTextureIOSurface(int, char*[])
       {
         result = EXIT_FAILURE;
       }
+    }
+    if (result == EXIT_SUCCESS &&
+      !TestRenderIntoSharedTexture(webgpuRenWin, top, bottom, shared,
+        [surface](int row, const unsigned char* color, int alpha, const char* what)
+        { return CheckRow(surface, row, color, alpha, what); }))
+    {
+      result = EXIT_FAILURE;
     }
 
     // A render window of another size has nothing to copy into this memory.
