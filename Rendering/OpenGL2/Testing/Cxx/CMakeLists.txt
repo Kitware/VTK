@@ -163,6 +163,10 @@ if (NOT VTK_OPENGL_USE_GLES)
   # vtkFastLabeledDataMapper needs geometry shaders and GLES does not have them.
   vtk_add_test_cxx(vtkRenderingOpenGL2CxxTests tests
     TestLabeledDataMappers.cxx,NO_SERDES)
+  # This test selects cells with vtkOpenGLPolyDataMapper, which reads gl_PrimitiveID in the
+  # fragment shader. GLES does not have it, and VTK uses the low memory mapper there.
+  vtk_add_test_cxx(vtkRenderingOpenGL2CxxTests tests
+    TestPolyDataMapperOriginalIdArrays.cxx,NO_DATA,NO_VALID,NO_SERDES)
 endif ()
 
 if (VTK_USE_WIN32_OPENGL)

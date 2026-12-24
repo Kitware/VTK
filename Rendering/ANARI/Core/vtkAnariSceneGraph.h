@@ -153,8 +153,9 @@ public:
      * Arrays of the cell data that hold the id and the composite index to
      * report for each cell, in place of the ones above. See
      * vtkPolyDataMapper::SetCellIdArrayName() and SetCompositeIdArrayName().
+     * CellIds is any integral array with one component.
      */
-    vtkSmartPointer<vtkIdTypeArray> CellIds;
+    vtkSmartPointer<vtkDataArray> CellIds;
     vtkSmartPointer<vtkDataArray> CompositeIds;
     ///@}
   };

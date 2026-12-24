@@ -2730,7 +2730,13 @@ void vtkAnariPolyDataMapperNode::AnariRenderPoly(vtkAnariActorNode* const anariA
     vtkCellData* cellData = poly->GetCellData();
     if (const char* name = polyDataMapper->GetCellIdArrayName())
     {
-      selectionInfo.CellIds = vtkArrayDownCast<vtkIdTypeArray>(cellData->GetArray(name));
+      // Any integral array: the original ids from vtkGeometryFilterDispatcher can be an
+      // implicit array or a vtkAOSDataArrayTemplate<vtkIdType>, not only a vtkIdTypeArray.
+      vtkDataArray* cellIds = cellData->GetArray(name);
+      if (cellIds && cellIds->IsIntegral() && cellIds->GetNumberOfComponents() == 1)
+      {
+        selectionInfo.CellIds = cellIds;
+      }
     }
     const char* name = polyDataMapper->GetCompositeIdArrayName();
     vtkDataArray* compositeIds = name ? cellData->GetArray(name) : nullptr;

@@ -594,7 +594,7 @@ bool vtkAnariSceneGraph::RenderSelectionBuffer(
       case vtkHardwareSelector::CELL_ID_HIGH24:
         if (info.CellIds && cell < info.CellIds->GetNumberOfTuples())
         {
-          cell = info.CellIds->GetValue(cell);
+          cell = static_cast<vtkIdType>(info.CellIds->GetComponent(cell, 0));
         }
         maximumCell = std::max(maximumCell, cell);
         value = pass == vtkHardwareSelector::CELL_ID_LOW24 ? cell : cell >> 24;

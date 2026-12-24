@@ -3,6 +3,7 @@
 
 #include "vtkOpenGLLowMemoryPolyDataMapper.h"
 
+#include "vtkAOSDataArrayTemplate.h"
 #include "vtkArrayDispatch.h"
 #include "vtkCamera.h"
 #include "vtkCellArray.h"
@@ -3728,8 +3729,8 @@ void vtkOpenGLLowMemoryPolyDataMapper::ProcessSelectorPixelBuffers(
 
   if (currPass == vtkHardwareSelector::POINT_ID_LOW24)
   {
-    vtkIdTypeArray* pointArrayId = this->PointIdArrayName
-      ? vtkArrayDownCast<vtkIdTypeArray>(pd->GetArray(this->PointIdArrayName))
+    vtkAOSDataArrayTemplate<vtkIdType>* pointArrayId = this->PointIdArrayName
+      ? vtkArrayDownCast<vtkAOSDataArrayTemplate<vtkIdType>>(pd->GetArray(this->PointIdArrayName))
       : nullptr;
 
     // do we need to do anything to the point id data?
@@ -3760,8 +3761,8 @@ void vtkOpenGLLowMemoryPolyDataMapper::ProcessSelectorPixelBuffers(
 
   if (currPass == vtkHardwareSelector::POINT_ID_HIGH24)
   {
-    vtkIdTypeArray* pointArrayId = this->PointIdArrayName
-      ? vtkArrayDownCast<vtkIdTypeArray>(pd->GetArray(this->PointIdArrayName))
+    vtkAOSDataArrayTemplate<vtkIdType>* pointArrayId = this->PointIdArrayName
+      ? vtkArrayDownCast<vtkAOSDataArrayTemplate<vtkIdType>>(pd->GetArray(this->PointIdArrayName))
       : nullptr;
 
     // do we need to do anything to the point id data?
@@ -3816,8 +3817,8 @@ void vtkOpenGLLowMemoryPolyDataMapper::ProcessSelectorPixelBuffers(
   // process the cellid array?
   if (currPass == vtkHardwareSelector::CELL_ID_LOW24)
   {
-    vtkIdTypeArray* cellArrayId = this->CellIdArrayName
-      ? vtkArrayDownCast<vtkIdTypeArray>(cd->GetArray(this->CellIdArrayName))
+    vtkAOSDataArrayTemplate<vtkIdType>* cellArrayId = this->CellIdArrayName
+      ? vtkArrayDownCast<vtkAOSDataArrayTemplate<vtkIdType>>(cd->GetArray(this->CellIdArrayName))
       : nullptr;
     unsigned char* clowdata = sel->GetPixelBuffer(vtkHardwareSelector::CELL_ID_LOW24);
 
@@ -3850,8 +3851,8 @@ void vtkOpenGLLowMemoryPolyDataMapper::ProcessSelectorPixelBuffers(
 
   if (currPass == vtkHardwareSelector::CELL_ID_HIGH24)
   {
-    vtkIdTypeArray* cellArrayId = this->CellIdArrayName
-      ? vtkArrayDownCast<vtkIdTypeArray>(cd->GetArray(this->CellIdArrayName))
+    vtkAOSDataArrayTemplate<vtkIdType>* cellArrayId = this->CellIdArrayName
+      ? vtkArrayDownCast<vtkAOSDataArrayTemplate<vtkIdType>>(cd->GetArray(this->CellIdArrayName))
       : nullptr;
     unsigned char* chighdata = sel->GetPixelBuffer(vtkHardwareSelector::CELL_ID_HIGH24);
 
@@ -3894,8 +3895,9 @@ void vtkOpenGLLowMemoryPolyDataMapper::UpdateMaximumPointCellIds(vtkRenderer* re
   vtkIdType maxPointId = mesh->GetPoints()->GetNumberOfPoints() - 1;
   if (mesh && mesh->GetPointData())
   {
-    vtkIdTypeArray* pointArrayId = this->PointIdArrayName
-      ? vtkArrayDownCast<vtkIdTypeArray>(mesh->GetPointData()->GetArray(this->PointIdArrayName))
+    vtkAOSDataArrayTemplate<vtkIdType>* pointArrayId = this->PointIdArrayName
+      ? vtkArrayDownCast<vtkAOSDataArrayTemplate<vtkIdType>>(
+          mesh->GetPointData()->GetArray(this->PointIdArrayName))
       : nullptr;
     if (pointArrayId)
     {
@@ -3911,8 +3913,9 @@ void vtkOpenGLLowMemoryPolyDataMapper::UpdateMaximumPointCellIds(vtkRenderer* re
   vtkIdType maxCellId = mesh->GetNumberOfCells() - 1;
   if (mesh && mesh->GetCellData())
   {
-    vtkIdTypeArray* cellArrayId = this->CellIdArrayName
-      ? vtkArrayDownCast<vtkIdTypeArray>(mesh->GetCellData()->GetArray(this->CellIdArrayName))
+    vtkAOSDataArrayTemplate<vtkIdType>* cellArrayId = this->CellIdArrayName
+      ? vtkArrayDownCast<vtkAOSDataArrayTemplate<vtkIdType>>(
+          mesh->GetCellData()->GetArray(this->CellIdArrayName))
       : nullptr;
     if (cellArrayId)
     {
