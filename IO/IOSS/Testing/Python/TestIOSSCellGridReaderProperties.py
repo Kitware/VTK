@@ -1,25 +1,26 @@
 #!/usr/bin/env python
-"""A new vtkIOSSCellGridReader has vtkIOSSReader's field grouping defaults:
-reading them does not throw for want of the database properties behind them."""
+"""The field grouping properties of a new vtkIOSSCellGridReader can be read: this
+used to throw, for want of the database properties behind them."""
 
-from vtkmodules.vtkIOIOSS import vtkIOSSCellGridReader, vtkIOSSReader
+from vtkmodules.vtkIOIOSS import vtkIOSSCellGridReader
 from vtkmodules.test import Testing
 
 
 class TestIOSSCellGridReaderProperties(Testing.vtkTest):
     def testDefaults(self):
+        # The IOSS library's, not vtkIOSSReader's: the coefficients of a field
+        # (EQPS_1, EQPS_2, ...) are grouped.
         reader = vtkIOSSCellGridReader()
-        base = vtkIOSSReader()
-        for name in ("GroupNumericVectorFieldComponents", "GroupAlphabeticVectorFieldComponents",
-                     "FieldSuffixSeparator"):
-            self.assertEqual(getattr(reader, "Get" + name)(), getattr(base, "Get" + name)(), name)
+        self.assertTrue(reader.GetGroupNumericVectorFieldComponents())
+        self.assertTrue(reader.GetGroupAlphabeticVectorFieldComponents())
+        self.assertEqual(reader.GetFieldSuffixSeparator(), "_")
 
     def testSetAndGet(self):
         reader = vtkIOSSCellGridReader()
-        reader.SetGroupNumericVectorFieldComponents(True)
-        self.assertTrue(reader.GetGroupNumericVectorFieldComponents())
-        reader.SetFieldSuffixSeparator("_")
-        self.assertEqual(reader.GetFieldSuffixSeparator(), "_")
+        reader.SetGroupNumericVectorFieldComponents(False)
+        self.assertFalse(reader.GetGroupNumericVectorFieldComponents())
+        reader.SetFieldSuffixSeparator("")
+        self.assertEqual(reader.GetFieldSuffixSeparator(), "")
 
 
 if __name__ == "__main__":
