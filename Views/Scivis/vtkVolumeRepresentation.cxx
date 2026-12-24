@@ -13,24 +13,30 @@
 #include "vtkCompositePolyDataMapper.h"
 #include "vtkDataArray.h"
 #include "vtkDataObjectSummary.h"
+#include "vtkDataObjectTree.h"
 #include "vtkDataSet.h"
+#include "vtkDataSetAttributes.h"
 #include "vtkExternalDataObject.h"
 #include "vtkExtractSelection.h"
 #include "vtkGeometryFilterDispatcher.h"
+#include "vtkImageData.h"
 #include "vtkInformation.h"
 #include "vtkInformationVector.h"
 #include "vtkObjectFactory.h"
 #include "vtkPiecewiseFunction.h"
 #include "vtkPointData.h"
 #include "vtkProperty.h"
+#include "vtkRectilinearGrid.h"
 #include "vtkRenderWindow.h"
 #include "vtkRenderer.h"
 #include "vtkScalarsToColors.h"
 #include "vtkScivisView.h"
 #include "vtkSelection.h"
 #include "vtkSelectionNode.h"
+#include "vtkSignedCharArray.h"
 #include "vtkSmartVolumeMapper.h"
 #include "vtkStringFormatter.h"
+#include "vtkUnsignedCharArray.h"
 #include "vtkVolume.h"
 #include "vtkVolumeProperty.h"
 
@@ -56,6 +62,114 @@ int AssociationForCellFlag(int cellFlag)
     default:
       return vtkDataObject::FIELD_ASSOCIATION_POINTS;
   }
+}
+
+//------------------------------------------------------------------------------
+bool SelectsPoints(vtkSelection* selection)
+{
+  for (unsigned int i = 0; i < selection->GetNumberOfNodes(); ++i)
+  {
+    if (selection->GetNode(i)->GetFieldType() == vtkSelectionNode::POINT)
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
+//------------------------------------------------------------------------------
+bool IsStructured(vtkDataObject* data)
+{
+  auto structured = [](vtkDataObject* leaf)
+  { return vtkImageData::SafeDownCast(leaf) || vtkRectilinearGrid::SafeDownCast(leaf); };
+  auto* tree = vtkDataObjectTree::SafeDownCast(data);
+  if (!tree)
+  {
+    return structured(data);
+  }
+  auto it = vtk::TakeSmartPointer(tree->NewIterator());
+  for (it->InitTraversal(); !it->IsDoneWithTraversal(); it->GoToNextItem())
+  {
+    if (!structured(it->GetCurrentDataObject()))
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
+//------------------------------------------------------------------------------
+// A shallow copy of a dataset vtkExtractSelection marked with PreserveTopology,
+// its unselected cells hidden; null if none is selected.
+vtkSmartPointer<vtkDataSet> HideUnselectedCells(vtkDataSet* marked)
+{
+  auto* inside =
+    vtkSignedCharArray::SafeDownCast(marked->GetCellData()->GetArray("vtkInsidedness"));
+  if (!inside)
+  {
+    return nullptr;
+  }
+  vtkUnsignedCharArray* oldGhosts = marked->GetCellGhostArray();
+  const vtkIdType numberOfCells = inside->GetNumberOfTuples();
+  vtkNew<vtkUnsignedCharArray> ghosts;
+  ghosts->SetName(vtkDataSetAttributes::GhostArrayName());
+  ghosts->SetNumberOfTuples(numberOfCells);
+  bool any = false;
+  for (vtkIdType i = 0; i < numberOfCells; ++i)
+  {
+    unsigned char ghost = oldGhosts ? oldGhosts->GetValue(i) : 0;
+    if (inside->GetValue(i) > 0)
+    {
+      any = true;
+    }
+    else
+    {
+      ghost |= vtkDataSetAttributes::HIDDENCELL;
+    }
+    ghosts->SetValue(i, ghost);
+  }
+  if (!any)
+  {
+    return nullptr;
+  }
+  auto shown = vtk::TakeSmartPointer(marked->NewInstance());
+  shown->ShallowCopy(marked);
+  shown->GetCellData()->RemoveArray("vtkInsidedness");
+  shown->GetCellData()->AddArray(ghosts);
+  return shown;
+}
+
+//------------------------------------------------------------------------------
+// The same for a dataset or a tree of them; false if nothing is selected.
+bool HideUnselectedCells(vtkDataObject* marked, vtkSmartPointer<vtkDataObject>& shown)
+{
+  if (auto* dataSet = vtkDataSet::SafeDownCast(marked))
+  {
+    shown = HideUnselectedCells(dataSet);
+    return shown != nullptr;
+  }
+  auto* tree = vtkDataObjectTree::SafeDownCast(marked);
+  if (!tree)
+  {
+    return false;
+  }
+  auto copy = vtk::TakeSmartPointer(tree->NewInstance());
+  copy->CopyStructure(tree);
+  bool any = false;
+  auto it = vtk::TakeSmartPointer(tree->NewIterator());
+  for (it->InitTraversal(); !it->IsDoneWithTraversal(); it->GoToNextItem())
+  {
+    if (auto* leaf = vtkDataSet::SafeDownCast(it->GetCurrentDataObject()))
+    {
+      if (auto leafShown = HideUnselectedCells(leaf))
+      {
+        copy->SetDataSet(it, leafShown);
+        any = true;
+      }
+    }
+  }
+  shown = copy;
+  return any;
 }
 
 }
@@ -85,7 +199,6 @@ vtkVolumeRepresentation::vtkVolumeRepresentation()
   // The selection's highlight: the outer surface of what is selected, as the surface
   // representation draws its own (red wireframe, or points).
   this->SelectionGeometryFilter->UseOutlineOff();
-  this->SelectionGeometryFilter->SetInputConnection(this->SelectionExtractor->GetOutputPort());
   this->SelectionMapper->ScalarVisibilityOff();
   this->SelectionMapper->SetClippingPlanes(this->GetClippingPlanes());
   this->SelectionActor->SetMapper(this->SelectionMapper);
@@ -109,6 +222,13 @@ int vtkVolumeRepresentation::RequestData(vtkInformation* vtkNotUsed(request),
   vtkAlgorithmOutput* inputPort = this->GetInternalOutputPort();
   if (inputPort)
   {
+    // Without a delegate an external input leaves nothing to draw with, and the
+    // volume is not rendered: its mapper would report the missing dataset each time.
+    const bool visible = this->GetVisibility();
+    this->Drawable = this->MapperDelegate || !this->GetInputExternalData();
+    this->WantedVisibility = visible;
+    this->Volume->SetVisibility(visible && this->Drawable);
+
     if (this->MapperDelegate)
     {
       this->MapperDelegate->SetInputConnection(inputPort);
@@ -120,6 +240,7 @@ int vtkVolumeRepresentation::RequestData(vtkInformation* vtkNotUsed(request),
     if (this->GetInputExternalData())
     {
       // Only a delegate draws it; the built-in mapper takes datasets.
+      this->VolumeMapper->RemoveAllInputConnections(0);
       rendered = this->ApplyExternalColorArray();
     }
     else
@@ -145,6 +266,12 @@ int vtkVolumeRepresentation::RequestData(vtkInformation* vtkNotUsed(request),
       this->RenderedColorArray = rendered;
       this->CreateDefaultTransferFunctions();
       this->DefaultTransferFunctionsCreated = true;
+    }
+
+    // The highlight is made from the input, which may have changed.
+    if (this->CurrentSelection)
+    {
+      this->UpdateSelectionGeometry(this->CurrentSelection);
     }
   }
   return 1;
@@ -280,39 +407,70 @@ void vtkVolumeRepresentation::UpdateSelection(vtkSelection* selection, bool exte
     }
     selection = combined;
   }
-  this->HasSelectionGeometry = this->UpdateSelectionGeometry(selection);
-  this->SelectionActor->SetVisibility(this->GetVisibility() && this->HasSelectionGeometry);
+  if (selection->GetNumberOfNodes() > 0)
+  {
+    this->SelectionActor->GetProperty()->SetRepresentation(
+      SelectsPoints(selection) ? VTK_POINTS : VTK_WIREFRAME);
+  }
+  this->UpdateSelectionGeometry(selection);
   this->Superclass::UpdateSelection(selection, false);
 }
 
 //------------------------------------------------------------------------------
-bool vtkVolumeRepresentation::UpdateSelectionGeometry(vtkSelection* selection)
+void vtkVolumeRepresentation::UpdateSelectionGeometry(vtkSelection* selection)
 {
+  auto show = [this](bool any)
+  {
+    this->HasSelectionGeometry = any;
+    this->SelectionActor->SetVisibility(any && this->GetVisibility());
+  };
   if (selection->GetNumberOfNodes() == 0)
   {
-    return false;
+    show(false);
+    return;
   }
   vtkAlgorithmOutput* inputPort = this->GetInternalOutputPort();
   vtkDataObject* input =
     inputPort ? inputPort->GetProducer()->GetOutputDataObject(inputPort->GetIndex()) : nullptr;
   if (!input || !(vtkDataSet::SafeDownCast(input) || vtkCompositeDataSet::SafeDownCast(input)))
   {
-    return false;
+    show(false);
+    return;
   }
-  bool isPointSelection = false;
-  for (unsigned int i = 0; i < selection->GetNumberOfNodes(); ++i)
-  {
-    if (selection->GetNode(i)->GetFieldType() == vtkSelectionNode::POINT)
-    {
-      isPointSelection = true;
-    }
-  }
-  this->SelectionActor->GetProperty()->SetRepresentation(
-    isPointSelection ? VTK_POINTS : VTK_WIREFRAME);
+  // The selected cells of a structured input can be most of a large volume, and
+  // extracting them makes an unstructured grid many times its size.  Their outer
+  // surface needs no more than the other cells hidden.
+  const bool hideOthers = !SelectsPoints(selection) && IsStructured(input);
+  this->SelectionExtractor->SetPreserveTopology(hideOthers);
   this->SelectionExtractor->SetInputConnection(0, inputPort);
-  this->SelectionExtractor->SetInputData(1, selection);
+  if (this->SelectionExtractor->GetInputDataObject(1, 0) != selection)
+  {
+    this->SelectionExtractor->SetInputData(1, selection);
+  }
+  // Asked for once the inputs are set: it makes the output object if there is none.
+  const vtkMTimeType lastExtracted = this->SelectionExtractor->GetOutputDataObject(0)->GetMTime();
   this->SelectionExtractor->Update();
   vtkDataObject* extracted = this->SelectionExtractor->GetOutputDataObject(0);
+  if (extracted && extracted->GetMTime() == lastExtracted)
+  {
+    // Neither the input nor the selection changed.
+    return;
+  }
+  if (hideOthers)
+  {
+    vtkSmartPointer<vtkDataObject> shown;
+    if (!HideUnselectedCells(extracted, shown))
+    {
+      show(false);
+      return;
+    }
+    this->SelectionGeometryFilter->SetInputDataObject(shown);
+    this->SelectionGeometryFilter->Update();
+    this->SelectionMapper->SetInputDataObject(
+      this->SelectionGeometryFilter->GetOutputDataObject(0));
+    show(true);
+    return;
+  }
   vtkIdType count = 0;
   if (auto* ds = vtkDataSet::SafeDownCast(extracted))
   {
@@ -332,11 +490,13 @@ bool vtkVolumeRepresentation::UpdateSelectionGeometry(vtkSelection* selection)
   }
   if (count == 0)
   {
-    return false;
+    show(false);
+    return;
   }
+  this->SelectionGeometryFilter->SetInputConnection(this->SelectionExtractor->GetOutputPort());
   this->SelectionGeometryFilter->Update();
   this->SelectionMapper->SetInputDataObject(this->SelectionGeometryFilter->GetOutputDataObject(0));
-  return true;
+  show(true);
 }
 
 //------------------------------------------------------------------------------
@@ -494,7 +654,8 @@ void vtkVolumeRepresentation::SetVisibility(bool val)
   {
     return;
   }
-  this->Volume->SetVisibility(val);
+  this->WantedVisibility = val;
+  this->Volume->SetVisibility(val && this->Drawable);
   this->SelectionActor->SetVisibility(val && this->HasSelectionGeometry);
   this->Modified();
 }
@@ -502,7 +663,7 @@ void vtkVolumeRepresentation::SetVisibility(bool val)
 //------------------------------------------------------------------------------
 bool vtkVolumeRepresentation::GetVisibility()
 {
-  return this->Volume->GetVisibility() != 0;
+  return this->Drawable ? this->Volume->GetVisibility() != 0 : this->WantedVisibility;
 }
 
 //------------------------------------------------------------------------------
@@ -946,6 +1107,7 @@ void vtkVolumeRepresentation::PrintSelf(ostream& os, vtkIndent indent)
 {
   this->Superclass::PrintSelf(os, indent);
   os << indent << "VolumeMapper: " << this->VolumeMapper << "\n";
+  os << indent << "MapperDelegate: " << this->MapperDelegate.GetPointer() << "\n";
   os << indent << "Volume: " << this->Volume << "\n";
   os << indent << "VolumeProperty: " << this->VolumeProperty << "\n";
 }

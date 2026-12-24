@@ -48,20 +48,20 @@
 #include <string> // For ivars
 
 VTK_ABI_NAMESPACE_BEGIN
+class vtkAbstractVolumeMapper;
 class vtkActor;
+class vtkColorTransferFunction;
 class vtkCompositePolyDataMapper;
+class vtkDataArray;
+class vtkDataObjectSummary;
+class vtkDataSet;
+class vtkExternalDataObject;
 class vtkExtractSelection;
 class vtkGeometryFilterDispatcher;
-class vtkRenderWindow;
-class vtkSelection;
-class vtkColorTransferFunction;
-class vtkDataArray;
-class vtkDataSet;
 class vtkPiecewiseFunction;
+class vtkRenderWindow;
 class vtkScalarsToColors;
-class vtkAbstractVolumeMapper;
-class vtkDataObjectSummary;
-class vtkExternalDataObject;
+class vtkSelection;
 class vtkSmartVolumeMapper;
 class vtkVolume;
 class vtkVolumeProperty;
@@ -219,8 +219,9 @@ public:
    * A volume is not drawn into the hardware selector's id buffers, so a surface pick
    * selects nothing in it; a frustum selection does, as do selections handed to
    * Select() in the input's ids.  For the highlight's look, use
-   * GetSelectionActor()->GetProperty().  An input the extraction cannot read (a
-   * vtkExternalDataObject) keeps the selection without a highlight.
+   * GetSelectionActor()->GetProperty().  The highlight follows the input as it
+   * changes.  An input the extraction cannot read (a vtkExternalDataObject) keeps the
+   * selection without a highlight.
    */
   vtkActor* GetSelectionActor();
 
@@ -292,14 +293,22 @@ private:
   vtkNew<vtkSmartVolumeMapper> VolumeMapper;
   vtkSmartPointer<vtkAbstractVolumeMapper> MapperDelegate;
   std::string ExternalRenderedArray;
+  // Whether there is a mapper for the input; while there is none the volume is not
+  // rendered, whatever visibility was asked for.
+  bool Drawable = true;
+  bool WantedVisibility = true;
   vtkNew<vtkVolume> Volume;
   vtkNew<vtkVolumeProperty> VolumeProperty;
   bool DefaultTransferFunctionsCreated;
   bool UserSetColorTransferFunction;
   bool UserSetScalarOpacity;
 
+  /**
+   * Build the highlight of a selection from the input, if either changed since it was
+   * built, and show it if there is anything to highlight.
+   */
+  void UpdateSelectionGeometry(vtkSelection* selection);
   // The selection's highlight: extracted, its outer surface, drawn.
-  bool UpdateSelectionGeometry(vtkSelection* selection);
   bool HasSelectionGeometry = false;
   vtkNew<vtkExtractSelection> SelectionExtractor;
   vtkNew<vtkGeometryFilterDispatcher> SelectionGeometryFilter;

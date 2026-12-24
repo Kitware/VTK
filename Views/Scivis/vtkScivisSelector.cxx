@@ -152,6 +152,13 @@ void vtkScivisSelector::SelectPolygon(vtkIntArray* points, bool extend)
     vtkErrorMacro("SelectPolygon takes three or more corners, two components each.");
     return;
   }
+
+  // Select from what the view shows: before its first render nothing is shown.
+  if (this->View->GetRenderWindow()->GetNeverRendered())
+  {
+    this->View->Render();
+  }
+
   vtkRenderer* renderer = this->View->GetRenderer();
   const int* size = renderer->GetSize();
   const int limitX = size[0] > 0 ? size[0] - 1 : 0;

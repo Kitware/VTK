@@ -355,6 +355,9 @@ private:
   vtkSmartPointer<vtkMapper> MapperDelegate;
   int RepresentationValue;
 
+  // Build the highlight again if the input or the selection changed.
+  void UpdateHighlight(vtkAlgorithmOutput* inputPort);
+  bool HasHighlight = false;
   vtkNew<vtkExtractSelection> SelectionExtractor;
   vtkNew<vtkGeometryFilterDispatcher> SelectionGeometryFilter;
   vtkNew<vtkCompositePolyDataMapper> SelectionMapper;

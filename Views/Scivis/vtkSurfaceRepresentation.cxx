@@ -279,6 +279,8 @@ int vtkSurfaceRepresentation::RequestData(vtkInformation* vtkNotUsed(request),
       this->SelectionActor->VisibilityOff();
       return 0;
     }
+    // The highlight is made from the input, which may have changed.
+    this->UpdateHighlight(inputPort);
   }
   this->ApplyColorArray();
   // The color array is resolved on the built-in mapper; a delegate follows it.
@@ -676,6 +678,7 @@ vtkSelection* vtkSurfaceRepresentation::ConvertSelection(
   if (!selection || selection->GetNumberOfNodes() == 0)
   {
     this->SelectionActor->SetVisibility(false);
+    this->HasHighlight = false;
     // Return an empty selection so the base class UpdateSelection()
     // clears this representation's AnnotationLink.
     return vtkSelection::New();
@@ -870,6 +873,7 @@ vtkSelection* vtkSurfaceRepresentation::ConvertSelection(
   if (filtered->GetNumberOfNodes() == 0)
   {
     this->SelectionActor->SetVisibility(false);
+    this->HasHighlight = false;
     // Return the empty filtered selection so the base class UpdateSelection()
     // clears this representation's AnnotationLink.
     return filtered;
@@ -896,13 +900,39 @@ vtkSelection* vtkSurfaceRepresentation::ConvertSelection(
       isPointSelection ? VTK_POINTS : VTK_WIREFRAME);
   }
 
+  // The highlight keeps a selection of its own: the base class merges the one
+  // returned with the current one when it extends it.
+  vtkNew<vtkSelection> highlighted;
+  highlighted->DeepCopy(filtered);
+  this->SelectionExtractor->SetInputData(1, highlighted);
+  this->HasHighlight = true;
+  this->UpdateHighlight(inputPort);
+
+  // Return the filtered selection with mapped IDs — base class will store
+  // it in the AnnotationLink and delete it (since filtered != selection).
+  return filtered;
+}
+
+//------------------------------------------------------------------------------
+void vtkSurfaceRepresentation::UpdateHighlight(vtkAlgorithmOutput* inputPort)
+{
+  if (!this->HasHighlight)
+  {
+    return;
+  }
   this->SelectionExtractor->SetInputConnection(0, inputPort);
-  this->SelectionExtractor->SetInputData(1, filtered);
+  // Asked for once the inputs are set: it makes the output object if there is none.
+  const vtkMTimeType lastExtracted = this->SelectionExtractor->GetOutputDataObject(0)->GetMTime();
   this->SelectionExtractor->Update();
+  vtkDataObject* extOutput = this->SelectionExtractor->GetOutputDataObject(0);
+  if (extOutput && extOutput->GetMTime() == lastExtracted)
+  {
+    // Neither the input nor the selection changed.
+    return;
+  }
 
   // Check if extraction produced any geometry.  For composite outputs,
   // the extraction result is also composite — check total cell count.
-  vtkDataObject* extOutput = this->SelectionExtractor->GetOutputDataObject(0);
   vtkDataSet* extractedDS = vtkDataSet::SafeDownCast(extOutput);
   vtkCompositeDataSet* extractedComposite = vtkCompositeDataSet::SafeDownCast(extOutput);
   vtkIdType totalCells = 0;
@@ -932,7 +962,7 @@ vtkSelection* vtkSurfaceRepresentation::ConvertSelection(
   if (totalCells == 0 && totalPoints == 0)
   {
     this->SelectionActor->SetVisibility(false);
-    return filtered;
+    return;
   }
 
   this->SelectionGeometryFilter->SetInputConnection(this->SelectionExtractor->GetOutputPort());
@@ -940,10 +970,6 @@ vtkSelection* vtkSurfaceRepresentation::ConvertSelection(
 
   this->SelectionMapper->SetInputDataObject(this->SelectionGeometryFilter->GetOutputDataObject(0));
   this->SelectionActor->SetVisibility(true);
-
-  // Return the filtered selection with mapped IDs — base class will store
-  // it in the AnnotationLink and delete it (since filtered != selection).
-  return filtered;
 }
 
 //------------------------------------------------------------------------------
