@@ -42,6 +42,7 @@
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkActor2D;
+class vtkDataSet;
 class vtkLabeledDataMapper;
 class vtkTextProperty;
 
@@ -73,8 +74,8 @@ public:
 
   ///@{
   /**
-   * The printf format of numeric labels, such as "%.2f".  Empty, the default, uses
-   * the mapper's own (%g for floating point, %d for integers).
+   * The printf format of numeric labels, such as "%.2f".  Empty, the default, is
+   * %g for floating point and %d for integers, characters included.
    */
   void SetLabelFormat(const char* format);
   const char* GetLabelFormat();
@@ -123,6 +124,7 @@ private:
   void operator=(const vtkPointLabelRepresentation&) = delete;
 
   void ApplyLabelMode();
+  void ApplyLabelFormat(vtkDataSet* input);
 
   std::string LabelArrayName;
   std::string LabelFormat;

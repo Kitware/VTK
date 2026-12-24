@@ -4,11 +4,13 @@
 #include "vtkPointLabelRepresentation.h"
 
 #include "vtkActor2D.h"
+#include "vtkDataArray.h"
 #include "vtkDataSet.h"
 #include "vtkInformation.h"
 #include "vtkInformationVector.h"
 #include "vtkLabeledDataMapper.h"
 #include "vtkObjectFactory.h"
+#include "vtkPointData.h"
 #include "vtkRenderer.h"
 #include "vtkScivisView.h"
 #include "vtkSmartPointer.h"
@@ -55,6 +57,7 @@ int vtkPointLabelRepresentation::RequestData(
     vtkSmartPointer<vtkDataSet> shown = vtkSmartPointer<vtkDataSet>::Take(input->NewInstance());
     shown->ShallowCopy(input);
     this->Mapper->SetInputData(shown);
+    this->ApplyLabelFormat(shown);
   }
   else
   {
@@ -76,7 +79,29 @@ void vtkPointLabelRepresentation::ApplyLabelMode()
     this->Mapper->SetLabelModeToLabelFieldData();
     this->Mapper->SetFieldDataName(this->LabelArrayName.c_str());
   }
-  this->Mapper->SetLabelFormat(this->LabelFormat.empty() ? nullptr : this->LabelFormat.c_str());
+}
+
+//------------------------------------------------------------------------------
+void vtkPointLabelRepresentation::ApplyLabelFormat(vtkDataSet* input)
+{
+  std::string format = this->LabelFormat;
+  if (format.empty() && !this->LabelArrayName.empty())
+  {
+    // The mapper's own defaults are %f, and a character for a char array.
+    if (vtkDataArray* array = input->GetPointData()->GetArray(this->LabelArrayName.c_str()))
+    {
+      const int type = array->GetDataType();
+      if (type == VTK_FLOAT || type == VTK_DOUBLE)
+      {
+        format = "%g";
+      }
+      else if (type == VTK_CHAR || type == VTK_SIGNED_CHAR || type == VTK_UNSIGNED_CHAR)
+      {
+        format = "%d";
+      }
+    }
+  }
+  this->Mapper->SetLabelFormat(format.empty() ? nullptr : format.c_str());
 }
 
 //------------------------------------------------------------------------------

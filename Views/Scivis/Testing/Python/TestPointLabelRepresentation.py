@@ -5,7 +5,8 @@ viewer: a string array's strings, a numeric array through a format, or the ids."
 
 import unittest
 
-from vtkmodules.vtkCommonCore import vtkDoubleArray, vtkPoints, vtkStringArray
+from vtkmodules.vtkCommonCore import (vtkDoubleArray, vtkPoints, vtkStringArray,
+                                      vtkUnsignedCharArray)
 from vtkmodules.vtkCommonDataModel import vtkPolyData
 from vtkmodules.util.views_scivis import PointLabelRepresentation, ScivisView
 
@@ -27,6 +28,11 @@ def points_with_arrays():
     values.SetName("value")
     for v in (0.5, 1.25, 2.0):
         values.InsertNextValue(v)
+    codes = vtkUnsignedCharArray()
+    codes.SetName("code")
+    for c in (65, 66, 200):
+        codes.InsertNextValue(c)
+    data.GetPointData().AddArray(codes)
     data.GetPointData().AddArray(names)
     data.GetPointData().AddArray(values)
     return data
@@ -67,6 +73,14 @@ class TestPointLabelRepresentation(unittest.TestCase):
         self.labels.label_array_name = "value"
         self.labels.label_format = "%.1f"
         self.assertEqual(self.texts(), ["0.5", "1.2", "2.0"])
+
+    def test_numbers_without_a_format(self):
+        self.labels.label_array_name = "value"
+        self.assertEqual(self.texts(), ["0.5", "1.25", "2"])
+        self.labels.label_array_name = "code"           # numbers, not characters
+        self.assertEqual(self.texts(), ["65", "66", "200"])
+        self.labels.label_array_name = "name"
+        self.assertEqual(self.texts(), ["one", "two", "three"])
 
     def test_how_it_looks_and_hiding(self):
         self.assertEqual(self.labels.font_size, 20)
