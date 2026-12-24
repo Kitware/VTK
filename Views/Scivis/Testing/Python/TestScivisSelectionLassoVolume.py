@@ -27,6 +27,9 @@ try:
 except ImportError:
     vtkPythonDataObject = None
 
+# Small: a frame of a volume takes seconds to draw in software.
+VOLUME_WINDOW = (30, 30)
+
 
 def polygon(corners):
     points = vtkIntArray()
@@ -113,7 +116,7 @@ class TestVolumeHighlight(unittest.TestCase):
         self.rep.SetInputConnection(self.wavelet.GetOutputPort())
         self.view = vtkScivisView()
         self.view.GetRenderWindow().SetOffScreenRendering(True)
-        self.view.SetWindowSize(300, 300)
+        self.view.SetWindowSize(*VOLUME_WINDOW)
         self.view.AddRepresentation(self.rep)
         self.view.ResetCamera()
         self.view.Render()
@@ -121,7 +124,7 @@ class TestVolumeHighlight(unittest.TestCase):
     def test_a_frustum_is_highlighted(self):
         selector = self.view.GetSelector()
         selector.SetModeToFrustum()
-        selector.SelectRegion(100, 100, 200, 200)
+        selector.SelectRegion(10, 10, 20, 20)
         sel = self.rep.GetCurrentSelection()
         self.assertEqual(sel.GetNode(0).GetContentType(), vtkSelectionNode.FRUSTUM)
         self.assertTrue(self.rep.GetSelectionActor().GetVisibility())
@@ -131,7 +134,7 @@ class TestVolumeHighlight(unittest.TestCase):
     def test_highlight_follows_selection_and_visibility(self):
         selector = self.view.GetSelector()
         selector.SetModeToFrustum()
-        selector.SelectRegion(100, 100, 200, 200)
+        selector.SelectRegion(10, 10, 20, 20)
         actor = self.rep.GetSelectionActor()
         self.rep.Select(self.view, vtkSelection(), True)
         self.assertEqual(self.rep.GetCurrentSelection().GetNumberOfNodes(), 1)
@@ -139,7 +142,7 @@ class TestVolumeHighlight(unittest.TestCase):
 
         self.rep.SetVisibility(False)
         self.assertFalse(actor.GetVisibility())
-        selector.SelectRegion(120, 120, 180, 180, True)
+        selector.SelectRegion(12, 12, 18, 18, True)
         self.assertEqual(self.rep.GetCurrentSelection().GetNumberOfNodes(), 2)
         self.assertFalse(actor.GetVisibility())
         self.rep.SetVisibility(True)
@@ -216,7 +219,7 @@ class TestVolumeHighlight(unittest.TestCase):
         self.assertFalse(self.rep.GetSelectionActor().GetVisibility())
 
     def test_a_surface_pick_selects_nothing_in_a_volume(self):
-        self.view.GetSelector().SelectRegion(100, 100, 200, 200)
+        self.view.GetSelector().SelectRegion(10, 10, 20, 20)
         sel = self.rep.GetCurrentSelection()
         self.assertTrue(sel is None or sel.GetNumberOfNodes() == 0)
         self.assertFalse(self.rep.GetSelectionActor().GetVisibility())
@@ -252,13 +255,13 @@ class TestHighlightFollowsTheInput(unittest.TestCase):
         rep.SetInputConnection(wavelet.GetOutputPort())
         view = vtkScivisView()
         view.GetRenderWindow().SetOffScreenRendering(True)
-        view.SetWindowSize(300, 300)
+        view.SetWindowSize(*VOLUME_WINDOW)
         view.AddRepresentation(rep)
         view.ResetCamera()
         view.Render()
         selector = view.GetSelector()
         selector.SetModeToFrustum()
-        selector.SelectRegion(100, 100, 200, 200)
+        selector.SelectRegion(10, 10, 20, 20)
         actor = rep.GetSelectionActor()
         self.assertEqual(actor.GetBounds()[4:], (-10.0, 10.0))
 
@@ -298,6 +301,7 @@ class TestExternalInputWithoutADelegate(unittest.TestCase):
         rep.SetInputConnection(wavelet.GetOutputPort())
         view = vtkScivisView()
         view.GetRenderWindow().SetOffScreenRendering(True)
+        view.SetWindowSize(*VOLUME_WINDOW)
         view.AddRepresentation(rep)
         view.Render()
         self.assertTrue(rep.GetVolume().GetVisibility())
