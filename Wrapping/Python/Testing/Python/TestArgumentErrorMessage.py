@@ -9,18 +9,13 @@ from vtkmodules.test import Testing
 class TestArgumentErrorMessage(Testing.vtkTest):
     def testReasonIsKept(self):
         sphere = vtkSphereSource()
-        with self.assertRaises(TypeError) as raised:
+        with self.assertRaisesRegex(TypeError, "SetThetaResolution argument 1: integer argument expected, got float"):
             sphere.SetThetaResolution(20.0)
-        message = str(raised.exception)
-        self.assertIn("SetThetaResolution argument 1: ", message)
-        self.assertIn("float", message)  # "integer argument expected, got float"
 
     def testThroughAProperty(self):
         sphere = vtkSphereSource()
-        with self.assertRaises(TypeError) as raised:
+        with self.assertRaisesRegex(TypeError, r"argument 1: .*\bstr\b"):
             sphere.radius = "big"
-        message = str(raised.exception)
-        self.assertTrue(message.split(": ", 1)[-1].strip(), f"no reason in {message!r}")
 
 
 if __name__ == "__main__":

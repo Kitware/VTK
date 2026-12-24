@@ -1539,24 +1539,12 @@ bool vtkPythonArgs::RefineArgTypeError(Py_ssize_t i)
 
     PyErr_Fetch(&exc, &val, &frame);
 
-    // The value is the message as set by PyErr_SetString(), or (Python 3.12 and
-    // later, and for errors raised from Python) the exception itself, whose
-    // str() is the message.
-    PyObject* message = nullptr;
-    if (val && PyUnicode_Check(val))
-    {
-      Py_INCREF(val);
-      message = val;
-    }
-    else if (val)
-    {
-      message = PyObject_Str(val);
-      if (!message)
-      {
-        PyErr_Clear();
-      }
-    }
     const char* cp = "";
+    PyObject* message = val ? PyObject_Str(val) : nullptr;
+    if (!message)
+    {
+      PyErr_Clear();
+    }
     newval = PyUnicode_FromFormat(
       "%s argument %" PY_FORMAT_SIZE_T "d: %V", this->MethodName, i + 1, message, cp);
 

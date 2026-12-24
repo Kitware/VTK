@@ -70,16 +70,17 @@ class TestEnum(Testing.vtkTest):
         """
         # vtkMeshQuality has SetTriangleQualityMeasure(QualityMeasureTypes)
         # and SetTriangleQualityMeasure(int)
-        if verdict is not None:
-            quality = verdict.vtkMeshQuality()
-            measure = verdict.vtkMeshQuality.QualityMeasureTypes.ASPECT_RATIO
-            quality.SetTriangleQualityMeasure(measure)
-            self.assertEqual(quality.GetTriangleQualityMeasure(), measure)
-            # what the getter returns can be set back
-            quality.triangle_quality_measure = quality.triangle_quality_measure
-            # a plain integer takes the int overload
-            quality.SetTriangleQualityMeasure(int(measure))
-            self.assertEqual(quality.GetTriangleQualityMeasure(), measure)
+        if verdict is None:
+            self.skipTest("vtkFiltersVerdict not available")
+        quality = verdict.vtkMeshQuality()
+        measure = verdict.vtkMeshQuality.QualityMeasureTypes.ASPECT_RATIO
+        quality.SetTriangleQualityMeasure(measure)
+        self.assertEqual(quality.GetTriangleQualityMeasure(), measure)
+        # what the getter returns can be set back
+        quality.triangle_quality_measure = quality.triangle_quality_measure
+        # a plain integer takes the int overload
+        quality.SetTriangleQualityMeasure(int(measure))
+        self.assertEqual(quality.GetTriangleQualityMeasure(), measure)
 
 if __name__ == "__main__":
     Testing.main([(TestEnum, 'test')])
