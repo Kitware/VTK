@@ -540,6 +540,11 @@ bool vtkTextureObject::IsBound()
         target = GL_TEXTURE_BINDING_CUBE_MAP;
         break;
 #endif
+#if defined(GL_TEXTURE_RECTANGLE) && defined(GL_TEXTURE_BINDING_RECTANGLE)
+      case GL_TEXTURE_RECTANGLE:
+        target = GL_TEXTURE_BINDING_RECTANGLE;
+        break;
+#endif
       default:
         assert("check: impossible case" && 0);
         break;
