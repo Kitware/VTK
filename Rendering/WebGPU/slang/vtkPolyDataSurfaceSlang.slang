@@ -320,9 +320,21 @@ float2 transformTextureCoordinates(float2 uv)
     return transformed.xy / transformed.w;
 }
 
+// Normalize a vector whose squared length may not fit in a float, such as an edge of a triangle
+// with coordinates of 1e20. Dividing by its largest component first keeps the length near 1.
+float3 normalizeScaled(float3 v)
+{
+    float largest = max(abs(v.x), max(abs(v.y), abs(v.z)));
+    if (largest == 0.f)
+    {
+        return v;
+    }
+    return normalize(v / largest);
+}
+
 float3 computeFaceNormal(float3 pA, float3 pB, float3 pC)
 {
-    return normalize(cross(normalize(pB - pA), normalize(pC - pA)));
+    return normalizeScaled(cross(normalizeScaled(pB - pA), normalizeScaled(pC - pA)));
 }
 
 VertexSample fetchPoint(uint point_id, uint cell_id, uint primitive_id,
