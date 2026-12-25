@@ -3,7 +3,8 @@
 vtk_add_test_cxx(vtkDomainsChemistryWebGPUCxxTests tests
   --vtk-factory-prefer RenderingBackend=WebGPU
   TestWebGPUMoleculeMapper.cxx,NO_DATA,NO_VALID
-  TestWebGPUMoleculeMapperSelection.cxx,NO_DATA,NO_VALID)
+  TestWebGPUMoleculeMapperSelection.cxx,NO_DATA,NO_VALID
+  TestWebGPUMoleculeMapperUpdates.cxx,NO_DATA,NO_VALID)
 
 vtk_test_cxx_executable(vtkDomainsChemistryWebGPUCxxTests tests
   RENDERING_FACTORY
@@ -14,4 +15,5 @@ vtk_test_cxx_executable(vtkDomainsChemistryWebGPUCxxTests tests
 set_property(TEST
   VTK::DomainsChemistryWebGPUCxx-TestWebGPUMoleculeMapper
   VTK::DomainsChemistryWebGPUCxx-TestWebGPUMoleculeMapperSelection
+  VTK::DomainsChemistryWebGPUCxx-TestWebGPUMoleculeMapperUpdates
   APPEND PROPERTY FAIL_REGULAR_EXPRESSION "Validation error")
