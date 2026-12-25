@@ -18,6 +18,7 @@
 VTK_ABI_NAMESPACE_BEGIN
 class vtkOpenGLSphereMapper;
 class vtkOpenGLStickMapper;
+class vtkOverrideAttribute;
 
 class VTKDOMAINSCHEMISTRYOPENGL2_EXPORT vtkOpenGLMoleculeMapper : public vtkMoleculeMapper
 {
@@ -25,6 +26,8 @@ public:
   static vtkOpenGLMoleculeMapper* New();
   vtkTypeMacro(vtkOpenGLMoleculeMapper, vtkMoleculeMapper);
   void PrintSelf(ostream& os, vtkIndent indent) override;
+
+  static vtkOverrideAttribute* CreateOverrideAttributes();
 
   ///@{
   /**
@@ -70,6 +73,9 @@ private:
   vtkOpenGLMoleculeMapper(const vtkOpenGLMoleculeMapper&) = delete;
   void operator=(const vtkOpenGLMoleculeMapper&) = delete;
 };
+
+#define vtkOpenGLMoleculeMapper_OVERRIDE_ATTRIBUTES                                                \
+  vtkOpenGLMoleculeMapper::CreateOverrideAttributes()
 
 VTK_ABI_NAMESPACE_END
 #endif
