@@ -3,6 +3,7 @@
 vtk_add_test_cxx(vtkDomainsChemistryWebGPUCxxTests tests
   --vtk-factory-prefer RenderingBackend=WebGPU
   TestWebGPUMoleculeMapper.cxx,NO_DATA,NO_VALID
+  TestWebGPUMoleculeMapperGlyphs.cxx,NO_DATA,NO_VALID
   TestWebGPUMoleculeMapperHooks.cxx,NO_DATA,NO_VALID
   TestWebGPUMoleculeMapperSelection.cxx,NO_DATA,NO_VALID
   TestWebGPUMoleculeMapperUpdates.cxx,NO_DATA,NO_VALID)
@@ -15,6 +16,7 @@ vtk_test_cxx_executable(vtkDomainsChemistryWebGPUCxxTests tests
 # with glyphs instead, so the pictures alone would not show it.
 set_property(TEST
   VTK::DomainsChemistryWebGPUCxx-TestWebGPUMoleculeMapper
+  VTK::DomainsChemistryWebGPUCxx-TestWebGPUMoleculeMapperGlyphs
   VTK::DomainsChemistryWebGPUCxx-TestWebGPUMoleculeMapperHooks
   VTK::DomainsChemistryWebGPUCxx-TestWebGPUMoleculeMapperSelection
   VTK::DomainsChemistryWebGPUCxx-TestWebGPUMoleculeMapperUpdates
