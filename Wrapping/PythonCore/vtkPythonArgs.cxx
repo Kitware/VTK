@@ -1540,14 +1540,15 @@ bool vtkPythonArgs::RefineArgTypeError(Py_ssize_t i)
     PyErr_Fetch(&exc, &val, &frame);
 
     const char* cp = "";
-    if (val && !PyUnicode_Check(val))
+    PyObject* message = val ? PyObject_Str(val) : nullptr;
+    if (!message)
     {
-      Py_DECREF(val);
-      val = nullptr;
+      PyErr_Clear();
     }
     newval = PyUnicode_FromFormat(
-      "%s argument %" PY_FORMAT_SIZE_T "d: %V", this->MethodName, i + 1, val, cp);
+      "%s argument %" PY_FORMAT_SIZE_T "d: %V", this->MethodName, i + 1, message, cp);
 
+    Py_XDECREF(message);
     Py_XDECREF(val);
     PyErr_Restore(exc, newval, frame);
   }

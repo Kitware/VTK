@@ -330,6 +330,12 @@ int vtkPythonOverload::CheckArg(PyObject* arg, const char* format, const char* n
           tmpi = VTK_LONG_MAX;
         }
 
+        if (!PyLong_CheckExact(arg) && penalty < VTK_PYTHON_GOOD_MATCH)
+        {
+          // a subclass of int, e.g. a member of a wrapped enum: an overload
+          // that takes its enum type is the better match
+          penalty = VTK_PYTHON_GOOD_MATCH;
+        }
         penalty = vtkPythonIntPenalty(tmpi, penalty, *format);
       }
       else // not PyLong
