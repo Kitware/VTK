@@ -17,6 +17,7 @@ set(python_tests
   TestDeprecated.py
   TestDataModel.py
   TestErrorObserver.py
+  TestLazyVTKNamespace.py
   TestPickleSupport.py
   TestProperty.py
   TestUpdateAndCall.py

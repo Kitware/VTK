@@ -77,17 +77,50 @@ endif ()
 
 set(_vtkmodules_all)
 set(_vtk_python_imports)
-set(_vtk_python_external_imports)
+set(_vtk_python_library_names)
 foreach (_vtk_python_module IN LISTS vtk_python_wrapped_modules)
   get_property(_vtk_python_library_name
     TARGET    "${_vtk_python_module}"
     PROPERTY  "INTERFACE_vtk_module_library_name")
+  list(APPEND _vtk_python_library_names
+    "${_vtk_python_library_name}")
   string(APPEND _vtkmodules_all
     "    \'${_vtk_python_library_name}\',\n")
   string(APPEND _vtk_python_imports
     "from .${_vtk_python_library_name} import *\n")
-  string(APPEND _vtk_python_external_imports
-    "from vtkmodules.${_vtk_python_library_name} import *\n")
+endforeach ()
+
+# For vtk.py: the wrapped modules that implement each wrapped module.
+set(_vtk_python_implementations)
+foreach (_vtk_python_module IN LISTS vtk_python_wrapped_modules)
+  get_property(_vtk_python_implementer_name
+    TARGET    "${_vtk_python_module}"
+    PROPERTY  "INTERFACE_vtk_module_library_name")
+  get_property(_vtk_python_module_implements
+    TARGET    "${_vtk_python_module}"
+    PROPERTY  "INTERFACE_vtk_module_implements")
+  foreach (_vtk_python_implemented IN LISTS _vtk_python_module_implements)
+    if (NOT _vtk_python_implemented IN_LIST vtk_python_wrapped_modules)
+      continue ()
+    endif ()
+    get_property(_vtk_python_implemented_name
+      TARGET    "${_vtk_python_implemented}"
+      PROPERTY  "INTERFACE_vtk_module_library_name")
+    if (_vtk_python_implemented_name STREQUAL _vtk_python_implementer_name)
+      continue ()
+    endif ()
+    list(APPEND "_vtk_python_implementations_${_vtk_python_implemented_name}"
+      "${_vtk_python_implementer_name}")
+  endforeach ()
+endforeach ()
+foreach (_vtk_python_library_name IN LISTS _vtk_python_library_names)
+  if (NOT DEFINED "_vtk_python_implementations_${_vtk_python_library_name}")
+    continue ()
+  endif ()
+  list(JOIN "_vtk_python_implementations_${_vtk_python_library_name}" "', '"
+    _vtk_python_implementers)
+  string(APPEND _vtk_python_implementations
+    "    '${_vtk_python_library_name}': ['${_vtk_python_implementers}'],\n")
 endforeach ()
 
 set(_vtk_python_files)
@@ -105,6 +138,15 @@ configure_file(
   COPYONLY)
 list(APPEND _vtk_python_files
   "${CMAKE_BINARY_DIR}/${VTK_PYTHON_SITE_PACKAGES_SUFFIX}/vtkmodules/generate_pyi.py")
+
+# Writes the table of names for `vtk.py` (see below). It is only used while
+# building, so it is not installed.
+configure_file(
+  "${CMAKE_CURRENT_SOURCE_DIR}/vtkmodules/generate_vtk_names.py"
+  "${CMAKE_BINARY_DIR}/${VTK_PYTHON_SITE_PACKAGES_SUFFIX}/vtkmodules/generate_vtk_names.py"
+  COPYONLY)
+list(APPEND _vtk_python_files
+  "${CMAKE_BINARY_DIR}/${VTK_PYTHON_SITE_PACKAGES_SUFFIX}/vtkmodules/generate_vtk_names.py")
 
 if (BUILD_SHARED_LIBS)
   install(
@@ -313,6 +355,48 @@ add_custom_target(vtk_python_copy ALL
   DEPENDS
     ${python_copied_modules}
     ${_vtk_python_zip})
+
+# The table of names that lets `vtk.py` import lazily. Building it imports
+# every wrapped module, and a module that cannot be imported fails the build.
+# Skip it when the modules cannot be imported at build time at all. Without
+# it, `vtk.py` imports everything up front.
+if (BUILD_SHARED_LIBS AND
+    NOT CMAKE_CROSSCOMPILING AND
+    NOT "DISABLE" IN_LIST vtk_python_interpreter_args)
+  set(_vtk_names_module_targets)
+  if (TARGET VTK::vtkpython)
+    set(_vtk_names_python "$<TARGET_FILE:VTK::vtkpython>")
+    list(APPEND _vtk_names_module_targets VTK::vtkpython)
+  else ()
+    set(_vtk_names_python "${Python3_EXECUTABLE}")
+  endif ()
+  foreach (_vtk_python_library_name IN LISTS _vtk_python_library_names)
+    if (TARGET "Py${_vtk_python_library_name}Python")
+      list(APPEND _vtk_names_module_targets "Py${_vtk_python_library_name}Python")
+    endif ()
+  endforeach ()
+  set(_vtk_names_file
+    "${CMAKE_BINARY_DIR}/${VTK_PYTHON_SITE_PACKAGES_SUFFIX}/vtkmodules/_vtk_names.py")
+  add_custom_command(
+    OUTPUT  "${_vtk_names_file}"
+    COMMAND ${_vtk_names_python} # Do not quote; may contain arguments.
+            -m vtkmodules.generate_vtk_names
+            -o "${_vtk_names_file}"
+            ${_vtk_python_library_names}
+    WORKING_DIRECTORY
+            "${CMAKE_BINARY_DIR}/${VTK_PYTHON_SITE_PACKAGES_SUFFIX}"
+    DEPENDS ${_vtk_names_module_targets}
+            "${CMAKE_CURRENT_SOURCE_DIR}/vtkmodules/generate_vtk_names.py"
+            vtk_python_copy
+    COMMENT "Creating the name table for the vtk module"
+    ${_vtk_python_depends_args})
+  add_custom_target(vtk_python_names ALL
+    DEPENDS "${_vtk_names_file}")
+  install(
+    FILES       "${_vtk_names_file}"
+    DESTINATION "${VTK_PYTHON_SITE_PACKAGES_SUFFIX}/vtkmodules"
+    COMPONENT   "python")
+endif ()
 
 if (VTK_BUILD_TESTING)
   add_subdirectory(Testing)

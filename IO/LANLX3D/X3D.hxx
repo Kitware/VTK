@@ -45,9 +45,11 @@ std::ostream& operator<<(std::ostream& os, const std::vector<T>& vec)
   }
   return os;
 }
+VTK_ABI_NAMESPACE_END
 
 namespace X3D
 {
+VTK_ABI_NAMESPACE_BEGIN
 // Supported X3D versions
 enum class Version
 {
@@ -124,6 +126,6 @@ inline std::string error_message(int expect, int found, const std::string& where
   return error_message(vtk::to_string(expect), vtk::to_string(found), where);
 }
 
-}
 VTK_ABI_NAMESPACE_END
+}
 #endif
