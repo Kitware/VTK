@@ -98,14 +98,32 @@ public:
   bool remove(vtkObjectBase* key);
 };
 
-// Guards ObjectMap and GhostMap, since free-threaded Python has no GIL to do it.
+// Guards ObjectMap and GhostMap in free-threaded Python.  In other builds this
+// does nothing, because the GIL is always held when the maps are used.
 // Never run Python code, release a VTK reference, or remove an observer while
 // holding it: all of these can re-enter the functions that take it.
-static std::mutex& vtkPythonObjectMapMutex()
+#ifdef Py_GIL_DISABLED
+class vtkPythonObjectMapLock
 {
-  static std::mutex mutex;
-  return mutex;
-}
+public:
+  vtkPythonObjectMapLock()
+    : Lock(Mutex())
+  {
+  }
+
+private:
+  static std::mutex& Mutex()
+  {
+    static std::mutex mutex;
+    return mutex;
+  }
+  std::scoped_lock<std::mutex> Lock;
+};
+#else
+class vtkPythonObjectMapLock
+{
+};
+#endif
 
 // Call Delete instead of relying on vtkSmartPointer, so that crashes
 // caused by deletion are easier to follow in the debug stack trace
@@ -367,7 +385,7 @@ void vtkPythonUtil::GhostDeleteCallback(vtkObject*, unsigned long, void* clientD
   vtkPythonScopeGilEnsurer gilEnsurer(true);
   PyVTKObjectGhost ghost;
   {
-    std::scoped_lock<std::mutex> lock(vtkPythonObjectMapMutex());
+    [[maybe_unused]] vtkPythonObjectMapLock lock;
     vtkPythonMap->GhostMap->take(ptr, ghost);
   }
   // DECREF after unlocking: the cascade can re-enter VTK Python
@@ -390,7 +408,7 @@ void vtkPythonUtil::GhostObserverDeleteCallback(void* clientData)
   }
   vtkObjectBase* ptr = static_cast<vtkObjectBase*>(clientData);
   vtkPythonScopeGilEnsurer gilEnsurer(true);
-  std::scoped_lock<std::mutex> lock(vtkPythonObjectMapMutex());
+  [[maybe_unused]] vtkPythonObjectMapLock lock;
   vtkPythonGhostMap::iterator i = vtkPythonMap->GhostMap->find(ptr);
   if (i != vtkPythonMap->GhostMap->end() && i->second.observer_tag != 0)
   {
@@ -412,7 +430,7 @@ void vtkPythonUtil::AddObjectToMap(PyObject* obj, vtkObjectBase* ptr)
   PyUnstable_EnableTryIncRef(obj);
 #endif
   {
-    std::scoped_lock<std::mutex> lock(vtkPythonObjectMapMutex());
+    [[maybe_unused]] vtkPythonObjectMapLock lock;
     vtkPythonMap->ObjectMap->add(ptr, obj);
   }
 
@@ -442,7 +460,7 @@ void vtkPythonUtil::RemoveObjectFromMap(PyObject* obj)
   vtkWeakPointerBase wptr;
   bool erased = false;
   {
-    std::scoped_lock<std::mutex> lock(vtkPythonObjectMapMutex());
+    [[maybe_unused]] vtkPythonObjectMapLock lock;
     if (!vtkPythonMap->ObjectMap->count(pobj->vtk_ptr))
     {
       return;
@@ -469,7 +487,7 @@ void vtkPythonUtil::RemoveObjectFromMap(PyObject* obj)
   std::vector<PyObject*> delList;
 
   {
-    std::scoped_lock<std::mutex> lock(vtkPythonObjectMapMutex());
+    [[maybe_unused]] vtkPythonObjectMapLock lock;
     vtkPythonGhostMap* ghosts = vtkPythonMap->GhostMap;
 
     // Another thread may have wrapped the object again, or destroyed it
@@ -549,7 +567,7 @@ PyObject* vtkPythonUtil::FindObject(vtkObjectBase* ptr)
 
   PyVTKObjectGhost ghost;
   {
-    std::scoped_lock<std::mutex> lock(vtkPythonObjectMapMutex());
+    [[maybe_unused]] vtkPythonObjectMapLock lock;
     vtkPythonObjectMap::iterator i = vtkPythonMap->ObjectMap->find(ptr);
     if (i != vtkPythonMap->ObjectMap->end())
     {
