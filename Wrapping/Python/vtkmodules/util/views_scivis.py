@@ -567,6 +567,25 @@ class ScivisView(_Delegating, vtkScivisView):
     def size(self, value):
         self.SetWindowSize(*value)
 
+    @property
+    def view_direction(self):
+        """The way the camera looks and the way that is up, as ``(look, up)``.
+
+        Setting it frames the scene, as ``SetViewDirection()`` does::
+
+            view.view_direction = ((-1, 1, -0.5), (0, 0, 1))
+
+        Reading it gives the camera's current directions, however it was moved;
+        *look* has length one.  To put the camera back exactly where it was,
+        distance included, keep ``view.camera.pose`` instead.
+        """
+        camera = self.GetCamera()
+        return camera.GetDirectionOfProjection(), camera.GetViewUp()
+
+    @view_direction.setter
+    def view_direction(self, value):
+        self.SetViewDirection(*value)
+
     def __len__(self):
         return self.GetNumberOfRepresentations()
 

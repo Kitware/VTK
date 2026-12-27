@@ -26,8 +26,9 @@ view.Start()
 
 - `vtkScivisView` holds the scene: background, window, interaction mode, light
   kit, and standard view directions (`ViewPositiveX()`, `ViewIsometric()`, ...,
-  `SetViewDirection()`). Selection is `GetSelector()`, and screenshots and scene
-  export (picked by file extension) are `GetExporter()`.
+  `SetViewDirection()`, in Python the `view_direction` property). Selection is
+  `GetSelector()`, and screenshots and scene export (picked by file extension)
+  are `GetExporter()`.
 - `vtkSurfaceRepresentation` and `vtkVolumeRepresentation` draw data, with
   coloring by point, cell or field arrays, per-block visibility, color and
   opacity through `GetBlocks()`, and transfer functions generated from the data
