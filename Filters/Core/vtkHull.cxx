@@ -9,9 +9,91 @@
 #include "vtkObjectFactory.h"
 #include "vtkPlanes.h"
 #include "vtkPolyData.h"
+#include "vtkSMPThreadLocal.h"
 #include "vtkSMPTools.h"
 
+#include <algorithm>
+
 VTK_ABI_NAMESPACE_BEGIN
+
+namespace
+{
+// Lower the D value of each plane to the smallest one that any of the points
+// produces. Every point can change every plane, so each thread keeps D values
+// of its own, and Reduce() combines them.
+struct PlaneDistancesFunctor
+{
+  vtkHull* Self;
+  vtkPoints* InPts;
+  std::vector<double>& Planes;
+  vtkSMPThreadLocal<std::vector<double>> LocalDistances;
+
+  PlaneDistancesFunctor(vtkHull* self, vtkPoints* inPts, std::vector<double>& planes)
+    : Self(self)
+    , InPts(inPts)
+    , Planes(planes)
+  {
+  }
+
+  void Initialize()
+  {
+    const size_t numPlanes = this->Planes.size() / 4;
+    std::vector<double>& distances = this->LocalDistances.Local();
+    distances.resize(numPlanes);
+    for (size_t j = 0; j < numPlanes; ++j)
+    {
+      distances[j] = this->Planes[j * 4 + 3];
+    }
+  }
+
+  void operator()(vtkIdType ptId, vtkIdType endPtId)
+  {
+    const std::vector<double>& planes = this->Planes;
+    std::vector<double>& distances = this->LocalDistances.Local();
+    const size_t numPlanes = distances.size();
+    const bool isFirst = vtkSMPTools::GetSingleThread();
+    const vtkIdType checkAbortInterval =
+      std::min((endPtId - ptId) / 10 + 1, static_cast<vtkIdType>(1000));
+
+    for (; ptId < endPtId; ++ptId)
+    {
+      if (ptId % checkAbortInterval == 0)
+      {
+        if (isFirst)
+        {
+          this->Self->CheckAbort();
+        }
+        if (this->Self->GetAbortOutput())
+        {
+          break;
+        }
+      }
+
+      double coord[3];
+      this->InPts->GetPoint(ptId, coord);
+      for (size_t j = 0; j < numPlanes; ++j)
+      {
+        const double v = -(planes[j * 4 + 0] * coord[0] + planes[j * 4 + 1] * coord[1] +
+          planes[j * 4 + 2] * coord[2]);
+        // negative means further in + direction of plane
+        distances[j] = std::min(v, distances[j]);
+      }
+    }
+  }
+
+  void Reduce()
+  {
+    for (const std::vector<double>& distances : this->LocalDistances)
+    {
+      for (size_t j = 0; j < distances.size(); ++j)
+      {
+        this->Planes[j * 4 + 3] = std::min(distances[j], this->Planes[j * 4 + 3]);
+      }
+    }
+  }
+};
+} // anonymous namespace
+
 vtkStandardNewMacro(vtkHull);
 
 //------------------------------------------------------------------------------
@@ -512,36 +594,8 @@ void vtkHull::ComputePlaneDistances(vtkPointSet* input)
   // For all other vertices in the geometry, check if it produces a larger
   // D value for each of the planes. Threaded because for larger models,
   // looping over all the points for each plane can be a lot of work.
-  vtkSMPTools::For(1, numPts,
-    [&](vtkIdType ptId, vtkIdType endPtId)
-    {
-      bool isFirst = vtkSMPTools::GetSingleThread();
-      vtkIdType checkAbortInterval = std::min((endPtId - ptId) / 10 + 1, (vtkIdType)1000);
-      for (; ptId < endPtId; ++ptId)
-      {
-        if (ptId % checkAbortInterval == 0)
-        {
-          if (isFirst)
-          {
-            this->CheckAbort();
-          }
-          if (this->GetAbortOutput())
-          {
-            break;
-          }
-        }
-
-        double v, coord[3];
-        inPts->GetPoint(ptId, coord);
-        for (auto j = 0; j < numPlanes; j++)
-        {
-          v = -(planes[j * 4 + 0] * coord[0] + planes[j * 4 + 1] * coord[1] +
-            planes[j * 4 + 2] * coord[2]);
-          // negative means further in + direction of plane
-          planes[j * 4 + 3] = std::min(v, planes[j * 4 + 3]);
-        }
-      }
-    }); // end lambda
+  PlaneDistancesFunctor functor(this, inPts, planes);
+  vtkSMPTools::For(1, numPts, functor);
 }
 
 //------------------------------------------------------------------------------
