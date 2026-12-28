@@ -31,8 +31,23 @@
  * | clip()     | fragment stage, first; false discards  | Clip                               |
  * | color()    | after VTK's colors (scalars, textures) | Color, TCoord, TMap                |
  * | normal()   | after VTK's normal and tube edges      | Normal, Edges                      |
+ * | shadow()   | once per light, before it is applied   | Light                              |
  * | lit()      | after lighting and surface edges       | Light, PBR                         |
  * | output()   | last: color, depth, picking ids        | Depth, Coincident, Picking, PrimID |
+ *
+ * shadow() takes a ShadowContext: the position and the normal of the fragment
+ * and the direction to the light, in view coordinates, the index of the light,
+ * and visibility, the fraction of the light that reaches the fragment. When the
+ * renderer draws shadows (vtkRenderer::SetUseShadows()) and the light has a
+ * shadow map that covers the fragment, mapped is true, shadowCoord holds the
+ * texture coordinates and the depth of the fragment in the map, and visibility
+ * is what the map and vtkLight::ShadowAttenuation leave of the light. The hook
+ * may change visibility, which then scales the light. The light that
+ * translucent props let through is not part of visibility: it tints the light
+ * before the hook runs, so a hook that sets visibility to 1 still gets the
+ * shadows of translucent props. It needs a SlangKit
+ * library that has the hook; with an older one, a prop that receives shadows
+ * is drawn by the WGSL shaders, with a warning.
  *
  * The ids in the contexts are the ones the mapper's WGSL shaders use. With
  * vtkWebGPUGlyph3DMapper, FragmentContext::cellId is the id the glyph is

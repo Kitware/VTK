@@ -351,8 +351,10 @@ void vtkCompositePolyDataMapper::Render(vtkRenderer* renderer, vtkActor* actor)
   this->TempState.Append(actor->GetProperty()->GetMTime(), "actor mtime");
   this->TempState.Append(this->GetMTime(), "this mtime");
   this->TempState.Append(this->DelegatorMTime, "delegator mtime");
-  this->TempState.Append(
-    actor->GetTexture() ? actor->GetTexture()->GetMTime() : 0, "texture mtime");
+  vtkTexture* texture = actor->GetTexture();
+  this->TempState.Append(texture ? texture->GetMTime() : 0, "texture mtime");
+  // The blocks are opaque or not with the texture, whose image can change without it.
+  this->TempState.Append(texture ? texture->IsTranslucent() : 0, "texture translucency");
 
   if (this->RenderValuesState != this->TempState)
   {

@@ -143,6 +143,7 @@ uint getPoint2DShape(uint flags) { return ((flags >> 7u) & 0x1u) == 1u ? POINT_2
 bool getUseLineWidthForEdgeThickness(uint flags) { return ((flags >> 4u) & 0x1u) == 1u; }
 bool getRenderLinesAsTubes(uint flags) { return ((flags >> 6u) & 0x1u) == 1u; }
 bool isLightingEnabled(uint flags_2) { return (flags_2 & 0x1u) == 1u; }
+bool receivesShadows(uint flags_2) { return (flags_2 & 0x8u) != 0u; }
 bool hasBackfaceProperty(uint flags_2) { return (flags_2 & 0x2u) != 0u; }
 bool showTexturesOnBackface(uint flags_2) { return (flags_2 & 0x4u) != 0u; }
 bool getUseParallelProjection(uint flags) { return (flags & 0x1u) == 1u; }
@@ -155,6 +156,136 @@ struct ClippingPlanes
 
 [vk::binding(0, 0)] ConstantBuffer<SceneTransform> scene_transform;
 [vk::binding(1, 0)] ByteAddressBuffer              scene_lights;
+#ifdef VTK_SHADOWS
+// See wgsl/SceneShadows.wgsl.
+struct SceneShadow
+{
+    float4x4 view_to_shadow;
+    int      layer;
+    float    attenuation;
+    float    texel_size;
+    float    depth_bias;
+    float    texel_world_size;
+    uint     perspective;
+    uint     translucent;
+    float    padding;
+};
+// One entry per light of scene_lights, for the first 64 lights (vtkWebGPUShadowMaps).
+struct SceneShadows
+{
+    SceneShadow values[64];
+};
+[vk::binding(11, 0)] ConstantBuffer<SceneShadows> scene_shadows;
+[vk::binding(12, 0)] DepthTexture2DArray           scene_shadow_maps;
+[vk::binding(13, 0)] SamplerComparisonState        scene_shadow_sampler;
+[vk::binding(14, 0)] DepthTexture2DArray           scene_translucent_shadow_maps;
+[vk::binding(15, 0)] Texture2DArray<float4>        scene_shadow_transmittance;
+[vk::binding(16, 0)] SamplerState                  scene_shadow_transmittance_sampler;
+
+float sceneShadowCompare(DepthTexture2DArray maps, float2 base_uv, float u, float v,
+    SceneShadow shadow, float depth)
+{
+    return maps.SampleCmpLevelZero(scene_shadow_sampler,
+        float3(base_uv + float2(u, v) * shadow.texel_size, float(shadow.layer)), depth);
+}
+
+// Texture coordinates and depth of a position in the shadow map of a light. Returns false when
+// the map does not cover it.
+bool sceneShadowCoordinates(SceneShadow shadow, float3 position_vc, float3 normal_vc,
+    float3 light_direction_vc, out float3 shadow_coord)
+{
+    shadow_coord   = float3(0.f);
+    float distance = mul(shadow.view_to_shadow, float4(position_vc, 1.f)).w;
+    if (distance <= 0.f)
+        return false;
+    float texel = shadow.texel_world_size;
+    float bias  = shadow.depth_bias;
+    if (shadow.perspective != 0u) {
+        texel *= distance;
+        bias /= distance;
+    }
+    float  cosine          = clamp(dot(normal_vc, light_direction_vc), 0.f, 1.f);
+    float  sine            = sqrt(1.f - cosine * cosine);
+    float3 offset_position = position_vc + normal_vc * (texel * (1.f + 2.f * sine));
+    float4 coordinates     = mul(shadow.view_to_shadow, float4(offset_position, 1.f));
+    float3 projected       = coordinates.xyz / coordinates.w;
+    if (any(projected.xy < float2(0.f)) || any(projected.xy > float2(1.f)))
+        return false;
+    shadow_coord = float3(projected.xy, clamp(projected.z - bias, 0.f, 1.f));
+    return true;
+}
+
+// Fraction of a 5x5 tent of texels around coordinates that are not nearer to the light than their
+// depth, in nine comparisons, each of which filters four texels.
+float sceneShadowFilter(DepthTexture2DArray maps, SceneShadow shadow, float3 shadow_coord)
+{
+    float  depth   = shadow_coord.z;
+    float2 uv      = shadow_coord.xy / shadow.texel_size;
+    float2 base_uv = floor(uv + float2(0.5f));
+    float  s       = uv.x + 0.5f - base_uv.x;
+    float  t       = uv.y + 0.5f - base_uv.y;
+    base_uv        = (base_uv - float2(0.5f)) * shadow.texel_size;
+    float uw0 = 4.f - 3.f * s;
+    float uw1 = 7.f;
+    float uw2 = 1.f + 3.f * s;
+    float u0  = (3.f - 2.f * s) / uw0 - 2.f;
+    float u1  = (3.f + s) / uw1;
+    float u2  = s / uw2 + 2.f;
+    float vw0 = 4.f - 3.f * t;
+    float vw1 = 7.f;
+    float vw2 = 1.f + 3.f * t;
+    float v0  = (3.f - 2.f * t) / vw0 - 2.f;
+    float v1  = (3.f + t) / vw1;
+    float v2  = t / vw2 + 2.f;
+    float sum = uw0 * vw0 * sceneShadowCompare(maps, base_uv, u0, v0, shadow, depth);
+    sum += uw1 * vw0 * sceneShadowCompare(maps, base_uv, u1, v0, shadow, depth);
+    sum += uw2 * vw0 * sceneShadowCompare(maps, base_uv, u2, v0, shadow, depth);
+    sum += uw0 * vw1 * sceneShadowCompare(maps, base_uv, u0, v1, shadow, depth);
+    sum += uw1 * vw1 * sceneShadowCompare(maps, base_uv, u1, v1, shadow, depth);
+    sum += uw2 * vw1 * sceneShadowCompare(maps, base_uv, u2, v1, shadow, depth);
+    sum += uw0 * vw2 * sceneShadowCompare(maps, base_uv, u0, v2, shadow, depth);
+    sum += uw1 * vw2 * sceneShadowCompare(maps, base_uv, u1, v2, shadow, depth);
+    sum += uw2 * vw2 * sceneShadowCompare(maps, base_uv, u2, v2, shadow, depth);
+    return sum / 144.f;
+}
+
+// Texture coordinates and depth of a position in the shadow map of a light, and the fraction of
+// the light that reaches it. Returns false when the light has no shadow map there.
+bool sceneShadowVisibility(uint light_id, float3 position_vc, float3 normal_vc,
+    float3 light_direction_vc, out float3 shadow_coord, out float visibility)
+{
+    shadow_coord = float3(0.f);
+    visibility   = 1.f;
+    if (light_id >= 64u)
+        return false;
+    SceneShadow shadow = scene_shadows.values[light_id];
+    if (shadow.layer < 0 ||
+        !sceneShadowCoordinates(shadow, position_vc, normal_vc, light_direction_vc, shadow_coord))
+        return false;
+    float sum  = sceneShadowFilter(scene_shadow_maps, shadow, shadow_coord);
+    visibility = 1.f - shadow.attenuation + shadow.attenuation * sum;
+    return true;
+}
+
+// What the translucent props in front of a position let through of a light, once
+// vtkLight::ShadowAttenuation is applied. See sceneShadowColor() in wgsl/SceneShadows.wgsl.
+float3 sceneShadowTranslucency(uint light_id, float3 position_vc, float3 normal_vc,
+    float3 light_direction_vc)
+{
+    if (light_id >= 64u)
+        return float3(1.f);
+    SceneShadow shadow = scene_shadows.values[light_id];
+    float3      shadow_coord;
+    if (shadow.layer < 0 || shadow.translucent == 0u ||
+        !sceneShadowCoordinates(shadow, position_vc, normal_vc, light_direction_vc, shadow_coord))
+        return float3(1.f);
+    float3 transmittance = scene_shadow_transmittance.SampleLevel(scene_shadow_transmittance_sampler,
+        float3(shadow_coord.xy, float(shadow.layer)), 0.f).rgb;
+    float  in_front = sceneShadowFilter(scene_translucent_shadow_maps, shadow, shadow_coord);
+    float3 filtered = lerp(transmittance, float3(1.f), in_front);
+    return float3(1.f - shadow.attenuation) + shadow.attenuation * filtered;
+}
+#endif
 #ifdef VTK_DEEP_FRAMEBUFFER
 struct FragmentNode
 {
@@ -841,6 +972,11 @@ struct VtkSurface : ISurfaceSource
         if (!f.frontFacing && !showTexturesOnBackface(actor.render_options.flags_2))
             actor_tex_color = float4(1.f);
 #endif
+#ifdef VTK_SHADOW_DEPTH
+        // As the WGSL shaders: the texels of opacity 0 cut holes in the shadow maps.
+        if (actor_tex_color.a <= 0.f)
+            discard;
+#endif
         ambientColor = ambientColor * actor_tex_color.rgb;
         diffuseColor = diffuseColor * actor_tex_color.rgb;
         opacity      = opacity * actor_tex_color.a;
@@ -981,8 +1117,27 @@ struct VtkSurface : ISurfaceSource
                     : float3(0.f);
             }
         }
+#ifdef VTK_SHADOWS
+        // The translucent props tint the light, which the shadow() hook does not see: its
+        // visibility is a fraction.
+        if (receivesShadows(actor.render_options.flags_2))
+            light.irradiance *= sceneShadowTranslucency(i, s.position, s.normal, light.direction);
+#endif
         return light;
     }
+
+#ifdef VTK_SHADOWS
+    // The shadow() hook runs on the returned context, before the lighting model sees the light.
+    override ShadowContext shadow(uint i, SurfaceSample s, LightSample light)
+    {
+        ShadowContext c = shadowContext(i, s, light);
+        if (receivesShadows(actor.render_options.flags_2)) {
+            c.mapped = sceneShadowVisibility(i, s.position, s.normal, light.direction,
+                c.shadowCoord, c.visibility);
+        }
+        return c;
+    }
+#endif
 
     float3 ambientRadiance(SurfaceSample s) { return float3(1.f); }
 
@@ -1072,6 +1227,12 @@ FragmentOutput fragmentMain(VertexOutput vertex, bool is_front_facing : SV_IsFro
 
     VtkSurface source = { vertex, actor_buffer[0] };
     shadeSurface(shading, hookBlock.hooks, source, f);
+#ifdef VTK_SHADOW_TRANSMITTANCE
+    // The light that the fragment lets through for the shadow maps of the translucent props: 1 -
+    // opacity of it, tinted by its color in proportion to its opacity.
+    float alpha = saturate(f.color.a);
+    f.color     = float4((1.f - alpha) * lerp(float3(1.f), f.diffuseColor, alpha), 1.f);
+#endif
 #if defined(VTK_POINT_SELECTION_DEPTH_PASS) && !defined(VTK_GLYPH_INSTANCES)
     f.ids   = uint4(0u);
     f.depth = min(f.depth + 0.0005f, 1.f);

@@ -1478,12 +1478,12 @@ void vtkOpenGLPolyDataMapper::ReplaceShaderLight(
         {
           toString << "    df = max(0.0, dot(normalVCVSOutput, -lightDirectionVC" << i
                    << "));\n"
-                      // if you change the next line also change vtkShadowMapPass
+                      // if you change the next line also change vtkOpenGLShadowMapPass
                       "  diffuse += (df * lightColor"
                    << i << ");\n"
                    << "  sf = sign(df)*pow(max(1e-5, dot( reflect(lightDirectionVC" << i
                    << ", normalVCVSOutput), normalize(-vertexVC.xyz))), specularPower);\n"
-                      // if you change the next line also change vtkShadowMapPass
+                      // if you change the next line also change vtkOpenGLShadowMapPass
                       "  specular += (sf * lightColor"
                    << i << ");\n";
         }
@@ -1643,13 +1643,13 @@ void vtkOpenGLPolyDataMapper::ReplaceShaderLight(
                "        }\n"
                "      }\n"
             << "    df = max(0.0,attenuation*dot(normalVCVSOutput, -vertLightDirectionVC));\n"
-               // if you change the next line also change vtkShadowMapPass
+               // if you change the next line also change vtkOpenGLShadowMapPass
                "    diffuse += (df * lightColor"
             << i
             << ");\n"
                "    sf = sign(df)*attenuation*pow( max(1e-5, dot( reflect(vertLightDirectionVC, "
                "normalVCVSOutput), normalize(-vertexVC.xyz))), specularPower);\n"
-               // if you change the next line also change vtkShadowMapPass
+               // if you change the next line also change vtkOpenGLShadowMapPass
                "      specular += (sf * lightColor"
             << i << ");\n";
         }

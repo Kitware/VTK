@@ -69,6 +69,7 @@ set(cxx_tests
   TestCompositePolyDataMapperSharedArray.cxx,NO_DATA
   TestCompositePolyDataMapperStaticBounds.cxx,NO_DATA,NO_VALID
   TestCompositePolyDataMapperSpheres.cxx,NO_DATA
+  TestCompositePolyDataMapperTextureAlpha.cxx,NO_DATA,NO_VALID
   TestCompositePolyDataMapperToggleScalarVisibilities.cxx,NO_DATA
   TestCompositePolyDataMapperVertices.cxx,NO_DATA
   TestDirectScalarsToColors.cxx
@@ -164,6 +165,7 @@ set(cxx_tests
   TestRenderPassMissingBackend.cxx,NO_DATA,NO_VALID
   TestRenderPointsAsSpheres.cxx,NO_DATA
   TestRendererLayersClear.cxx,NO_DATA,NO_VALID
+  TestRendererShadows.cxx,NO_DATA,NO_VALID
   TestResetCameraModelTransformMatrix.cxx,NO_DATA,NO_VALID
   TestResetCameraScreenSpace.cxx
   TestResetCameraVerticalAspectRatio.cxx
@@ -173,6 +175,7 @@ set(cxx_tests
   TestSSAAPass.cxx
   TestScalarModeToggle.cxx,NO_DATA
   TestSelectVisiblePoints.cxx,NO_VALID
+  TestShadowMapPassChain.cxx,NO_DATA,NO_VALID
   TestSkyboxBlur.cxx
   TestSkyboxBlurLayers.cxx,NO_DATA,NO_VALID
   TestSkyboxBlurToggle.cxx,NO_VALID

@@ -7,6 +7,7 @@
 #include "Private/vtkWebGPUActorInternals.h"
 #include "Private/vtkWebGPUBindGroupInternals.h"
 #include "Private/vtkWebGPUBindGroupLayoutInternals.h"
+#include "Private/vtkWebGPUShadowMaps.h"
 #include "Private/vtkWebGPUSlangInternals.h"
 
 #include "vtkCompositePolyDataMapper.h"
@@ -467,8 +468,10 @@ bool vtkWebGPUActor::CacheActorRenderOptions(bool selectingPoints)
         static_cast<vtkTypeFloat32>(vtkMapper::GetResolveCoincidentTopologyZShift() * 4.0);
     }
   }
+  // The property keys of a prop have no time stamp of their own.
+  const vtkTypeUInt32 receivesShadows = vtkWebGPUShadowMaps::IsReceiver(this) ? 8u : 0u;
   if (displayProperty->GetMTime() > internals.RenderOptionsLastUpdated ||
-    this->GetMTime() > internals.RenderOptionsLastUpdated ||
+    this->GetMTime() > internals.RenderOptionsLastUpdated || (ro.Flags2 & 8u) != receivesShadows ||
     ro.CoinPolygonFactor != polygonFactor || ro.CoinPolygonOffset != polygonOffset ||
     ro.CoinLineFactor != lineFactor || ro.CoinLineOffset != lineOffset ||
     ro.CoinPointOffset != pointOffset || ro.PointSize != pointSize)
@@ -487,7 +490,7 @@ bool vtkWebGPUActor::CacheActorRenderOptions(bool selectingPoints)
       (static_cast<int>(displayProperty->GetPoint2DShape()) << 7);
     ro.Flags2 = (displayProperty->GetLighting() ? 1u : 0u) |
       (this->GetBackfaceProperty() ? 2u : 0u) |
-      (displayProperty->GetShowTexturesOnBackface() ? 4u : 0u);
+      (displayProperty->GetShowTexturesOnBackface() ? 4u : 0u) | receivesShadows;
     ro.CoinPolygonFactor = polygonFactor;
     ro.CoinPolygonOffset = polygonOffset;
     ro.CoinLineFactor = lineFactor;

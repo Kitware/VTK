@@ -83,6 +83,8 @@ set(classes
   vtkWebGPUTexture
   vtkWebGPUTextureDeviceResource
   vtkWebGPUTextureView
+  vtkWebGPUShadowMapBakerPass
+  vtkWebGPUShadowMapPass
   vtkWebGPUToneMappingPass
   vtkWebGPUUniforms
   vtkWebGPUContextDevice2D
@@ -108,6 +110,7 @@ set(private_headers
   "Private/vtkWebGPUMipmapGenerator.h"
   "Private/vtkWebGPUPipelineLayoutInternals.h"
   "Private/vtkWebGPUPointCloudMapperInternals.h"
+  "Private/vtkWebGPUShadowMaps.h"
   "Private/vtkWebGPUAMRMapperInternals.h"
   "Private/vtkAMRToBricksHelper.h"
   "Private/vtkHyperTreeGridToBricksHelper.h"
@@ -142,6 +145,7 @@ set(private_sources
   "Private/vtkWebGPUImageProcessingStage.cxx"
   "Private/vtkWebGPUPipelineLayoutInternals.cxx"
   "Private/vtkWebGPUPointCloudMapperInternals.cxx"
+  "Private/vtkWebGPUShadowMaps.cxx"
   "Private/vtkWebGPUAMRMapperInternals.cxx"
   "Private/vtkAMRToBricksHelper.cxx"
   "Private/vtkHyperTreeGridToBricksHelper.cxx"
@@ -191,6 +195,8 @@ set(webgpu_overrides
   # NI: TextActor3D
   # NI: TextMapper
   Texture
+  ShadowMapBakerPass
+  ShadowMapPass
   ToneMappingPass)
 
 unset(wgsl_shader_sources)
@@ -222,6 +228,7 @@ set(private_shader_files
   wgsl/PointCloudMapperShader.wgsl
   wgsl/ComputeAMRVolume.wgsl
   wgsl/SceneLight.wgsl
+  wgsl/SceneShadows.wgsl
   wgsl/SceneTransform.wgsl
   wgsl/StereoCompositor.wgsl
   wgsl/Utilities.wgsl

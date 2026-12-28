@@ -18,6 +18,7 @@
 #include "vtkDataArray.h"
 #include "vtkDataArrayRange.h"
 #include "vtkFloatArray.h"
+#include "vtkGlyph3DMapper.h"
 #include "vtkImageData.h"
 #include "vtkLogger.h"
 #include "vtkLookupTable.h"
@@ -50,6 +51,8 @@
 #include "vtkWebGPUTexture.h"
 
 #include "PBRFunctions.h"
+#include "Private/vtkWebGPUShadowMaps.h"
+#include "SceneShadows.h"
 #include "vtkPolyDataFSWGSL.h"
 #include "vtkPolyDataVSWGSL.h"
 
@@ -77,6 +80,7 @@ namespace
 struct PBRShaderFeatures
 {
   bool ImageBasedLighting = false;
+  bool Shadows = false;
   bool Tangents = false;
   bool LinearizeColors = false;
   bool AlbedoTexture = false;
@@ -89,6 +93,23 @@ struct PBRShaderFeatures
   bool SpecularColorTexture = false;
   int DebugView = vtkWebGPURenderer::PBR_DEBUG_VIEW_NONE;
 };
+
+// Whether the shaders of a prop look the shadow maps of its renderer up. A prop that does not
+// receive shadows keeps the shaders it has without them.
+bool ReceivesShadows(bool rendererHasShadows, vtkProp* prop)
+{
+  // An unlit prop has no light to shadow.
+  auto* actor = vtkActor::SafeDownCast(prop);
+  return rendererHasShadows && vtkWebGPUShadowMaps::IsReceiver(prop) &&
+    (actor == nullptr || actor->GetProperty()->GetLighting());
+}
+
+bool NeedsShadowTransmittance(vtkActor* actor)
+{
+  // A glyph helper's block can be opaque even when the glyph actor draws a translucent pass.
+  return vtkGlyph3DMapper::SafeDownCast(actor->GetMapper()) != nullptr ||
+    actor->HasTranslucentPolygonalGeometry();
+}
 
 std::string BuildPBRLightingSource(const PBRShaderFeatures& features)
 {
@@ -303,6 +324,7 @@ std::string BuildPBRLightingSource(const PBRShaderFeatures& features)
       let light = scene_lights.values[i];
       var L: vec3<f32>;
       var attenuation = 1.0;
+      var shadowing = vec3<f32>(1.0);
       if (scene_lights.count == 1u && light.light_type == VTK_LIGHT_TYPE_HEADLIGHT)
       {
         L = surface.view;
@@ -339,7 +361,24 @@ std::string BuildPBRLightingSource(const PBRShaderFeatures& features)
           }
         }
       }
-      Lo += pbrEvaluateLight(surface, material, L, light.color * attenuation,
+)";
+  if (features.Shadows)
+  {
+    code << R"(
+      // A lone headlight lights every point from the position of the camera, as in the OpenGL
+      // backend, and not along the view direction that its shadow map is drawn along. Nothing
+      // hides that position from a point that a perspective camera sees; with a parallel
+      // projection, it casts no shadows either.
+      let lights_from_camera = scene_lights.count == 1u &&
+        light.light_type == VTK_LIGHT_TYPE_HEADLIGHT;
+      if (receivesShadows(actor.render_options.flags_2) && !lights_from_camera)
+      {
+        shadowing = sceneShadowColor(i, vertex.position_VC.xyz, surface.normal, L);
+      }
+)";
+  }
+  code << R"(
+      Lo += pbrEvaluateLight(surface, material, L, light.color * attenuation * shadowing,
         pbr_has_anisotropy, pbr_has_coat);
     }
     pbr_color = vec3<f32>(0.0);
@@ -675,6 +714,21 @@ vtkTypeUInt32 vtkWebGPUPolyDataMapper::GetShadingFeatures(vtkActor* actor, vtkRe
   if (auto* wgpuRenderer = vtkWebGPURenderer::SafeDownCast(renderer))
   {
     features |= wgpuRenderer->HasImageBasedLighting() ? 0x4u : 0u;
+    // The layout of every pipeline changes with the shadows, the shaders of the receivers too.
+    features |= wgpuRenderer->HasShadows() ? 0x10u : 0u;
+    // A texture can become translucent even when the deep framebuffer is disabled.
+    if (wgpuRenderer->HasShadows() && vtkWebGPUShadowMaps::DrawsDepthOnly(actor) &&
+      ::NeedsShadowTransmittance(actor))
+    {
+      features |= 1u << 31;
+    }
+    if (::ReceivesShadows(wgpuRenderer->HasShadows(), actor))
+    {
+      // LightsPrimitives() reads the sphere and tube flags when the shaders are built.
+      features |= 1u << 28;
+      features |= property->GetRenderPointsAsSpheres() ? (1u << 29) : 0u;
+      features |= property->GetRenderLinesAsTubes() ? (1u << 30) : 0u;
+    }
     features |= static_cast<vtkTypeUInt32>(wgpuRenderer->GetPBRDebugView()) << 16;
   }
   if (property->GetInterpolation() == VTK_PBR)
@@ -895,6 +949,10 @@ void vtkWebGPUPolyDataMapper::SynchronizeActorPipelines(vtkRenderer* renderer, v
       state.GraphicsPipelineKeys.begin());
     std::copy(std::begin(this->PointSelectionDepthKeys), std::end(this->PointSelectionDepthKeys),
       state.PointSelectionDepthKeys.begin());
+    std::copy(
+      std::begin(this->ShadowMapKeys), std::end(this->ShadowMapKeys), state.ShadowMapKeys.begin());
+    std::copy(std::begin(this->ShadowTransmittanceKeys), std::end(this->ShadowTransmittanceKeys),
+      state.ShadowTransmittanceKeys.begin());
     state.LastPipelineGeneration = this->PipelineGeneration;
     state.LastIndexedTriangles = this->IndexedTriangles;
   }
@@ -1075,14 +1133,69 @@ const vtkWebGPUPolyDataMapper::ActorState* vtkWebGPUPolyDataMapper::GetCurrentAc
 
 //------------------------------------------------------------------------------
 const std::string* vtkWebGPUPolyDataMapper::GetActorPipelineKeys(
-  vtkRenderer* renderer, vtkActor* actor, bool pointSelectionDepth) const
+  vtkRenderer* renderer, vtkActor* actor, PipelineVariant variant) const
 {
   if (const auto* state = this->GetCurrentActorState(renderer, actor))
   {
-    return pointSelectionDepth ? state->PointSelectionDepthKeys.data()
-                               : state->GraphicsPipelineKeys.data();
+    switch (variant)
+    {
+      case PipelineVariant::PointSelectionDepth:
+        return state->PointSelectionDepthKeys.data();
+      case PipelineVariant::ShadowMap:
+        return state->ShadowMapKeys.data();
+      case PipelineVariant::ShadowTransmittance:
+        return state->ShadowTransmittanceKeys.data();
+      case PipelineVariant::Frame:
+        break;
+    }
+    return state->GraphicsPipelineKeys.data();
   }
-  return pointSelectionDepth ? this->PointSelectionDepthKeys : this->GraphicsPipelineKeys;
+  switch (variant)
+  {
+    case PipelineVariant::PointSelectionDepth:
+      return this->PointSelectionDepthKeys;
+    case PipelineVariant::ShadowMap:
+      return this->ShadowMapKeys;
+    case PipelineVariant::ShadowTransmittance:
+      return this->ShadowTransmittanceKeys;
+    case PipelineVariant::Frame:
+      break;
+  }
+  return this->GraphicsPipelineKeys;
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUPolyDataMapper::IsDrawingOpaqueShadowMap(vtkRenderer* renderer)
+{
+  auto* wgpuRenderer = vtkWebGPURenderer::SafeDownCast(renderer);
+  return wgpuRenderer &&
+    wgpuRenderer->DrawingShadowMap == vtkWebGPURenderer::ShadowMapPass::Depth &&
+    !wgpuRenderer->GetRecordingTranslucentPass();
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUPolyDataMapper::IsDrawingTranslucentShadowMap(vtkRenderer* renderer)
+{
+  auto* wgpuRenderer = vtkWebGPURenderer::SafeDownCast(renderer);
+  return wgpuRenderer && wgpuRenderer->DrawingShadowMap != vtkWebGPURenderer::ShadowMapPass::None &&
+    !vtkWebGPUPolyDataMapper::IsDrawingOpaqueShadowMap(renderer);
+}
+
+//------------------------------------------------------------------------------
+vtkWebGPUPolyDataMapper::PipelineVariant vtkWebGPUPolyDataMapper::GetRecordedPipelineVariant(
+  vtkRenderer* renderer)
+{
+  auto* wgpuRenderer = vtkWebGPURenderer::SafeDownCast(renderer);
+  switch (wgpuRenderer ? wgpuRenderer->DrawingShadowMap : vtkWebGPURenderer::ShadowMapPass::None)
+  {
+    case vtkWebGPURenderer::ShadowMapPass::Depth:
+      return PipelineVariant::ShadowMap;
+    case vtkWebGPURenderer::ShadowMapPass::Transmittance:
+      return PipelineVariant::ShadowTransmittance;
+    case vtkWebGPURenderer::ShadowMapPass::None:
+      break;
+  }
+  return PipelineVariant::Frame;
 }
 
 //------------------------------------------------------------------------------
@@ -1177,7 +1290,8 @@ void vtkWebGPUPolyDataMapper::RecordPointSelectionDepthPass(
     {
       continue;
     }
-    const auto& pipelineKey = this->GetActorPipelineKeys(renderer, actor, true)[pipelineType];
+    const auto& pipelineKey = this->GetActorPipelineKeys(
+      renderer, actor, PipelineVariant::PointSelectionDepth)[pipelineType];
     if (pipelineKey.empty())
     {
       continue;
@@ -1227,7 +1341,8 @@ void vtkWebGPUPolyDataMapper::RecordPointSelectionDepthPass(
     {
       continue;
     }
-    const auto& pipelineKey = this->GetActorPipelineKeys(renderer, actor, true)[pipelineType];
+    const auto& pipelineKey = this->GetActorPipelineKeys(
+      renderer, actor, PipelineVariant::PointSelectionDepth)[pipelineType];
     if (pipelineKey.empty())
     {
       continue;
@@ -1441,7 +1556,8 @@ void vtkWebGPUPolyDataMapper::RecordDrawCommands(
   const bool indexedTriangles = this->GetActorIndexedTriangles(renderer, actor);
   for (const auto& activePipeline : this->CollectActivePipelines(actor, representation))
   {
-    const auto& pipelineKey = this->GetActorPipelineKeys(renderer, actor)[activePipeline.Type];
+    const auto& pipelineKey = this->GetActorPipelineKeys(renderer, actor,
+      vtkWebGPUPolyDataMapper::GetRecordedPipelineVariant(renderer))[activePipeline.Type];
     const auto pipelineLabel =
       this->GetObjectDescription() + this->GetGraphicsPipelineTypeAsString(activePipeline.Type);
     WGPURenderPipeline pipeline = wgpuPipelineCache->GetRenderPipeline(pipelineKey);
@@ -1505,7 +1621,8 @@ void vtkWebGPUPolyDataMapper::RecordDrawCommands(
   const bool indexedTriangles = this->GetActorIndexedTriangles(renderer, actor);
   for (const auto& activePipeline : this->CollectActivePipelines(actor, representation))
   {
-    const auto& pipelineKey = this->GetActorPipelineKeys(renderer, actor)[activePipeline.Type];
+    const auto& pipelineKey = this->GetActorPipelineKeys(renderer, actor,
+      vtkWebGPUPolyDataMapper::GetRecordedPipelineVariant(renderer))[activePipeline.Type];
     const auto pipelineLabel =
       this->GetObjectDescription() + this->GetGraphicsPipelineTypeAsString(activePipeline.Type);
     WGPURenderPipeline pipeline = wgpuPipelineCache->GetRenderPipeline(pipelineKey);
@@ -2713,6 +2830,8 @@ void vtkWebGPUPolyDataMapper::SetupGraphicsPipelines(
   {
     this->GraphicsPipelineKeys[i].clear();
     this->PointSelectionDepthKeys[i].clear();
+    this->ShadowMapKeys[i].clear();
+    this->ShadowTransmittanceKeys[i].clear();
   }
   this->IndexedTriangles = this->UsesIndexedTriangles(
     GFX_PIPELINE_TRIANGLES_HOMOGENEOUS_CELL_SIZE, wgpuRenderer, wgpuActor);
@@ -2750,6 +2869,16 @@ void vtkWebGPUPolyDataMapper::SetupGraphicsPipelines(
 
   // Update local parameters that decide whether a pipeline must be rebuilt.
   this->RebuildGraphicsPipelines = false;
+  // Every actor that the shadow maps draw with pipelines of their own gets them while the renderer
+  // draws shadows: whether it casts them depends on keys, its own or those of its assembly, that
+  // do not rebuild its pipelines. Those that draw the depth of a translucent actor write it,
+  // whether the frame does or not. A translucent actor also draws the light that it lets through.
+  // The actor of a mapper subclass is drawn into the maps with the pipelines of its frame: these
+  // ones leave shader replacements out, which its own shader code may need to compile.
+  const bool buildShadowMapPipelines =
+    wgpuRenderer->HasShadows() && vtkWebGPUShadowMaps::DrawsDepthOnly(actor);
+  const bool buildTransmittancePipelines =
+    buildShadowMapPipelines && ::NeedsShadowTransmittance(actor);
 
   if (actor->GetProperty()->GetBackfaceCulling())
   {
@@ -2903,6 +3032,92 @@ void vtkWebGPUPolyDataMapper::SetupGraphicsPipelines(
         wgpuPipelineCache->CreateRenderPipeline((&descriptor), wgpuRenderWindow,
           depthVertexShaderSource.c_str(), depthFragmentShaderSource.c_str(), actorLayout);
       }
+    }
+
+    if (buildShadowMapPipelines)
+    {
+      // The shadow maps take the depth of the actor, seen from each light, in a render pass
+      // without color attachments.
+      std::string shadowVertexShaderSource = vtkPolyDataVSWGSL;
+      std::string shadowFragmentShaderSource = vtkPolyDataFSWGSL;
+      this->BuildingShadowMapShaders = ShadowMapShaders::Depth;
+      this->ApplyShaderReplacements(pipelineType, wgpuRenderer, wgpuActor, shadowVertexShaderSource,
+        shadowFragmentShaderSource);
+      // A fragment that is neither discarded nor moved needs no fragment shader. The texture of
+      // the actor discards the fragments where it is transparent.
+      bool fragmentStage = this->GetNumberOfClippingPlanes() > 0 ||
+        this->UsesFragmentDepth(pipelineType, wgpuRenderer, wgpuActor) ||
+        this->SamplesActorTexture(wgpuActor);
+      if (this->SlangShadersEnabled)
+      {
+        // A Slang program runs whole: its hooks can discard fragments, or move them.
+        std::string slangShaders;
+        if (this->BuildSlangShaders(wgpuRenderer, wgpuActor, pipelineType, slangShaders))
+        {
+          shadowVertexShaderSource = slangShaders;
+          shadowFragmentShaderSource = std::move(slangShaders);
+          fragmentStage = true;
+        }
+      }
+      this->BuildingShadowMapShaders = ShadowMapShaders::None;
+      const auto targetCount = descriptor.cFragment.targetCount;
+      const auto depthWrite = depthState->depthWriteEnabled;
+      descriptor.cFragment.targetCount = 0;
+      descriptor.fragment = fragmentStage ? &descriptor.cFragment : nullptr;
+      depthState->depthWriteEnabled = WGPUOptionalBool_True;
+      this->ShadowMapKeys[i] = wgpuPipelineCache->GetPipelineKey((&descriptor),
+        shadowVertexShaderSource.c_str(), shadowFragmentShaderSource.c_str(), actorLayout);
+      if (wgpuPipelineCache->GetRenderPipeline(this->ShadowMapKeys[i]) == nullptr)
+      {
+        wgpuPipelineCache->CreateRenderPipelineAsync((&descriptor), wgpuRenderWindow,
+          shadowVertexShaderSource.c_str(), shadowFragmentShaderSource.c_str(), actorLayout);
+      }
+      descriptor.fragment = &descriptor.cFragment;
+
+      if (buildTransmittancePipelines)
+      {
+        // The light that the actor lets through, which multiplies the light that the actors drawn
+        // before let through, in front of the depth of the opaque occluders.
+        std::string transmittanceVertexShaderSource = vtkPolyDataVSWGSL;
+        std::string transmittanceFragmentShaderSource = vtkPolyDataFSWGSL;
+        this->BuildingShadowMapShaders = ShadowMapShaders::Transmittance;
+        this->ApplyShaderReplacements(pipelineType, wgpuRenderer, wgpuActor,
+          transmittanceVertexShaderSource, transmittanceFragmentShaderSource);
+        if (this->SlangShadersEnabled)
+        {
+          std::string slangShaders;
+          if (this->BuildSlangShaders(wgpuRenderer, wgpuActor, pipelineType, slangShaders))
+          {
+            transmittanceVertexShaderSource = slangShaders;
+            transmittanceFragmentShaderSource = std::move(slangShaders);
+          }
+        }
+        this->BuildingShadowMapShaders = ShadowMapShaders::None;
+        const WGPUColorTargetState target = descriptor.cTargets[0];
+        const WGPUBlendState blend = descriptor.cBlends[0];
+        descriptor.cFragment.targetCount = 1;
+        descriptor.cTargets[0].format = vtkWebGPUShadowMaps::TransmittanceFormat;
+        descriptor.cTargets[0].writeMask = WGPUColorWriteMask_All;
+        WGPUBlendState* multiply = descriptor.EnableBlending(0);
+        multiply->color.operation = WGPUBlendOperation_Add;
+        multiply->color.srcFactor = WGPUBlendFactor_Zero;
+        multiply->color.dstFactor = WGPUBlendFactor_Src;
+        multiply->alpha = multiply->color;
+        depthState->depthWriteEnabled = WGPUOptionalBool_False;
+        this->ShadowTransmittanceKeys[i] =
+          wgpuPipelineCache->GetPipelineKey((&descriptor), transmittanceVertexShaderSource.c_str(),
+            transmittanceFragmentShaderSource.c_str(), actorLayout);
+        if (wgpuPipelineCache->GetRenderPipeline(this->ShadowTransmittanceKeys[i]) == nullptr)
+        {
+          wgpuPipelineCache->CreateRenderPipelineAsync((&descriptor), wgpuRenderWindow,
+            transmittanceVertexShaderSource.c_str(), transmittanceFragmentShaderSource.c_str(),
+            actorLayout);
+        }
+        descriptor.cTargets[0] = target;
+        descriptor.cBlends[0] = blend;
+      }
+      descriptor.cFragment.targetCount = targetCount;
+      depthState->depthWriteEnabled = depthWrite;
     }
   }
   // Rendering state is frozen after this point, so the pipelines have to be in the cache
@@ -3117,9 +3332,17 @@ bool vtkWebGPUPolyDataMapper::BuildSlangShaders(vtkWebGPURenderer* wgpuRenderer,
   vtkWebGPUActor* wgpuActor, GraphicsPipelineType pipelineType, std::string& wgsl)
 {
   auto defines = this->GetSlangDefines(wgpuActor, pipelineType);
-  if (vtkWebGPUPolyDataMapper::UsesDeepFramebuffer(wgpuRenderer, wgpuActor))
+  if (this->BuildsDeepFramebufferShaders(wgpuRenderer, wgpuActor))
   {
     defines.emplace_back("VTK_DEEP_FRAMEBUFFER", "1");
+  }
+  if (this->BuildingShadowMapShaders == ShadowMapShaders::Depth)
+  {
+    defines.emplace_back("VTK_SHADOW_DEPTH", "1");
+  }
+  if (this->BuildingShadowMapShaders == ShadowMapShaders::Transmittance)
+  {
+    defines.emplace_back("VTK_SHADOW_TRANSMITTANCE", "1");
   }
   if (vtkWebGPUPolyDataMapper::IsSelectingPoints(wgpuRenderer))
   {
@@ -3128,6 +3351,30 @@ bool vtkWebGPUPolyDataMapper::BuildSlangShaders(vtkWebGPURenderer* wgpuRenderer,
   if (this->BuildingPointSelectionDepthPass)
   {
     defines.emplace_back("VTK_POINT_SELECTION_DEPTH_PASS", "1");
+  }
+  // Only the pipelines that light their primitives look the shadow maps up. The others, such as
+  // thin lines without normals, keep the Slang program whatever the SlangKit library. Without the
+  // shadow() hook, the lit pipelines use the WGSL shaders, and so do the pipelines that draw them
+  // into the shadow maps: the hooks of a Slang program can clip or move what it draws, which the
+  // maps must follow. Those pipelines do not look the maps up, as their fragments are not lit.
+  if (::ReceivesShadows(wgpuRenderer->HasShadows(), wgpuActor) &&
+    this->LightsPrimitives(pipelineType, wgpuActor->GetProperty()))
+  {
+    if (!vtkWebGPUSlangInternals::HasShadowHook())
+    {
+      if (!this->WarnedAboutShadowHook)
+      {
+        vtkWarningMacro(<< "Slang shading: this SlangKit library has no shadow() hook, which the "
+                           "shadows of the renderer need; using the WGSL shaders for the lit "
+                           "primitives.");
+        this->WarnedAboutShadowHook = true;
+      }
+      return false;
+    }
+    if (this->BuildingShadowMapShaders == ShadowMapShaders::None)
+    {
+      defines.emplace_back("VTK_SHADOWS", "1");
+    }
   }
   auto* wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(wgpuRenderer->GetRenderWindow());
   const bool depth16 =
@@ -3167,6 +3414,11 @@ bool vtkWebGPUPolyDataMapper::BuildSlangShaders(vtkWebGPURenderer* wgpuRenderer,
   {
     // The scene bind group layout gains the image based lighting entries; key the pipeline on it.
     wgsl += "\n// SceneBindGroupLayout with image based lighting\n";
+  }
+  if (wgpuRenderer->HasShadows())
+  {
+    // The scene bind group layout gains the shadow entries, whether this prop receives shadows.
+    wgsl += "\n// SceneBindGroupLayout with shadows\n";
   }
   return true;
 }
@@ -3213,11 +3465,68 @@ void vtkWebGPUPolyDataMapper::ApplyShaderReplacements(GraphicsPipelineType pipel
   this->ReplaceFragmentShaderOutputDef(pipelineType, wgpuRenderer, wgpuActor, fss);
   this->ReplaceFragmentShaderMainStart(pipelineType, wgpuRenderer, wgpuActor, fss);
   this->ReplaceFragmentShaderClippingPlanes(pipelineType, wgpuRenderer, wgpuActor, fss);
-  this->ReplaceFragmentShaderColors(pipelineType, wgpuRenderer, wgpuActor, fss);
-  this->ReplaceFragmentShaderNormals(pipelineType, wgpuRenderer, wgpuActor, fss);
-  this->ReplaceFragmentShaderEdges(pipelineType, wgpuRenderer, wgpuActor, fss);
-  this->ReplaceFragmentShaderLights(pipelineType, wgpuRenderer, wgpuActor, fss);
-  this->ReplaceFragmentShaderPicking(pipelineType, wgpuRenderer, wgpuActor, fss);
+  if (this->BuildingShadowMapShaders != ShadowMapShaders::None)
+  {
+    // A shadow map has no color attachments: the fragments keep what discards them or moves them,
+    // and leave their color and their ids zero. Shaped points discard the fragments outside their
+    // shape while they compute their normals, and move those of spheres.
+    if (pipelineType == GFX_PIPELINE_POINTS_SHAPED ||
+      pipelineType == GFX_PIPELINE_POINTS_SHAPED_HOMOGENEOUS_CELL_SIZE)
+    {
+      this->ReplaceFragmentShaderNormals(pipelineType, wgpuRenderer, wgpuActor, fss);
+    }
+    if (this->BuildingShadowMapShaders == ShadowMapShaders::Depth &&
+      this->SamplesActorTexture(wgpuActor))
+    {
+      // OpenGL discards the fragments of opacity 0: a texture that vtkTexture::IsTranslucent()
+      // finds opaque, without interpolation, cuts holes in the actor where it is transparent, and
+      // in its shadow. The colors of the fragment sample the texture.
+      this->ReplaceFragmentShaderColors(pipelineType, wgpuRenderer, wgpuActor, fss);
+      vtkWebGPURenderPipelineCache::Substitute(fss, "//VTK::Lights::Impl",
+        R"(if (actor_tex_color.a <= 0.0)
+  {
+    discard;
+  })",
+        /*all=*/true);
+    }
+    if (this->BuildingShadowMapShaders == ShadowMapShaders::Transmittance)
+    {
+      // A translucent fragment lets 1 - opacity of the light through, tinted by its color in
+      // proportion to its opacity. The opacity is that of the frame, and so is the base color
+      // texture of a physically based actor, which tints the color and, when lit, gives the
+      // opacity.
+      this->ReplaceFragmentShaderColors(pipelineType, wgpuRenderer, wgpuActor, fss);
+      std::string transmittance = "var transmittance_color = diffuse_color;\n";
+      if (wgpuActor->GetProperty()->GetInterpolation() == VTK_PBR &&
+        this->HasPointAttributes[POINT_UVS] &&
+        vtkWebGPUActorInternals::GetPBRTextures(wgpuActor)[vtkWebGPUActorInternals::PBR_ALBEDO] !=
+          nullptr)
+      {
+        transmittance +=
+          R"(  let pbr_albedo_sample = textureSample(pbr_albedo_texture, pbr_albedo_sampler, vertex.uv);
+  transmittance_color = transmittance_color * pbr_albedo_sample.rgb;
+  if (isLightingEnabled(actor.render_options.flags_2))
+  {
+    opacity = pbr_albedo_sample.a;
+  }
+)";
+      }
+      transmittance +=
+        R"(  let transmittance_alpha = clamp(color_options.opacity * opacity, 0.0, 1.0);
+  output.color = vec4<f32>((1.0 - transmittance_alpha) *
+    mix(vec3<f32>(1.0), transmittance_color, transmittance_alpha), 1.0);)";
+      vtkWebGPURenderPipelineCache::Substitute(
+        fss, "//VTK::Lights::Impl", transmittance, /*all=*/true);
+    }
+  }
+  else
+  {
+    this->ReplaceFragmentShaderColors(pipelineType, wgpuRenderer, wgpuActor, fss);
+    this->ReplaceFragmentShaderNormals(pipelineType, wgpuRenderer, wgpuActor, fss);
+    this->ReplaceFragmentShaderEdges(pipelineType, wgpuRenderer, wgpuActor, fss);
+    this->ReplaceFragmentShaderLights(pipelineType, wgpuRenderer, wgpuActor, fss);
+    this->ReplaceFragmentShaderPicking(pipelineType, wgpuRenderer, wgpuActor, fss);
+  }
   this->ReplaceFragmentShaderCoincidentOffset(pipelineType, wgpuRenderer, wgpuActor, fss);
   this->ReplaceFragmentShaderMainEnd(pipelineType, wgpuRenderer, wgpuActor, fss);
 }
@@ -3465,6 +3774,28 @@ struct IBLParameters
 
   vtkWebGPURenderPipelineCache::Substitute(
     vss, "//VTK::Renderer::Bindings", codeStream.str(), /*all=*/true);
+  if (wgpuRenderer->HasShadows())
+  {
+    // Only the fragment shader looks the shadow maps up.
+    codeStream << "@group(" << GROUP_RENDERER << ") @binding("
+               << vtkWebGPUShadowMaps::ParametersBinding
+               << ") var<uniform> scene_shadows: SceneShadows;\n";
+    codeStream << "@group(" << GROUP_RENDERER << ") @binding(" << vtkWebGPUShadowMaps::MapsBinding
+               << ") var scene_shadow_maps: texture_depth_2d_array;\n";
+    codeStream << "@group(" << GROUP_RENDERER << ") @binding("
+               << vtkWebGPUShadowMaps::SamplerBinding
+               << ") var scene_shadow_sampler: sampler_comparison;\n";
+    codeStream << "@group(" << GROUP_RENDERER << ") @binding("
+               << vtkWebGPUShadowMaps::TranslucentMapsBinding
+               << ") var scene_translucent_shadow_maps: texture_depth_2d_array;\n";
+    codeStream << "@group(" << GROUP_RENDERER << ") @binding("
+               << vtkWebGPUShadowMaps::TransmittanceBinding
+               << ") var scene_shadow_transmittance: texture_2d_array<f32>;\n";
+    codeStream << "@group(" << GROUP_RENDERER << ") @binding("
+               << vtkWebGPUShadowMaps::TransmittanceSamplerBinding
+               << ") var scene_shadow_transmittance_sampler: sampler;\n";
+    codeStream << SceneShadows;
+  }
   vtkWebGPURenderPipelineCache::Substitute(
     fss, "//VTK::Renderer::Bindings", codeStream.str(), /*all=*/true);
 }
@@ -3566,7 +3897,7 @@ bool vtkWebGPUPolyDataMapper::UpdateBoundaryEdges(vtkRenderer* renderer, vtkActo
     this->BoundaryEdges->ReleaseGraphicsResources();
   }
   const auto usesPositions = [](const auto& buffer)
-  { return buffer->GetPointBufferAttribute() == POINT_POSITIONS; };
+  { return buffer && buffer->GetPointBufferAttribute() == POINT_POSITIONS; };
   const bool positionsComputedOnGPU = std::any_of(this->SetupComputeRenderBuffers.begin(),
                                         this->SetupComputeRenderBuffers.end(), usesPositions) ||
     std::any_of(this->NotSetupComputeRenderBuffers.begin(),
@@ -4691,7 +5022,10 @@ bool vtkWebGPUPolyDataMapper::ShouldRecordDrawCommands(
   {
     return false;
   }
-  if (!vtkWebGPUPolyDataMapper::UsesDeepFramebuffer(wgpuRenderer, wgpuActor))
+  // The pipelines of the shadow maps write depth even for an actor that the frame draws into the
+  // deep framebuffer, whose opaque blocks are drawn into the opaque maps.
+  if (!vtkWebGPUPolyDataMapper::UsesDeepFramebuffer(wgpuRenderer, wgpuActor) ||
+    wgpuRenderer->DrawingShadowMap != vtkWebGPURenderer::ShadowMapPass::None)
   {
     return true;
   }
@@ -4748,7 +5082,7 @@ bool vtkWebGPUPolyDataMapper::UsesFragmentDepth(
            pipelineType != GFX_PIPELINE_TRIANGLES_HOMOGENEOUS_CELL_SIZE) ||
     this->BuildingPointSelectionDepthPass ||
     vtkMapper::GetResolveCoincidentTopology() != VTK_RESOLVE_OFF ||
-    vtkWebGPUPolyDataMapper::UsesDeepFramebuffer(wgpuRenderer, wgpuActor);
+    this->BuildsDeepFramebufferShaders(wgpuRenderer, wgpuActor);
 }
 
 //------------------------------------------------------------------------------
@@ -4767,7 +5101,7 @@ void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderOutputDef(GraphicsPipelineTyp
   @location(0) color: vec4<f32>,
   @location(1) ids: vec4<u32>, // {cell, prop, composite, process}Id
 };)";
-  if (vtkWebGPUPolyDataMapper::UsesDeepFramebuffer(wgpuRenderer, wgpuActor))
+  if (this->BuildsDeepFramebufferShaders(wgpuRenderer, wgpuActor))
   {
     outputDef += R"(
 
@@ -5240,6 +5574,33 @@ const char* vtkWebGPUPolyDataMapper::GetPrimitiveLightingCondition(
 }
 
 //------------------------------------------------------------------------------
+bool vtkWebGPUPolyDataMapper::SamplesActorTexture(vtkWebGPUActor* actor) const
+{
+  // As ReplaceFragmentShaderColors().
+  vtkWebGPUTexture* texture = vtkWebGPUActorInternals::GetActorTexture(actor);
+  return this->HasPointAttributes[POINT_UVS] && texture != nullptr &&
+    texture->GetDeviceResource() != nullptr;
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUPolyDataMapper::LightsPrimitives(
+  GraphicsPipelineType pipelineType, vtkProperty* property) const
+{
+  // The WGSL shaders read the sphere and tube flags at run time; the shading features of the
+  // shadows rebuild the pipelines when they change.
+  const std::string condition = this->GetPrimitiveLightingCondition(pipelineType, property);
+  if (condition == "true" || condition == "false")
+  {
+    return condition == "true";
+  }
+  if (condition.find("getRenderPointsAsSpheres") != std::string::npos)
+  {
+    return property->GetRenderPointsAsSpheres();
+  }
+  return property->GetRenderLinesAsTubes();
+}
+
+//------------------------------------------------------------------------------
 void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderLights(GraphicsPipelineType pipelineType,
   vtkWebGPURenderer* wgpuRenderer, vtkWebGPUActor* wgpuActor, std::string& fss)
 {
@@ -5248,6 +5609,7 @@ void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderLights(GraphicsPipelineType p
   {
     PBRShaderFeatures features;
     features.ImageBasedLighting = wgpuRenderer->HasImageBasedLighting();
+    features.Shadows = ::ReceivesShadows(wgpuRenderer && wgpuRenderer->HasShadows(), wgpuActor);
     features.DebugView = wgpuRenderer->GetPBRDebugView();
     features.Tangents =
       this->HasPointAttributes[POINT_NORMALS] && this->HasPointAttributes[POINT_TANGENTS];
@@ -5300,11 +5662,13 @@ else
   for(var i: u32 = 0u; i < scene_lights.count; i = i + 1u)
   {
     let light: SceneLight = scene_lights.values[i];
-    let light_color: vec3<f32> = light.color;
+    var light_color: vec3<f32> = light.color;
 
     // Compute diffuse and reflect direction based on light type
     var df: f32 = 0.0;
     var reflect_dir: vec3<f32>;
+    // Direction from the fragment to the light.
+    var to_light: vec3<f32> = vec3<f32>(0.0, 0.0, 1.0);
 
     if(light.light_type == VTK_LIGHT_TYPE_HEADLIGHT)
     {
@@ -5321,6 +5685,7 @@ else
       let light_dir: vec3<f32> = normalize(light.direction_vc);
       df = max(dot(normal_VC, -light_dir), 0.0);
       reflect_dir = reflect(light_dir, normal_VC);
+      to_light = -light_dir;
     }
     else if(light.cone_angle >= 90.0f)
     {
@@ -5328,6 +5693,7 @@ else
       let lvec: vec3<f32> = normalize(light.position_vc - frag_position_vc);
       df = max(dot(normal_VC, lvec), 0.0);
       reflect_dir = reflect(-lvec, normal_VC);
+      to_light = lvec;
     }
     else
     {
@@ -5343,7 +5709,9 @@ else
         df = max(dot(normal_VC, lvec), 0.0) * pow(spot_cos, light.exponent);
       }
       reflect_dir = reflect(-lvec, normal_VC);
+      to_light = lvec;
     }
+    //VTK::Shadows::Impl
 
     // Diffuse contribution
     total_diffuse += df * diffuse_color * light_color;
@@ -5359,6 +5727,14 @@ else
   );
 }
 )",
+      /*all=*/true);
+    vtkWebGPURenderPipelineCache::Substitute(fss, "//VTK::Shadows::Impl",
+      ::ReceivesShadows(wgpuRenderer && wgpuRenderer->HasShadows(), wgpuActor) ? R"(
+    if (receivesShadows(actor.render_options.flags_2))
+    {
+      light_color *= sceneShadowColor(i, frag_position_vc, normal_VC, to_light);
+    })"
+                                                                               : "",
       /*all=*/true);
     vtkWebGPURenderPipelineCache::Substitute(fss, "VTK_PRIMITIVE_LIGHTING", lighting, true);
   }
@@ -5485,7 +5861,7 @@ void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderMainEnd(
   GraphicsPipelineType vtkNotUsed(pipelineType), vtkWebGPURenderer* wgpuRenderer,
   vtkWebGPUActor* wgpuActor, std::string& fss)
 {
-  if (!vtkWebGPUPolyDataMapper::UsesDeepFramebuffer(wgpuRenderer, wgpuActor))
+  if (!this->BuildsDeepFramebufferShaders(wgpuRenderer, wgpuActor))
   {
     vtkWebGPURenderPipelineCache::Substitute(fss, "//VTK::FragmentMain::End", R"(return output;
 })",

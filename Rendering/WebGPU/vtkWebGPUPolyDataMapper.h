@@ -404,6 +404,8 @@ protected:
   std::string SlangUnsupportedCustomizations;
   std::string SlangIgnoredSpecializations;
   std::string SlangCompileError;
+  // Warn once that the SlangKit library cannot shadow the lit primitives.
+  bool WarnedAboutShadowHook = false;
 
   virtual void ReplaceShaderConstantsDef(GraphicsPipelineType pipelineType,
     vtkWebGPURenderer* renderer, vtkWebGPUActor* actor, std::string& vss, std::string& fss);
@@ -471,6 +473,18 @@ protected:
   static bool UsesDeepFramebuffer(vtkWebGPURenderer* wgpuRenderer, vtkWebGPUActor* wgpuActor);
 
   /**
+   * Whether the renderer draws the depth of the opaque occluders into a shadow map, which leaves
+   * out what is translucent.
+   */
+  static bool IsDrawingOpaqueShadowMap(vtkRenderer* renderer);
+
+  /**
+   * Whether the renderer draws the maps of the translucent occluders, the depth of the nearest one
+   * or the light that they let through, which leave out what is opaque.
+   */
+  static bool IsDrawingTranslucentShadowMap(vtkRenderer* renderer);
+
+  /**
    * Whether draw commands should be recorded in the pass being recorded now.
    * Deep framebuffer geometry is recorded only in the translucent pass, because
    * a mapper asked to render in both would otherwise append every fragment
@@ -500,6 +514,14 @@ protected:
    */
   virtual bool UsesIndexedTriangles(
     GraphicsPipelineType pipelineType, vtkWebGPURenderer* renderer, vtkWebGPUActor* actor);
+
+  /**
+   * Whether the fragment shaders color the fragments with the texture of the actor: its own, or
+   * else the only color texture of a property that is not physically based. The pipelines of the
+   * shadow maps discard the fragments where it has an opacity of 0. A subclass whose
+   * ReplaceFragmentShaderColors() does not sample it returns false.
+   */
+  virtual bool SamplesActorTexture(vtkWebGPUActor* actor) const;
 
   virtual void ReplaceFragmentShaderOutputDef(GraphicsPipelineType pipelineType,
     vtkWebGPURenderer* renderer, vtkWebGPUActor* actor, std::string& fss);
@@ -634,6 +656,22 @@ the actor's display properties select it and it matches the required topology so
   bool RebuildGraphicsPipelines = true;
   bool SelectingPoints = false;
   bool BuildingPointSelectionDepthPass = false;
+  // The shaders being built for a shadow map: the depth of the actor, whose fragments keep their
+  // discards and their depth, without colors, lights or ids, or the light that it lets through.
+  // Neither writes to the deep framebuffer.
+  enum class ShadowMapShaders
+  {
+    None,
+    Depth,
+    Transmittance
+  };
+  ShadowMapShaders BuildingShadowMapShaders = ShadowMapShaders::None;
+  // Whether the shaders being built write to the deep framebuffer.
+  bool BuildsDeepFramebufferShaders(vtkWebGPURenderer* wgpuRenderer, vtkWebGPUActor* wgpuActor)
+  {
+    return this->BuildingShadowMapShaders == ShadowMapShaders::None &&
+      vtkWebGPUPolyDataMapper::UsesDeepFramebuffer(wgpuRenderer, wgpuActor);
+  }
   // used by RenderPiece and functions it calls to reduce
   // calls to get the input and allow for rendering of
   // other polydata when this mapper is run in batch mode
@@ -701,6 +739,8 @@ the actor's display properties select it and it matches the required topology so
    */
   std::string GraphicsPipelineKeys[GFX_PIPELINE_NB_TYPES] = {};
   std::string PointSelectionDepthKeys[GFX_PIPELINE_NB_TYPES] = {};
+  std::string ShadowMapKeys[GFX_PIPELINE_NB_TYPES] = {};
+  std::string ShadowTransmittanceKeys[GFX_PIPELINE_NB_TYPES] = {};
   ///@}
 
 private:
@@ -713,6 +753,14 @@ private:
   friend class vtkWebGPURenderer;
   // For the batched mapper to synchronize the pipelines of every actor that shares it
   friend class vtkWebGPUBatchedPolyDataMapper;
+  // For the shadow maps to follow the buffers that compute passes write
+  friend class vtkWebGPUShadowMaps;
+
+  /**
+   * Whether the pipeline lights its primitives with the current property: the lighting condition
+   * of GetPrimitiveLightingCondition(), with the sphere and tube flags of the property.
+   */
+  bool LightsPrimitives(GraphicsPipelineType pipelineType, vtkProperty* property) const;
 
   /** Shader expression enabling lighting for primitives with supplied or generated normals. */
   const char* GetPrimitiveLightingCondition(
@@ -852,9 +900,10 @@ private:
    * List of the RenderBuffers created by calls to AcquirePointAttributeComputeRenderBuffer(). This
    * list is used in the vtkWebGPURenderer where these render buffers are actually going to be set
    * up / created on the device.
-   * This list only contains buffers that have been set up.
+   * This list only contains buffers that have been set up. Their compute passes own them: the
+   * mapper does not keep them once the passes release them.
    */
-  std::vector<vtkSmartPointer<vtkWebGPUComputeRenderBuffer>> SetupComputeRenderBuffers;
+  std::vector<vtkWeakPointer<vtkWebGPUComputeRenderBuffer>> SetupComputeRenderBuffers;
 
   /**
    * Compute render buffers that yet have to be set up on their compute pipelines
@@ -903,6 +952,8 @@ private:
     std::size_t LastPipelineGeneration = 0;
     PipelineKeys GraphicsPipelineKeys = {};
     PipelineKeys PointSelectionDepthKeys = {};
+    PipelineKeys ShadowMapKeys = {};
+    PipelineKeys ShadowTransmittanceKeys = {};
     // When the actor last synchronized this mapper, compared with the renderer's sync time.
     vtkTimeStamp SyncTime;
     // The renderer of the key, which may be destroyed while the state is kept.
@@ -910,13 +961,29 @@ private:
   };
   std::map<std::pair<vtkActor*, vtkRenderer*>, ActorState> CachedActorRendererProperties;
 
+  // The pipelines built for each GraphicsPipelineType: those of the frame, those of the depth pass
+  // of a point selection, those that draw the depth of a shadow map, without color targets, and
+  // those that draw the light that a translucent actor lets through into a shadow map.
+  enum class PipelineVariant
+  {
+    Frame,
+    PointSelectionDepth,
+    ShadowMap,
+    ShadowTransmittance
+  };
+
   /**
    * Keys of the pipelines that draw this actor, indexed by GraphicsPipelineType. An actor that
    * synchronized this mapper in the current render pass uses the pipelines built for it.
    * Otherwise it uses those of the actor that last built its pipelines.
    */
   const std::string* GetActorPipelineKeys(
-    vtkRenderer* renderer, vtkActor* actor, bool pointSelectionDepth = false) const;
+    vtkRenderer* renderer, vtkActor* actor, PipelineVariant variant = PipelineVariant::Frame) const;
+
+  /**
+   * The variant of the pipelines that draw into the current render pass of the renderer.
+   */
+  static PipelineVariant GetRecordedPipelineVariant(vtkRenderer* renderer);
 
   // Actors sharing this mapper clip in their own model coordinates. Each one
   // binds its own planes through its own mesh bind group.

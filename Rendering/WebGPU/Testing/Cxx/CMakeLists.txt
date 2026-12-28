@@ -35,6 +35,8 @@ vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   TestSelectorPropIds.cxx,NO_DATA,NO_VALID
   TestComputeAMR3DVolume.cxx
   TestSharedCompositeMapperSelection.cxx,NO_DATA,NO_VALID
+  TestShadowMapResources.cxx,NO_DATA,NO_SERDES,NO_VALID
+  TestShadowMaps.cxx,NO_DATA,NO_VALID
   TestSharedMapperPipelines.cxx,NO_DATA,NO_VALID
   TestShaderCompilationMessages.cxx,NO_DATA,NO_VALID,WASM_ALLOW_ERROR_OUTPUT
   TestComputeHTG3DVolumeInterface.cxx
@@ -79,6 +81,7 @@ vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   TestWebGPUContextDevice2DText.cxx
   TestWebGPUContext2D.cxx,NO_DATA,NO_VALID
   TestWebGPUPolyDataMapper2DLines.cxx,NO_DATA,NO_VALID
+  TestWebGPUShadowMapPassOtherRenderer.cxx,NO_DATA,NO_VALID,NO_SERDES
   TestToneMappingSSAAPass.cxx,NO_DATA,NO_VALID
   TestTriangleStrips.cxx,NO_SERDES
   TestRenderWindowResize.cxx,NO_DATA,NO_VALID)
@@ -99,6 +102,7 @@ if (NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
     TestSlangMapperParity.cxx,NO_DATA,NO_VALID
     TestSlangMapperSelection.cxx,NO_DATA,NO_VALID
     TestSlangPassParity.cxx,NO_DATA,NO_VALID
+    TestSlangShadows.cxx,NO_DATA,NO_VALID
     TestSlangSurfaceShadingTexture.cxx,NO_DATA,NO_VALID
     TestSlangShaderTools.cxx,NO_DATA,NO_VALID
     TestSlangStorageBuffers.cxx,NO_DATA,NO_VALID
@@ -135,6 +139,10 @@ if (NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten" AND TARGET VTK::RenderingOpenGL2
 endif ()
 
 vtk_test_cxx_executable(vtkRenderingWebGPUCxxTests tests)
+# Some tests include private headers of the module, which an installed VTK does not have.
+target_include_directories(vtkRenderingWebGPUCxxTests
+  PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../..")
 
 target_link_libraries(vtkRenderingWebGPUCxxTests
   PRIVATE
@@ -155,6 +163,7 @@ set_property(TEST
   VTK::RenderingWebGPUCxx-TestEdgeFlagsTriangleStrips
   VTK::RenderingWebGPUCxx-TestTriangleEdgeFlagsCoincidentPoints
   VTK::RenderingWebGPUCxx-TestEdgeFlagsTopologyCache
+  VTK::RenderingWebGPUCxx-TestShadowMaps
   VTK::RenderingWebGPUCxx-TestToneMappingSSAAPass
   VTK::RenderingWebGPUCxx-TestTriangleStrips
   VTK::RenderingWebGPUCxx-TestStereoCompositorModes

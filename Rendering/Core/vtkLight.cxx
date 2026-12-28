@@ -3,13 +3,22 @@
 #include "vtkLight.h"
 
 #include "vtkInformation.h"
+#include "vtkInformationIntegerKey.h"
+#include "vtkInformationKey.h"
 #include "vtkMath.h"
 #include "vtkMatrix4x4.h"
 #include "vtkObjectFactory.h"
+#include "vtkShadowMapBakerPass.h"
 
 VTK_ABI_NAMESPACE_BEGIN
 vtkCxxSetObjectMacro(vtkLight, Information, vtkInformation);
 vtkCxxSetObjectMacro(vtkLight, TransformMatrix, vtkMatrix4x4);
+
+//------------------------------------------------------------------------------
+vtkInformationIntegerKey* vtkLight::CAST_SHADOWS()
+{
+  return vtkShadowMapBakerPass::CAST_SHADOWS();
+}
 
 vtkObjectFactoryNewMacro(vtkLight);
 

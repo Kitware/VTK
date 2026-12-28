@@ -50,66 +50,81 @@ void vtkWebGPUCamera::CacheSceneTransforms(vtkRenderer* renderer)
   if (renderer != this->LastRenderer || this->MTime > this->KeyMatrixTime ||
     renderer->GetMTime() > this->KeyMatrixTime)
   {
-    vtkMatrix4x4* view = this->GetModelViewTransformMatrix();
-    SceneTransforms& st = this->CachedSceneTransforms;
-
-    for (int i = 0; i < 4; ++i)
-    {
-      for (int j = 0; j < 4; ++j)
-      {
-        st.ViewMatrix[i][j] = view->GetElement(j, i);
-      }
-    }
-    // since directx, vulkan and metal expect z-coordinate to lie in [0, 1] instead of [-1, 1],
-    // webgpu culls fragments that have a z outside of [0, 1]; even for opengl backend.
-    vtkMatrix4x4* projection =
-      this->GetProjectionTransformMatrix(renderer->GetTiledAspectRatio(), /*nearz=*/0, /*farz=*/1);
-    for (int i = 0; i < 4; ++i)
-    {
-      for (int j = 0; j < 4; ++j)
-      {
-        // transpose because, shader will interpret it in a column-major order.
-        st.ProjectionMatrix[i][j] = projection->GetElement(j, i);
-      }
-    }
-    // normal matrix
-    for (int i = 0; i < 3; ++i)
-    {
-      for (int j = 0; j < 3; ++j)
-      {
-        // need to transpose.
-        // but do not transpose, shader will interpret it in a column-major order.
-        this->NormalMatrix->SetElement(i, j, view->GetElement(i, j));
-      }
-    }
-    this->NormalMatrix->Invert();
-    for (int i = 0; i < 3; ++i)
-    {
-      for (int j = 0; j < 3; ++j)
-      {
-        // transpose because, shader will interpret it in a column-major order.
-        st.NormalMatrix[i][j] = this->NormalMatrix->GetElement(i, j);
-      }
-    }
-    projection->Invert();
-    for (int i = 0; i < 4; ++i)
-    {
-      for (int j = 0; j < 4; ++j)
-      {
-        // transpose because, shader will interpret it in a column-major order.
-        st.InvertedProjectionMatrix[i][j] = projection->GetElement(j, i);
-      }
-    }
     auto [originX, originY, width, height] = this->ComputeYInvertedViewport(renderer);
-    st.Viewport[0] = originX;
-    st.Viewport[1] = originY;
-    st.Viewport[2] = width;
-    st.Viewport[3] = height;
-    st.Flags = this->ParallelProjection ? 1u : 0u;
-
-    this->KeyMatrixTime.Modified();
+    this->CacheSceneTransforms(renderer->GetTiledAspectRatio(), originX, originY, width, height);
     this->LastRenderer = renderer;
   }
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUCamera::CacheSceneTransforms(int width, int height)
+{
+  const double aspect = height > 0 ? static_cast<double>(width) / height : 1.0;
+  this->CacheSceneTransforms(aspect, 0, 0, width, height);
+  // The viewport of a renderer is no longer the one that is cached.
+  this->LastRenderer = nullptr;
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUCamera::CacheSceneTransforms(
+  double aspect, int originX, int originY, int width, int height)
+{
+  vtkMatrix4x4* view = this->GetModelViewTransformMatrix();
+  SceneTransforms& st = this->CachedSceneTransforms;
+
+  for (int i = 0; i < 4; ++i)
+  {
+    for (int j = 0; j < 4; ++j)
+    {
+      st.ViewMatrix[i][j] = view->GetElement(j, i);
+    }
+  }
+  // since directx, vulkan and metal expect z-coordinate to lie in [0, 1] instead of [-1, 1],
+  // webgpu culls fragments that have a z outside of [0, 1]; even for opengl backend.
+  vtkMatrix4x4* projection = this->GetProjectionTransformMatrix(aspect, /*nearz=*/0, /*farz=*/1);
+  for (int i = 0; i < 4; ++i)
+  {
+    for (int j = 0; j < 4; ++j)
+    {
+      // transpose because, shader will interpret it in a column-major order.
+      st.ProjectionMatrix[i][j] = projection->GetElement(j, i);
+    }
+  }
+  // normal matrix
+  for (int i = 0; i < 3; ++i)
+  {
+    for (int j = 0; j < 3; ++j)
+    {
+      // need to transpose.
+      // but do not transpose, shader will interpret it in a column-major order.
+      this->NormalMatrix->SetElement(i, j, view->GetElement(i, j));
+    }
+  }
+  this->NormalMatrix->Invert();
+  for (int i = 0; i < 3; ++i)
+  {
+    for (int j = 0; j < 3; ++j)
+    {
+      // transpose because, shader will interpret it in a column-major order.
+      st.NormalMatrix[i][j] = this->NormalMatrix->GetElement(i, j);
+    }
+  }
+  projection->Invert();
+  for (int i = 0; i < 4; ++i)
+  {
+    for (int j = 0; j < 4; ++j)
+    {
+      // transpose because, shader will interpret it in a column-major order.
+      st.InvertedProjectionMatrix[i][j] = projection->GetElement(j, i);
+    }
+  }
+  st.Viewport[0] = originX;
+  st.Viewport[1] = originY;
+  st.Viewport[2] = width;
+  st.Viewport[3] = height;
+  st.Flags = this->ParallelProjection ? 1u : 0u;
+
+  this->KeyMatrixTime.Modified();
 }
 
 //------------------------------------------------------------------------------

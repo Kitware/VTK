@@ -12,6 +12,7 @@
 #include "vtkLightKit.h"
 #include "vtkNew.h"
 #include "vtkOpenGLRenderer.h"
+#include "vtkOpenGLShadowMapBakerPass.h"
 #include "vtkOpenGLTexture.h"
 #include "vtkPLYReader.h"
 #include "vtkPlaneSource.h"
@@ -22,7 +23,6 @@
 #include "vtkRenderWindow.h"
 #include "vtkRenderWindowInteractor.h"
 #include "vtkRenderer.h"
-#include "vtkShadowMapBakerPass.h"
 #include "vtkTestUtilities.h"
 #include "vtkTextureObject.h"
 #include "vtkTimerLog.h"
@@ -66,7 +66,8 @@ int TestShadowMapBakerPass(int argc, char* argv[])
 
   renderWindow->SetMultiSamples(0);
 
-  vtkNew<vtkShadowMapBakerPass> bakerPass;
+  // The shadow maps are OpenGL textures, which only the OpenGL baker has.
+  vtkNew<vtkOpenGLShadowMapBakerPass> bakerPass;
 
   // tell the renderer to use our render pass pipeline
   vtkOpenGLRenderer* glrenderer = vtkOpenGLRenderer::SafeDownCast(renderer);

@@ -13,6 +13,7 @@
 #include "vtkWrappingHints.h"         // For VTK_MARSHALAUTO
 #include "vtk_wgpu.h"                 // for webgpu C API
 
+#include <algorithm>     // for std::max
 #include <memory>        // for std::unique_ptr
 #include <string>        // for the Slang errors already reported
 #include <unordered_set> // for the set of actors rendered last frame
@@ -30,6 +31,7 @@ class vtkWebGPUComputeOcclusionCuller;
 class vtkWebGPUFXAAFilter;
 class vtkWebGPUDeepFramebuffer;
 class vtkWebGPUEnvironmentMap;
+class vtkWebGPUShadowMaps;
 class vtkWebGPUImageProcessingStage;
 class vtkWebGPUTexture;
 
@@ -149,6 +151,21 @@ public:
    */
   vtkSetClampMacro(PBRDebugView, int, PBR_DEBUG_VIEW_NONE, PBR_DEBUG_VIEW_SPECULAR_IBL);
   vtkGetMacro(PBRDebugView, int);
+  ///@}
+
+  ///@{
+  /**
+   * Set/Get the width and height, in texels, of the shadow map of each light that casts shadows
+   * when UseShadows is on. A shadow map covers every prop that casts shadows, so a larger scene
+   * needs a larger map for shadows that are as sharp. Default is 1024.
+   *
+   * Each light that casts shadows takes about resolution x resolution x 4 bytes, three times as
+   * much while translucent props cast shadows: 64 MiB for four lights at 2048, 1 GiB for four
+   * lights at 8192. The maps are kept while UseShadows is on and released when it is turned off.
+   * The resolution is clamped to the largest texture of the device.
+   */
+  vtkSetClampMacro(ShadowMapResolution, int, 1, 8192);
+  vtkGetMacro(ShadowMapResolution, int);
   ///@}
 
   void ReleaseGraphicsResources(vtkWindow* w) override;
@@ -441,6 +458,11 @@ private:
   friend class vtkWebGPUActor;
   // For the mapper to query 'HasImageBasedLighting' and DeviceResourcesSyncTime
   friend class vtkWebGPUPolyDataMapper;
+  // Draws the shadow maps with the props and the scene bind group of the renderer.
+  friend class vtkWebGPUShadowMaps;
+  // Request the shadow maps while the passes are configured.
+  friend class vtkWebGPUShadowMapBakerPass;
+  friend class vtkWebGPUShadowMapPass;
 
   /**
    * Returns true when the image based lighting textures are ready to be bound.
@@ -456,6 +478,21 @@ private:
   // the order of the list, so the next one is usually there or one further.
   mutable std::size_t LastNamedProp = 0;
 
+  /**
+   * Returns true when the renderer draws shadows in this frame: UseShadows is on, a light casts
+   * shadows and a prop occludes it.
+   */
+  bool HasShadows() const;
+
+  /**
+   * Draw shadow maps of the given resolution in this frame, as UseShadows does. A render pass
+   * calls it while the passes are configured; the largest resolution requested wins.
+   */
+  void RequestShadowMaps(int resolution)
+  {
+    this->RequestedShadowMapResolution = std::max(this->RequestedShadowMapResolution, resolution);
+  }
+
   vtkWebGPURenderer(const vtkWebGPURenderer&) = delete;
   void operator=(const vtkWebGPURenderer&) = delete;
 
@@ -463,6 +500,11 @@ private:
   void SetupBindGroupLayouts();
   void CreateBuffers();
   void SetupSceneBindGroup();
+  /**
+   * Create a scene bind group that takes the scene transforms from the given buffer. The shadow
+   * maps cannot be bound while they are drawn. The returned handle is owned by the caller.
+   */
+  WGPUBindGroup CreateSceneBindGroup(WGPUBuffer sceneTransforms, bool drawingShadowMaps);
 
   void BeginRecording();
   void EndRecording();
@@ -607,6 +649,23 @@ private:
   int PBRDebugView = PBR_DEBUG_VIEW_NONE;
   bool EnvironmentIsSRGB = false;
   std::unique_ptr<vtkWebGPUEnvironmentMap> EnvironmentMap;
+  std::unique_ptr<vtkWebGPUShadowMaps> ShadowMaps;
+  bool LastHasShadows = false;
+  // Whether the scene bind group layout has the shadow entries.
+  bool LastShadowLayout = false;
+  int ShadowMapResolution = 1024;
+  // Requested by the render passes of this frame, 0 when none did.
+  int RequestedShadowMapResolution = 0;
+  // The render pass of a shadow map that vtkWebGPUShadowMaps records, which the polydata mappers
+  // draw with their pipelines for the shadow maps: the depth of the occluders, without color
+  // attachments, or the light that the translucent occluders let through.
+  enum class ShadowMapPass
+  {
+    None,
+    Depth,
+    Transmittance
+  };
+  ShadowMapPass DrawingShadowMap = ShadowMapPass::None;
   std::vector<vtkWebGPUImageProcessingStage*> ImageProcessingStages;
   // Blurs the background prop, which is only set when SkyboxBlurEnabled is true.
   vtkSmartPointer<vtkHexagonalBokehBlurPass> BackgroundPass;

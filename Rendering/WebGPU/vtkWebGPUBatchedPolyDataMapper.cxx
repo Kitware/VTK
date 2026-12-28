@@ -252,6 +252,26 @@ void vtkWebGPUBatchedPolyDataMapper::RenderPiece(vtkRenderer* renderer, vtkActor
         break;
       }
       this->MeshAttributeDynamicOffsets.resize(1);
+      // The opaque blocks cast their shadows through the opaque maps, and the translucent ones
+      // through the maps of the translucent props, as the opaque and translucent passes of the
+      // OpenGL batched mapper draw them.
+      const bool opaqueShadowMap = vtkWebGPUPolyDataMapper::IsDrawingOpaqueShadowMap(renderer);
+      const bool translucentShadowMap =
+        vtkWebGPUPolyDataMapper::IsDrawingTranslucentShadowMap(renderer);
+      // An actor without translucent geometry, as one forced to be opaque is, which wins over
+      // ForceTranslucent in vtkWebGPUActor, casts through the opaque maps alone. The back faces of
+      // an opaque block keep the opacity of a back face property, so a translucent one sends the
+      // block to the maps of the translucent props, which draw the opacity of each fragment.
+      const bool translucentActor = actor->HasTranslucentPolygonalGeometry();
+      vtkProperty* backfaceProperty = actor->GetBackfaceProperty();
+      const bool translucentBackFaces =
+        backfaceProperty != nullptr && backfaceProperty->GetOpacity() < 1.0;
+      auto skipsShadowMap = [&](const BatchElement& element)
+      {
+        const bool opaque = !translucentActor ||
+          (element.IsOpaque && !translucentBackFaces && !actor->GetForceTranslucent());
+        return (opaqueShadowMap && !opaque) || (translucentShadowMap && opaque);
+      };
       auto drawBatch = [&](auto encoder)
       {
         this->CurrentDrawMeshId = 0;
@@ -261,8 +281,9 @@ void vtkWebGPUBatchedPolyDataMapper::RenderPiece(vtkRenderer* renderer, vtkActor
           {
             continue;
           }
-          // Non-pickable blocks still occupy slots in the visible mesh buffers.
-          if (!wgpuRenderer->GetSelector() || iter.second->Pickability)
+          // Skipped blocks still occupy slots in the visible mesh buffers.
+          if ((!wgpuRenderer->GetSelector() || iter.second->Pickability) &&
+            !skipsShadowMap(*iter.second))
           {
             this->MeshAttributeDynamicOffsets[0] =
               static_cast<std::uint32_t>(this->CurrentDrawMeshId) *

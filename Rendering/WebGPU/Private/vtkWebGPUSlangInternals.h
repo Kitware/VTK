@@ -42,6 +42,12 @@ public:
 
   static bool IsRequested(vtkShaderProperty* property);
 
+  /**
+   * Whether the SlangKit library has the shadow() hook and ISurfaceSource::shadow(), with which
+   * the Slang programs apply the shadow maps of the renderer.
+   */
+  static bool HasShadowHook();
+
   static bool GetGlobalRequest();
   static void SetGlobalRequest(bool request);
   static vtkMTimeType GetRequestMTime(vtkShaderProperty* property);

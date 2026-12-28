@@ -13,6 +13,7 @@
 #include "Private/vtkWebGPUPipelineLayoutInternals.h"
 #include "Private/vtkWebGPURenderPassDescriptorInternals.h"
 #include "Private/vtkWebGPURenderPipelineDescriptorInternals.h"
+#include "Private/vtkWebGPUShadowMaps.h"
 #include "Private/vtkWebGPUSlangInternals.h"
 #include "vtkABufferResolveSlang.h"
 #include "vtkAbstractMapper.h"
@@ -264,6 +265,7 @@ vtkOverrideAttribute* vtkWebGPURenderer::CreateOverrideAttributes()
 void vtkWebGPURenderer::PrintSelf(ostream& os, vtkIndent indent)
 {
   this->Superclass::PrintSelf(os, indent);
+  os << indent << "ShadowMapResolution: " << this->ShadowMapResolution << '\n';
 }
 
 //------------------------------------------------------------------------------
@@ -1245,6 +1247,7 @@ void vtkWebGPURenderer::ResolveImageProcessingStages(
 //------------------------------------------------------------------------------
 void vtkWebGPURenderer::ConfigurePasses()
 {
+  this->RequestedShadowMapResolution = 0;
   this->ImageProcessingStages.clear();
   this->BackgroundImageProcessingStages.clear();
   this->DeepFramebufferSize[0] = 0;
@@ -1296,6 +1299,18 @@ void vtkWebGPURenderer::UpdateBuffers()
   this->RenderStage = RenderStageEnum::SyncDeviceResources;
   this->DeviceResourcesSyncTime.Modified();
   this->UpdateEnvironmentMap();
+  // The shaders of the props that receive shadows depend on whether shadows are drawn.
+  if (!this->ShadowMaps)
+  {
+    this->ShadowMaps = std::make_unique<vtkWebGPUShadowMaps>();
+  }
+  if (this->ShadowMaps->Configure(this) != this->LastHasShadows)
+  {
+    // The scene bind group binds the shadow maps, or their placeholder.
+    this->LastHasShadows = this->ShadowMaps->IsActive();
+    vtkWebGPU::ReleaseAndNull(this->SceneBindGroup, wgpuBindGroupRelease);
+    this->InvalidateBundle();
+  }
   this->SetupBindGroupLayouts();
   this->DeepFramebufferPopulated = !this->Selector && this->PrepareDeepFramebuffer();
   if (this->DeepFramebufferPopulated)
@@ -1366,10 +1381,23 @@ void vtkWebGPURenderer::UpdateBuffers()
     }
   }
 
+  if (this->ShadowMaps->Allocate(this))
+  {
+    vtkWebGPU::ReleaseAndNull(this->SceneBindGroup, wgpuBindGroupRelease);
+    this->InvalidateBundle();
+  }
   this->CreateBuffers();
   this->WriteSceneTransformsBuffer();
   this->WriteLightsBuffer();
   this->WriteIBLUniformBuffer();
+  // The shadow maps are drawn with the buffers and the bind group layout of the scene.
+  this->ShadowMaps->Update(this);
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPURenderer::HasShadows() const
+{
+  return this->ShadowMaps && this->ShadowMaps->IsActive();
 }
 
 //------------------------------------------------------------------------------
@@ -1631,6 +1659,12 @@ void vtkWebGPURenderer::ConfigureComputeRenderBuffers(
       continue;
     }
 
+    // The passes own the buffers that they write: forget those that they released.
+    auto& setupBuffers = wgpuMapper->SetupComputeRenderBuffers;
+    setupBuffers.erase(std::remove_if(setupBuffers.begin(), setupBuffers.end(),
+                         [](const auto& buffer) { return !buffer; }),
+      setupBuffers.end());
+
     std::vector<vtkSmartPointer<vtkWebGPUComputeRenderBuffer>> renderBufferToRemove;
     // We're using an iterator here because we want to erase ComputeRenderBuffers from the
     // "NotSetup" list as we iterate through that same "NotSetupComputeRenderBuffers" list. Using an
@@ -1682,6 +1716,8 @@ void vtkWebGPURenderer::ConfigureComputeRenderBuffers(
 
         renderBuffer->SetWebGPUBuffer(wgpuMapper->GetPointDataWGPUBuffer(bufferAttribute));
 
+        // The compute pass writes the buffer of the mapper from now on.
+        wgpuMapper->SetupComputeRenderBuffers.emplace_back(renderBuffer);
         it = wgpuMapper->NotSetupComputeRenderBuffers.erase(it);
         erased = true;
       }
@@ -1701,6 +1737,7 @@ void vtkWebGPURenderer::ConfigureComputeRenderBuffers(
         renderBuffer->SetWebGPUBuffer(wgpuMapper->GetCellDataWGPUBuffer(bufferAttribute));
 
         // Erasing the element. erase() returns the iterator on the next element after removal
+        wgpuMapper->SetupComputeRenderBuffers.emplace_back(renderBuffer);
         it = wgpuMapper->NotSetupComputeRenderBuffers.erase(it);
         erased = true;
       }
@@ -1951,10 +1988,8 @@ bool vtkWebGPURenderer::PrepareDeepFramebuffer()
   if (generation != this->DeepFramebuffer->GetAllocationGeneration())
   {
     this->InvalidateBundle();
-    if (this->SceneTransformBuffer != nullptr && this->SceneLightsBuffer != nullptr)
-    {
-      this->SetupSceneBindGroup();
-    }
+    // CreateBuffers() creates it again, once the shadow maps it binds are allocated too.
+    vtkWebGPU::ReleaseAndNull(this->SceneBindGroup, wgpuBindGroupRelease);
   }
   return true;
 }
@@ -1990,6 +2025,10 @@ void vtkWebGPURenderer::ReleaseGraphicsResources(vtkWindow* w)
   if (this->EnvironmentMap)
   {
     this->EnvironmentMap->ReleaseGraphicsResources();
+  }
+  if (this->ShadowMaps)
+  {
+    this->ShadowMaps->ReleaseGraphicsResources();
   }
   this->ImageBasedLightingReady = false;
   vtkWebGPU::ReleaseAndNull(this->BackgroundOptionsBuffer, wgpuBufferRelease);
@@ -2129,9 +2168,14 @@ void vtkWebGPURenderer::SetupBindGroupLayouts()
   auto wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(this->GetRenderWindow());
   WGPUDevice device = wgpuRenderWindow->GetDevice();
   const bool useIBL = this->ImageBasedLightingReady;
-  if (this->SceneBindGroupLayout == nullptr || useIBL != this->LastUseIBL)
+  // The shadow entries add a uniform buffer, three textures and two samplers to the limits of the
+  // fragment stage: they are only in the layout while the renderer draws shadows.
+  const bool useShadows = this->HasShadows();
+  if (this->SceneBindGroupLayout == nullptr || useIBL != this->LastUseIBL ||
+    useShadows != this->LastShadowLayout)
   {
     this->LastUseIBL = useIBL;
+    this->LastShadowLayout = useShadows;
     vtkWebGPU::ReleaseAndNull(this->SceneBindGroupLayout, wgpuBindGroupLayoutRelease);
     vtkWebGPU::ReleaseAndNull(this->SceneBindGroup, wgpuBindGroupRelease);
     using LayoutEntry = vtkWebGPUBindGroupLayoutInternals::LayoutEntryInitializationHelper;
@@ -2163,6 +2207,11 @@ void vtkWebGPURenderer::SetupBindGroupLayouts()
       entries.emplace_back(
         LayoutEntry{ 10, WGPUShaderStage_Fragment, WGPUBufferBindingType_ReadOnlyStorage });
     }
+    // Shadow parameters, shadow maps and their sampler
+    if (useShadows)
+    {
+      vtkWebGPUShadowMaps::AddLayoutEntries(entries);
+    }
 
     this->SceneBindGroupLayout = vtkWebGPUBindGroupLayoutInternals::MakeBindGroupLayout(
       device, entries, "SceneBindGroupLayout");
@@ -2171,6 +2220,15 @@ void vtkWebGPURenderer::SetupBindGroupLayouts()
 
 //------------------------------------------------------------------------------
 void vtkWebGPURenderer::SetupSceneBindGroup()
+{
+  vtkWebGPU::ReleaseAndNull(this->SceneBindGroup, wgpuBindGroupRelease);
+  this->SceneBindGroup =
+    this->CreateSceneBindGroup(this->SceneTransformBuffer, /*drawingShadowMaps=*/false);
+}
+
+//------------------------------------------------------------------------------
+WGPUBindGroup vtkWebGPURenderer::CreateSceneBindGroup(
+  WGPUBuffer sceneTransforms, bool drawingShadowMaps)
 {
   auto wgpuRenderWindow = vtkWebGPURenderWindow::SafeDownCast(this->GetRenderWindow());
   WGPUDevice device = wgpuRenderWindow->GetDevice();
@@ -2185,7 +2243,7 @@ void vtkWebGPURenderer::SetupSceneBindGroup()
   std::vector<WGPUBindGroupEntry> entries;
   WGPUBindGroupEntry entry0 = WGPU_BIND_GROUP_ENTRY_INIT;
   entry0.binding = 0;
-  entry0.buffer = this->SceneTransformBuffer;
+  entry0.buffer = sceneTransforms;
   entry0.offset = 0;
   entry0.size = transformSizePadded;
   entries.push_back(entry0);
@@ -2194,7 +2252,8 @@ void vtkWebGPURenderer::SetupSceneBindGroup()
   entry1.binding = 1;
   entry1.buffer = this->SceneLightsBuffer;
   entry1.offset = 0;
-  entry1.size = lightSizePadded;
+  // The whole buffer: the bind group can outlive a light count that the buffer still has room for.
+  entry1.size = std::max<std::uint64_t>(lightSizePadded, this->AllocatedLightsBufferSize);
   entries.push_back(entry1);
 
   for (int placeholder = 0; placeholder < 3; ++placeholder)
@@ -2216,7 +2275,7 @@ void vtkWebGPURenderer::SetupSceneBindGroup()
     if (this->DeepFramebufferPlaceholders[placeholder] == nullptr)
     {
       vtkErrorMacro(<< "Could not allocate a deep framebuffer placeholder buffer.");
-      return;
+      return nullptr;
     }
   }
   WGPUBuffer abuffers[3] = { this->DeepFramebufferPlaceholders[0],
@@ -2249,6 +2308,10 @@ void vtkWebGPURenderer::SetupSceneBindGroup()
       Binding{ 10, map.GetHarmonicsBuffer(), 0, vtkWebGPUEnvironmentMap::GetHarmonicsBufferSize() }
         .GetAsBinding());
   }
+  if (this->LastShadowLayout)
+  {
+    this->ShadowMaps->AddBindGroupEntries(entries, drawingShadowMaps);
+  }
 
   WGPUBindGroupDescriptor descriptor = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
   descriptor.label = WGPUStringView{ "SceneBindGroup", WGPU_STRLEN };
@@ -2256,8 +2319,7 @@ void vtkWebGPURenderer::SetupSceneBindGroup()
   descriptor.entryCount = static_cast<uint32_t>(entries.size());
   descriptor.entries = entries.data();
 
-  vtkWebGPU::ReleaseAndNull(this->SceneBindGroup, wgpuBindGroupRelease);
-  this->SceneBindGroup = wgpuDeviceCreateBindGroup(device, &descriptor);
+  return wgpuDeviceCreateBindGroup(device, &descriptor);
 }
 
 //------------------------------------------------------------------------------
@@ -2346,6 +2408,10 @@ void vtkWebGPURenderer::ResolveDeepFramebuffer(
   if (this->LastUseIBL)
   {
     shaderSource += "\n// SceneBindGroupLayout with image based lighting\n";
+  }
+  if (this->LastShadowLayout)
+  {
+    shaderSource += "\n// SceneBindGroupLayout with shadows\n";
   }
   const auto key = pipelineCache->GetPipelineKey(&pipelineDesc, shaderSource.c_str());
   if (this->DeepFramebufferResolveKey != key)

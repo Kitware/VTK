@@ -290,7 +290,9 @@ std::string vtkWebGPURenderPipelineCache::GetPipelineKey(WGPURenderPipelineDescr
       vertexShaderSource,
       fragmentShaderSource,
       vtkWebGPUStringViewToStdString(descriptor->vertex.entryPoint),
-      vtkWebGPUStringViewToStdString(descriptor->fragment->entryPoint),
+      // A pipeline that only writes depth can have no fragment stage.
+      descriptor->fragment ? vtkWebGPUStringViewToStdString(descriptor->fragment->entryPoint)
+                           : std::string(),
       stateStr,
       constantsStr,
       layoutKey,
@@ -414,16 +416,20 @@ bool vtkWebGPURenderPipelineCache::PrepareShaderModules(WGPURenderPipelineDescri
         wgpuRenderWindow->GetDevice(), vertexShaderSourceFinal));
     this->Internals->InsertShader(vertexShaderHash, vertexShaderModule);
   }
-  std::string fragmentShaderHash;
-  this->Internals->ComputeMD5({ fragmentShaderSourceFinal }, fragmentShaderHash);
-  vtkWebGPU::ShaderModule fragmentShaderModule =
-    this->Internals->HasShaderModule(fragmentShaderHash);
-  if (fragmentShaderModule == nullptr)
+  // A pipeline that only writes depth can have no fragment stage, whose module nothing uses.
+  vtkWebGPU::ShaderModule fragmentShaderModule;
+  if (descriptor->fragment != nullptr)
   {
-    fragmentShaderModule =
-      vtkWebGPU::ShaderModule::Acquire(vtkWebGPUShaderModuleInternals::CreateFromWGSL(
-        wgpuRenderWindow->GetDevice(), fragmentShaderSourceFinal));
-    this->Internals->InsertShader(fragmentShaderHash, fragmentShaderModule);
+    std::string fragmentShaderHash;
+    this->Internals->ComputeMD5({ fragmentShaderSourceFinal }, fragmentShaderHash);
+    fragmentShaderModule = this->Internals->HasShaderModule(fragmentShaderHash);
+    if (fragmentShaderModule == nullptr)
+    {
+      fragmentShaderModule =
+        vtkWebGPU::ShaderModule::Acquire(vtkWebGPUShaderModuleInternals::CreateFromWGSL(
+          wgpuRenderWindow->GetDevice(), fragmentShaderSourceFinal));
+      this->Internals->InsertShader(fragmentShaderHash, fragmentShaderModule);
+    }
   }
 
   // set shader module
