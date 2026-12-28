@@ -961,9 +961,12 @@ endif ()
 # The webgpu configurations build with VTK_USE_SLANG. The parity tests compile
 # every Slang and WGSL variant they compare, with the cold shader cache of a
 # fresh CI job, and take close to or over the default timeout: run them with the
-# longer one. On D3D12 the volume parity test took about 6 minutes.
+# longer one. On D3D12 the volume parity test took about 6 minutes. The volume
+# hooks test compiles a ray cast pipeline for most of its checks, which takes an
+# estimated 4 to 5 minutes on D3D12.
 if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "webgpu")
   list(APPEND test_slow
+    "^VTK::RenderingVolumeWebGPUCxx-TestSlangVolumeHooks$"
     "^VTK::RenderingVolumeWebGPUCxx-TestSlangVolumeParity$"
     "^VTK::RenderingWebGPUCxx-TestSlangMapperParity$"
     "^VTK::RenderingWebGPUCxx-TestSlangSurfaceShadingParity$")
