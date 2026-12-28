@@ -3508,11 +3508,36 @@ void vtkOpenGLGPUVolumeRayCastMapper::vtkInternal::BindTransformations(
       dataToWorld->DeepCopy(volMatrix);
       texToDataMat->DeepCopy(volTex->GetCurrentBlock()->TextureToDataset.GetPointer());
 
-      // Texture matrices (texture to view)
-      vtkMatrix4x4::Multiply4x4(volMatrix, texToDataMat.GetPointer(), texToViewMat.GetPointer());
-      vtkMatrix4x4::Multiply4x4(modelViewMat, texToViewMat.GetPointer(), texToViewMat.GetPointer());
+      // What takes a gradient to a normal in view coordinates. The shader takes the gradient
+      // along the axes of the texture and divides it by the spacing, which leaves a gradient
+      // over the axes of the dataset at their own length. Those are the columns of the texture
+      // matrix without the size of the volume, which would otherwise tilt every normal of a
+      // volume that is not a cube towards its longest side. A gradient is a normal, so it goes
+      // through the inverse transpose.
+      texToViewMat->DeepCopy(texToDataMat);
+      for (int column = 0; column < 3; ++column)
+      {
+        double axis[3];
+        for (int row = 0; row < 3; ++row)
+        {
+          axis[row] = texToViewMat->GetElement(row, column);
+        }
+        const double length = vtkMath::Norm(axis);
+        for (int row = 0; row < 3; ++row)
+        {
+          texToViewMat->SetElement(row, column, length > 0.0 ? axis[row] / length : axis[row]);
+        }
+        texToViewMat->SetElement(column, 3, 0.0);
+      }
+      vtkMatrix4x4::Multiply4x4(volMatrix, texToViewMat, texToViewMat);
+      vtkMatrix4x4::Multiply4x4(modelViewMat, texToViewMat, texToViewMat);
+      for (int row = 0; row < 3; ++row)
+      {
+        texToViewMat->SetElement(row, 3, 0.0);
+      }
+      texToViewMat->Invert();
+      texToViewMat->Transpose();
 
-      // texToViewMat->Transpose();
       vtkInternal::CopyMatrixToVector<vtkMatrix4x4, 4, 4>(
         texToViewMat.GetPointer(), this->TexEyeMatVec.data(), vecOffset);
 
