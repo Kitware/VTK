@@ -56,8 +56,15 @@ vtkIOSSCellGridReader::vtkIOSSCellGridReader()
 {
   vtkFiltersCellGrid::RegisterCellsAndResponders();
 
+  // The new internals lack the database properties vtkIOSSReader's constructor
+  // set, which the field grouping accessors read. Use the defaults of the IOSS
+  // library, not those of vtkIOSSReader: cell grids need the coefficients of a
+  // field (EQPS_1, EQPS_2, ...) grouped.
   delete this->Internals;
   this->Internals = new vtkIOSSCellGridReaderInternal(this);
+  this->AddProperty("IGNORE_REALN_FIELDS", "off");
+  this->AddProperty("ENABLE_FIELD_RECOGNITION", "on");
+  this->AddProperty("FIELD_SUFFIX_SEPARATOR", "_");
 }
 
 vtkIOSSCellGridReader::~vtkIOSSCellGridReader() = default;

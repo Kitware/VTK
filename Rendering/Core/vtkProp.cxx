@@ -365,9 +365,14 @@ vtkShaderProperty* vtkProp::GetShaderProperty()
 {
   if (this->ShaderProperty == nullptr)
   {
+    // An object factory override makes it (vtkOpenGLShaderProperty): none
+    // without a rendering backend.
     this->ShaderProperty = vtkShaderProperty::New();
-    this->ShaderProperty->Register(this);
-    this->ShaderProperty->Delete();
+    if (this->ShaderProperty != nullptr)
+    {
+      this->ShaderProperty->Register(this);
+      this->ShaderProperty->Delete();
+    }
   }
   return this->ShaderProperty;
 }

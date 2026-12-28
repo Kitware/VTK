@@ -25,6 +25,7 @@
 #ifndef vtkLightActor_h
 #define vtkLightActor_h
 
+#include "vtkNew.h" // For ivars
 #include "vtkProp3D.h"
 #include "vtkRenderingCoreModule.h" // For export macro
 #include "vtkWrappingHints.h"       // For VTK_MARSHALAUTO
@@ -112,10 +113,10 @@ protected:
 
   vtkConeSource* ConeSource;
   vtkPolyDataMapper* ConeMapper;
-  vtkActor* ConeActor;
+  vtkNew<vtkActor> ConeActor;
 
   vtkCamera* CameraLight;
-  vtkCameraActor* FrustumActor;
+  vtkNew<vtkCameraActor> FrustumActor;
 
   vtkBoundingBox* BoundingBox;
 

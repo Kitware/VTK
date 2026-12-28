@@ -26,9 +26,7 @@ vtkLightActor::vtkLightActor()
 
   this->ConeSource = nullptr;
   this->ConeMapper = nullptr;
-  this->ConeActor = nullptr;
   this->CameraLight = nullptr;
-  this->FrustumActor = nullptr;
 
   this->BoundingBox = new vtkBoundingBox;
 }
@@ -37,20 +35,11 @@ vtkLightActor::vtkLightActor()
 vtkLightActor::~vtkLightActor()
 {
   this->SetLight(nullptr);
-  if (this->ConeActor != nullptr)
-  {
-    this->ConeActor->Delete();
-  }
-
   if (this->ConeMapper != nullptr)
   {
     this->ConeMapper->Delete();
   }
 
-  if (this->FrustumActor != nullptr)
-  {
-    this->FrustumActor->Delete();
-  }
   if (this->ConeSource != nullptr)
   {
     this->ConeSource->Delete();
@@ -82,20 +71,12 @@ void vtkLightActor::SetClippingRange(const double a[2])
 //------------------------------------------------------------------------------
 vtkProperty* vtkLightActor::GetConeProperty()
 {
-  if (this->ConeActor == nullptr)
-  {
-    this->UpdateViewProps();
-  }
   return this->ConeActor->GetProperty();
 }
 
 //------------------------------------------------------------------------------
 vtkProperty* vtkLightActor::GetFrustumProperty()
 {
-  if (this->FrustumActor == nullptr)
-  {
-    this->UpdateViewProps();
-  }
   return this->FrustumActor->GetProperty();
 }
 
@@ -108,7 +89,7 @@ int vtkLightActor::RenderOpaqueGeometry(vtkViewport* viewport)
 
   int result = 0;
 
-  if (this->ConeActor != nullptr && this->ConeActor->GetMapper() != nullptr)
+  if (this->ConeActor->GetMapper() != nullptr)
   {
     result = this->ConeActor->RenderOpaqueGeometry(viewport);
     result += this->FrustumActor->RenderOpaqueGeometry(viewport);
@@ -128,11 +109,8 @@ vtkTypeBool vtkLightActor::HasTranslucentPolygonalGeometry()
 //------------------------------------------------------------------------------
 void vtkLightActor::ReleaseGraphicsResources(vtkWindow* window)
 {
-  if (this->ConeActor != nullptr)
-  {
-    this->ConeActor->ReleaseGraphicsResources(window);
-    this->FrustumActor->ReleaseGraphicsResources(window);
-  }
+  this->ConeActor->ReleaseGraphicsResources(window);
+  this->FrustumActor->ReleaseGraphicsResources(window);
 }
 
 //------------------------------------------------------------------------------
@@ -146,7 +124,7 @@ double* vtkLightActor::GetBounds()
 
   this->BoundingBox->Reset();
 
-  if (this->ConeActor != nullptr)
+  if (this->ConeActor->GetMapper() != nullptr)
   {
     if (this->ConeActor->GetUseBounds())
     {
@@ -243,11 +221,7 @@ void vtkLightActor::UpdateViewProps()
       this->ConeMapper->SetScalarVisibility(0);
     }
 
-    if (this->ConeActor == nullptr)
-    {
-      this->ConeActor = vtkActor::New();
-      this->ConeActor->SetMapper(this->ConeMapper);
-    }
+    this->ConeActor->SetMapper(this->ConeMapper);
 
     this->ConeActor->SetVisibility(this->Light->GetSwitch());
 
@@ -270,24 +244,14 @@ void vtkLightActor::UpdateViewProps()
     // initial clip=(0.1,1000). near>0, far>near);
     this->CameraLight->SetClippingRange(this->ClippingRange);
 
-    if (this->FrustumActor == nullptr)
-    {
-      this->FrustumActor = vtkCameraActor::New();
-    }
     this->FrustumActor->SetCamera(this->CameraLight);
     this->FrustumActor->SetWidthByHeightRatio(1.0); // camera light is square
     this->FrustumActor->SetUseBounds(false);
   }
   else
   {
-    if (this->ConeActor)
-    {
-      this->ConeActor->SetMapper(nullptr);
-    }
-    if (this->FrustumActor)
-    {
-      this->FrustumActor->SetCamera(nullptr);
-    }
+    this->ConeActor->SetMapper(nullptr);
+    this->FrustumActor->SetCamera(nullptr);
     vtkErrorMacro(<< "not a spotlight.");
     return;
   }
