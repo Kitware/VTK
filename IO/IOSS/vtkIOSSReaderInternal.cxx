@@ -56,6 +56,7 @@
 #endif
 
 #include <algorithm>
+#include <iterator>
 
 #include <iostream>
 

@@ -50,6 +50,7 @@
 #include VTK_IOSS(Ioss_StructuredBlock.h)
 // clang-format on
 
+#include <iterator>
 #include <map>
 #include <numeric>
 #include <set>

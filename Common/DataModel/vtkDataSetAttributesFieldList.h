@@ -49,6 +49,7 @@
 
 #include <functional> // for std::function
 #include <memory>     // for unique_ptr
+#include <vector>     // for std::vector
 
 VTK_ABI_NAMESPACE_BEGIN
 class vtkAbstractArray;

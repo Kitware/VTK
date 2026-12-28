@@ -31,6 +31,7 @@
 
 #include <cassert>
 #include <functional>
+#include <iterator>
 #include <set>
 #include <string>
 #include <tuple>
