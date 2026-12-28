@@ -295,6 +295,9 @@ private:
    * Slang switch is on, the Slang shader.
    */
   void CreatePipelines();
+  // The format of the color target that overlays are drawn into, and whether the pipelines must
+  // write their coverage into its alpha.
+  void GetColorTarget(WGPUTextureFormat& format, bool& writeCoverage);
 
   /**
    * @brief Create Pipelines and inject constant and primitive

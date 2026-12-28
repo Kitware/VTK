@@ -69,7 +69,8 @@ fn vertexMain(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32>
 //------------------------------------------------------------------------------
 vtkWebGPU::RenderPipeline vtkWebGPUImageProcessingStage::CreatePipeline(WGPUDevice device,
   const std::string& source, WGPUBindGroupLayout layout,
-  std::initializer_list<WGPUTextureFormat> formats, const char* label)
+  std::initializer_list<WGPUTextureFormat> formats, const char* label,
+  const char* fragmentEntryPoint, const WGPUBlendState* blend)
 {
   WGPUPipelineLayoutDescriptor layoutDescriptor = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
   layoutDescriptor.label = WGPUStringView{ label, WGPU_STRLEN };
@@ -85,11 +86,12 @@ vtkWebGPU::RenderPipeline vtkWebGPUImageProcessingStage::CreatePipeline(WGPUDevi
   {
     WGPUColorTargetState target = WGPU_COLOR_TARGET_STATE_INIT;
     target.format = format;
+    target.blend = blend;
     targets.push_back(target);
   }
   WGPUFragmentState fragment = WGPU_FRAGMENT_STATE_INIT;
   fragment.module = module;
-  fragment.entryPoint = WGPUStringView{ "fragmentMain", WGPU_STRLEN };
+  fragment.entryPoint = WGPUStringView{ fragmentEntryPoint, WGPU_STRLEN };
   fragment.targetCount = targets.size();
   fragment.targets = targets.data();
   WGPURenderPipelineDescriptor descriptor = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;

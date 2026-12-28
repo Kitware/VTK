@@ -720,6 +720,7 @@ void vtkWebGPUPolyDataMapper2DInternals::ReleaseGraphicsResources(vtkWindow* w)
   {
     this->TopologyBindGroupInfos[i] = {};
   }
+  this->LastColorTextureFormat = WGPUTextureFormat_Undefined;
   // invalidate bundles from all renderers that used this mapper.
   for (auto& wgpuRenderer : this->Renderers)
   {
@@ -1266,6 +1267,14 @@ void vtkWebGPUPolyDataMapper2DInternals::UpdateBuffers(
   this->SlangTextureSupported = !textured ||
     renderTexture->GetSampleType() == vtkWebGPUTextureDeviceResource::FLOAT ||
     renderTexture->GetSampleType() == vtkWebGPUTextureDeviceResource::UNFILTERABLE_FLOAT;
+  // With FXAA, the overlay props draw into the render window rather than into the color texture
+  // of an image processing stage.
+  const WGPUTextureFormat colorFormat = wgpuRenderer->GetOverlayColorTextureFormat();
+  if (colorFormat != this->LastColorTextureFormat)
+  {
+    this->LastColorTextureFormat = colorFormat;
+    this->RebuildGraphicsPipelines = true;
+  }
   if (shaderMTime != this->LastShaderPropertyMTime || textured != this->SlangTextured)
   {
     this->LastShaderPropertyMTime = shaderMTime;
@@ -1290,7 +1299,7 @@ void vtkWebGPUPolyDataMapper2DInternals::UpdateBuffers(
     descriptor.vertex.entryPoint = WGPUStringView{ "main", WGPU_STRLEN };
     descriptor.cFragment.entryPoint = WGPUStringView{ "main", WGPU_STRLEN };
     descriptor.EnableBlending(0);
-    descriptor.cTargets[0].format = wgpuRenderer->GetColorTextureFormat();
+    descriptor.cTargets[0].format = colorFormat;
     ///@{ TODO: Only for valid depth stencil formats
     auto depthState = descriptor.EnableDepthStencil(wgpuRenderWindow->GetDepthStencilFormat());
     // Overlay geometry is painter-ordered: it is drawn in the order the props

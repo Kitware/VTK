@@ -61,12 +61,13 @@ protected:
   static const char* GetFullScreenTriangleSource();
 
   /**
-   * Create a render pipeline with `vertexMain` and `fragmentMain` entry points, a single bind
-   * group of the given layout, one color target per format and no depth.
+   * Create a render pipeline with a `vertexMain` entry point and a fragment entry point,
+   * `fragmentMain` by default, a single bind group of the given layout, one color target per
+   * format and no depth. The color targets blend with the given state, if any.
    */
   static vtkWebGPU::RenderPipeline CreatePipeline(WGPUDevice device, const std::string& source,
-    WGPUBindGroupLayout layout, std::initializer_list<WGPUTextureFormat> formats,
-    const char* label);
+    WGPUBindGroupLayout layout, std::initializer_list<WGPUTextureFormat> formats, const char* label,
+    const char* fragmentEntryPoint = "fragmentMain", const WGPUBlendState* blend = nullptr);
 
   /**
    * Begin a render pass that loads and stores the given color attachments, with the viewport and

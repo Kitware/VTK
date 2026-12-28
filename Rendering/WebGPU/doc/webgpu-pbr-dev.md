@@ -76,15 +76,25 @@ the compile time choices into a key, and the pipelines are rebuilt when the key 
 
 ## High dynamic range and image processing passes
 
-`vtkWebGPUToneMappingPass` and `vtkWebGPUHexagonalBokehBlurPass` make their renderer draw into a
-RGBA16Float texture, and process it once the renderer has recorded its commands. Because a pipeline
-is created for one color format, the renderer runs its render passes without props before it
-synchronizes the device resources. Each of these passes then adds its
+`vtkWebGPUToneMappingPass`, `vtkWebGPUHexagonalBokehBlurPass` and `vtkWebGPUSSAOPass` make their
+renderer draw into a RGBA16Float texture, and process it once the renderer has recorded its
+commands. Because a pipeline is created for one color format, the renderer runs its render passes
+without props before it synchronizes the device resources. Each of these passes then adds its
 `vtkWebGPUImageProcessingStage` to the renderer. The renderer draws into the texture of the last
 stage, and each stage resolves into the texture of the stage added before it, the first one into the
-render window, inside the viewport of the renderer. The renderer releases the graphics resources of
-its props when its color format changes. Pipelines that draw the geometry of a renderer must take
-their color format from `vtkWebGPURenderer::GetColorTextureFormat()`.
+render window, inside the viewport of the renderer. When the occlusion culler records the visible
+props of the previous frame first, through `EncodePropListRenderCommand()`, the stages are not
+resolved for that recording: the frame recorded afterwards draws into the same texture, and a stage
+that blends over the render window must composite it once. The renderer releases the graphics
+resources of its props when its color format changes. Pipelines that draw the geometry of a
+renderer must take their color format from `vtkWebGPURenderer::GetColorTextureFormat()`, and those
+of its overlays from `GetOverlayColorTextureFormat()`: with FXAA, or with `UseSSAO` and no render
+pass, the renderer draws the overlays and volumes into the render window once the stages have
+resolved, so that neither FXAA nor the occlusion of the geometry behind them applies to them. These
+settings can change between frames, so overlay pipelines are rebuilt when that format changes. When
+`DrawsOverlaysIntoImageProcessingStage()` is true, overlays must also write their coverage into the
+alpha of the stage texture, which a stage may composite by alpha; the context device otherwise
+leaves the alpha of the render window alone.
 
 The tone mapping pass applies one of the operators of `vtkToneMappingPass`. The shaders keep writing
 gamma encoded colors, which the resolve linearizes before tone mapping, so the same shader serves
@@ -97,6 +107,32 @@ and draws the geometry over it, keeping the color but clearing the depth. That r
 own depth texture, as the OpenGL pass draws the skybox without depth: the depth of the window can
 hold the geometry of the layers below, which must not hide the skybox. The skybox rebuilds its
 pipeline when the format it draws into changes, as it does when the blur is turned on or off.
+
+`vtkWebGPUSSAOPass` computes ambient occlusion from the depth texture of the render window alone,
+read through a depth-only view once the renderer has drawn. Its occlusion stage unprojects each
+pixel with the inverse of the camera projection, reconstructs a face normal from the neighbor on
+each axis whose depth is closest, and tests the hemisphere kernel of `vtkSSAOPass` against the
+depth, with the radius, bias and intensity settings and the range check of the OpenGL shader. It
+writes the occlusion into a R8Unorm texture, which its combine stage multiplies with the color,
+after the 3x3 blur of the OpenGL implementation when Blur is on, which keeps the background
+untouched. With `vtkRenderer::UseSSAO`, as in the OpenGL renderer, only the opaque geometry is
+occluded: the renderer resolves the translucent fragments of its deep framebuffer over the render
+window after the stage, and draws the volumes and overlays after that. With
+`UseDeepFramebufferTransparency` off, translucent geometry is blended into the texture of the stage
+and is occluded with the rest. An explicit `vtkSSAOPass` occludes everything its delegate draws. A
+renderer that keeps the colors of the window, a layer over others or a renderer with Erase off,
+draws into a texture cleared to transparent black, so the combine blends its premultiplied colors
+over the render window rather than replacing them. Each resolve writes its parameters into a buffer
+of its own, since the queue writes them all before the commands of the frame run, and renderers may
+share the pass. The kernel rotates per pixel with interleaved gradient noise rather than the blue
+noise texture of the OpenGL render window. The projection is passed as rows applied with dot
+products, so that the Slang and WGSL shaders share no matrix convention. Without a render pass of
+its own, the renderer adds this stage when `UseSSAO` is on, outside hardware selection, with the
+SSAO settings of `vtkRenderer`. The pass ignores `DepthFormat` and `VolumeOpacityThreshold`: volumes
+do not write depth and are not occluded. The stage takes every depth below the far plane as geometry
+of its renderer, so a renderer with `PreserveDepthBuffer` on and `PreserveColorBuffer` off is also
+occluded by the depth the renderer before it left; restricting the occlusion to the pixels the
+renderer drew is left to do.
 
 ## Shadows
 

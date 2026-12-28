@@ -12,6 +12,7 @@
 #include "vtkWebGPUContextDevice2D.h"
 #include "vtkWebGPUHandle.h"
 #include "vtkWebGPURenderWindow.h"
+#include <array>
 #include <unordered_map>
 #include <webgpu/webgpu.h>
 
@@ -157,12 +158,18 @@ public:
   // Whether the pipelines above were built from the Slang shader, and its last reported error.
   bool PipelinesUseSlang = false;
   std::string SlangError;
+  // The color target the pipelines above were built for, and whether they write coverage into its
+  // alpha, which they do only for the color texture of an image processing stage.
+  WGPUTextureFormat PipelinesColorFormat = WGPUTextureFormat_Undefined;
+  bool PipelinesWriteCoverage = false;
 
   vtkWebGPULinearAllocator VertexAllocator{ "Context2D Dynamic VBO" };
   WGPUBuffer ColorBuffer = nullptr;
   WGPUBuffer MatrixUniformBuffer = nullptr;
   WGPUBindGroup TransformBindGroup;
   WGPUPipelineLayout PipelineLayout = nullptr;
+  // The layout points into the attributes, which outlive it so that the pipelines can be rebuilt.
+  std::array<WGPUVertexAttribute, 3> VertexAttributes = {};
   WGPUVertexBufferLayout VertexBufferLayout;
 
   WGPUTexture DummyTexture = nullptr;

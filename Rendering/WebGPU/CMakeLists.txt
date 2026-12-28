@@ -76,6 +76,7 @@ set(classes
   vtkWebGPURenderWindow
   vtkWebGPURenderer
   vtkWebGPUSSAAPass
+  vtkWebGPUSSAOPass
   vtkWebGPUShaderDatabase
   vtkWebGPUShaderProperty
   vtkWebGPUSharedTexture
@@ -190,6 +191,7 @@ set(webgpu_overrides
   Renderer
   # NI: RenderTimerLog
   SSAAPass
+  SSAOPass
   Skybox
   # NI: TextActor
   # NI: TextActor3D
@@ -238,6 +240,7 @@ set(private_shader_files
   wgsl/vtkPolyDataVSWGSL.wgsl
   wgsl/vtkPolyDataFSWGSL.wgsl
   wgsl/vtkSSAAPassFSWGSL.wgsl
+  wgsl/vtkSSAOPassWGSL.wgsl
   slang/vtkPolyDataSurfaceSlang.slang
   slang/vtkLabelsSlang.slang
   slang/vtkPolyData2DSlang.slang
@@ -255,7 +258,8 @@ set(private_shader_files
   slang/vtkOcclusionCullingDepthMipmapsSlang.slang
   slang/vtkOcclusionCullingPropsCullingSlang.slang
   slang/vtkContextDevice2DSlang.slang
-  slang/vtkComputeThreadsSlang.slang)
+  slang/vtkComputeThreadsSlang.slang
+  slang/vtkSSAOSlang.slang)
 
 set(public_shader_files
   Testing/Cxx/TestShaders/TestComputePassShader.wgsl

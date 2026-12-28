@@ -115,6 +115,7 @@ set(classes
   vtkShadowMapPass
   vtkSkybox
   vtkSSAAPass
+  vtkSSAOPass
   vtkStereoCompositor
   vtkTextActor
   vtkTextActor3D
