@@ -2,6 +2,7 @@ set(classes
   vtkBlockProperties
   vtkGridAxesRepresentation
   vtkLookupTableManager
+  vtkPointLabelRepresentation
   vtkScivisDataRepresentation
   vtkScivisExporter
   vtkScivisRepresentation

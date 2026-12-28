@@ -6,10 +6,13 @@
 
 #include "vtkActor.h"
 #include "vtkCompositePolyDataMapper.h"
+#include "vtkFieldData.h"
 #include "vtkGeometryFilterDispatcher.h"
+#include "vtkIntArray.h"
 #include "vtkLookupTable.h"
 #include "vtkMapper.h"
 #include "vtkNew.h"
+#include "vtkPolyData.h"
 #include "vtkProperty.h"
 #include "vtkRenderWindow.h"
 #include "vtkRenderWindowInteractor.h"
@@ -28,11 +31,24 @@ namespace
 // rendered state below is untouched.
 int TestFieldArrayColoring()
 {
+  // A sphere with a field array to color by.
   vtkNew<vtkSphereSource> sphere;
+  sphere->Update();
+  vtkNew<vtkPolyData> data;
+  data->ShallowCopy(sphere->GetOutput());
+  vtkNew<vtkIntArray> blockIds;
+  blockIds->SetName("BlockId");
+  for (int i = 0; i < 4; ++i)
+  {
+    blockIds->InsertNextValue(i);
+  }
+  data->GetFieldData()->AddArray(blockIds);
   vtkNew<vtkSurfaceRepresentation> rep;
-  rep->SetInputConnection(sphere->GetOutputPort());
+  rep->SetInputData(data);
 
+  // The mapper is configured when the representation updates.
   rep->ColorByFieldArray("BlockId");
+  rep->Update();
   vtkMapper* mapper = rep->GetActor()->GetMapper();
   if (mapper->GetScalarMode() != VTK_SCALAR_MODE_USE_FIELD_DATA)
   {
@@ -67,6 +83,7 @@ int TestFieldArrayColoring()
 
   // Switching to a point array leaves field data mode behind.
   rep->ColorByPointArray("Normals");
+  rep->Update();
   if (mapper->GetScalarMode() != VTK_SCALAR_MODE_USE_POINT_FIELD_DATA)
   {
     std::cerr << "ColorByPointArray did not replace the field data mode." << std::endl;

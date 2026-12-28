@@ -31,7 +31,15 @@ view.Start()
 - `vtkSurfaceRepresentation` and `vtkVolumeRepresentation` draw data, with
   coloring by point, cell or field arrays, per-block visibility, color and
   opacity through `GetBlocks()`, and transfer functions generated from the data
-  until you supply your own. `ColorBySolidColor()` turns array coloring off.
+  until you supply your own. What a representation colors by is three
+  properties, `ColorArrayName`, `ColorArrayAssociation` (points then cells by
+  default) and `ColorArrayComponent` (-1, the magnitude, by default), resolved
+  against the data when it updates, so they can be set in any order and before
+  the data exists (`view.show(source, color_array_name="Elevation")`). A
+  surface is drawn in a solid color until an array is named; a volume, which
+  has no solid color, draws its data's active scalars. `ColorByPointArray()`
+  and its siblings set the three at once, and `ColorBySolidColor()` clears the
+  name.
 - `vtkTextOverlayRepresentation` draws text over the scene, and
   `vtkGridAxesRepresentation` draws axes that follow the scene's bounds.
 - The view maintains a scalar bar for each array being drawn, through

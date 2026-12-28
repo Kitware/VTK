@@ -47,6 +47,9 @@ public:
     // it spans.  A table the application registered with the manager keeps the
     // range the application gave it.
     bool OwnsRange = false;
+    // Whether the application held the table's range when the bar last looked
+    // (vtkLookupTableManager::SetRangeHeld()).
+    bool Held = false;
     // Set while the bar is draggable; the widget is what the user picks up.
     vtkSmartPointer<vtkScalarBarWidget> Widget;
     // Whether the user has moved this bar, in which case stacking leaves it be.
@@ -331,7 +334,7 @@ void vtkScivisScalarBars::Update()
     return;
   }
   auto& bars = this->Implementation->Bars;
-  vtkRenderer* renderer = this->View->GetRenderer();
+  vtkRenderer* renderer = this->View->GetAnnotationRenderer();
   vtkLookupTableManager* manager = this->View->GetLookupTableManager();
 
   if (!this->AutoVisibility)
@@ -405,6 +408,19 @@ void vtkScivisScalarBars::Update()
       entry.OwnsRange = !manager->HasLookupTable(arrayName.c_str());
     }
 
+    // A range the application holds is the table's own; once it lets go, the
+    // view spans the data again, from scratch rather than from the held range.
+    const bool held = manager->GetRangeHeld(arrayName.c_str());
+    if (held != entry.Held)
+    {
+      if (!held)
+      {
+        entry.OwnsRange = true;
+        entry.HasRange = false;
+      }
+      entry.Held = held;
+    }
+
     // The union of what the contributors draw, grown into whatever the bar was
     // already showing.
     double merged[2] = { VTK_DOUBLE_MAX, VTK_DOUBLE_MIN };
@@ -412,7 +428,8 @@ void vtkScivisScalarBars::Update()
     for (vtkScivisDataRepresentation* rep : active.second)
     {
       double range[2];
-      if (rep->GetDataRange(arrayName.c_str(), fieldAssoc, range))
+      // Over the component the representation maps, or the magnitude.
+      if (rep->GetDataRange(arrayName.c_str(), fieldAssoc, range, rep->GetColorArrayComponent()))
       {
         merged[0] = std::min(merged[0], range[0]);
         merged[1] = std::max(merged[1], range[1]);
@@ -465,7 +482,7 @@ void vtkScivisScalarBars::Update()
       entry.SharedAccepted = accepted;
     }
 
-    if (entry.SharedAccepted && entry.HasRange && entry.OwnsRange)
+    if (entry.SharedAccepted && entry.HasRange && entry.OwnsRange && !entry.Held)
     {
       shared->SetRange(entry.Range);
     }
@@ -483,7 +500,7 @@ void vtkScivisScalarBars::Update()
 //------------------------------------------------------------------------------
 void vtkScivisScalarBars::UpdateWidgets()
 {
-  vtkRenderer* renderer = this->View->GetRenderer();
+  vtkRenderer* renderer = this->View->GetAnnotationRenderer();
   vtkRenderWindowInteractor* interactor = this->View->GetInteractor();
 
   for (auto& pair : this->Implementation->Bars)

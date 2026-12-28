@@ -75,8 +75,10 @@ int TestSurfaceRepresentationSetters()
 
   // Geometry filter forwarding.
 
-  // Mapper forwarding.
-  CHECK_NOOP(rep, SetScalarVisibility, GetScalarVisibility);
+  // Color array properties.
+  CHECK_NOOP(rep, SetColorArrayName, GetColorArrayName);
+  CHECK_NOOP(rep, SetColorArrayAssociation, GetColorArrayAssociation);
+  CHECK_NOOP(rep, SetColorArrayComponent, GetColorArrayComponent);
 
   // Scalar bar and selection display properties.
 

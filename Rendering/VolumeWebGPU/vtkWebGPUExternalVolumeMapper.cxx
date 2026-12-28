@@ -5,9 +5,12 @@
 #include "vtkCommand.h"
 #include "vtkCompositeDataSet.h"
 #include "vtkDataArray.h"
+#include "vtkDataObjectSummary.h"
+#include "vtkExternalDataObject.h"
 #include "vtkFloatArray.h"
 #include "vtkInformation.h"
 #include "vtkMath.h"
+#include "vtkNew.h"
 #include "vtkObjectFactory.h"
 #include "vtkRenderer.h"
 #include "vtkUnsignedCharArray.h"
@@ -182,6 +185,15 @@ double* vtkWebGPUExternalVolumeMapper::GetBounds()
     if (auto* composite = vtkCompositeDataSet::SafeDownCast(this->GetInputDataObject(0, 0)))
     {
       composite->GetBounds(this->Bounds);
+      return this->Bounds;
+    }
+  }
+  if (auto* external = vtkExternalDataObject::SafeDownCast(this->GetInputDataObject(0, 0)))
+  {
+    vtkNew<vtkDataObjectSummary> summary;
+    if (external->Describe(summary) && summary->HasBounds())
+    {
+      summary->GetBounds(this->Bounds);
       return this->Bounds;
     }
   }

@@ -18,7 +18,9 @@ DEPENDS
   VTK::RenderingCore
   VTK::RenderingGridAxes
 PRIVATE_DEPENDS
+  VTK::RenderingLabel
   VTK::CommonColor
+  VTK::FiltersCore
   VTK::IOExport
   VTK::IOImage
   VTK::FiltersExtraction
@@ -36,5 +38,8 @@ TEST_DEPENDS
   VTK::RenderingAnnotation
   VTK::TestingRendering
 TEST_OPTIONAL_DEPENDS
+  VTK::FiltersPython
+  VTK::RenderingVolumeWebGPU
+  VTK::RenderingWebGPU
   VTK::SerializationManager
 INCLUDE_MARSHAL

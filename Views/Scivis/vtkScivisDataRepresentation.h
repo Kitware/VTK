@@ -73,6 +73,45 @@ public:
   virtual int GetRenderedFieldAssociation() = 0;
   ///@}
 
+  ///@{
+  /**
+   * What this representation colors by: an array's name, where to look for
+   * it, and which of its components to map.
+   *
+   * - ColorArrayName: the array.  Empty (the default) draws a solid color --
+   *   except on a volume, which has no solid color and draws its data's active
+   *   scalars instead.
+   * - ColorArrayAssociation: one of the vtkDataObject::FIELD_ASSOCIATION_*
+   *   values.  FIELD_ASSOCIATION_POINTS_THEN_CELLS (the default) looks in the
+   *   point data and then in the cell data, so a name alone is enough unless
+   *   both have an array of that name.  FIELD_ASSOCIATION_POINTS and
+   *   FIELD_ASSOCIATION_CELLS look in one place; FIELD_ASSOCIATION_NONE takes
+   *   the array from the field data (surfaces only).  Other associations are
+   *   refused with a warning.
+   * - ColorArrayComponent: the component of a multi-component array to map,
+   *   or -1 (the default) for its magnitude.
+   *
+   * Each setter only records its value; the representation works out what to
+   * draw from the three when it next updates, so they can be set in any
+   * order, one at a time, and before the data exists.  An array the data does
+   * not have is not an error when set: the representation draws as if no
+   * array were named, and warns, until the data has it.
+   *
+   * The getters report what was set.  What is being drawn after resolution
+   * is GetRenderedArrayName() and GetRenderedFieldAssociation().
+   */
+  vtkSetStringMacro(ColorArrayName);
+  vtkGetStringMacro(ColorArrayName);
+  void SetColorArrayAssociation(int association);
+  vtkGetMacro(ColorArrayAssociation, int);
+  void SetColorArrayAssociationToPoints();
+  void SetColorArrayAssociationToCells();
+  void SetColorArrayAssociationToNone();
+  void SetColorArrayAssociationToPointsThenCells();
+  vtkSetClampMacro(ColorArrayComponent, int, -1, VTK_INT_MAX);
+  vtkGetMacro(ColorArrayComponent, int);
+  ///@}
+
   /**
    * The range of @a arrayName over the data this representation draws, so that
    * several representations of one array can be given a range that covers all
@@ -185,9 +224,46 @@ public:
    */
   vtkSelection* GetCurrentSelection();
 
+  ///@{
+  /**
+   * The time this representation asks its input for.
+   *
+   * While set, every update requests UPDATE_TIME_STEP from the input, so a
+   * temporal pipeline produces that time.  A view sets this from its own time
+   * (vtkScivisView::SetViewTime()) before updating, which keeps everything it
+   * shows at one time; there is no need to call it directly when the
+   * representation is in a view.  ResetUpdateTime() stops asking; the input
+   * keeps the time it has until it next executes for another reason.
+   *
+   * Changing the time only marks this representation modified when its input
+   * reports time (TIME_STEPS or TIME_RANGE): data that does not change over
+   * time is not re-executed.
+   */
+  void SetUpdateTime(double time);
+  double GetUpdateTime() { return this->UpdateTime; }
+  bool GetUpdateTimeValid() { return this->UpdateTimeValid; }
+  void ResetUpdateTime();
+  ///@}
+
+  /**
+   * Whether the input reports time (TIME_STEPS or TIME_RANGE) as of its last
+   * information pass.
+   */
+  bool HasTemporalInput();
+
 protected:
   vtkScivisDataRepresentation();
   ~vtkScivisDataRepresentation() override;
+
+  ///@{
+  /**
+   * Ask the input for the update time, when one is set.
+   */
+  int RequestUpdateExtent(vtkInformation* request, vtkInformationVector** inputVector,
+    vtkInformationVector* outputVector) override;
+  int RequestUpdateTime(vtkInformation* request, vtkInformationVector** inputVector,
+    vtkInformationVector* outputVector) override;
+  ///@}
 
   /**
    * Turn a selection made in @a view into one expressed over this
@@ -204,6 +280,11 @@ protected:
   vtkNew<vtkPlaneCollection> ClippingPlanes;
   vtkSmartPointer<vtkSelection> CurrentSelection;
   bool Selectable;
+  double UpdateTime = 0.0;
+  bool UpdateTimeValid = false;
+  char* ColorArrayName = nullptr;
+  int ColorArrayAssociation;
+  int ColorArrayComponent = -1;
 
 private:
   friend class vtkScivisView;

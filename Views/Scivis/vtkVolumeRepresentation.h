@@ -27,7 +27,11 @@
  * @endverbatim
  *
  * A mapper delegate (SetMapperDelegate()) draws in place of vtkSmartVolumeMapper,
- * given the same input, clipping planes and array to draw.
+ * on whatever backend it supports. With one, the input may also be a
+ * vtkExternalDataObject, data the representation does not look into: its arrays,
+ * bounds and ranges come from the object's Describe() and ComputeRange(), and the
+ * delegate, given the array to draw (SetScalarMode(), SelectScalarArray()), draws
+ * it.
  *
  * @sa vtkScivisDataRepresentation vtkScivisView vtkSurfaceRepresentation
  */
@@ -41,13 +45,23 @@
 #include "vtkViewsScivisModule.h" // For export macro
 #include "vtkWrappingHints.h"     // For VTK_MARSHALAUTO
 
+#include <string> // For ivars
+
 VTK_ABI_NAMESPACE_BEGIN
-class vtkColorTransferFunction;
-class vtkDataArray;
-class vtkDataSet;
 class vtkAbstractVolumeMapper;
+class vtkActor;
+class vtkColorTransferFunction;
+class vtkCompositePolyDataMapper;
+class vtkDataArray;
+class vtkDataObjectSummary;
+class vtkDataSet;
+class vtkExternalDataObject;
+class vtkExtractSelection;
+class vtkGeometryFilterDispatcher;
 class vtkPiecewiseFunction;
+class vtkRenderWindow;
 class vtkScalarsToColors;
+class vtkSelection;
 class vtkSmartVolumeMapper;
 class vtkVolume;
 class vtkVolumeProperty;
@@ -59,6 +73,13 @@ public:
   static vtkVolumeRepresentation* New();
   vtkTypeMacro(vtkVolumeRepresentation, vtkScivisDataRepresentation);
   void PrintSelf(ostream& os, vtkIndent indent) override;
+
+  /**
+   * Whether volumes can be drawn in @a window.  Volume rendering is available
+   * on the OpenGL backend only for now; a view on another backend (WebGPU)
+   * refuses a volume representation rather than drawing nothing, or worse.
+   */
+  static bool CanRenderIn(vtkRenderWindow* window);
 
   /**
    * The representation stores its properties on the volume mapper and volume it
@@ -113,16 +134,19 @@ public:
 
   ///@{
   /**
-   * Which array is rendered.  The mapper draws the data's active scalars until
-   * one of these selects an array; ResetColorArray goes back to that.
+   * Conveniences that set the color array properties
+   * (vtkScivisDataRepresentation::SetColorArrayName() and its siblings) in one
+   * call.  A volume has no solid color: with no array named it draws the
+   * data's active scalars.  It takes points, cells, and points then cells as
+   * the association, and the component of a three-component array (or its
+   * magnitude); field data is refused with a warning.
    *
    * The generated transfer functions span the range of the array being
-   * rendered, so selecting a different array rebuilds whichever of them is not
+   * rendered, so rendering a different array rebuilds whichever of them is not
    * yours, exactly as ResetTransferFunctions() would.
    */
   void ColorByPointArray(const char* arrayName);
   void ColorByCellArray(const char* arrayName);
-  void ResetColorArray();
   ///@}
 
   ///@{
@@ -174,18 +198,32 @@ public:
   ///@{
   /**
    * A volume mapper that draws in place of the built-in vtkSmartVolumeMapper:
-   * one for data or a backend the built-in mapper does not support (a Python
-   * mapper rendering data of its own, say). It takes the representation's
-   * input, the clipping planes, and before each render the array to draw
-   * (scalar mode and array, as the coloring methods set them on the built-in
-   * mapper). The volume property's transfer functions are the representation's
-   * as before. nullptr (the default) restores the built-in mapper.
+   * one for data the built-in mapper cannot draw (a vtkExternalDataObject, such
+   * as a Python data object whose Python mapper renders it), or on a backend it
+   * does not support. It takes the representation's input, the clipping planes,
+   * and before each render the array to draw (scalar mode and array name, as the
+   * color array properties resolve them). The volume property's transfer
+   * functions are the representation's as before. nullptr (the default) restores
+   * the built-in mapper. Remove the representation from views that require a
+   * delegate before clearing it.
    */
   VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
   void SetMapperDelegate(vtkAbstractVolumeMapper* mapper);
   VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_NOT_SUPPORTED)
   vtkAbstractVolumeMapper* GetMapperDelegate();
   ///@}
+
+  /**
+   * The actor that draws what is selected in the volume: the outer surface of the
+   * selected cells as a wireframe (points for a point selection), red by default.
+   * A volume is not drawn into the hardware selector's id buffers, so a surface pick
+   * selects nothing in it; a frustum selection does, as do selections handed to
+   * Select() in the input's ids.  For the highlight's look, use
+   * GetSelectionActor()->GetProperty().  The highlight follows the input as it
+   * changes.  An input the extraction cannot read (a vtkExternalDataObject) keeps the
+   * selection without a highlight.
+   */
+  vtkActor* GetSelectionActor();
 
 protected:
   vtkVolumeRepresentation();
@@ -195,6 +233,9 @@ protected:
 
   bool AddToView(vtkScivisView* view) override;
   bool RemoveFromView(vtkScivisView* view) override;
+
+  vtkSelection* ConvertSelection(vtkScivisView* view, vtkSelection* selection) override;
+  void UpdateSelection(vtkSelection* selection, bool extend) override;
 
 private:
   vtkVolumeRepresentation(const vtkVolumeRepresentation&) = delete;
@@ -220,17 +261,59 @@ private:
   vtkDataArray* GetRenderedScalars(int& fieldAssoc);
 
   /**
-   * Return true when the mapper already colors by `arrayName` in `scalarMode`.
+   * Point the mapper at the array the color array properties name, and set
+   * its vector mode for the component.  Returns a key for what is rendered,
+   * so the default transfer functions are rebuilt when it changes.  Called
+   * from RequestData().
    */
-  bool IsColoringBy(const char* arrayName, int scalarMode);
+  std::string ApplyColorArray();
+
+  /**
+   * The input, brought up to date, if it is a vtkExternalDataObject.
+   */
+  vtkExternalDataObject* GetInputExternalData();
+
+  /**
+   * For an external input: the array the color array properties name, if its
+   * summary lists one there, else its first array (name, association,
+   * components); false if it lists none.
+   */
+  bool GetExternalRenderedArray(std::string& name, int& association, int& components);
+
+  /**
+   * ApplyColorArray() for an external input: the delegate is given the array.
+   */
+  std::string ApplyExternalColorArray();
+
+  // What the default transfer functions were built for, and the last array
+  // found missing (so it warns once).
+  std::string RenderedColorArray;
+  std::string MissingColorArray;
 
   vtkNew<vtkSmartVolumeMapper> VolumeMapper;
   vtkSmartPointer<vtkAbstractVolumeMapper> MapperDelegate;
+  std::string ExternalRenderedArray;
+  // Whether there is a mapper for the input; while there is none the volume is not
+  // rendered, whatever visibility was asked for.
+  bool Drawable = true;
+  bool WantedVisibility = true;
   vtkNew<vtkVolume> Volume;
   vtkNew<vtkVolumeProperty> VolumeProperty;
   bool DefaultTransferFunctionsCreated;
   bool UserSetColorTransferFunction;
   bool UserSetScalarOpacity;
+
+  /**
+   * Build the highlight of a selection from the input, if either changed since it was
+   * built, and show it if there is anything to highlight.
+   */
+  void UpdateSelectionGeometry(vtkSelection* selection);
+  // The selection's highlight: extracted, its outer surface, drawn.
+  bool HasSelectionGeometry = false;
+  vtkNew<vtkExtractSelection> SelectionExtractor;
+  vtkNew<vtkGeometryFilterDispatcher> SelectionGeometryFilter;
+  vtkNew<vtkCompositePolyDataMapper> SelectionMapper;
+  vtkNew<vtkActor> SelectionActor;
 };
 
 VTK_ABI_NAMESPACE_END

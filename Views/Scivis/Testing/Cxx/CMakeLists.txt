@@ -8,6 +8,9 @@ vtk_add_test_cxx(vtkViewsScivisCxxTests tests
   TestScivisViewCamera.cxx,NO_VALID
   TestScivisViewSelection.cxx,NO_VALID
   TestScivisDelegates.cxx,NO_VALID
+  TestScivisViewTime.cxx,NO_VALID
+  TestScivisViewDirectRender.cxx,NO_VALID
+  TestScivisViewAnnotationLayer.cxx,NO_VALID
   TestSurfaceRepresentation.cxx
   TestSurfaceRepresentationColoring.cxx,NO_VALID
   TestSurfaceRepresentationOriginalIds.cxx,NO_VALID

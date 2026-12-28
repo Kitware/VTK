@@ -19,10 +19,11 @@ The classes covered:
 
 Two notes on what serializes and deserializes with a view:
 
-* The scalar bars, the widgets and the exporter are reached through the view
-  but have no setter, so they are excluded from the view's state. Serialize them directly
-  when their settings need to travel with a scene; their own methods remain
-  callable through their invokers either way.
+* The scalar bars are the view's own, like the light kit, and their settings
+  serialize with it. The widgets and the exporter are reached through the view
+  but are excluded from the view's state. Serialize them directly when their
+  settings need to travel with a scene; their own methods remain callable
+  through their invokers either way.
 * `vtkLookupTableManager` serializes its color scheme and table size. The
   tables themselves are rebuilt from that scheme when the scene is next
   drawn, and ranges are recomputed from the data being drawn.

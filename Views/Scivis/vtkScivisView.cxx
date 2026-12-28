@@ -10,7 +10,10 @@
 #include "vtkCoordinate.h"
 #include "vtkDataObject.h"
 #include "vtkDoubleArray.h"
+#include "vtkInformation.h"
+#include "vtkIntArray.h"
 #include "vtkInteractorObserver.h"
+#include "vtkInteractorStyleDrawPolygon.h"
 #include "vtkInteractorStyleRubberBand2D.h"
 #include "vtkInteractorStyleRubberBand3D.h"
 #include "vtkInteractorStyleTrackballCamera.h"
@@ -35,6 +38,8 @@
 #include "vtkScivisWidgets.h"
 #include "vtkSelection.h"
 #include "vtkSelectionNode.h"
+#include "vtkStreamingDemandDrivenPipeline.h"
+#include "vtkVector.h"
 
 #include <algorithm>
 #include <cmath>
@@ -117,6 +122,22 @@ vtkScivisView::vtkScivisView()
   this->RenderWindow = vtkSmartPointer<vtkRenderWindow>::New();
   this->RenderWindow->AddRenderer(this->Renderer);
 
+  // 2D annotations go in a layer of their own above the scene, so that they
+  // never end up behind geometry.
+  this->AnnotationRenderer = vtkSmartPointer<vtkRenderer>::New();
+  this->AnnotationRenderer->SetLayer(1);
+  this->AnnotationRenderer->SetInteractive(false);
+  this->AnnotationRenderer->AutomaticLightCreationOff();
+  this->AnnotationRenderer->SetActiveCamera(this->Renderer->GetActiveCamera());
+  // The scene's depth stays: the annotation layer has no use for depth of its own,
+  // and what is drawn after it may need the scene's.
+  this->AnnotationRenderer->PreserveDepthBufferOn();
+  this->RenderWindow->SetNumberOfLayers(std::max(2, this->RenderWindow->GetNumberOfLayers()));
+  this->RenderWindow->AddRenderer(this->AnnotationRenderer);
+  // Whoever renders the window -- the view, an interactor, or an application
+  // streaming frames from it -- gets an up-to-date view.
+  this->RenderWindow->AddObserver(vtkCommand::StartEvent, this->Observer);
+
   // An interactor is created with the window rather than on demand, so that a
   // view can be configured before anything is drawn.
   vtkSmartPointer<vtkRenderWindowInteractor> interactor =
@@ -134,6 +155,8 @@ vtkScivisView::vtkScivisView()
   this->TrackballStyle = vtkSmartPointer<vtkInteractorStyleTrackballCamera>::New();
   this->RubberBandStyle = vtkSmartPointer<vtkInteractorStyleRubberBand3D>::New();
   this->RubberBandStyle->AddObserver(vtkCommand::SelectionChangedEvent, this->GetObserver());
+  this->LassoStyle = vtkSmartPointer<vtkInteractorStyleDrawPolygon>::New();
+  this->LassoStyle->AddObserver(vtkCommand::SelectionChangedEvent, this->GetObserver());
   this->GetInteractor()->SetInteractorStyle(this->TrackballStyle);
 
   // Set sensible defaults
@@ -164,12 +187,17 @@ vtkScivisView::vtkScivisView()
   this->OrientationMarkerWidget->SetViewport(0.0, 0.0, 0.2, 0.2);
   this->OrientationMarkerWidget->SetEnabled(1);
   this->OrientationMarkerWidget->SetInteractive(false);
+
+  // The first render fits this camera to the scene only if it is still as made.
+  this->UntouchedCamera = this->Renderer->GetActiveCamera();
+  this->UntouchedCameraMTime = this->UntouchedCamera->GetMTime();
 }
 
 //------------------------------------------------------------------------------
 vtkScivisView::~vtkScivisView()
 {
   this->RemoveAllRepresentations();
+  this->RenderWindow->RemoveObserver(this->Observer);
   this->Observer->SetTarget(nullptr);
   this->Observer->Delete();
 
@@ -384,6 +412,9 @@ void vtkScivisView::SetInteractionMode(int mode)
     case INTERACTION_MODE_SELECTION:
       style = this->RubberBandStyle;
       break;
+    case INTERACTION_MODE_LASSO:
+      style = this->LassoStyle;
+      break;
     case INTERACTION_MODE_CUSTOM:
       if (!this->CustomStyle)
       {
@@ -445,8 +476,35 @@ int vtkScivisView::GetInteractionMode()
 void vtkScivisView::ProcessEvents(
   vtkObject* caller, unsigned long eventId, void* vtkNotUsed(callData))
 {
+  if (caller == this->RenderWindow && eventId == vtkCommand::StartEvent)
+  {
+    // The window is being rendered directly rather than through Render().
+    if (!this->Preparing)
+    {
+      this->PrepareForRendering();
+    }
+    return;
+  }
   vtkRenderWindowInteractor* interactor = this->GetInteractor();
-  if (interactor && caller == interactor->GetInteractorStyle() &&
+  if (interactor && caller == this->LassoStyle.GetPointer() &&
+    eventId == vtkCommand::SelectionChangedEvent)
+  {
+    // A lasso: its corners, from the style.
+    std::vector<vtkVector2i> corners = this->LassoStyle->GetPolygonPoints();
+    vtkNew<vtkIntArray> points;
+    points->SetNumberOfComponents(2);
+    points->SetNumberOfTuples(static_cast<vtkIdType>(corners.size()));
+    for (size_t i = 0; i < corners.size(); ++i)
+    {
+      points->SetTypedComponent(static_cast<vtkIdType>(i), 0, corners[i][0]);
+      points->SetTypedComponent(static_cast<vtkIdType>(i), 1, corners[i][1]);
+    }
+    if (points->GetNumberOfTuples() >= 3)
+    {
+      this->Selector->SelectPolygon(points, interactor->GetShiftKey() != 0);
+    }
+  }
+  else if (interactor && caller == interactor->GetInteractorStyle() &&
     eventId == vtkCommand::SelectionChangedEvent)
   {
     // The region is read from the style rather than from the event's call
@@ -590,11 +648,20 @@ void vtkScivisView::Render()
   if (this->FirstRender)
   {
     this->PrepareForRendering();
-    this->Renderer->ResetCamera();
+    // Fit the camera to the scene, unless the application placed it already (a
+    // saved view, a camera of its own): it is not the camera the view made, or it
+    // was changed since.
+    vtkCamera* camera = this->Renderer->GetActiveCamera();
+    if (camera == this->UntouchedCamera && camera->GetMTime() == this->UntouchedCameraMTime)
+    {
+      this->Renderer->ResetCamera();
+    }
     this->FirstRender = false;
   }
   this->PrepareForRendering();
+  this->Preparing = true; // prepared just now: the window's StartEvent need not
   this->RenderWindow->Render();
+  this->Preparing = false;
 }
 
 //------------------------------------------------------------------------------
@@ -602,6 +669,8 @@ void vtkScivisView::PrintSelf(ostream& os, vtkIndent indent)
 {
   this->Superclass::PrintSelf(os, indent);
   os << indent << "FirstRender: " << this->FirstRender << "\n";
+  os << indent << "ViewTime: " << this->ViewTime << (this->ViewTimeValid ? "" : " (not set)")
+     << "\n";
   os << indent << "ScalarBars:\n";
   this->ScalarBars->PrintSelf(os, indent.GetNextIndent());
   os << indent << "OrientationAxesVisibility: " << this->OrientationMarkerWidget->GetEnabled()
@@ -625,6 +694,12 @@ vtkRenderer* vtkScivisView::GetRenderer()
 }
 
 //------------------------------------------------------------------------------
+vtkRenderer* vtkScivisView::GetAnnotationRenderer()
+{
+  return this->AnnotationRenderer;
+}
+
+//------------------------------------------------------------------------------
 void vtkScivisView::SetRenderer(vtkRenderer* renderer)
 {
   if (!renderer || renderer == this->Renderer)
@@ -643,6 +718,9 @@ void vtkScivisView::SetRenderer(vtkRenderer* renderer)
   this->RenderWindow->RemoveRenderer(this->Renderer);
   this->RenderWindow->AddRenderer(renderer);
   this->Renderer = renderer;
+  // Annotations stay above the scene and keep following its camera.
+  renderer->SetLayer(0);
+  this->AnnotationRenderer->SetActiveCamera(renderer->GetActiveCamera());
   this->Modified();
 }
 
@@ -686,6 +764,12 @@ void vtkScivisView::SetRenderWindow(vtkRenderWindow* window)
     window->AddRenderer(renderer);
     this->RenderWindow->RemoveRenderer(renderer);
   }
+
+  // The annotation layer needs a layer to be in, and renders of the new window
+  // prepare the view just as renders of the old one did.
+  window->SetNumberOfLayers(std::max(2, window->GetNumberOfLayers()));
+  this->RenderWindow->RemoveObserver(this->Observer);
+  window->AddObserver(vtkCommand::StartEvent, this->Observer);
 
   // So does the interactor style, whichever interactor is carrying it.
   vtkSmartPointer<vtkInteractorObserver> style =
@@ -835,8 +919,119 @@ void vtkScivisView::Update()
 {
   for (auto& rep : this->Implementation->Representations)
   {
+    if (auto* dataRep = vtkScivisDataRepresentation::SafeDownCast(rep))
+    {
+      if (this->ViewTimeValid)
+      {
+        dataRep->SetUpdateTime(this->ViewTime);
+      }
+      else
+      {
+        dataRep->ResetUpdateTime();
+      }
+    }
     rep->Update();
   }
+}
+
+//------------------------------------------------------------------------------
+void vtkScivisView::SetViewTime(double time)
+{
+  if (this->ViewTimeValid && this->ViewTime == time)
+  {
+    return;
+  }
+  this->ViewTime = time;
+  this->ViewTimeValid = true;
+  this->Modified();
+}
+
+//------------------------------------------------------------------------------
+void vtkScivisView::ResetViewTime()
+{
+  if (!this->ViewTimeValid)
+  {
+    return;
+  }
+  this->ViewTimeValid = false;
+  this->Modified();
+}
+
+//------------------------------------------------------------------------------
+namespace
+{
+// Calls @a visit with the information of every input of the view's data
+// representations, after bringing pipeline information up to date.
+template <typename Visit>
+void ForEachDataInput(
+  const std::vector<vtkSmartPointer<vtkScivisRepresentation>>& reps, Visit visit)
+{
+  for (const auto& rep : reps)
+  {
+    auto* dataRep = vtkScivisDataRepresentation::SafeDownCast(rep);
+    if (!dataRep || dataRep->GetNumberOfInputPorts() == 0 ||
+      dataRep->GetNumberOfInputConnections(0) == 0)
+    {
+      continue;
+    }
+    dataRep->UpdateInformation();
+    for (int port = 0; port < dataRep->GetNumberOfInputPorts(); ++port)
+    {
+      for (int conn = 0; conn < dataRep->GetNumberOfInputConnections(port); ++conn)
+      {
+        if (vtkInformation* info = dataRep->GetInputInformation(port, conn))
+        {
+          visit(info);
+        }
+      }
+    }
+  }
+}
+}
+
+//------------------------------------------------------------------------------
+std::vector<double> vtkScivisView::GetTimeSteps()
+{
+  using SDDP = vtkStreamingDemandDrivenPipeline;
+  std::vector<double> steps;
+  ForEachDataInput(this->Implementation->Representations,
+    [&](vtkInformation* info)
+    {
+      if (info->Has(SDDP::TIME_STEPS()))
+      {
+        const double* values = info->Get(SDDP::TIME_STEPS());
+        steps.insert(steps.end(), values, values + info->Length(SDDP::TIME_STEPS()));
+      }
+    });
+  std::sort(steps.begin(), steps.end());
+  steps.erase(std::unique(steps.begin(), steps.end()), steps.end());
+  return steps;
+}
+
+//------------------------------------------------------------------------------
+bool vtkScivisView::GetTimeRange(double range[2])
+{
+  using SDDP = vtkStreamingDemandDrivenPipeline;
+  bool found = false;
+  double low = VTK_DOUBLE_MAX;
+  double high = VTK_DOUBLE_MIN;
+  ForEachDataInput(this->Implementation->Representations,
+    [&](vtkInformation* info)
+    {
+      if (info->Has(SDDP::TIME_RANGE()))
+      {
+        const double* r = info->Get(SDDP::TIME_RANGE());
+        low = std::min(low, r[0]);
+        high = std::max(high, r[1]);
+        found = true;
+      }
+    });
+  if (found)
+  {
+    range[0] = low;
+    range[1] = high;
+  }
+  return found;
 }
 
 //------------------------------------------------------------------------------
@@ -899,6 +1094,9 @@ bool vtkScivisView::GetSceneBounds(double bounds[6])
 //------------------------------------------------------------------------------
 void vtkScivisView::PrepareForRendering()
 {
+  // Render() prepares and then renders the window, whose StartEvent would
+  // prepare again; preparing once per frame is enough.
+  this->Preparing = true;
   this->Update();
 
   // Bounds are worth reporting only once the representations are up to date,
@@ -917,6 +1115,7 @@ void vtkScivisView::PrepareForRendering()
   }
 
   this->ScalarBars->Update();
+  this->Preparing = false;
 }
 
 //------------------------------------------------------------------------------

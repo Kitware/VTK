@@ -79,6 +79,18 @@ public:
 
   ///@{
   /**
+   * Whether the application holds the range of @a arrayName's table.  A view
+   * spans an array's table over the data it draws; while the range is held the
+   * table keeps the range the application gave it.  Releasing it lets the view
+   * span the data again.  Held names are kept apart from the tables, so a table
+   * replaced with SetLookupTable() stays held.
+   */
+  void SetRangeHeld(const char* arrayName, bool held);
+  bool GetRangeHeld(const char* arrayName);
+  ///@}
+
+  ///@{
+  /**
    * The tables currently held, in name order.  GetLookupTableName() returns
    * null for an index outside [0, GetNumberOfLookupTables()).
    */

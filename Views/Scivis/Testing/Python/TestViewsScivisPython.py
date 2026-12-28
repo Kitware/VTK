@@ -36,7 +36,7 @@ def colored_surface():
     sphere = vtkSphereSource()
     elevation = vtkElevationFilter()
     elevation.SetInputConnection(sphere.GetOutputPort())
-    representation = SurfaceRepresentation()
+    representation = SurfaceRepresentation(color_array_name="Elevation")
     representation.SetInputConnection(elevation.GetOutputPort())
     return sphere, elevation, representation
 
@@ -439,6 +439,45 @@ class TestShow(unittest.TestCase):
         representation = view.show(source, "volume", scalar_opacity_unit_distance=1.5)
         self.assertIsInstance(representation, VolumeRepresentation)
         self.assertEqual(representation.scalar_opacity_unit_distance, 1.5)
+
+
+class TestFirstRenderKeepsAPlacedCamera(unittest.TestCase):
+    """The first render frames the scene only with the camera as the view made it."""
+
+    def view(self):
+        sphere, elevation, representation = colored_surface()
+        view = offscreen_view()
+        view.AddRepresentation(representation)
+        self.held = sphere, elevation
+        return view
+
+    def test_an_untouched_camera_is_framed(self):
+        view = self.view()
+        view.Render()
+        self.assertNotEqual(view.GetCamera().GetPosition(), (0.0, 0.0, 1.0))
+
+    def test_a_placed_camera_is_kept(self):
+        view = self.view()
+        camera = view.GetCamera()
+        camera.SetPosition(0.0, 0.0, 40.0)
+        camera.SetViewAngle(20.0)
+        view.Render()
+        self.assertEqual(camera.GetPosition(), (0.0, 0.0, 40.0))
+        self.assertEqual(camera.GetViewAngle(), 20.0)
+
+
+class TestAnnotationLayerKeepsDepth(unittest.TestCase):
+    """The annotation layer draws over the scene without clearing its depth."""
+
+    def test_the_scenes_depth_is_left(self):
+        sphere, elevation, representation = colored_surface()
+        view = offscreen_view()
+        view.orientation_axes_visibility = False
+        view.AddRepresentation(representation)
+        view.Render()
+        window = view.render_window
+        w, h = window.GetSize()
+        self.assertLess(window.GetZbufferDataAtPoint(w // 2, h // 2), 1.0)
 
 
 if __name__ == "__main__":

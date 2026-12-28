@@ -19,9 +19,14 @@
  * property; normal generation, feature angle, triangulation, subdivision and the
  * AMR and composite options on the geometry filter.
  *
+ * A vtkExternalDataObject (data a library outside VTK owns) is drawn as what it
+ * converts to (vtkExternalDataToDataObject), unless a geometry delegate takes it
+ * as it is.
+ *
  * @par Internal pipeline:
  * @verbatim
  * Input (any dataset)
+ *   [-> vtkExternalDataToDataObject, for an external data object]
  *   -> vtkGeometryFilterDispatcher (extract outer surface)
  *     -> vtkCompositePolyDataMapper
  *       -> vtkActor
@@ -40,6 +45,8 @@
 #include "vtkViewsScivisModule.h" // For export macro
 #include "vtkWrappingHints.h"     // For VTK_MARSHALAUTO
 
+#include <string> // For ivars
+
 VTK_ABI_NAMESPACE_BEGIN
 class vtkActor;
 class vtkAlgorithm;
@@ -47,6 +54,7 @@ class vtkBlockProperties;
 class vtkCompositePolyDataMapper;
 class vtkDataArray;
 class vtkExtractSelection;
+class vtkExternalDataToDataObject;
 class vtkGeometryFilterDispatcher;
 class vtkMapper;
 class vtkProperty;
@@ -131,17 +139,16 @@ public:
 
   ///@{
   /**
-   * Color by an array rather than by a single color.
+   * Conveniences that set the color array properties
+   * (vtkScivisDataRepresentation::SetColorArrayName() and its siblings) in one
+   * call.
    *
    * ColorByPointArray and ColorByCellArray color by an array attached to the
    * points or the cells.  ColorByFieldArray colors by an array in the field
    * data, which carries no per-element association of its own: its tuples are
-   * consumed one per cell.  ResetColorArray goes back to whatever the data's
-   * active scalars are.
-   *
-   * The overloads taking a component select which component of a
-   * multi-component array to map; the others map the array as the color map
-   * sees fit, which for vectors is the magnitude.
+   * consumed one per cell.  The overloads taking a component select which
+   * component of a multi-component array to map; the others map its magnitude.
+   * ColorBySolidColor clears the array name.
    *
    * The range that scalars are mapped through belongs to the color map, not to
    * the representation: set it with GetColorMap()->SetRange(), or on a map of
@@ -149,8 +156,6 @@ public:
    * therefore keeps one range, and the representation never writes over the
    * range you gave it.
    */
-  void SetScalarVisibility(bool val);
-  bool GetScalarVisibility();
   void ColorByPointArray(const char* arrayName);
   void ColorByPointArray(const char* arrayName, int component);
   void ColorByCellArray(const char* arrayName);
@@ -158,7 +163,6 @@ public:
   void ColorByFieldArray(const char* arrayName);
   void ColorByFieldArray(const char* arrayName, int component);
   void ColorBySolidColor();
-  void ResetColorArray();
   ///@}
 
   ///@{
@@ -315,16 +319,21 @@ private:
   void operator=(const vtkSurfaceRepresentation&) = delete;
 
   /**
-   * Return true when the mapper already colors by `arrayName` in `scalarMode`,
-   * so the ColorBy*Array() methods can skip a redundant modification.
+   * Point the mapper at the array the color array properties name, as found
+   * in the geometry it draws: scalar visibility, scalar mode and array, and
+   * the color map's vector mode for the component.  Called when the
+   * representation updates.
    */
-  bool IsColoringBy(const char* arrayName, int scalarMode);
+  void ApplyColorArray();
 
   /**
-   * Map the given component of the active color array, used by the
-   * ColorBy*Array() overloads that take a component.
+   * Set the color map's vector mode for ColorArrayComponent: magnitude for -1,
+   * else that component.
    */
-  void ColorByComponent(int component);
+  void ApplyColorArrayComponent();
+
+  // The last array found missing, so a frame drawn without it warns once.
+  std::string MissingColorArray;
 
   /**
    * The array being mapped to colors, and the attributes it comes from, as the
@@ -338,6 +347,7 @@ private:
   void SyncMapperDelegate();
 
   vtkNew<vtkGeometryFilterDispatcher> GeometryFilter;
+  vtkNew<vtkExternalDataToDataObject> Converter;
   vtkNew<vtkCompositePolyDataMapper> Mapper;
   vtkNew<vtkActor> Actor;
   vtkNew<vtkBlockProperties> Blocks;
@@ -345,6 +355,9 @@ private:
   vtkSmartPointer<vtkMapper> MapperDelegate;
   int RepresentationValue;
 
+  // Build the highlight again if the input or the selection changed.
+  void UpdateHighlight(vtkAlgorithmOutput* inputPort);
+  bool HasHighlight = false;
   vtkNew<vtkExtractSelection> SelectionExtractor;
   vtkNew<vtkGeometryFilterDispatcher> SelectionGeometryFilter;
   vtkNew<vtkCompositePolyDataMapper> SelectionMapper;

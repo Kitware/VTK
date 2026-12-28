@@ -108,8 +108,10 @@ int TestOneBarPerArray()
   auto secondProducer = Produce(second);
   vtkNew<vtkSurfaceRepresentation> firstRep;
   firstRep->SetInputConnection(firstProducer->GetOutputPort());
+  firstRep->SetColorArrayName("Height");
   vtkNew<vtkSurfaceRepresentation> secondRep;
   secondRep->SetInputConnection(secondProducer->GetOutputPort());
+  secondRep->SetColorArrayName("Height");
   view->AddRepresentation(firstRep);
   view->AddRepresentation(secondRep);
 
@@ -170,6 +172,7 @@ int TestOneBarPerDistinctArray()
   auto producer = Produce(surface);
   vtkNew<vtkSurfaceRepresentation> surfaceRep;
   surfaceRep->SetInputConnection(producer->GetOutputPort());
+  surfaceRep->SetColorArrayName("Height");
   view->AddRepresentation(surfaceRep);
 
   vtkNew<vtkRTAnalyticSource> wavelet;
@@ -216,6 +219,7 @@ int TestSuppliedLookupTable()
   auto producer = Produce(surface);
   vtkNew<vtkSurfaceRepresentation> rep;
   rep->SetInputConnection(producer->GetOutputPort());
+  rep->SetColorArrayName("Height");
   view->AddRepresentation(rep);
 
   view->Render();
@@ -264,6 +268,7 @@ int TestAutoVisibility()
   auto producer = Produce(surface);
   vtkNew<vtkSurfaceRepresentation> rep;
   rep->SetInputConnection(producer->GetOutputPort());
+  rep->SetColorArrayName("Height");
   view->AddRepresentation(rep);
 
   CHECK(view->GetScalarBars()->GetAutoVisibility(), "the bars are not on by default");
@@ -298,12 +303,14 @@ int TestSharedManager()
   auto firstProducer = Produce(firstSurface);
   vtkNew<vtkSurfaceRepresentation> firstRep;
   firstRep->SetInputConnection(firstProducer->GetOutputPort());
+  firstRep->SetColorArrayName("Height");
   first->AddRepresentation(firstRep);
 
   auto secondSurface = MakeSurface(0.0);
   auto secondProducer = Produce(secondSurface);
   vtkNew<vtkSurfaceRepresentation> secondRep;
   secondRep->SetInputConnection(secondProducer->GetOutputPort());
+  secondRep->SetColorArrayName("Height");
   second->AddRepresentation(secondRep);
 
   first->Render();
@@ -324,7 +331,7 @@ int TestSharedManager()
 // Whether the renderer is drawing `bar` itself, as opposed to a widget doing it.
 bool DrawnByTheRenderer(vtkScivisView* view, vtkScalarBarActor* bar)
 {
-  vtkPropCollection* props = view->GetRenderer()->GetViewProps();
+  vtkPropCollection* props = view->GetAnnotationRenderer()->GetViewProps();
   props->InitTraversal();
   while (vtkProp* prop = props->GetNextProp())
   {
@@ -351,6 +358,7 @@ int TestDraggable()
   auto producer = Produce(surface);
   vtkNew<vtkSurfaceRepresentation> rep;
   rep->SetInputConnection(producer->GetOutputPort());
+  rep->SetColorArrayName("Height");
   view->AddRepresentation(rep);
   view->Render();
 
@@ -403,6 +411,7 @@ int TestAMovedBarStaysPut()
   auto producer = Produce(surface);
   vtkNew<vtkSurfaceRepresentation> rep;
   rep->SetInputConnection(producer->GetOutputPort());
+  rep->SetColorArrayName("Height");
   view->AddRepresentation(rep);
   view->Render();
 

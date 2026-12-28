@@ -73,8 +73,11 @@
 #include "vtkViewsScivisModule.h" // For export macro
 #include "vtkWrappingHints.h"     // For VTK_MARSHALAUTO
 
+#include <vector> // For GetTimeSteps()
+
 VTK_ABI_NAMESPACE_BEGIN
 class vtkInteractorObserver;
+class vtkInteractorStyleDrawPolygon;
 class vtkInteractorStyleRubberBand3D;
 class vtkInteractorStyleTrackballCamera;
 class vtkLight;
@@ -135,6 +138,18 @@ public:
    */
   vtkRenderer* GetRenderer();
   void SetRenderer(vtkRenderer* renderer);
+  ///@}
+
+  /**
+   * The renderer 2D annotations are drawn in: text overlays and scalar bars.
+   * It is a layer above GetRenderer() covering the same viewport and sharing
+   * its camera, and it is not interactive, so picking and selection reach the
+   * scene underneath.
+   */
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_IS_INTERNAL)
+  vtkRenderer* GetAnnotationRenderer();
+
+  ///@{
   vtkRenderWindow* GetRenderWindow();
   void SetRenderWindow(vtkRenderWindow* window);
   vtkRenderWindowInteractor* GetInteractor();
@@ -211,8 +226,10 @@ public:
    * Interaction mode constants.
    * INTERACTION_MODE_3D uses vtkInteractorStyleTrackballCamera (default).
    * INTERACTION_MODE_SELECTION uses vtkInteractorStyleRubberBand3D for
-   * rubber-band selection.  Mode switching is programmatic; applications
-   * typically expose it through a toolbar or keyboard shortcut.
+   * rubber-band selection; INTERACTION_MODE_LASSO uses
+   * vtkInteractorStyleDrawPolygon for a lasso (the selector's SelectPolygon()).
+   * Mode switching is programmatic; applications typically expose it through a
+   * toolbar or keyboard shortcut.
    * INTERACTION_MODE_CUSTOM reports that a style supplied through
    * SetInteractorStyle() is installed; it cannot be selected directly.
    *
@@ -223,12 +240,14 @@ public:
   {
     INTERACTION_MODE_3D = 0,
     INTERACTION_MODE_SELECTION = 1,
-    INTERACTION_MODE_CUSTOM = 2
+    INTERACTION_MODE_CUSTOM = 2,
+    INTERACTION_MODE_LASSO = 3
   };
   void SetInteractionMode(int mode);
   int GetInteractionMode();
   void SetInteractionModeTo3D() { this->SetInteractionMode(INTERACTION_MODE_3D); }
   void SetInteractionModeToSelection() { this->SetInteractionMode(INTERACTION_MODE_SELECTION); }
+  void SetInteractionModeToLasso() { this->SetInteractionMode(INTERACTION_MODE_LASSO); }
   ///@}
 
   ///@{
@@ -278,7 +297,6 @@ public:
    * view->GetScalarBars()->GetActor("Temperature", assoc)->SetTitle("T (K)");
    * @endcode
    */
-  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_IS_INTERNAL)
   vtkScivisScalarBars* GetScalarBars();
 
   /**
@@ -398,7 +416,8 @@ public:
 
   /**
    * Bring every representation up to date and draw.  The camera is framed on
-   * the scene the first time, and left alone after that.
+   * the scene the first time, unless the application set it already (changed
+   * the view's camera, or gave the renderer another), and left alone after that.
    */
   virtual void Render();
 
@@ -412,12 +431,51 @@ public:
    */
   virtual void Update();
 
+  ///@{
+  /**
+   * The time this view shows.
+   *
+   * When the view updates, it hands this time to each of its data
+   * representations (vtkScivisDataRepresentation::SetUpdateTime()), which ask
+   * their inputs for it, so every pipeline in the view is shown at the same
+   * time.  A pipeline whose time steps do not include it gets whatever its
+   * reader or source does with an in-between time, usually the step before.
+   *
+   * Until a time is set the view asks for none and each pipeline produces its
+   * default, usually its first step.  ResetViewTime() stops asking; a pipeline
+   * keeps the time it has until it next executes for another reason.
+   */
+  void SetViewTime(double time);
+  double GetViewTime() { return this->ViewTime; }
+  bool GetViewTimeValid() { return this->ViewTimeValid; }
+  void ResetViewTime();
+  ///@}
+
+  /**
+   * The time steps of the data in this view: the sorted, de-duplicated union of
+   * the TIME_STEPS reported to its data representations, hidden ones included.
+   * Empty when nothing in the view is temporal or reports only a continuous
+   * TIME_RANGE (see GetTimeRange()).  Brings pipeline information up to date,
+   * but does not execute any pipeline.
+   */
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_IS_REDUNDANT)
+  std::vector<double> GetTimeSteps();
+
+  /**
+   * The union of the TIME_RANGEs reported to this view's data representations.
+   * Returns false and leaves @a range untouched when nothing is temporal.
+   */
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_IS_REDUNDANT)
+  bool GetTimeRange(double range[2]);
+
 protected:
   vtkScivisView();
   ~vtkScivisView() override;
 
   /**
-   * Called before every render, once the representations are up to date.
+   * Brings the representations up to date and lays out what is drawn across
+   * them (scalar bars, scene bounds).  Called before every render, including
+   * renders of the window that do not go through Render().
    */
   virtual void PrepareForRendering();
 
@@ -442,6 +500,7 @@ protected:
   ///@}
 
   vtkSmartPointer<vtkRenderer> Renderer;
+  vtkSmartPointer<vtkRenderer> AnnotationRenderer;
   vtkSmartPointer<vtkRenderWindow> RenderWindow;
 
 private:
@@ -465,6 +524,8 @@ private:
   // rather than on every render.
   double SceneBounds[6];
   bool HasSceneBounds;
+  double ViewTime = 0.0;
+  bool ViewTimeValid = false;
   // The headlight that lights the scene while the light kit is off.  Owning one
   // is what keeps vtkRenderer from inventing its own -- see the constructor.
   vtkNew<vtkLight> DefaultLight;
@@ -475,9 +536,15 @@ private:
   // the application configured on them.
   vtkSmartPointer<vtkInteractorStyleTrackballCamera> TrackballStyle;
   vtkSmartPointer<vtkInteractorStyleRubberBand3D> RubberBandStyle;
+  vtkSmartPointer<vtkInteractorStyleDrawPolygon> LassoStyle;
   vtkSmartPointer<vtkInteractorObserver> CustomStyle;
   bool UseLightKitFlag;
   bool FirstRender;
+  // The camera the view made, and its modification time then: the first render
+  // fits it to the scene only while it is untouched (not owned: compared only).
+  vtkCamera* UntouchedCamera = nullptr;
+  vtkMTimeType UntouchedCameraMTime = 0;
+  bool Preparing = false;
   int InteractionMode;
 };
 
