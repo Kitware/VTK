@@ -204,7 +204,9 @@ struct vtkWebGPUSharedTexture::vtkInternals
   std::uint32_t Height = 0;
   // Whether the memory holds an image Dawn wrote, as reported by the last access.
   bool ContentsInitialized = false;
-  // For memory imported from a file descriptor: the semaphore the last copy signaled, not taken
+  // Between BeginAccess() and EndAccess().
+  bool Accessed = false;
+  // For memory imported from a file descriptor: the semaphore the last access signaled, not taken
   // yet, and the layout Dawn handed the image over in.
   int VkSemaphoreFD = -1;
   int VkImageLayout = 0;
@@ -214,6 +216,10 @@ struct vtkWebGPUSharedTexture::vtkInternals
   // message, or nullptr on success.
   const char* Import(vtkWebGPURenderWindow* renderWindow, WGPUChainedStruct* chain, MemoryKind kind)
   {
+    if (this->Memory != nullptr)
+    {
+      return "The memory imported before is still in use.";
+    }
     const SharedTextureMemoryProcs* procs = GetSharedTextureMemoryProcs();
     VTKWGPUSharedTextureMemoryDescriptor descriptor = {};
     descriptor.nextInChain = chain;
@@ -344,7 +350,8 @@ bool vtkWebGPUSharedTexture::ImportIOSurface(vtkWebGPURenderWindow* renderWindow
   VTKWGPUSharedTextureMemoryIOSurfaceDescriptor ioSurfaceDescriptor = {};
   ioSurfaceDescriptor.chain.sType = VTK_WGPUSType_SharedTextureMemoryIOSurfaceDescriptor;
   ioSurfaceDescriptor.ioSurface = ioSurface;
-  ioSurfaceDescriptor.allowStorageBinding = false;
+  // Compute pipelines write into the render window's color attachment.
+  ioSurfaceDescriptor.allowStorageBinding = true;
   if (const char* error = this->Internals->Import(
         renderWindow, &ioSurfaceDescriptor.chain, vtkInternals::MemoryKind::IOSurface))
   {
@@ -435,73 +442,64 @@ bool vtkWebGPUSharedTexture::ImportOpaqueFD(vtkWebGPURenderWindow* renderWindow,
 }
 
 //------------------------------------------------------------------------------
-bool vtkWebGPUSharedTexture::CopyFromRenderWindow()
+bool vtkWebGPUSharedTexture::BeginAccess(bool keepContents)
 {
 #if VTK_WEBGPU_SHARED_TEXTURE_MEMORY
   auto& internals = *this->Internals;
-  vtkWebGPURenderWindow* renderWindow = internals.RenderWindow;
-  if (renderWindow == nullptr || internals.Texture == nullptr ||
-    renderWindow->GetDevice() != internals.Device)
-  {
-    return false;
-  }
-  WGPUTexture source = renderWindow->GetOffscreenColorAttachmentTexture();
-  if (source == nullptr || wgpuTextureGetWidth(source) != internals.Width ||
-    wgpuTextureGetHeight(source) != internals.Height)
-  {
-    return false;
-  }
-  if (this->Opaque &&
-    (wgpuTextureGetUsage(internals.Texture) & WGPUTextureUsage_RenderAttachment) == 0)
-  {
-    vtkErrorMacro(<< "Cannot make the shared memory opaque: it does not allow rendering into it.");
-    return false;
-  }
   const SharedTextureMemoryProcs* procs = GetSharedTextureMemoryProcs();
-  const bool vulkan = internals.Kind == vtkInternals::MemoryKind::OpaqueFD;
-  // A semaphore of the previous copy that nobody took is of no use any more.
-  CloseFD(internals.VkSemaphoreFD);
-  internals.VkImageLayout = 0;
+  if (procs == nullptr || internals.Memory == nullptr || internals.Texture == nullptr)
+  {
+    vtkErrorMacro(<< "No shared memory to access.");
+    return false;
+  }
+  if (!keepContents)
+  {
+    // A semaphore of the previous image that nobody took is of no use any more.
+    CloseFD(internals.VkSemaphoreFD);
+    internals.VkImageLayout = 0;
+  }
 
-  // The other API reads the memory only between calls of this method, after the wait below, so
-  // there is no fence to wait for before writing.
+  // The other API is done with the memory by now, so there is no fence to wait for.
   VTKWGPUSharedTextureMemoryBeginAccessDescriptor beginAccess = {};
   beginAccess.concurrentRead = false;
   beginAccess.initialized = internals.ContentsInitialized;
-  // Vulkan memory comes back from the other API in a layout Dawn is not told about. The copy
-  // overwrites the whole image, so its contents may be dropped: acquire it from an undefined
-  // layout.
+  // Dawn is not told in which layout Vulkan memory comes back from the other API. Acquire it from
+  // an undefined layout, which drops the contents, unless they are still needed.
   VTKWGPUSharedTextureMemoryVkImageLayoutBeginState layoutBegin = {};
-  if (vulkan)
+  if (internals.Kind == vtkInternals::MemoryKind::OpaqueFD)
   {
     layoutBegin.chain.sType = VTK_WGPUSType_SharedTextureMemoryVkImageLayoutBeginState;
-    layoutBegin.oldLayout = 0; // VK_IMAGE_LAYOUT_UNDEFINED
-    layoutBegin.newLayout = 0;
+    layoutBegin.oldLayout = internals.VkImageLayout;
+    layoutBegin.newLayout = internals.VkImageLayout;
     beginAccess.nextInChain = &layoutBegin.chain;
-    beginAccess.initialized = false;
+    beginAccess.initialized = internals.ContentsInitialized && internals.VkImageLayout != 0;
   }
   if (procs->BeginAccess(internals.Memory, internals.Texture, &beginAccess) != WGPUStatus_Success)
   {
     vtkErrorMacro(<< "Failed to begin access to the shared memory.");
     return false;
   }
+  internals.Accessed = true;
+  return true;
+#else
+  (void)keepContents;
+  return false;
+#endif
+}
 
-  WGPUCommandEncoderDescriptor encoderDescriptor = WGPU_COMMAND_ENCODER_DESCRIPTOR_INIT;
-  encoderDescriptor.label = WGPUStringView{ "vtkWebGPUSharedTexture copy", WGPU_STRLEN };
-  WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(internals.Device, &encoderDescriptor);
-  WGPUTexelCopyTextureInfo copySource = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
-  copySource.texture = source;
-  WGPUTexelCopyTextureInfo copyDestination = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
-  copyDestination.texture = internals.Texture;
-  const WGPUExtent3D extent = { internals.Width, internals.Height, 1 };
-  wgpuCommandEncoderCopyTextureToTexture(encoder, &copySource, &copyDestination, &extent);
-  const bool madeOpaque =
-    !this->Opaque || EncodeOpaqueAlpha(renderWindow, internals.Texture, encoder);
-  WGPUCommandBuffer commands = wgpuCommandEncoderFinish(encoder, nullptr);
-  renderWindow->FlushCommandBuffers(1, &commands);
-  wgpuCommandBufferRelease(commands);
-  wgpuCommandEncoderRelease(encoder);
+//------------------------------------------------------------------------------
+bool vtkWebGPUSharedTexture::EndAccess()
+{
+#if VTK_WEBGPU_SHARED_TEXTURE_MEMORY
+  auto& internals = *this->Internals;
+  const SharedTextureMemoryProcs* procs = GetSharedTextureMemoryProcs();
+  if (procs == nullptr || !internals.Accessed)
+  {
+    return false;
+  }
+  internals.Accessed = false;
 
+  const bool vulkan = internals.Kind == vtkInternals::MemoryKind::OpaqueFD;
   VTKWGPUSharedTextureMemoryEndAccessState endAccess = {};
   VTKWGPUSharedTextureMemoryVkImageLayoutEndState layoutEnd = {};
   if (vulkan)
@@ -512,11 +510,13 @@ bool vtkWebGPUSharedTexture::CopyFromRenderWindow()
   const bool ended =
     procs->EndAccess(internals.Memory, internals.Texture, &endAccess) == WGPUStatus_Success;
   internals.ContentsInitialized = ended && endAccess.initialized;
-  // The fences signal when the copy completes, which the wait for the queue below covers. Vulkan
-  // memory changes hands with its semaphore, though: keep it for the other API.
-  bool handedOver = !vulkan;
-  if (ended && vulkan && endAccess.fenceCount == 1)
+  // The fences signal when the GPU is done, which callers wait for on the queue. Vulkan memory
+  // changes hands with its semaphore, though: keep it for the other API. There is none when no
+  // command used the memory.
+  bool handedOver = true;
+  if (ended && vulkan && endAccess.fenceCount > 0)
   {
+    CloseFD(internals.VkSemaphoreFD);
     VTKWGPUSharedFenceVkSemaphoreOpaqueFDExportInfo fdInfo = {};
     fdInfo.chain.sType = VTK_WGPUSType_SharedFenceVkSemaphoreOpaqueFDExportInfo;
     fdInfo.handle = -1;
@@ -529,27 +529,128 @@ bool vtkWebGPUSharedTexture::CopyFromRenderWindow()
       // The fence owns its file descriptor, and goes away with the end access state.
       internals.VkSemaphoreFD = ::dup(fdInfo.handle);
       internals.VkImageLayout = layoutEnd.newLayout;
-      handedOver = internals.VkSemaphoreFD >= 0;
     }
 #endif
+    handedOver = internals.VkSemaphoreFD >= 0;
   }
   procs->EndAccessStateFreeMembers(endAccess);
   if (!ended)
   {
     vtkErrorMacro(<< "Failed to end access to the shared memory.");
-    return false;
   }
-  if (!handedOver)
+  else if (!handedOver)
   {
     vtkErrorMacro(<< "Dawn did not hand the Vulkan memory over with a semaphore.");
-    return false;
   }
+  return ended && handedOver;
+#else
+  return false;
+#endif
+}
 
-  renderWindow->WaitForCompletion();
-  if (!madeOpaque)
+//------------------------------------------------------------------------------
+bool vtkWebGPUSharedTexture::IsAccessed() const
+{
+  return this->Internals->Accessed;
+}
+
+//------------------------------------------------------------------------------
+WGPUTexture vtkWebGPUSharedTexture::GetTexture() const
+{
+  return this->Internals->Texture;
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUSharedTexture::IsImportedOnDeviceOf(vtkWebGPURenderWindow* renderWindow) const
+{
+  const auto& internals = *this->Internals;
+  return internals.Texture != nullptr && internals.RenderWindow == renderWindow &&
+    internals.Device == renderWindow->GetDevice();
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUSharedTexture::EncodeOpaque(WGPUCommandEncoder encoder)
+{
+#if VTK_WEBGPU_SHARED_TEXTURE_MEMORY
+  if (!this->Opaque)
+  {
+    return true;
+  }
+  if (encoder == nullptr ||
+    !EncodeOpaqueAlpha(this->Internals->RenderWindow, this->Internals->Texture, encoder))
   {
     vtkErrorMacro(<< "Failed to make the shared memory opaque.");
+    return false;
   }
+  return true;
+#else
+  (void)encoder;
+  return false;
+#endif
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUSharedTexture::CopyFromRenderWindow()
+{
+#if VTK_WEBGPU_SHARED_TEXTURE_MEMORY
+  auto& internals = *this->Internals;
+  vtkWebGPURenderWindow* renderWindow = internals.RenderWindow;
+  if (renderWindow == nullptr || !this->IsImportedOnDeviceOf(renderWindow))
+  {
+    return false;
+  }
+  WGPUTexture source = renderWindow->GetOffscreenColorAttachmentTexture();
+  if (source == internals.Texture)
+  {
+    return true;
+  }
+  if (source == nullptr || wgpuTextureGetWidth(source) != internals.Width ||
+    wgpuTextureGetHeight(source) != internals.Height)
+  {
+    return false;
+  }
+  if (this->Opaque &&
+    (wgpuTextureGetUsage(internals.Texture) & WGPUTextureUsage_RenderAttachment) == 0)
+  {
+    vtkErrorMacro(<< "Cannot make the shared memory opaque: it does not allow rendering into it.");
+    return false;
+  }
+  if (!this->BeginAccess(/*keepContents=*/false))
+  {
+    return false;
+  }
+  // The image may be in the memory of another shared texture, attached to the render window.
+  const bool sourceAccessed = renderWindow->BeginColorAttachmentAccess();
+
+  WGPUCommandEncoderDescriptor encoderDescriptor = WGPU_COMMAND_ENCODER_DESCRIPTOR_INIT;
+  encoderDescriptor.label = WGPUStringView{ "vtkWebGPUSharedTexture copy", WGPU_STRLEN };
+  WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(internals.Device, &encoderDescriptor);
+  WGPUTexelCopyTextureInfo copySource = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+  copySource.texture = source;
+  WGPUTexelCopyTextureInfo copyDestination = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+  copyDestination.texture = internals.Texture;
+  const WGPUExtent3D extent = { internals.Width, internals.Height, 1 };
+  wgpuCommandEncoderCopyTextureToTexture(encoder, &copySource, &copyDestination, &extent);
+  const bool madeOpaque = this->EncodeOpaque(encoder);
+  WGPUCommandBuffer commands = wgpuCommandEncoderFinish(encoder, nullptr);
+  renderWindow->FlushCommandBuffers(1, &commands);
+  wgpuCommandBufferRelease(commands);
+  wgpuCommandEncoderRelease(encoder);
+
+  if (sourceAccessed)
+  {
+    renderWindow->EndColorAttachmentAccess();
+  }
+  if (!this->EndAccess())
+  {
+    return false;
+  }
+  if (internals.Kind == vtkInternals::MemoryKind::OpaqueFD && internals.VkSemaphoreFD < 0)
+  {
+    vtkErrorMacro(<< "Failed to copy the image into the shared memory.");
+    return false;
+  }
+  renderWindow->WaitForCompletion();
   return madeOpaque;
 #else
   return false;
@@ -574,6 +675,17 @@ int vtkWebGPUSharedTexture::GetVkImageLayout() const
 void vtkWebGPUSharedTexture::ReleaseResources()
 {
   auto& internals = *this->Internals;
+  if (vtkWebGPURenderWindow* renderWindow = internals.RenderWindow)
+  {
+    if (renderWindow->GetAttachedSharedTexture() == this)
+    {
+      renderWindow->DetachSharedTexture();
+      if (renderWindow->GetAttachedSharedTexture() == this)
+      {
+        return;
+      }
+    }
+  }
   if (internals.Texture != nullptr)
   {
     wgpuTextureRelease(internals.Texture);
@@ -597,6 +709,7 @@ void vtkWebGPUSharedTexture::ReleaseResources()
   internals.Width = 0;
   internals.Height = 0;
   internals.ContentsInitialized = false;
+  internals.Accessed = false;
 }
 
 //------------------------------------------------------------------------------

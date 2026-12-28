@@ -29,6 +29,7 @@ VTK_ABI_NAMESPACE_BEGIN
 class vtkOverrideAttribute;
 class vtkWebGPUComputeOcclusionCuller;
 class vtkWebGPUConfiguration;
+class vtkWebGPUSharedTexture;
 class vtkWebGPUTextureCache;
 class vtkImageData;
 class vtkTypeUInt32Array;
@@ -324,9 +325,36 @@ public:
   /**
    * Get the color attachment used in the offscreen render target. Once a render has finished it
    * holds the rendered image, in GetOffscreenColorTextureFormat(), with the first row at the top.
-   * It is recreated when the render window is resized.
+   * It is recreated when the render window is resized. While a shared texture is attached, it is
+   * that texture, which GPU commands may use only during a render.
    */
   WGPUTexture GetOffscreenColorAttachmentTexture();
+
+  ///@{
+  /**
+   * Render straight into memory shared with another graphics API, such as a macOS IOSurface or a
+   * DXGI shared texture, rather than copy each image there. `texture` holds memory imported for
+   * this render window, of the same size, and serves as the color attachment until it is detached.
+   * Render() returns once the GPU has written the image, and the other API may then read it until
+   * the next Render(). Attach another texture between two renders to let the other API keep
+   * reading the previous one; doing so does not carry the image over.
+   *
+   * Frames rendered with SwapBuffers off, as for hardware selection, leave the memory alone. A
+   * render at another size detaches the texture with a warning. Finalizing the render window
+   * detaches it too. Vulkan memory loses its previous contents when a render starts.
+   *
+   * AttachSharedTexture() returns false after reporting an error, and keeps the texture attached
+   * before, if any, when `texture` cannot serve as the color attachment. The memory must allow
+   * rendering, sampling and copies in both directions, and storage when a compute pipeline writes
+   * into AcquireFramebufferRenderTexture().
+   *
+   * @sa vtkWebGPUSharedTexture
+   */
+  bool AttachSharedTexture(vtkWebGPUSharedTexture* texture);
+  void DetachSharedTexture();
+  vtkWebGPUSharedTexture* GetAttachedSharedTexture();
+  ///@}
+
   WGPUTextureView GetHardwareSelectorAttachmentView();
 
   /**
@@ -497,6 +525,7 @@ private:
   friend class vtkWebGPUComputeOcclusionCuller;
   friend class vtkWebGPURenderer;
   friend class vtkWebGPUFXAAFilter;
+  friend class vtkWebGPUSharedTexture;
   friend class vtkWebGPUSurfaceLIC;
 
   vtkWebGPURenderWindow(const vtkWebGPURenderWindow&) = delete;
@@ -675,6 +704,27 @@ private:
   void DestroyOffscreenColorAttachment();
   ///@}
 
+  /**
+   * Whether frames go to the attached shared texture: not those with SwapBuffers off, which are not
+   * shown.
+   */
+  bool RendersIntoSharedTexture();
+
+  /**
+   * Point ColorAttachment to the shared texture or to the window's own attachment, and update what
+   * refers to it.
+   */
+  void SelectColorAttachment();
+
+  ///@{
+  /**
+   * Commands may use the color attachment only during a frame when it is a shared texture. Outside
+   * of a frame, submit them between these two when the first returns true. The contents are kept.
+   */
+  bool BeginColorAttachmentAccess();
+  void EndColorAttachmentAccess();
+  ///@}
+
   ///@{
   /**
    * Create/Destroy the selector IDs attachment and its view for the offscreen render target. The
@@ -752,9 +802,13 @@ private:
   {
     WGPUTexture Texture = nullptr;
     WGPUTextureView View = nullptr;
-    WGPUTextureFormat Format;
+    WGPUTextureFormat Format = WGPUTextureFormat_Undefined;
   };
+  // The color attachment in use: one of the two below, which hold the references.
   vtkWGPUAttachment ColorAttachment;
+  vtkWGPUAttachment OwnColorAttachment;
+  vtkWGPUAttachment SharedColorAttachment;
+  vtkSmartPointer<vtkWebGPUSharedTexture> AttachedSharedTexture;
   vtkWGPUAttachment IdsAttachment;
 
   struct vtkWGPUUserStagingPixelData

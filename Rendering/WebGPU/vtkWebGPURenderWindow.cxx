@@ -29,6 +29,7 @@
 #include "vtkWebGPUDeepFramebuffer.h"
 #include "vtkWebGPUHelpers.h"
 #include "vtkWebGPURenderer.h"
+#include "vtkWebGPUSharedTexture.h"
 #if !defined(__EMSCRIPTEN__)
 #ifdef _WIN32
 #include "vtkWin32HardwareWindow.h"
@@ -980,11 +981,11 @@ void vtkWebGPURenderWindow::CreateOffscreenColorAttachment()
 
   if (auto texture = this->WGPUConfiguration->CreateTexture(textureDesc))
   {
-    this->ColorAttachment.Texture = texture;
+    this->OwnColorAttachment.Texture = texture;
     if (auto view = this->WGPUConfiguration->CreateView(texture, textureViewDesc))
     {
-      this->ColorAttachment.View = view;
-      this->ColorAttachment.Format = static_cast<WGPUTextureFormat>(textureDesc.format);
+      this->OwnColorAttachment.View = view;
+      this->OwnColorAttachment.Format = static_cast<WGPUTextureFormat>(textureDesc.format);
     }
     else
     {
@@ -997,13 +998,144 @@ void vtkWebGPURenderWindow::CreateOffscreenColorAttachment()
     vtkErrorMacro(<< "Failed to create a texture for color attachment using device " << device);
     return;
   }
+  this->ColorAttachment =
+    this->RendersIntoSharedTexture() ? this->SharedColorAttachment : this->OwnColorAttachment;
 }
 
 //------------------------------------------------------------------------------
 void vtkWebGPURenderWindow::DestroyOffscreenColorAttachment()
 {
-  vtkWebGPU::ReleaseAndNull(this->ColorAttachment.View, wgpuTextureViewRelease);
-  vtkWebGPU::ReleaseAndNull(this->ColorAttachment.Texture, wgpuTextureRelease);
+  this->ColorAttachment.View = nullptr;
+  this->ColorAttachment.Texture = nullptr;
+  vtkWebGPU::ReleaseAndNull(this->OwnColorAttachment.View, wgpuTextureViewRelease);
+  vtkWebGPU::ReleaseAndNull(this->OwnColorAttachment.Texture, wgpuTextureRelease);
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPURenderWindow::RendersIntoSharedTexture()
+{
+  return this->AttachedSharedTexture != nullptr && this->SwapBuffers;
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPURenderWindow::SelectColorAttachment()
+{
+  const vtkWGPUAttachment& selected =
+    this->RendersIntoSharedTexture() ? this->SharedColorAttachment : this->OwnColorAttachment;
+  if (this->ColorAttachment.Texture == selected.Texture)
+  {
+    return;
+  }
+  this->ColorAttachment = selected;
+  if (this->Surface != nullptr)
+  {
+    this->CreateColorCopyPipeline();
+  }
+  this->RecreateComputeRenderTextures();
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPURenderWindow::AttachSharedTexture(vtkWebGPUSharedTexture* texture)
+{
+  if (texture == nullptr || !this->Initialized || !texture->IsImportedOnDeviceOf(this))
+  {
+    vtkErrorMacro(<< "Cannot attach a shared texture that holds no memory imported for this render "
+                     "window since it was initialized.");
+    return false;
+  }
+  if (this->AttachedSharedTexture != nullptr && this->AttachedSharedTexture->IsAccessed())
+  {
+    vtkErrorMacro(<< "Cannot attach a shared texture during a render.");
+    return false;
+  }
+  if (texture->GetWidth() != this->Size[0] || texture->GetHeight() != this->Size[1])
+  {
+    vtkErrorMacro(<< "Cannot attach a shared texture of size " << texture->GetWidth() << 'x'
+                  << texture->GetHeight() << " to a render window of size " << this->Size[0] << 'x'
+                  << this->Size[1] << '.');
+    return false;
+  }
+  WGPUTextureUsage usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding |
+    WGPUTextureUsage_CopySrc | WGPUTextureUsage_CopyDst;
+  for (const auto& renderTexture : this->ComputeRenderTextures)
+  {
+    if (renderTexture->GetType() == vtkWebGPUComputeRenderTexture::RenderTextureType::COLOR_BUFFER)
+    {
+      usage |= WGPUTextureUsage_StorageBinding;
+    }
+  }
+  if ((wgpuTextureGetUsage(texture->GetTexture()) & usage) != usage)
+  {
+    vtkErrorMacro(<< "Cannot attach the shared texture: its memory must allow rendering, sampling, "
+                     "copies from and to it"
+                  << ((usage & WGPUTextureUsage_StorageBinding) != 0 ? ", and storage." : "."));
+    return false;
+  }
+
+  if (this->AttachedSharedTexture == texture)
+  {
+    this->SelectColorAttachment();
+    return true;
+  }
+  WGPUTextureViewDescriptor viewDescriptor = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
+  viewDescriptor.dimension = WGPUTextureViewDimension_2D;
+  viewDescriptor.format = this->GetOffscreenColorTextureFormat();
+  viewDescriptor.mipLevelCount = 1;
+  viewDescriptor.arrayLayerCount = 1;
+  WGPUTextureView view = this->WGPUConfiguration->CreateView(texture->GetTexture(), viewDescriptor);
+  if (view == nullptr)
+  {
+    vtkErrorMacro(<< "Failed to create a texture view of the shared texture.");
+    return false;
+  }
+  vtkWGPUAttachment previous = this->SharedColorAttachment;
+  this->AttachedSharedTexture = texture;
+  this->SharedColorAttachment.Texture = texture->GetTexture();
+  wgpuTextureAddRef(this->SharedColorAttachment.Texture);
+  this->SharedColorAttachment.View = view;
+  this->SharedColorAttachment.Format = viewDescriptor.format;
+  this->SelectColorAttachment();
+  vtkWebGPU::ReleaseAndNull(previous.View, wgpuTextureViewRelease);
+  vtkWebGPU::ReleaseAndNull(previous.Texture, wgpuTextureRelease);
+  return true;
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPURenderWindow::DetachSharedTexture()
+{
+  if (this->AttachedSharedTexture == nullptr)
+  {
+    return;
+  }
+  if (this->AttachedSharedTexture->IsAccessed())
+  {
+    vtkErrorMacro(<< "Cannot detach a shared texture during a render.");
+    return;
+  }
+  this->AttachedSharedTexture = nullptr;
+  this->SelectColorAttachment();
+  vtkWebGPU::ReleaseAndNull(this->SharedColorAttachment.View, wgpuTextureViewRelease);
+  vtkWebGPU::ReleaseAndNull(this->SharedColorAttachment.Texture, wgpuTextureRelease);
+}
+
+//------------------------------------------------------------------------------
+vtkWebGPUSharedTexture* vtkWebGPURenderWindow::GetAttachedSharedTexture()
+{
+  return this->AttachedSharedTexture;
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPURenderWindow::BeginColorAttachmentAccess()
+{
+  return this->AttachedSharedTexture != nullptr && !this->AttachedSharedTexture->IsAccessed() &&
+    this->ColorAttachment.Texture == this->SharedColorAttachment.Texture &&
+    this->AttachedSharedTexture->BeginAccess(/*keepContents=*/true);
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPURenderWindow::EndColorAttachmentAccess()
+{
+  this->AttachedSharedTexture->EndAccess();
 }
 
 //------------------------------------------------------------------------------
@@ -1482,7 +1614,13 @@ void vtkWebGPURenderWindow::ReadTextureFromGPU(WGPUTexture& cWgpuTexture, WGPUTe
   vtkWebGPU::Queue queue =
     vtkWebGPU::Queue::Acquire(wgpuDeviceGetQueue(this->WGPUConfiguration->GetDevice()));
   WGPUCommandBuffer rawCommandBuffer = commandBuffer;
+  const bool accessed =
+    wgpuTexture == this->ColorAttachment.Texture && this->BeginColorAttachmentAccess();
   wgpuQueueSubmit(queue, 1, &rawCommandBuffer);
+  if (accessed)
+  {
+    this->EndColorAttachmentAccess();
+  }
 
   auto bufferMapCallback =
     [](WGPUMapAsyncStatus status, WGPUStringView message, void* userdata1, void* /*userdata2*/)
@@ -1723,6 +1861,18 @@ void vtkWebGPURenderWindow::Start()
     return;
   }
 
+  if (this->RendersIntoSharedTexture() && !this->AttachedSharedTexture->IsAccessed() &&
+    (this->AttachedSharedTexture->GetWidth() != this->Size[0] ||
+      this->AttachedSharedTexture->GetHeight() != this->Size[1]))
+  {
+    vtkWarningMacro(<< "Detaching the shared texture: its size, "
+                    << this->AttachedSharedTexture->GetWidth() << 'x'
+                    << this->AttachedSharedTexture->GetHeight()
+                    << ", is no longer that of the render window, " << this->Size[0] << 'x'
+                    << this->Size[1] << '.');
+    this->DetachSharedTexture();
+  }
+
   if (this->Size[0] != this->SurfaceConfiguredSize[0] ||
     this->Size[1] != this->SurfaceConfiguredSize[1])
   {
@@ -1742,6 +1892,18 @@ void vtkWebGPURenderWindow::Start()
       this->CreateColorCopyPipeline();
     }
     this->RecreateComputeRenderTextures();
+  }
+  if (!this->RendersIntoSharedTexture() && this->AttachedSharedTexture != nullptr &&
+    this->AttachedSharedTexture->IsAccessed())
+  {
+    // The frame started before was never finished, and this one is not shown.
+    this->EndColorAttachmentAccess();
+  }
+  this->SelectColorAttachment();
+  if (this->RendersIntoSharedTexture() && !this->AttachedSharedTexture->IsAccessed() &&
+    !this->AttachedSharedTexture->BeginAccess(/*keepContents=*/false))
+  {
+    this->DetachSharedTexture();
   }
 
   this->CreateCommandEncoder();
@@ -1800,6 +1962,8 @@ void vtkWebGPURenderWindow::Frame()
   vtkWebGPUCheckUnconfigured(this);
   this->Superclass::Frame();
 
+  // Without Start() before it, a frame draws over the last image.
+  this->BeginColorAttachmentAccess();
   if (!this->EyeCompleted)
   {
     this->CompleteEye();
@@ -1813,7 +1977,22 @@ void vtkWebGPURenderWindow::Frame()
     this->RenderOffscreenTexture();
   }
 
-  this->SubmitCommandEncoder();
+  if (this->AttachedSharedTexture != nullptr && this->AttachedSharedTexture->IsAccessed())
+  {
+    this->AttachedSharedTexture->EncodeOpaque(this->CommandEncoder);
+    this->SubmitCommandEncoder();
+    this->EndColorAttachmentAccess();
+    this->WaitForCompletion();
+  }
+  else
+  {
+    this->SubmitCommandEncoder();
+    if (this->RendersIntoSharedTexture())
+    {
+      // The image was rendered with SwapBuffers off, and is shown now.
+      this->AttachedSharedTexture->CopyFromRenderWindow();
+    }
+  }
 
   if (present)
   {
@@ -2882,6 +3061,11 @@ void vtkWebGPURenderWindow::ReleaseGraphicsResources(vtkWindow* w)
   this->DestroyIdsAttachment();
   this->DestroyDepthStencilAttachment();
   this->DestroyOffscreenColorAttachment();
+  if (this->AttachedSharedTexture != nullptr && this->AttachedSharedTexture->IsAccessed())
+  {
+    this->EndColorAttachmentAccess();
+  }
+  this->DetachSharedTexture();
   vtkWebGPU::ReleaseAndNull(this->SurfaceTexture, wgpuTextureRelease);
   this->UnconfigureSurface();
   vtkWebGPU::ReleaseAndNull(this->Surface, wgpuSurfaceRelease);
