@@ -94,6 +94,7 @@ nothing, is used otherwise. Both marches call the type at the same points of a s
 | `clip()`    | Before a sample is read, in every blend mode; `false` skips it    |
 | `opacity()` | After the opacity transfer function, before the step correction  |
 | `color()`   | After the color transfer function, on samples that are not clear |
+| `scatter()` | For each light that the volumetric model lights a sample by      |
 | `lit()`     | After lighting                                                    |
 | `output()`  | Once per ray that the volumes cover, on its composited color      |
 
@@ -125,9 +126,12 @@ with search paths compiles again whenever it is modified, since the files it imp
 watched: the program it compiled before is dropped and SlangKit reads the imported files again.
 Another property that selects the same keeps its own program.
 `VolumeSample::volume` is the index of the volume in the pass. A module or type that does not
-compile reports an error through that volume's mapper and the default types are used. A
-SlangKit whose `slangkit_volume` is older than `kVolumeInterfaceVersion` 3 has no
-`IVolumeShaderHooks`, or draws an isosurface across the samples that `clip()` rejects: the ray
+compile reports an error through that volume's mapper and the default types are used. The
+ray caster is written for a `slangkit_volume` whose `kVolumeInterfaceVersion` is 3 and whose
+`kVolumeInterfaceRevision` is 1 or more. An older one has no `scatter()`, no
+`IVolumeShaderHooks` at all, or draws an isosurface across the samples that `clip()` rejects,
+and another version changes what the ray caster uses. A SlangKit from before the revisions,
+which has no `kVolumeInterfaceRevision`, is not taken either, whatever its version. The ray
 caster then fails to compile, the error says so, and the WGSL shaders draw the frame. A module
 that Slang compiles into WGSL that WebGPU does not take, such as one that samples a texture with
 `Sample()` where only `SampleLevel()` is allowed, declares an integer texture, or has more
@@ -149,6 +153,43 @@ For a `vtkMultiVolume` the shader property is that of the `vtkMultiVolume`, as i
 mapper, not those of the volumes on its ports. The program of a selected type is compiled with
 `VTK_VOLUME_HOOKS_SELECTED`, which turns off the cell skipping of the maximum and minimum
 intensity projections: their bound counts on samples that `clip()` may hide.
+
+With volumetric scattering the types shape the shadows as well. The light pass and the last
+stretch that the march follows towards a light call `clip()` and `opacity()` on every sample a
+light goes through, so what `clip()` rejects and what `opacity()` lets through casts no shadow.
+There `VolumeSample::t` is the distance of the sample from where the camera's ray to it starts,
+`step` is the length the sample stands for along the light's ray, and `values` and `normalized`
+are filled; `color` is not, and neither is `gradient`, which the march has not filled in either
+when it calls `opacity()`. `lit()` runs after the volumetric model, so it has the last word on a
+sample's color.
+
+`scatter()` has a say in the volumetric model itself. The march builds a `VolumeScatter` with
+SlangKit's `volumeScatter()` and hands it to `scatterLight()`, which calls `scatter()`, once for
+each light and each of the four octaves a sample is lit by. `sample` is the sample as `color()`
+left it, `lightIndex` the light, `lightDirection` and `viewDirection` the ways from the sample to
+the light and to the eye, `cosine` the cosine of the angle the light turns by to get to the eye,
+1 for light that goes straight on, and `order` the octave, 0 for the light that comes straight
+from the light. `anisotropy` is the `ScatteringAnisotropy` of the volume's property as the octave
+has it, `phase` what SlangKit's Henyey-Greenstein function makes of it, 1 for a volume that
+scatters evenly, and `transmittance` how much of the light gets to the sample in that octave.
+What `scatter()` leaves in `phase` and `transmittance` is multiplied into the light, `phase` no
+less than 0 and `transmittance` from 0 to 1. So a type can put another phase function in place
+of the mapper's, or deepen or lift the shadows, per light and per octave. `scatter()` runs in
+the fragment stage only: the light volume holds what `clip()` and `opacity()` made of the way to
+the light, and `scatter()` sees it once it is read. The WGSL ray caster has its own copy of the
+phase function, which draws what the default types do.
+
+The fields are bound to the compute stage too. A type may make a shadow of
+anything it is handed, the camera and its own fields included, so with a selected type the lights
+are followed again for every frame. A pass that scatters is drawn by the WGSL-shaped march, since
+`marchVolume` does not hand its shading how much the ray has been through, which is what is left
+of the light of the camera.
+
+The light pass is a program of its own, compiled from the same module and the same types when a
+frame first has a light to follow. The program that draws has no compute entry point, so a type
+that does what only a fragment stage can, `discard` in `opacity()` say, draws as it always did.
+No light pass can be made of such a type: with the volumetric model asked for it still draws,
+without scattering, and the coordinator says so once.
 
 The vertex stage draws the world space box that bounds every input, keeping the
 faces that point away from the camera so that one ray is cast per covered pixel
@@ -281,6 +322,146 @@ when the samples are evenly spaced, so adaptive sampling is bypassed for them -
 and so is dropping empty bricks, because those modes look at the scalars rather
 than at what the transfer functions make of them.
 
+## Volumetric scattering
+
+`VolumetricScatteringBlending`, `GlobalIlluminationReach` and the property's
+`ScatteringAnisotropy` mean what they mean for `vtkOpenGLGPUVolumeRayCastMapper`:
+a sample that is shaded and composited is also lit by how much of each light
+gets to it through the volumes, weighed by a Henyey-Greenstein phase function,
+and the blending says how much of that takes the place of the gradient shaded
+colour. What differs is how the mapper finds out how much light gets there.
+
+The OpenGL mapper casts a ray towards every light from every sample. Here each
+light is followed through the volumes once, into a *light volume*, and a sample
+looks the answer up. The light volume is a 3D texture in a space of the light's
+own, where its rays are the lines along which only the third coordinate
+changes: a shear of the box of the volumes for parallel rays, a perspective
+from where the rays start for a light that is a point, and for the default
+lighting under a perspective camera, which shades from the camera. A column of
+the texture is then one ray, and `lightMain`, a compute entry point of the same
+shader module as the march, walks one column per invocation and stores in each
+texel how much of the light is left there. Being in the same module it samples,
+classifies, clips, crops and masks with the functions the march uses, so what
+casts a shadow is what is drawn. The texture is `rgba16float`, which every
+device can both write from a compute pass and filter, with one light to a
+channel: four lights share a slab, and a scene with five or six gets a second
+slab stacked on the first.
+
+A texel holds what gets through from as far back as the reach, not from the
+light, so a short `GlobalIlluminationReach` forgets what a ray went through
+longer ago. The reach follows the curve the OpenGL mapper has, from one sample
+distance, which is the default, to the diagonal of the box.
+
+Each mapper asks for the model and for a reach of its own. A volume whose
+mapper leaves `VolumetricScatteringBlending` at 0 is drawn by the surface model
+alone and still casts its shadow on a volume that asks for the model. There is
+one light volume for the pass, so it holds the furthest reach any of the
+mappers asks for: a volume whose reach ends within what the march follows
+itself gets no more than that, and one that reaches further, but less far than
+another, gets the reach of the other.
+
+The light volume has a texel for the finest voxel along the diagonal of the box
+when that fits in 64 MB, and as many as fit otherwise: 203 a side for up to
+four lights, 161 for more. That is coarser than what stands right in front of a
+sample, the surface the sample belongs to above all, and a lookup alone leaves
+bands where a surface cuts across the slices. So the march follows the last
+slice and a half of the way itself, and no less than one sample distance, in up
+to three samples that start half a step towards the light, which is where the
+OpenGL mapper's own ray starts to count, and takes the rest from the light
+volume. What it follows ends at the light. With that, single scattering
+is within a couple of grey levels of the OpenGL mapper for a directional light,
+for the default lighting and for a short reach.
+
+Two cases need no light volume at all, and get none:
+
+- A reach that ends within what the march follows itself, as the default reach
+  of one sample distance does. One sample towards each light is all it takes.
+- The default lighting with a `GlobalIlluminationReach` of 1 on every mapper
+  that asks for the model. That lighting shades from the camera, so its light
+  gets to a sample the way the ray does, and what is left of it there is what
+  is left of the ray: one minus the opacity the ray has gathered. This costs
+  nothing and moves with the camera for free. A shorter reach forgets what the
+  ray went through longer ago, which the march does not keep, so that goes
+  through the light volume from where the camera is. So does a renderer in
+  which some volume is not composited, since an isosurface stops a ray and
+  casts no shadow, and one whose volumes reach nearer than the near plane,
+  since a ray starts at that plane and the light at the camera.
+
+The picture is not the OpenGL mapper's all the same, for these reasons:
+
+- Light is taken to have been scattered more than once. The light that reaches
+  a sample is added up over four octaves, each going through half as much of
+  what is in the way, half as strong and with half the anisotropy, and divided
+  by the sum of the strengths so that light with nothing in its way is as
+  bright as before. Shadows are lifted and self shadowed surfaces are brighter,
+  the way light that arrives by way of the surroundings makes them.
+  `SCATTERING_OCTAVES` of 1, with `SCATTERING_STRENGTHS` of 1, is single
+  scattering.
+- A shadow is as sharp as the light volume, which is filtered. Its edge is
+  about a texel wide, and wider far from a point light that is close to the
+  volumes, whose rays spread.
+- Every volume that is composited stands in the way, also in the way of
+  another volume. The OpenGL mapper casts shadows from its first input only.
+- Scattering stays on while the scene is interacted with. The OpenGL mapper
+  turns it off below one second of allocated render time.
+- A positional light with a cone of more than 90 degrees is a point light to
+  the volumetric model as it is to the surface model. The OpenGL mapper's
+  volumetric model applies the spot exponent to it anyway.
+- A point light in among the volumes has a light volume within sixty degrees of
+  the line from it to the middle of the box. A sample outside of that follows
+  the rest of the way to the light itself, in eight samples however long the
+  way is, so its shadows are coarser: something thin may be stepped over, and
+  what a sample lands in counts for the whole of its step.
+
+The lights are only followed again when something they meet has changed: the
+lights, the furthest reach, the volumes, their matrices, the tables of their
+transfer functions that hold an opacity, clipping, cropping and masks, and
+which bricks are resident. The camera is not among those, and neither are the
+colours of a volume, its lighting coefficients or its `ScatteringAnisotropy`,
+which change what a sample makes of the light and not what gets to it. So
+orbiting a scene with its own lights costs no light pass. That takes the
+bricks the camera does not see: a frame with a light volume wants every brick
+that is not empty, the ones in the view frustum first and the rest after them,
+so that what is out of sight casts its shadow too and the camera turns no
+brick out of the pool. When the pool cannot hold them all, the ones in sight
+are the ones it keeps, and a shadow from out of sight may be missing. The light
+of the camera moves with it, so when it does go through the light volume it is
+followed again for every frame the camera moves in. When there is nothing to
+follow the lights with, because the light pass of a Slang program was turned
+down, the frame is drawn without scattering and the coordinator says so once.
+
+What that comes to, for the shaded 512 x 512 x 256 volume of 16 bit integers
+that the rendering benchmarks draw, at 1000 x 800 on an RTX A5000 with the
+camera orbiting, in milliseconds a frame:
+
+| Lights and reach                        | OpenGL | WebGPU |
+|-----------------------------------------|-------:|-------:|
+| No scattering                           |    3.8 |    3.7 |
+| Default lighting, default reach of 0    |    4.2 |    4.0 |
+| Default lighting, reach 1               |    114 |    3.7 |
+| Default lighting, reach 0.5             |     71 |    7.3 |
+| One directional light, reach 1          |    126 |    5.5 |
+| One directional light, reach 0.5        |     79 |    5.4 |
+| One point light, reach 1                |    143 |    5.3 |
+| Two directional lights, reach 1         |    277 |    7.1 |
+
+The first frame that scatters through a light volume also creates the pipeline
+of the light pass, which costs about what creating the pipeline of the march
+does.
+
+The light volume is binding 5 of the pass's bind group for the march, and
+binding 18, as a write only storage texture, for the light pass. No pass may
+write the texture it reads, so each of the two has a bind group of its own in
+which the binding it has no use for holds a stand in. The scalar opacity and
+the gradient opacity share one texture, in its red and green channels, so the
+march binds twelve sampled textures with the light volume, of the sixteen a
+stage may bind by default. That leaves four for the textures of a selected
+Slang type, as many as before there was a light volume.
+
+The coordinator's `NumberOfLightPasses` counts the light passes it has
+recorded, which is how the tests tell a frame that reused the light volume from
+one that built it.
+
 ## Limits
 
 - Twelve volumes per renderer per pass, set by how many the shared parameter
@@ -292,5 +473,4 @@ than at what the transfer functions make of them.
   more gets the first ones, with a warning. Raising a limit means changing the
   constant in `wgsl/VolumeRayCast.wgsl` and its twin in
   `vtkWebGPUVolumeRayCastCoordinatorInternals.cxx`.
-- Rectilinear grids, volumetric scattering and reduced image sample distances are
-  not implemented.
+- Rectilinear grids and reduced image sample distances are not implemented.

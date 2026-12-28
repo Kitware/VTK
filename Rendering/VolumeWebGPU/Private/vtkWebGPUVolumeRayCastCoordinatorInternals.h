@@ -64,6 +64,8 @@ public:
 
   /// Whether every brick the last frame wanted was there.
   bool WasComplete() const { return this->Complete; }
+  /// How many light passes have been recorded.
+  vtkTypeUInt64 GetNumberOfLightPasses() const { return this->LightPasses; }
 
   /// Whether the pass for this frame has already been recorded.
   bool Rendered = true;
@@ -113,6 +115,10 @@ private:
   void UpdatePropIds(vtkRenderer* renderer);
   void UpdateTableLayout();
   void UpdateBindGroup(vtkWebGPURenderWindow* window);
+  /// Make the texture the light volume is kept in, or let go of it when nothing scatters.
+  void UpdateLightTextures(vtkWebGPURenderWindow* window);
+  /// Follow the lights through the volumes again when what they go through has changed.
+  void UpdateLightVolume(vtkWebGPURenderWindow* window);
   /// Find or build the pipeline of this frame. False when it is one of a Slang program that
   /// WebGPU turns down, which the caller then replaces with another program.
   bool EnsurePipeline(vtkWebGPURenderWindow* window);
@@ -199,6 +205,8 @@ private:
   std::size_t PageBufferElements = 0;
   /// What the device already holds, so an unchanged table is not sent again.
   std::vector<unsigned char> PageTable;
+  /// Counts the tables sent, each of which says other bricks are there than the last did.
+  std::uint64_t PageTableGeneration = 0;
 
   /// Two floats per acceleration cell of every volume: the largest opacity the transfer
   /// functions map it to, and how much it varies.
@@ -231,8 +239,6 @@ private:
   vtkWebGPU::TextureView ColorTransferFunctionsView;
   vtkWebGPU::Texture OpacityTransferFunctions;
   vtkWebGPU::TextureView OpacityTransferFunctionsView;
-  vtkWebGPU::Texture GradientTransferFunctions;
-  vtkWebGPU::TextureView GradientTransferFunctionsView;
   /// Two dimensional transfer functions, created only if some volume of the pass asks for one.
   vtkWebGPU::Texture Transfer2DFunctions;
   vtkWebGPU::TextureView Transfer2DFunctionsView;
@@ -296,6 +302,46 @@ private:
   PipelineKey Specialization;
   /// Kept once built, so that going back to a combination does not compile it again.
   std::map<PipelineKey, vtkWebGPU::RenderPipeline> Pipelines;
+  /// The modules the pipelines were made from, by Slang program and by whether the volume is
+  /// drawn into an image. The light pass of the WGSL shaders is another entry point of theirs.
+  std::map<std::pair<const void*, bool>, vtkWebGPU::ShaderModule> ShaderModules;
+  /// The modules of the light passes of Slang programs, each a program of its own. One that
+  /// WebGPU did not take is kept as nullptr, so that it is not made again.
+  std::map<const void*, vtkWebGPU::ShaderModule> LightModules;
+
+  ///@{
+  /// Volumetric scattering. The light volume holds how much of each light reaches every point
+  /// its rays go through, four lights to a slab that is LightVolumeSize texels each way.
+  /// A compute pass fills it whenever LightVolumeState, with what the pass itself adds to it,
+  /// is no longer what the volume was built from. Whichever binding of the light volume a pass
+  /// has no use for holds the stand in. LightVolumeSize is zero in a frame that has no light
+  /// volume: one that does not scatter, or whose reach ends within what the march follows itself.
+  /// The flags of the frame, as the uniforms have them.
+  std::uint32_t PassFlags = 0;
+  std::uint32_t LightVolumeSize = 0;
+  std::uint32_t LightVolumeSlabs = 0;
+  vtkWebGPU::Texture LightTexture;
+  vtkWebGPU::TextureView LightView;
+  std::uint32_t LightTextureSize[2] = { 0, 0 };
+  vtkWebGPU::Texture LightStandIn;
+  vtkWebGPU::TextureView LightStandInView;
+  vtkWebGPU::BindGroup LightBindGroup;
+  std::map<PipelineKey, vtkWebGPU::ComputePipeline> LightPipelines;
+  std::vector<unsigned char> LightVolumeState;
+  std::vector<unsigned char> LightVolumeBuilt;
+  /// What the tables of a volume that hold an opacity came to when its content was last new, so
+  /// that a change to its colours or to how it scatters does not follow the lights again.
+  struct ExtinctionState
+  {
+    const void* Mapper = nullptr;
+    int Port = 0;
+    vtkMTimeType ContentTime = 0;
+    std::uint64_t Digest = 0;
+  };
+  std::vector<ExtinctionState> Extinctions;
+  std::string LightPassRejection;
+  vtkTypeUInt64 LightPasses = 0;
+  ///@}
   /// The one this frame draws with.
   vtkWebGPU::RenderPipeline Pipeline;
   WGPUTextureFormat PipelineColorFormat = WGPUTextureFormat_Undefined;
@@ -314,6 +360,14 @@ private:
     /// of the default types. Slang accepts modules whose WGSL is not valid, such as one that
     /// samples a texture with derivatives in a branch.
     mutable std::string Rejection;
+    /// Whether it was compiled with the types of a shader property rather than the default ones.
+    bool Selected = false;
+    /// The light pass of the same types is a program of its own, so that types which do what only
+    /// a fragment stage can, such as discard, still draw. It is compiled when a frame first has a
+    /// light to follow: to WGSL, or to what Slang said when it would not compile.
+    mutable bool LightTried = false;
+    mutable std::string LightWGSL;
+    mutable std::string LightError;
     /// A program compiled with search paths is that of one shader property at the time it was
     /// last modified. It is kept until that property is modified again or is gone.
     bool Watches = false;

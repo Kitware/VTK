@@ -8,7 +8,8 @@
 // keep the WGSL names and are set by their ids.
 //
 // H is the IVolumeShaderHooks type that a volume's vtkWebGPUShaderProperty selects, and the hook
-// block holds its fields. Both marches call it at the same points of a sample.
+// block holds its fields. Both marches call it at the same points of a sample, and the light pass
+// at the end of this file asks it what casts a shadow.
 
 import slangkit_volume;
 
@@ -42,6 +43,10 @@ static const uint FLAG_DEFAULT_LIGHTING = 32u;
 static const uint FLAG_TWO_SIDED_LIGHTING = 64u;
 static const uint FLAG_PER_VOLUME_BLEND = 128u;
 static const uint FLAG_CLAMP_DEPTH_TO_BACKFACE = 256u;
+static const uint FLAG_SCATTERING = 512u;
+// The only light is the camera's and is followed all the way, so what gets to a sample from it is
+// what the ray has left when it gets there.
+static const uint FLAG_SCATTER_ALONG_RAY = 1024u;
 
 static const uint VOLUME_FLAG_SHADE = 1u;
 static const uint VOLUME_FLAG_GRADIENT_OPACITY = 2u;
@@ -92,6 +97,19 @@ struct Light
     float  padding2;
 };
 
+// Where the light volume keeps what one light has gone through, as in the WGSL.
+struct LightVolume
+{
+    float4x4 world_to_light;
+    float4x4 light_to_world;
+    float3   origin;
+    float    radial;
+    float2   depth_range;
+    float    slice_length;
+    // Not zero for a light in among the volumes, whose slab begins short of what it goes through.
+    float    among;
+};
+
 struct GlobalUniforms
 {
     float4x4 view_projection;
@@ -119,6 +137,13 @@ struct GlobalUniforms
     float    final_color_bias;
     float4   iso_values[MAX_ISO_VALUES];
     Light    lights[MAX_LIGHTS];
+    // The least of the way to a sample that the march follows itself: one sample distance.
+    float    near_light_least;
+    // The furthest any volume of the pass reaches, which is what the light volume holds.
+    float    scattering_reach;
+    float    light_volume_slices;
+    float    light_volume_step;
+    LightVolume light_volumes[MAX_LIGHTS];
 };
 
 struct VolumeParams
@@ -159,8 +184,14 @@ struct VolumeParams
     float    mask_blend_factor;
     uint     prop_id;
     uint     range_offset;
-    uint     padding2;
-    uint     padding3;
+    float    scattering_anisotropy;
+    // Half of the VolumetricScatteringBlending of the volume's mapper, and how far back towards a
+    // light what lies in the way still shadows a sample of this volume.
+    float    scattering_blend;
+    float    scattering_reach;
+    float    padding3;
+    float    padding4;
+    float    padding5;
     float4   clip_planes[MAX_CLIP_PLANES];
 };
 
@@ -179,8 +210,8 @@ struct Page
 [vk::binding(1, 0)] ConstantBuffer<VolumeTable>    volumes;
 [vk::binding(2, 0)] StructuredBuffer<Page>         pages;
 [vk::binding(3, 0)] Texture2DArray<float4>         color_transfer_functions;
+// The scalar opacity in the red channel and the gradient opacity in the green one.
 [vk::binding(4, 0)] Texture2DArray<float4>         opacity_transfer_functions;
-[vk::binding(5, 0)] Texture2DArray<float4>         gradient_transfer_functions;
 [vk::binding(6, 0)] SamplerState                   transfer_function_sampler;
 [vk::binding(7, 0)] DepthTexture2D                 opaque_depth;
 [vk::binding(8, 0)] Texture3D<float4>              pool_byte;
@@ -193,6 +224,10 @@ struct Page
 [vk::binding(15, 0)] Texture2DArray<float4>        label_transfer;
 [vk::binding(16, 0)] StructuredBuffer<float2>      cell_ranges;
 [vk::binding(17, 0)] Texture3D<float4>             pool_short;
+// How much of each light reaches every point its rays go through, four lights to a slab.
+// The light pass writes it through one binding and the march reads it through the other.
+[vk::binding(5, 0)] Texture3D<float4>              light_volume;
+[vk::binding(18, 0)] [format("rgba16f")] WTexture3D<float4> light_store;
 
 [vk::binding(32, 1)] ConstantBuffer<VolumeHookBlock<H>> hookBlock;
 
@@ -470,10 +505,10 @@ float gradientOpacityAt(uint volume_index, uint component, float magnitude)
     float position = clamp((magnitude - volumes.entries[volume_index].gradient_opacity_min[component]) *
                                volumes.entries[volume_index].gradient_opacity_scale[component],
                            0.f, 1.f);
-    return gradient_transfer_functions
+    return opacity_transfer_functions
         .SampleLevel(transfer_function_sampler,
                      float3(position, 0.5f, transferLayer(volume_index, component)), 0.f)
-        .r;
+        .g;
 }
 
 float gradientOpacityOf(uint volume_index, uint component, float3 gradient, float3 spacing)
@@ -641,7 +676,8 @@ VolumeLight volumeLight(Light light)
     return l;
 }
 
-float3 shadeSample(uint volume_index, float3 color, float3 tex_coord, float3 gradient)
+// The surface model, in which the gradient stands in for the normal of a surface.
+float3 shadeSurface(uint volume_index, float3 color, float3 tex_coord, float3 gradient)
 {
     VolumeMaterial m = VolumeMaterial();
     m.ambient        = volumes.entries[volume_index].ambient;
@@ -665,6 +701,190 @@ float3 shadeSample(uint volume_index, float3 color, float3 tex_coord, float3 gra
         accumulateLight(sums, volumeLight(globals.lights[i]), normal, view, world, m.specularPower,
                         two_sided);
     return shadeLights(m, color, sums);
+}
+
+static const uint  LIGHTS_PER_SLAB = 4u;
+static const uint  SCATTERING_OCTAVES = 4u;
+// What the strengths of that many add up to, 1 + 1/2 + 1/4 + 1/8. Adding them up in the loop and
+// dividing by the sum is the same, but Slang folds that division while it still takes the sum for
+// the zero it starts as, which a host that traps floating point exceptions does not survive.
+static const float SCATTERING_STRENGTHS = 1.875f;
+static const float SPENT_OPTICAL_DEPTH = 60.f;
+// The last slice and a half of the way to a sample is closer to it than the light volume can
+// tell apart, so it is gone over again for the sample itself, in this many steps.
+static const uint  NEAR_LIGHT_SAMPLES = 3u;
+static const float NEAR_LIGHT_SLICES = 1.5f;
+static const float SPENT_LIGHT = 0.002f;
+// A light in among the volumes has some of them beside it and behind it, where its light volume
+// does not look. The rest of the way to a sample there is gone over in this many steps.
+static const uint  FAR_LIGHT_SAMPLES = 8u;
+// What lightReaching answers where the light volume of a light does not look.
+static const float LIGHT_NOT_FOLLOWED = -1.f;
+
+// What the march knows of the ray a sample is on: the way it goes, away from the eye, and how
+// much of it is left when it gets to the sample.
+struct Ray
+{
+    float3 direction;
+    float  seen;
+};
+
+// How much of the way to a sample from the given light the march follows itself, before a reach
+// or the light cuts it short. The light pass leaves that much out of what it stores.
+float nearLight(uint index)
+{
+    return max(NEAR_LIGHT_SLICES * globals.light_volumes[index].slice_length, globals.near_light_least);
+}
+
+// How much of the given light reaches a point of the world, from none of it to all of it.
+float lightReaching(uint index, float3 world)
+{
+    float4 l = mul(globals.light_volumes[index].world_to_light, float4(world, 1.f));
+    if (l.w <= 0.f)
+        return LIGHT_NOT_FOLLOWED;
+    float2 uv = l.xy / l.w;
+    if (any(uv < float2(0.f)) || any(uv > float2(1.f)))
+        return LIGHT_NOT_FOLLOWED;
+    uint width, height, depth;
+    light_volume.GetDimensions(width, height, depth);
+    float slices = globals.light_volume_slices;
+    float at     = l.z * slices;
+    // Nearer the light than its slab begins. Nothing is there to stand in the way, unless the light
+    // is in among the volumes.
+    if (at <= 0.f && globals.light_volumes[index].among != 0.f)
+        return LIGHT_NOT_FOLLOWED;
+    float slice    = clamp(at, 0.5f, slices - 0.5f);
+    float slab     = float(index / LIGHTS_PER_SLAB);
+    float reaching = light_volume
+        .SampleLevel(transfer_function_sampler, float3(uv, (slab * slices + slice) / float(depth)), 0.f)
+        [index % LIGHTS_PER_SLAB];
+    // The first slice holds what gets to the middle of it, and all of the light gets to where the
+    // slab begins.
+    return lerp(1.f, reaching, clamp(2.f * at, 0.f, 1.f));
+}
+
+// The volumetric model, blended with the surface model's `lit` as vtkVolumeShaderComposer has it.
+// `hooked` is the sample as the types of a shader property see it, whose scatter() has a say in
+// how much of each light the sample turns towards the eye. The volume is not taken from it: the
+// types have had it to write to.
+float3 scatter(uint volume_index, VolumeSample hooked, float3 lit, float3 color, float3 world, float steepness,
+               float opacity, Ray ray)
+{
+    // Towards the eye, the way the ray came. A vector to the camera would turn with the sample
+    // under a parallel projection, whose rays all go one way.
+    float3 view      = -ray.direction;
+    float3 scattered = float3(0.f);
+    for (uint i = 0u; i < globals.num_lights; i++)
+    {
+        Light  light = globals.lights[i];
+        // The way the light is going when it reaches the sample, and how far off it starts.
+        float3 away  = light.direction;
+        float  room  = FAR_AWAY;
+        if (globals.light_volumes[i].radial != 0.f)
+        {
+            float3 from_origin = world - globals.light_volumes[i].origin;
+            room               = length(from_origin);
+            away               = from_origin / max(room, 1.0e-9f);
+        }
+        float attenuation = 1.f;
+        if (light.positional != 0u)
+        {
+            float3 offset = world - light.position;
+            float  far    = length(offset);
+            attenuation   = 1.f / max(light.attenuation.x + light.attenuation.y * far +
+                                          light.attenuation.z * far * far,
+                                      1.0e-9f);
+            if (light.cone_angle <= 90.f)
+            {
+                float cone_dot = dot(offset / max(far, 1.0e-9f), light.direction);
+                attenuation    = cone_dot >= cos(radians(light.cone_angle))
+                                     ? attenuation * pow(max(cone_dot, 0.f), light.exponent)
+                                     : 0.f;
+            }
+        }
+
+        // A sample does not shadow itself. vtkVolumeShaderComposer takes its first sample of what
+        // stands in the way a step towards the light and has it stand for a step, so what counts
+        // begins half a step off. The last of the way from there is followed here, and the light
+        // volume says how much gets that far. Nothing counts from further off than the volume
+        // reaches, or from the other side of the light.
+        float first   = 0.5f * volumes.entries[volume_index].base_step;
+        float slice   = globals.light_volumes[i].slice_length;
+        float limit   = max(min(volumes.entries[volume_index].scattering_reach, room - first), 0.f);
+        float near    = min(nearLight(i), limit);
+        float through = 1.f;
+        if (passHas(FLAG_SCATTER_ALONG_RAY))
+        {
+            // The light has come the way the ray has, through the samples the ray took before this one.
+            through = ray.seen;
+        }
+        else
+        {
+            // There is no light volume when no reach ends beyond what is followed here.
+            if (limit > near && globals.light_volume_slices > 0.f)
+            {
+                through = lightReaching(i, world - away * (first + near + 0.5f * slice));
+                if (through == LIGHT_NOT_FOLLOWED)
+                {
+                    float span  = (limit - near) / float(FAR_LIGHT_SAMPLES);
+                    float depth = 0.f;
+                    for (uint j = 0u; j < FAR_LIGHT_SAMPLES; j++)
+                        depth += opticalDepthAt(world - away * (first + near + (float(j) + 0.5f) * span), span);
+                    through = exp(-depth);
+                }
+            }
+            if (through > SPENT_LIGHT && near > 0.f)
+            {
+                // As many samples as it takes to have one every half a slice.
+                uint  samples = clamp(uint(ceil(2.f * near / slice)), 1u, NEAR_LIGHT_SAMPLES);
+                float span    = near / float(samples);
+                float depth   = 0.f;
+                for (uint j = 0u; j < samples; j++)
+                    depth += opticalDepthAt(world - away * (first + (float(j) + 0.5f) * span), span);
+                through *= exp(-depth);
+            }
+        }
+        // SlangKit has Henyey and Greenstein's phase function, out of one rather than out of four
+        // pi, and hands what it makes of each octave to scatter() with how much of the light gets
+        // to the sample.
+        float reaching = 0.f;
+        float share    = 1.f;
+        for (uint octave = 0u; octave < SCATTERING_OCTAVES; octave++)
+        {
+            VolumeScatter turned = volumeScatter(hooked, i, -away, view,
+                                                 volumes.entries[volume_index].scattering_anisotropy * share);
+            turned.order         = octave;
+            turned.transmittance = through;
+            reaching += share * scatterLight(hookBlock.hooks, turned);
+            share *= 0.5f;
+            through = sqrt(through);
+        }
+        scattered += (reaching / SCATTERING_STRENGTHS) * attenuation * volumes.entries[volume_index].diffuse *
+                     light.diffuse * color;
+        scattered += volumes.entries[volume_index].ambient * light.ambient;
+    }
+
+    float blend   = volumes.entries[volume_index].scattering_blend;
+    float surface = exp(-2.f * blend * steepness * opacity);
+    float share   = blend < 0.5f ? 2.f * blend * surface : 2.f * (1.f - blend) * surface + 2.f * blend - 1.f;
+    return lerp(lit, scattered, clamp(share, 0.f, 1.f));
+}
+
+// What the lights make of a sample, which is `hooked` as the types of a shader property see it.
+// `opacity` is the sample's own, which the volumetric model weighs the surface model by, and `ray`
+// is what the march knows of the ray the sample is on.
+float3 shadeSample(uint volume_index, VolumeSample hooked, float3 color, float3 tex_coord, float3 gradient,
+                   float opacity, Ray ray)
+{
+    float3 lit = shadeSurface(volume_index, color, tex_coord, gradient);
+    // The volumetric model is each mapper's own to ask for.
+    if (!passHas(FLAG_SCATTERING) || volumes.entries[volume_index].scattering_blend <= 0.f)
+        return lit;
+    float3 world = mul(volumes.entries[volume_index].volume_matrix, float4(tex_coord, 1.f)).xyz;
+    float3 slope = gradient / volumes.entries[volume_index].spacing;
+    if (!volumeHas(volumes.entries[volume_index].flags, VOLUME_FLAG_NORMAL_FROM_OPACITY))
+        slope *= volumes.entries[volume_index].scalar_range_scale[volumes.entries[volume_index].primary_component];
+    return scatter(volume_index, hooked, lit, color, world, length(slope), opacity, ray);
 }
 
 //------------------------------------------------------------------------------
@@ -725,7 +945,7 @@ float hookOpacity(inout VolumeSample s, uint component, float normalized, float 
     return s.opacity;
 }
 
-float4 classify(VolumeSample s, float normalized)
+float4 classify(VolumeSample s, float normalized, Ray ray)
 {
     uint volume_index = s.volume;
     uint component    = volumes.entries[volume_index].primary_component;
@@ -753,7 +973,7 @@ float4 classify(VolumeSample s, float normalized)
         }
         hookBlock.hooks.color(s);
         if (shades)
-            s.color = shadeSample(volume_index, s.color, s.texCoord, normal);
+            s.color = shadeSample(volume_index, s, s.color, s.texCoord, normal, opacity, ray);
         hookBlock.hooks.lit(s);
     }
     return float4(s.color, opacity);
@@ -846,9 +1066,11 @@ struct FirstVolumeHooks : IVolumeHooks
 
     override bool shades() { return volumeHas(volumes.entries[0].flags, VOLUME_FLAG_SHADE); }
 
+    // Without how much the ray has been through, which marchVolume() does not hand its shading,
+    // so a pass that scatters does not go through it.
     override float3 shade(float3 color, float3 tex_coord, float3 gradient)
     {
-        return shadeSample(0u, color, tex_coord, gradient);
+        return shadeSurface(0u, color, tex_coord, gradient);
     }
 
     override uint isoValueCount() { return globals.num_iso_values; }
@@ -860,7 +1082,7 @@ bool marchesAsOne()
 {
     uint flags = volumes.entries[0].flags;
     return VOLUME_COUNT == 1u && BLEND_MODE != BLEND_SLICE && !passHas(FLAG_PER_VOLUME_BLEND) &&
-           componentCount(volumes.entries[0].num_components) == 1u &&
+           !passHas(FLAG_SCATTERING) && componentCount(volumes.entries[0].num_components) == 1u &&
            volumeHas(flags, VOLUME_FLAG_INDEPENDENT_COMPONENTS) &&
            !volumeHas(flags, VOLUME_FLAG_TRANSFER_2D | VOLUME_FLAG_LABEL_MAP);
 }
@@ -923,9 +1145,11 @@ void writeSecondOutput(inout FragmentOutput output, float3 near_point, float3 ra
 [shader("fragment")]
 FragmentOutput fragmentMain(float4 frag_coord : SV_Position)
 {
-    // From version 3 marchVolume() finds an isosurface only between samples that clip() keeps.
-    // The coordinator asks the same of the module when this program fails to compile.
-    static_assert(kVolumeInterfaceVersion >= 3, "slangkit_volume is older than version 3");
+    // From version 3 marchVolume() finds an isosurface only between samples that clip() keeps, and
+    // its revision 1 has the scatter() hook. The coordinator asks the same of the module when this
+    // program fails to compile.
+    static_assert(kVolumeInterfaceVersion == 3 && kVolumeInterfaceRevision >= 1,
+                  "written for slangkit_volume 3.1");
     uint   id_volume   = 0u;
     float3 id_coord    = float3(0.f);
     float  id_t        = 0.f;
@@ -1049,7 +1273,7 @@ FragmentOutput fragmentMain(float4 frag_coord : SV_Position)
             hooked.values     = sampleVector(chosen, tex_coord);
             float  scalar     = hooked.values[volumes.entries[chosen].primary_component];
             float  normalized = normalizeComponent(chosen, volumes.entries[chosen].primary_component, scalar);
-            float4 s          = classify(hooked, normalized);
+            float4 s          = classify(hooked, normalized, Ray(ray_direction, 1.f - slice_alpha));
             compositeFrontToBack(slice_color, slice_alpha, s.rgb, s.a);
             if (!seen_any)
             {
@@ -1301,7 +1525,8 @@ FragmentOutput fragmentMain(float4 frag_coord : SV_Position)
                     iso_interval[i] = interval;
                     if (crossed)
                     {
-                        float4 s = classify(hooked, normalizeComponent(i, primary, crossing));
+                        float4 s = classify(hooked, normalizeComponent(i, primary, crossing),
+                                            Ray(ray_direction, 1.f - state.alpha));
                         compositeFrontToBack(state.color, state.alpha, s.rgb, s.a);
                     }
                     continue;
@@ -1481,7 +1706,8 @@ FragmentOutput fragmentMain(float4 frag_coord : SV_Position)
                 hooked.opacity    = opacity;
                 hookBlock.hooks.color(hooked);
                 if (volumeHas(flags, VOLUME_FLAG_SHADE))
-                    hooked.color = shadeSample(i, hooked.color, tex_coord, shading_gradient);
+                    hooked.color = shadeSample(i, hooked, hooked.color, tex_coord, shading_gradient, opacity,
+                                               Ray(ray_direction, 1.f - state.alpha));
                 hookBlock.hooks.lit(hooked);
                 float3 sample_color = hooked.color;
 
@@ -1587,4 +1813,244 @@ FragmentOutput fragmentMain(float4 frag_coord : SV_Position)
     writeSecondOutput(output, near_point, ray_direction, seen_volume, seen_coord, seen_t, seen_any,
                       id_volume, id_coord, id_found);
     return output;
+}
+
+//------------------------------------------------------------------------------
+// Light pass
+//------------------------------------------------------------------------------
+
+// Fills the light volume, as in the WGSL, and follows the last of the way to a sample for the
+// march through opticalDepthAt(). What casts a shadow is what the march would draw, so
+// the selected hooks are asked the same two questions of every sample: clip() whether it is
+// there and opacity() how much it takes. Their sample is the one the march would hand them at
+// that point, but for its step, which is the light pass's own.
+
+static const uint MAX_LIGHT_SAMPLES = 4u;
+
+float3 lightVolumePoint(uint index, float2 uv, float w)
+{
+    float2 range = globals.light_volumes[index].depth_range;
+    float  depth = lerp(range.x, range.y, w);
+    return mul(globals.light_volumes[index].light_to_world, float4(uv * depth, w, depth)).xyz;
+}
+
+// How far along the ray of the camera that goes through it a point of the world is.
+float viewDistance(float3 world)
+{
+    float4 clip = mul(globals.view_projection, float4(world, 1.f));
+    if (clip.w <= 0.f)
+        return 0.f;
+    return distance(unproject(globals.inv_view_projection, clip.xy / clip.w, 0.f), world);
+}
+
+// The opacity one volume gives a sample that spans `span` of the world, as the march works it
+// out for a sample of its own, without the colour.
+float shadowOpacity(inout VolumeSample hooked, uint i, float3 voxel, int3 brick, Page page, float span)
+{
+    uint   flags      = volumes.entries[i].flags;
+    uint   primary    = volumes.entries[i].primary_component;
+    uint   components = componentCount(volumes.entries[i].num_components);
+    float3 tex_coord  = hooked.texCoord;
+    float4 values     = sampleBrick(i, voxel, brick, page);
+    float  normalized = normalizeComponent(i, primary, values[primary]);
+    float  unit       = volumes.entries[i].opacity_unit_distance;
+    float3 spacing    = volumes.entries[i].spacing;
+    hooked.values     = values;
+    hooked.normalized = normalized;
+
+    bool own_axis = volumeHas(flags, VOLUME_FLAG_TRANSFER_2D) &&
+                    !volumeHas(flags, VOLUME_FLAG_TRANSFER_2D_Y_AXIS_ARRAY);
+    float3 gradient = float3(0.f);
+    // The march hands opacity() a sample whose gradient is not filled in yet, and so does this.
+    if (volumeHas(flags, VOLUME_FLAG_GRADIENT_OPACITY) || own_axis)
+        gradient = computeGradient(i, tex_coord, brick, page);
+
+    float opacity = 0.f;
+    if (volumeHas(flags, VOLUME_FLAG_TRANSFER_2D))
+    {
+        float y = 0.f;
+        if (volumeHas(flags, VOLUME_FLAG_TRANSFER_2D_Y_AXIS_ARRAY))
+            y = normalizeComponent(i, 1u, values[1]);
+        else
+            y = (gradientMagnitude(gradient, spacing) - volumes.entries[i].gradient_opacity_min[primary]) *
+                volumes.entries[i].gradient_opacity_scale[primary];
+        // The march takes this opacity as that of one of its own samples, whatever their distance.
+        opacity = correctOpacity(hookOpacity(hooked, primary, normalized, transfer2DAt(i, primary, normalized, y).a),
+                                 span, volumes.entries[i].base_step, 0.9999f);
+    }
+    else if (!volumeHas(flags, VOLUME_FLAG_INDEPENDENT_COMPONENTS))
+    {
+        uint  last       = components - 1u;
+        float last_value = normalizeComponent(i, last, values[last]);
+        opacity = correctOpacity(hookOpacity(hooked, last, last_value, opacityOf(i, last, last_value)), span,
+                                 unit, 0.9999f) *
+                  gradientOpacityOf(i, last, gradient, spacing);
+    }
+    else if (components == 1u)
+    {
+        opacity = correctOpacity(hookOpacity(hooked, 0u, normalized, opacityOf(i, 0u, normalized)), span, unit,
+                                 0.9999f) *
+                  gradientOpacityOf(i, 0u, gradient, spacing);
+    }
+    else
+    {
+        float  total  = 0.f;
+        float4 alphas = float4(0.f);
+        for (uint c = 0u; c < components; c++)
+        {
+            float value = normalizeComponent(i, c, values[c]);
+            alphas[c]   = correctOpacity(hookOpacity(hooked, c, value, opacityOf(i, c, value)), span, unit,
+                                         0.9999f) *
+                        gradientOpacityOf(i, c, gradient, spacing);
+            total += alphas[c] * volumes.entries[i].component_weights[c];
+        }
+        if (total > 0.f)
+        {
+            for (uint c = 0u; c < components; c++)
+            {
+                if (volumes.entries[i].component_weights[c] > 0.f)
+                    opacity += alphas[c] * alphas[c] / total;
+            }
+        }
+    }
+
+    if (volumeHas(flags, VOLUME_FLAG_LABEL_MAP))
+    {
+        uint label = labelAt(i, tex_coord);
+        if (label > 0u)
+        {
+            float label_opacity = correctOpacity(labelTransferAt(i, label, normalized).a, span, unit, 0.9999f) *
+                                  gradientOpacityOf(i, primary, gradient, spacing);
+            opacity = lerp(opacity, label_opacity, volumes.entries[i].mask_blend_factor);
+        }
+    }
+    return clamp(opacity, 0.f, 1.f);
+}
+
+// The optical depth of `span` of the world at a point: what the volumes there take out of a ray
+// of light that goes that far through them.
+float opticalDepthAt(float3 world, float span)
+{
+    float depth = 0.f;
+    for (uint i = 0u; i < VOLUME_COUNT; i++)
+    {
+        // Only what is composited has an opacity that is a share of the light it lets through.
+        uint blend = passHas(FLAG_PER_VOLUME_BLEND) ? volumes.entries[i].blend_mode : BLEND_MODE;
+        if (blend != BLEND_COMPOSITE)
+            continue;
+        float3 tex_coord = mul(volumes.entries[i].inv_volume_matrix, float4(world, 1.f)).xyz;
+        if (any(tex_coord < float3(0.f)) || any(tex_coord > float3(1.f)))
+            continue;
+        bool kept = true;
+        for (uint plane = 0u; plane < volumes.entries[i].clip_plane_count; plane++)
+        {
+            float4 clip_plane = volumes.entries[i].clip_planes[plane];
+            kept = kept && dot(clip_plane.xyz, world) + clip_plane.w >= 0.f;
+        }
+        if (!kept || cropped(i, tex_coord) || masked(i, tex_coord))
+            continue;
+        float3 voxel = voxelOf(i, tex_coord);
+        int3   brick = brickOf(i, voxel);
+        Page   page  = pageAt(i, brick);
+        // A brick that is not there yet, or a cell the march steps over.
+        if ((page.flags & PAGE_RESIDENT) == 0u ||
+            (passHas(FLAG_SKIP_EMPTY) && cellAt(i, voxel).x <= globals.empty_threshold))
+            continue;
+        VolumeSample hooked = hookSample(i, tex_coord, HOOKS_SELECTED ? viewDistance(world) : 0.f, span);
+        if (!hookBlock.hooks.clip(hooked))
+            continue;
+        depth -= log(1.f - min(shadowOpacity(hooked, i, voxel, brick, page, span), 0.9999f));
+    }
+    return depth;
+}
+
+// The optical depth of one slice of the given light's slab, along the ray at `uv`.
+float sliceDepth(uint index, float2 uv, float slice)
+{
+    // A column stands for every ray through its texel, so its samples are taken in turn from four
+    // places about the texel, and what covers a part of the texel casts a part of a shadow.
+    static const float2 places[4] = { float2(-0.375f, -0.125f), float2(0.125f, -0.375f),
+                                      float2(0.375f, 0.125f), float2(-0.125f, 0.375f) };
+    uint width, height, depth;
+    light_store.GetDimensions(width, height, depth);
+    float2 texel   = 1.f / float2(float(width), float(height));
+    float  slices  = globals.light_volume_slices;
+    float  span    = distance(lightVolumePoint(index, uv, slice / slices),
+                              lightVolumePoint(index, uv, (slice + 1.f) / slices));
+    uint   samples = clamp(uint(ceil(span / globals.light_volume_step)), 1u, MAX_LIGHT_SAMPLES);
+    float  within  = 0.f;
+    for (uint j = 0u; j < samples; j++)
+    {
+        float2 place = uv + places[(uint(slice) * samples + j) % 4u] * texel;
+        within += opticalDepthAt(
+            lightVolumePoint(index, place, (slice + (float(j) + 0.5f) / float(samples)) / slices),
+            span / float(samples));
+    }
+    return within;
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void lightMain(uint3 id : SV_DispatchThreadID)
+{
+    uint width, height, depth;
+    light_store.GetDimensions(width, height, depth);
+    if (id.x >= width || id.y >= height)
+        return;
+    uint   slices      = uint(globals.light_volume_slices);
+    float2 uv          = (float2(id.xy) + 0.5f) / float2(float(width), float(height));
+    uint   first_light = id.z * LIGHTS_PER_SLAB;
+
+    // How many slices of each ray the reach is.
+    float4 window = float4(0.f);
+    // The slice the reach begins in, counted from the slice a ray is at, and how far into it,
+    // worked out once so that no slice is stepped over by rounding.
+    int4   leaves = int4(0);
+    float4 partly = float4(0.f);
+    for (uint channel = 0u; channel < LIGHTS_PER_SLAB; channel++)
+    {
+        uint light = first_light + channel;
+        if (light < globals.num_lights)
+        {
+            // Less the last of the reach, which the march follows itself.
+            float ray       = distance(lightVolumePoint(light, uv, 0.f), lightVolumePoint(light, uv, 1.f));
+            float near      = min(nearLight(light), globals.scattering_reach);
+            window[channel] = (globals.scattering_reach - near) * float(slices) / max(ray, 1.0e-12f);
+            float begins    = max(0.5f - window[channel], -float(slices) - 1.f);
+            leaves[channel] = int(floor(begins));
+            partly[channel] = begins - floor(begins);
+        }
+    }
+
+    // What each ray has gone through before the slice it is at, and before the slice the reach
+    // begins in.
+    float4 ahead  = float4(0.f);
+    float4 behind = float4(0.f);
+    for (uint slice = 0u; slice < slices; slice++)
+    {
+        float4 stored = float4(0.f);
+        for (uint channel = 0u; channel < LIGHTS_PER_SLAB; channel++)
+        {
+            uint light = first_light + channel;
+            if (light >= globals.num_lights)
+                break;
+            // A ray the reach covers the whole of only ever gains, so it is left alone once spent.
+            float within = 0.f;
+            if (window[channel] < float(slices) || ahead[channel] < SPENT_OPTICAL_DEPTH)
+                within = sliceDepth(light, uv, float(slice));
+            // A slice holds what gets through to its middle from as far back as the reach.
+            float before  = 0.f;
+            int   leaving = int(slice) + leaves[channel];
+            // From the very start of the ray on, so that the first slice is left behind as well.
+            if (leaving >= 0)
+            {
+                float left = sliceDepth(light, uv, float(leaving));
+                before     = behind[channel] + partly[channel] * left;
+                behind[channel] += left;
+            }
+            stored[channel] = exp(-max(ahead[channel] + 0.5f * within - before, 0.f));
+            ahead[channel] += within;
+        }
+        light_store.Store(uint3(id.xy, id.z * slices + slice), stored);
+    }
 }

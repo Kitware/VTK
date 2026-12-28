@@ -126,8 +126,9 @@
  * samples of a ray: clip() before a sample is read, opacity() after the opacity transfer function,
  * color() after the color transfer function, lit() after lighting, and output() once on the color
  * of a ray that the volumes cover. opacity(), color() and lit() run when compositing, on
- * isosurfaces and on slices; the other blend modes call clip() and output() only. Each is a no-op
- * unless overridden:
+ * isosurfaces and on slices; the other blend modes call clip() and output() only. With volumetric
+ * scattering, scatter() runs for each light a sample is lit by, on the value of the phase function
+ * and on how much of the light gets to the sample. Each is a no-op unless overridden:
  *
  * \code{.cpp}
  * auto* prop = vtkWebGPUShaderProperty::SafeDownCast(volume->GetShaderProperty());

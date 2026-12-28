@@ -103,6 +103,14 @@ public:
    */
   vtkGetMacro(Complete, bool);
 
+  /**
+   * How many times the lights have been followed through the volumes for volumetric scattering.
+   * That is done again only when something the lights meet has changed, which moving the camera
+   * about a scene with lights of its own does not do, so a frame that leaves this as it was drew
+   * its shadows from what an earlier frame worked out.
+   */
+  vtkGetMacro(NumberOfLightPasses, vtkTypeUInt64);
+
   ///@{
   /**
    * Called by vtkWebGPUVolumeRayCastMapper as it moves through the stages of a frame. Not meant
@@ -137,6 +145,7 @@ protected:
   int BrickPoolSizeMB = 512;
   int MaximumBricksPerFrame = 16384;
   bool Complete = true;
+  vtkTypeUInt64 NumberOfLightPasses = 0;
 
 private:
   vtkWebGPUVolumeRayCastCoordinator(const vtkWebGPUVolumeRayCastCoordinator&) = delete;
