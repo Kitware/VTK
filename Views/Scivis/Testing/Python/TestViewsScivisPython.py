@@ -419,6 +419,43 @@ class TestWidgetsReportValues(unittest.TestCase):
         self.assertFalse(box.GetEnabled())
 
 
+class TestViewDirection(unittest.TestCase):
+    """view_direction reads what it was set to, and follows the camera."""
+
+    def setUp(self):
+        self.view = offscreen_view()
+        self.view.show(vtkSphereSource(center=(5, 0, 0)))
+
+    def check(self, look, up):
+        got_look, got_up = self.view.view_direction
+        for got, expected in zip(got_look + got_up, look + up):
+            self.assertAlmostEqual(got, expected)
+
+    def test_set_and_read(self):
+        self.view.view_direction = ((-3, 4, 0), (0, 0, 1))
+        self.check((-0.6, 0.8, 0.0), (0.0, 0.0, 1.0))
+        # The scene is framed: the camera looks at the middle of the sphere.
+        for got, expected in zip(self.view.camera.focal_point, (5, 0, 0)):
+            self.assertAlmostEqual(got, expected, places=2)
+
+    def test_what_is_read_can_be_set(self):
+        self.view.ViewIsometric()
+        look, up = self.view.view_direction
+        self.view.ViewPositiveX()
+        self.view.view_direction = (look, up)
+        self.check(look, up)
+
+    def test_follows_the_camera(self):
+        self.view.ViewPositiveY()
+        self.check((0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
+        self.view.camera.Azimuth(90)
+        self.assertNotAlmostEqual(self.view.view_direction[0][1], 1.0)
+
+    def test_constructor(self):
+        self.view = offscreen_view(view_direction=((0, 1, 0), (0, 0, 1)))
+        self.check((0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
+
+
 class TestShow(unittest.TestCase):
     def test_builds_configures_and_adds(self):
         view = offscreen_view()

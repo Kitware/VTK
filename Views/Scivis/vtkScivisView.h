@@ -382,8 +382,13 @@ public:
    * Look along @a look with @a up pointing up, and frame the scene.  The
    * direction runs from the camera towards what it is looking at, so the
    * standard directions above are this with one axis picked out.
+   *
+   * In Python this is the view_direction property, a (look, up) pair.  It moves
+   * the camera, whose own settings are what a saved view holds.
    */
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_IS_REDUNDANT)
   void SetViewDirection(double look[3], double up[3]);
+  VTK_MARSHALEXCLUDE(VTK_MARSHAL_EXCLUDE_REASON_IS_REDUNDANT)
   void SetViewDirection(
     double lookX, double lookY, double lookZ, double upX, double upY, double upZ);
 
