@@ -6,11 +6,13 @@
 
 #include "ScivisTestUtilities.h"
 #include "vtkAOSDataArrayTemplate.h"
+#include "vtkActor.h"
 #include "vtkAffineArray.h"
 #include "vtkCellData.h"
 #include "vtkCubeSource.h"
 #include "vtkGeometryFilterDispatcher.h"
 #include "vtkIdTypeArray.h"
+#include "vtkInformation.h"
 #include "vtkNew.h"
 #include "vtkObjectFactory.h"
 #include "vtkPointData.h"
@@ -154,6 +156,8 @@ int TestSurfaceRepresentationOriginalIds(int vtkNotUsed(argc), char* vtkNotUsed(
   node->SetContentType(vtkSelectionNode::INDICES);
   node->SetFieldType(vtkSelectionNode::CELL);
   node->SetSelectionList(list);
+  // As a pick does: without a prop, the ids would be the input's already.
+  node->GetProperties()->Set(vtkSelectionNode::PROP(), rep->GetActor());
   vtkNew<vtkSelection> selection;
   selection->AddNode(node);
 
