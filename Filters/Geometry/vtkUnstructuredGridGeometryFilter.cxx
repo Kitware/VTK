@@ -565,6 +565,12 @@ public:
           }
           else
           {
+            // Polygons of the same type can have different numbers of points.
+            if (faceType == VTK_POLYGON)
+            {
+              found = current->NumberOfPoints == numberOfPoints;
+            }
+
             // If the face is already from another cell. The first
             // corner point with smallest id will match.
 
