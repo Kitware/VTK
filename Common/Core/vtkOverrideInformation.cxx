@@ -6,7 +6,16 @@
 #include "vtkOverrideAttribute.h"
 
 VTK_ABI_NAMESPACE_BEGIN
-vtkStandardNewMacro(vtkOverrideInformation);
+vtkOverrideInformation* vtkOverrideInformation::New()
+{
+  // Don't use the object factory macros. vtkObjectFactory::CreateInstance creates these objects
+  // to choose an override, so asking the factory for one never ends when
+  // VTK_ALL_NEW_OBJECT_FACTORY is on.
+  vtkOverrideInformation* ret = new vtkOverrideInformation;
+  ret->InitializeObjectBase();
+  return ret;
+}
+
 vtkCxxSetObjectMacro(vtkOverrideInformation, ObjectFactory, vtkObjectFactory);
 vtkCxxSetObjectMacro(vtkOverrideInformation, OverrideAttributes, vtkOverrideAttribute);
 
