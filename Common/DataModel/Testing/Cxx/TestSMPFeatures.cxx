@@ -3,7 +3,7 @@
 
 // .NAME
 // .SECTION Description
-// This tests the code used in Documentation/Doxygen/SMPTools.md.
+// This tests the code used in Documentation/docs/design_documents/smptools.md.
 
 #include "vtkFloatArray.h"
 #include "vtkMath.h"
@@ -13,7 +13,9 @@
 #include "vtkSMPThreadLocal.h"
 #include "vtkSMPTools.h"
 
+#include <algorithm>
 #include <array>
+#include <atomic>
 #include <vector>
 
 #include <iostream>
@@ -21,11 +23,13 @@
 namespace
 {
 
-// Compute a bounding hull with the planes provided.
+// Compute a bounding hull with the planes provided. Every point can change
+// every plane, so each thread keeps plane distances of its own.
 struct HullFunctor
 {
   vtkPoints* InPts;
   std::vector<double>& Planes;
+  vtkSMPThreadLocal<std::vector<double>> LocalDistances;
 
   HullFunctor(vtkPoints* inPts, std::vector<double>& planes)
     : InPts(inPts)
@@ -33,22 +37,44 @@ struct HullFunctor
   {
   }
 
+  // Start each thread from the current plane distances
+  void Initialize()
+  {
+    std::vector<double>& distances = this->LocalDistances.Local();
+    distances.resize(this->Planes.size() / 4);
+    for (size_t j = 0; j < distances.size(); j++)
+    {
+      distances[j] = this->Planes[j * 4 + 3];
+    }
+  }
+
   void operator()(vtkIdType ptId, vtkIdType endPtId)
   {
-    vtkPoints* inPts = this->InPts;
-    std::vector<double>& planes = this->Planes;
-    auto numPlanes = planes.size() / 4;
+    const std::vector<double>& planes = this->Planes;
+    std::vector<double>& distances = this->LocalDistances.Local();
 
     for (; ptId < endPtId; ++ptId)
     {
       double v, coord[3];
-      inPts->GetPoint(ptId, coord);
-      for (size_t j = 0; j < numPlanes; j++)
+      this->InPts->GetPoint(ptId, coord);
+      for (size_t j = 0; j < distances.size(); j++)
       {
         v = -(planes[j * 4 + 0] * coord[0] + planes[j * 4 + 1] * coord[1] +
           planes[j * 4 + 2] * coord[2]);
         // negative means further in + direction of plane
-        planes[j * 4 + 3] = std::min(planes[j * 4 + 3], v);
+        distances[j] = std::min(distances[j], v);
+      }
+    }
+  }
+
+  // Combine the distances found by each thread
+  void Reduce()
+  {
+    for (const std::vector<double>& distances : this->LocalDistances)
+    {
+      for (size_t j = 0; j < distances.size(); j++)
+      {
+        this->Planes[j * 4 + 3] = std::min(this->Planes[j * 4 + 3], distances[j]);
       }
     }
   }
@@ -171,26 +197,29 @@ int TestSMPFeatures(int, char*[])
   std::cout << "Planes (functor): " << planes[3] << ", " << planes[7] << ", " << planes[11] << ", "
             << planes[15] << ", " << planes[19] << ", " << planes[23] << "\n";
 
-  // Use a lambda to compute the planes
+  const std::vector<double> functorPlanes = planes;
+
+  // Use a lambda to compute the planes. This one is threaded over the planes,
+  // so that no two threads write to the same plane.
   planes[3] = 0; // reset v
   planes[7] = 0;
   planes[11] = 0;
   planes[15] = 0;
   planes[19] = 0;
   planes[23] = 0;
-  vtkSMPTools::For(0, numPts,
-    [&](vtkIdType ptId, vtkIdType endPtId)
+  vtkSMPTools::For(0, numPlanes,
+    [&](vtkIdType planeId, vtkIdType endPlaneId)
     {
-      for (; ptId < endPtId; ++ptId)
+      for (; planeId < endPlaneId; ++planeId)
       {
-        double v, coord[3];
-        pts->GetPoint(ptId, coord);
-        for (auto j = 0; j < numPlanes; j++)
+        double* plane = planes.data() + 4 * planeId;
+        for (vtkIdType ptId = 0; ptId < numPts; ++ptId)
         {
-          v = -(planes[j * 4 + 0] * coord[0] + planes[j * 4 + 1] * coord[1] +
-            planes[j * 4 + 2] * coord[2]);
+          double v, coord[3];
+          pts->GetPoint(ptId, coord);
+          v = -(plane[0] * coord[0] + plane[1] * coord[1] + plane[2] * coord[2]);
           // negative means further in + direction of plane
-          planes[j * 4 + 3] = std::min(planes[j * 4 + 3], v);
+          plane[3] = std::min(plane[3], v);
         }
       }
     }); // end lambda
@@ -205,6 +234,18 @@ int TestSMPFeatures(int, char*[])
   std::array<double, 6>& bds = calcBounds.Bounds;
   std::cout << "Bounds (: " << bds[0] << "," << bds[1] << ", " << bds[2] << "," << bds[3] << ", "
             << bds[4] << "," << bds[5] << ")\n";
+
+  // The planes are the faces of the bounding box, so all three must agree
+  for (int i = 0; i < 6; ++i)
+  {
+    const double expected = i % 2 == 0 ? bds[i] : -bds[i];
+    if (functorPlanes[i * 4 + 3] != expected || planes[i * 4 + 3] != expected)
+    {
+      std::cerr << "Plane " << i << " should be at " << expected << ", but the functor gave "
+                << functorPlanes[i * 4 + 3] << " and the lambda " << planes[i * 4 + 3] << "\n";
+      return EXIT_FAILURE;
+    }
+  }
 
   // Now exercise atomics
   vtkNew<vtkMultiThreader> mt;

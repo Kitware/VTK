@@ -32,15 +32,6 @@ race:MapOffsets<int>::operator()
 # https://gitlab.kitware.com/vtk/vtk/-/work_items/19325
 race:vtkProbeFilter::ProbeImagePointsInCell
 
-# test: FiltersCorePython-teapotHulls
-# https://gitlab.kitware.com/vtk/vtk/-/work_items/19328
-race:vtkHull::ComputePlaneDistances
-
-# test: CommonDataModelCxx-TestSMPFeatures
-# This is a bug in the test, not the VTK library, but the same bug exists in the library, see suppression right above.
-# https://gitlab.kitware.com/vtk/vtk/-/work_items/19328
-race:TestSMPFeatures.cxx
-
 # test: FiltersExtractionCxx-TestExtractionExpression
 # https://gitlab.kitware.com/vtk/vtk/-/work_items/19329
 race:FrustumPlanesType::Initialize

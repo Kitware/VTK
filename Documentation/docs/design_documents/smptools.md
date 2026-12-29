@@ -95,63 +95,86 @@ The `vtkSMPTools::For()` parallel for is the core computational construct of vtk
     pts->SetPoint(i, vtkMath::Random(-1,1), vtkMath::Random(-1,1), vtkMath::Random(-1,1));
   }
 ```
-Now define the functor:
+Now define the functor. Any point can move any plane, so threads that updated the shared planes directly would overwrite each other's results. Instead, each thread keeps plane distances of its own, which `Reduce()` combines once the loop completes (thread local storage is described further below):
 ```
 struct HullFunctor
 {
-  vtkPoints *InPts;
+  vtkPoints* InPts;
   std::vector<double>& Planes;
+  vtkSMPThreadLocal<std::vector<double>> LocalDistances;
 
-  HullFunctor(vtkPoints *inPts, std::vector<double>& planes) : InPts(inPts), Planes(planes) {}
+  HullFunctor(vtkPoints* inPts, std::vector<double>& planes)
+    : InPts(inPts)
+    , Planes(planes)
+  {
+  }
+
+  // Start each thread from the current plane distances
+  void Initialize()
+  {
+    std::vector<double>& distances = this->LocalDistances.Local();
+    distances.resize(this->Planes.size() / 4);
+    for (size_t j = 0; j < distances.size(); j++)
+    {
+      distances[j] = this->Planes[j * 4 + 3];
+    }
+  }
 
   void operator()(vtkIdType ptId, vtkIdType endPtId)
   {
-    vtkPoints *inPts = this->InPts;
-    std::vector<double>& planes = this->Planes;
-    auto numPlanes = planes.size() / 4;
+    const std::vector<double>& planes = this->Planes;
+    std::vector<double>& distances = this->LocalDistances.Local();
 
     for (; ptId < endPtId; ++ptId)
     {
       double v, coord[3];
-      inPts->GetPoint(ptId, coord);
-      for (size_t j = 0; j < numPlanes; j++)
+      this->InPts->GetPoint(ptId, coord);
+      for (size_t j = 0; j < distances.size(); j++)
       {
         v = -(planes[j * 4 + 0] * coord[0] + planes[j * 4 + 1] * coord[1] +
           planes[j * 4 + 2] * coord[2]);
         // negative means further in + direction of plane
-        if (v < planes[j * 4 + 3])
-        {
-          planes[j * 4 + 3] = v;
-        }
+        distances[j] = std::min(distances[j], v);
       }
     }
- }
-}; //HullFunctor
+  }
+
+  // Combine the distances found by each thread
+  void Reduce()
+  {
+    for (const std::vector<double>& distances : this->LocalDistances)
+    {
+      for (size_t j = 0; j < distances.size(); j++)
+      {
+        this->Planes[j * 4 + 3] = std::min(this->Planes[j * 4 + 3], distances[j]);
+      }
+    }
+  }
+}; // HullFunctor
 ```
 To use the functor and invoke `vtkSMPTools::For()`:
 ```
   HullFunctor hull(pts,planes);
   vtkSMPTools::For(0,numPts, hull);
 ```
-Note that same code can be conveniently and compactly defined inline via a C++ lambda function. Lambdas are particularly useful when thread local storage and/or local variable are not required.
+Simple loops can be conveniently and compactly defined inline via a C++ lambda function. Lambdas are particularly useful when thread local storage and/or local variable are not required. For example, looping over the planes instead of the points needs no thread local storage, because each plane is then written by one thread only:
 ```
-  vtkSMPTools::For(0, numPts, [&](vtkIdType ptId, vtkIdType endPtId) {
-    for (; ptId < endPtId; ++ptId)
+  vtkSMPTools::For(0, numPlanes,
+    [&](vtkIdType planeId, vtkIdType endPlaneId)
     {
-      double v, coord[3];
-      pts->GetPoint(ptId, coord);
-      for (auto j = 0; j < numPlanes; j++)
+      for (; planeId < endPlaneId; ++planeId)
       {
-        v = -(planes[j * 4 + 0] * coord[0] + planes[j * 4 + 1] * coord[1] +
-          planes[j * 4 + 2] * coord[2]);
-        // negative means further in + direction of plane
-        if (v < planes[j * 4 + 3])
+        double* plane = planes.data() + 4 * planeId;
+        for (vtkIdType ptId = 0; ptId < numPts; ++ptId)
         {
-          planes[j * 4 + 3] = v;
+          double v, coord[3];
+          pts->GetPoint(ptId, coord);
+          v = -(plane[0] * coord[0] + plane[1] * coord[1] + plane[2] * coord[2]);
+          // negative means further in + direction of plane
+          plane[3] = std::min(plane[3], v);
         }
       }
-    }
-  }); // end lambda
+    }); // end lambda
 ```
 With alternative signatures for `For()` it is possible to provide a grain parameter. Grain is a hint to the underlying backend about the coarseness of the typical range when parallelizing a for loop. If you don’t know what grain will work best for a particular problem, omit the grain specification and let the backend find a suitable grain. TBB in particular does a good job with this. Sometimes, you can eek out a little bit more performance by setting the grain just right. Too small, the task queuing overhead will be too much. Too little, load balancing will suffer.
 

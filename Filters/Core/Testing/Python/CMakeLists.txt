@@ -43,6 +43,7 @@ vtk_add_test_python(
   TestFlyingEdgesPlaneCutterInterpolation.py
   TestFlyingEdgesPlaneCutterThinSlice.py
   TestGridSynchronizedTemplates3D.py
+  TestHullThreading.py,NO_DATA,NO_VALID
   TestInputArrayRoles.py,NO_DATA,NO_VALID
   TestMarchingSquares.py
   TestMultiObjectMassProperties.py
