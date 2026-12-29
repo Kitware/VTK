@@ -119,6 +119,31 @@ reads: the id of an atom, or the number of atoms plus the id of a bond, which
 are. The lattice is left out of a selection: its points and cells have ids of
 their own, which would be taken for atoms and bonds.
 
+## Shadows
+
+With `vtkRenderer::SetUseShadows(true)`, or the shadow map render passes, atoms
+and bonds cast shadows and receive them as the surfaces of the renderer do.
+
+The renderer draws the props of mappers such as this one into the shadow map
+of each light with the pipelines of the frame, and a bind group that has the
+view and the projection of the light. Since the shaders place the proxies and
+cast the rays with what that bind group holds, each atom and bond is ray cast
+again from the light, and the map has the depth of exact spheres and cylinders.
+
+A lit fragment looks the maps up as a fragment of a surface does, through
+`ISurfaceSource::shadow()`, so the `shadow()` hook of a shader property sees
+the shadow that falls on an atom. The lookups are compiled into a variant of
+the program that an actor only uses while its renderer draws shadows and it
+receives them. `vtkProp::SHADOW_OCCLUDER()` and `vtkProp::SHADOW_RECEIVER()`
+apply to the actor of a molecule as to any other.
+
+Two limits:
+
+- A translucent molecule casts no shadow. The renderer draws translucent
+  shadows for the polydata mappers alone. It receives shadows.
+- With a SlangKit library that has no `shadow()` hook, a molecule casts shadows
+  and receives none, and the mapper says so in a warning.
+
 ## Customizing the shader
 
 The Slang types that a `vtkWebGPUShaderProperty` selects apply to a molecule as

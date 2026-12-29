@@ -185,7 +185,8 @@ private:
     vtkTimeStamp Replaced;
   };
 
-  // The program with or without the output to the renderer's A-buffer.
+  // The program with or without the output to the renderer's A-buffer, and with or without the
+  // lookups of the renderer's shadow maps.
   struct Variant
   {
     bool Compiled = false;
@@ -213,7 +214,7 @@ private:
     // The shader property the program was compiled for.
     std::pair<vtkShaderProperty*, vtkMTimeType> Shader{ nullptr, 0 };
     bool HasShader = false;
-    std::array<Variant, 2> Variants;
+    std::array<Variant, 4> Variants;
     vtkWebGPUSlangParameterBlocks Slang;
     std::string CustomizationError;
     std::string IgnoredSpecializations;
@@ -250,7 +251,7 @@ private:
 
   bool UpdateDevice(vtkWebGPURenderWindow* window, DeviceData& device, std::string& reason);
   bool UpdateShader(vtkWebGPURenderer* renderer, vtkWebGPUActor* actor, PropState& state,
-    bool deepFramebuffer, std::string& reason);
+    bool deepFramebuffer, bool shadows, std::string& reason);
   bool UpdatePipelines(vtkWebGPURenderer* renderer, PropState& state, Variant& variant,
     bool deepFramebuffer, std::string& reason);
   void FillBlock(
@@ -312,6 +313,8 @@ private:
   vtkNew<vtkLookupTable> DefaultBondTable;
   vtkNew<vtkMatrix4x4> World;
   vtkNew<vtkMatrix4x4> WorldModel;
+  // A SlangKit library without the shadow() hook is reported once.
+  bool WarnedAboutShadowHook = false;
 
   std::map<vtkWebGPURenderWindow*, DeviceData> Devices;
   std::map<std::pair<vtkRenderer*, vtkActor*>, PropState> Props;

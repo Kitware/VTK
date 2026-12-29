@@ -37,6 +37,9 @@ Code that creates a `vtkMoleculeMapper` does not change.
 - A translucent molecule goes through the order independent transparency of
   the renderer, and shows the far side of each atom and bond through its near
   side. The property of the actor culls either side, as it does for a surface.
+- With `vtkRenderer::SetUseShadows(true)`, opaque atoms and bonds cast shadows,
+  ray cast from each light into its shadow map, and atoms and bonds receive
+  the shadows of the scene. A translucent molecule casts none.
 - The shaders are written in Slang on top of SlangKit's surface shading. A
   `vtkWebGPUShaderProperty` can replace the material, the lighting model, the
   vertex modifier and the shader hooks of a molecule as it does for a surface.

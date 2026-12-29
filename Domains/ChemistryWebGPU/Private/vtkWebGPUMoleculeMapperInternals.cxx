@@ -194,6 +194,26 @@ bool UsesDeepFramebuffer(vtkWebGPURenderer* renderer, vtkWebGPUActor* actor)
     actor->HasTranslucentPolygonalGeometry();
 }
 
+// Whether the renderer draws shadows that fall on an actor, as vtkWebGPUPolyDataMapper decides
+// it for a surface: an unlit actor has no light to shadow, and vtkProp::SHADOW_RECEIVER() keeps
+// an actor from receiving shadows.
+bool ReceivesShadows(vtkWebGPURenderer* renderer, vtkWebGPUActor* actor)
+{
+  if (!renderer->HasShadows() || !actor->GetProperty()->GetLighting())
+  {
+    return false;
+  }
+  vtkInformation* keys = actor->GetPropertyKeys();
+  return keys == nullptr || !keys->Has(vtkProp::SHADOW_RECEIVER()) ||
+    keys->Get(vtkProp::SHADOW_RECEIVER()) != 0;
+}
+
+// Which of the variants of the program an actor draws with.
+std::size_t VariantIndex(bool deepFramebuffer, bool shadows)
+{
+  return (deepFramebuffer ? 1u : 0u) | (shadows ? 2u : 0u);
+}
+
 void Transposed(vtkMatrix4x4* matrix, float* columns)
 {
   for (int i = 0; i < 4; ++i)
@@ -764,7 +784,7 @@ bool vtkWebGPUMoleculeMapper::vtkInternals::GlyphsFit(
 
 //------------------------------------------------------------------------------
 bool vtkWebGPUMoleculeMapper::vtkInternals::UpdateShader(vtkWebGPURenderer* renderer,
-  vtkWebGPUActor* actor, PropState& state, bool deepFramebuffer, std::string& reason)
+  vtkWebGPUActor* actor, PropState& state, bool deepFramebuffer, bool shadows, std::string& reason)
 {
   vtkWebGPUMoleculeMapper* self = this->Self;
   auto* configuration = state.Window->GetWGPUConfiguration();
@@ -797,7 +817,7 @@ bool vtkWebGPUMoleculeMapper::vtkInternals::UpdateShader(vtkWebGPURenderer* rend
   static const vtkWebGPUSlangInternals::Program program{ vtkMoleculeSlang,
     { "atomVertex", "atomFragment", "bondVertex", "bondFragment" }, 1,
     vtkWebGPUSlangInternals::ParameterBinding };
-  Variant& variant = state.Variants[deepFramebuffer ? 1 : 0];
+  Variant& variant = state.Variants[VariantIndex(deepFramebuffer, shadows)];
   bool layoutChanged = state.Layout == nullptr;
   if (!variant.Compiled)
   {
@@ -806,13 +826,19 @@ bool vtkWebGPUMoleculeMapper::vtkInternals::UpdateShader(vtkWebGPURenderer* rend
     {
       defines.emplace_back("VTK_DEEP_FRAMEBUFFER", "1");
     }
+    if (shadows)
+    {
+      defines.emplace_back("VTK_SHADOWS", "1");
+    }
     vtkWebGPUSlangInternals::ReportIgnoredSpecializations(
       self, program, property, state.IgnoredSpecializations);
     vtkWebGPUSlangInternals::Parameters parameters;
     std::string error;
     std::string customizationError;
     if (!vtkWebGPUSlangInternals::Compile(program, property, defines, variant.Source, parameters,
-          error, self->GetObjectDescription() + (deepFramebuffer ? "-Translucent" : "-Opaque"),
+          error,
+          self->GetObjectDescription() + (deepFramebuffer ? "-Translucent" : "-Opaque") +
+            (shadows ? "-Shadows" : ""),
           &customizationError))
     {
       reason = "its Slang shader did not compile: " + error;
@@ -899,7 +925,8 @@ bool vtkWebGPUMoleculeMapper::vtkInternals::UpdatePipelines(vtkWebGPURenderer* r
   auto* configuration = window->GetWGPUConfiguration();
   WGPUDevice device = window->GetDevice();
 
-  // The layout of the renderer's bind group changes when it gains image based lighting.
+  // The layout of the renderer's bind group changes when it gains image based lighting or
+  // shadow maps.
   std::vector<WGPUBindGroupLayout> layouts;
   renderer->PopulateBindgroupLayouts(layouts);
   if (layouts.empty() || layouts.front() == nullptr)
@@ -1160,11 +1187,24 @@ vtkWebGPUMoleculeMapper::vtkInternals::Path vtkWebGPUMoleculeMapper::vtkInternal
   // The program comes first: an actor whose program cannot be used draws glyphs, and the
   // molecule is not uploaded for it.
   const bool deepFramebuffer = UsesDeepFramebuffer(renderer, actor);
-  if (!this->UpdateShader(renderer, actor, state, deepFramebuffer, reason))
+  // A shadow reaches the surface program through ISurfaceSource::shadow() and the shadow() hook.
+  bool shadows = ReceivesShadows(renderer, actor);
+  if (shadows && !vtkWebGPUSlangInternals::HasShadowHook())
+  {
+    if (!this->WarnedAboutShadowHook)
+    {
+      vtkWarningWithObjectMacro(self,
+        << "This SlangKit library has no shadow() hook, which the shadows of the renderer need: "
+           "the molecule is drawn without the shadows that fall on it.");
+      this->WarnedAboutShadowHook = true;
+    }
+    shadows = false;
+  }
+  if (!this->UpdateShader(renderer, actor, state, deepFramebuffer, shadows, reason))
   {
     return Path::Glyphs;
   }
-  Variant& variant = state.Variants[deepFramebuffer ? 1 : 0];
+  Variant& variant = state.Variants[VariantIndex(deepFramebuffer, shadows)];
   if (!this->UpdatePipelines(renderer, state, variant, deepFramebuffer, reason))
   {
     return Path::Glyphs;

@@ -29,6 +29,11 @@
  * about the near and the far side of an atom or a bond one by one, so the far side shows where
  * the hook turns the near side down.
  *
+ * With vtkRenderer::UseShadows the atoms and bonds cast shadows and receive them as surfaces do.
+ * The shaders take the view from the bind group of the renderer, so the renderer draws the
+ * molecule into the shadow map of a light by ray casting it from that light. A translucent
+ * molecule casts no shadow.
+ *
  * A translucent molecule is drawn through the renderer's order independent transparency. Each
  * atom and bond is then a shell whose far side shows through its near side. The property of the
  * actor may cull the near sides, the far sides or both, as it culls the faces of a surface. A
