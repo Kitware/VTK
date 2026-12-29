@@ -6,7 +6,6 @@
 #include "Private/vtkWebGPUSlangInternals.h"
 
 #include "vtkAbstractArray.h"
-#include "vtkCamera.h"
 #include "vtkDataArray.h"
 #include "vtkDataSetAttributes.h"
 #include "vtkFloatArray.h"
@@ -1025,21 +1024,20 @@ void vtkWebGPUMoleculeMapper::vtkInternals::FillBlock(
   vtkWebGPUMoleculeMapper* self = this->Self;
   block = Block();
 
-  // The matrices are multiplied in double precision here, where a shader would do it in single
-  // precision for every vertex.
+  // The block places the molecule in the world. The shader takes the view from the bind group
+  // of the renderer, which is that of the camera in a frame and that of a light in its shadow
+  // map, so the block does not change when the camera moves.
   actor->GetModelToWorldMatrix(this->World);
-  vtkMatrix4x4::Multiply4x4(
-    renderer->GetActiveCamera()->GetModelViewTransformMatrix(), this->World, this->ModelView);
-  vtkMatrix4x4::Invert(this->ModelView, this->ViewModel);
-  Transposed(this->ModelView, block.ModelView);
-  Transposed(this->ViewModel, block.ViewModel);
+  vtkMatrix4x4::Invert(this->World, this->WorldModel);
+  Transposed(this->World, block.Model);
+  Transposed(this->WorldModel, block.WorldModel);
   // Radii are lengths of the molecule. They follow the scale of the actor, taken as uniform.
   double linear[3][3];
   for (int i = 0; i < 3; ++i)
   {
     for (int j = 0; j < 3; ++j)
     {
-      linear[i][j] = this->ModelView->GetElement(i, j);
+      linear[i][j] = this->World->GetElement(i, j);
     }
   }
   const double determinant =

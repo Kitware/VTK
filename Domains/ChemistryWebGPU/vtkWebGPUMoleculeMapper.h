@@ -14,9 +14,9 @@
  * the vertex shader reads the positions of the atoms, their radii and colors, and the atoms each
  * bond joins from storage buffers, and places a small proxy that covers the sphere or cylinder on
  * screen. The mapper uploads the positions as the molecule stores them, and nothing is expanded
- * per vertex on the CPU. The radius scale, the bond radius, the single colors, the material of the
- * actor and the camera live in one small uniform block, so changing any of them writes that
- * block and leaves the buffers alone. When the molecule changes, each buffer is written again
+ * per vertex on the CPU. The radius scale, the bond radius, the single colors, and the material
+ * and the matrix of the actor live in one small uniform block, so changing any of them writes
+ * that block and leaves the buffers alone. When the molecule changes, each buffer is written again
  * only if its content differs, so the frames of a trajectory upload positions and nothing else.
  * A bond colored by its two atoms is one cylinder that changes color half way, and the part of a
  * bond that opaque atoms hide is not drawn at all.

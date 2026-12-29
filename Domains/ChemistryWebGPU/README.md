@@ -56,10 +56,12 @@ perspective camera off it, and atoms and bonds are drawn whole in both.
 ## What a change costs
 
 The radius scale, the bond radius, the atom and bond colors of the
-`SingleColor` modes, the material and the transform of the actor, and the
-camera live in one uniform block of 240 bytes. Changing any of them writes that
-block. The block is composed in double precision on the CPU, per renderer and
-actor, and written only when its bytes differ from the ones on the device.
+`SingleColor` modes, and the material and the transform of the actor live in
+one uniform block of 240 bytes. Changing any of them writes that block, per
+renderer and actor, and only when its bytes differ from the ones on the
+device. The camera is not in the block. The shaders take the view and the
+projection from the bind group of the renderer, so a frame in which only the
+camera moved writes nothing for the molecule.
 
 A molecule changes its arrays in place and reports it with its own modification
 time, so the mapper cannot tell from the time alone what changed. When the time

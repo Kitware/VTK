@@ -66,18 +66,18 @@ SceneLight loadSceneLight(ByteAddressBuffer lights, uint i)
     return l;
 }
 
-// What changes without the molecule changing: the camera, the actor and the mapper's settings.
+// What changes without the molecule changing: the actor and the mapper's settings.
 // vtkWebGPUMoleculeMapperInternals::Block is the same bytes.
 struct MoleculeBlock
 {
-    float4x4 model_view;  // model coordinates to view coordinates
-    float4x4 view_model;  // and back
+    float4x4 model;       // model coordinates to world coordinates
+    float4x4 world_model; // and back
     float4   atom_color;  // of every atom, unless atoms take scalar colors
     float4   bond_color;  // of every bond, unless bonds take the colors of atoms or their own
     float4   specular;    // rgb = specular color, a = specular power
     float4   material;    // x = ambient, y = diffuse, z = specular intensity, w = opacity
     float4   surface;     // x = metallic, y = roughness
-    float4   sizes;       // x = scale of an atom's radius, y = bond radius, both in view
+    float4   sizes;       // x = scale of an atom's radius, y = bond radius, both in world
                           // coordinates, z = distance between the cylinders of one bond, in
                           // model coordinates
     uint4    options;     // x = flags, y = number of atoms, z = id of the prop
@@ -135,6 +135,28 @@ struct FragmentNode
 [vk::binding(32, 1)] ConstantBuffer<HookBlock<H>> hookBlock;
 
 bool isParallel() { return (scene_transform.flags & 0x1u) == 1u; }
+
+// The scene bind group has the view of the camera of the renderer in a frame, and that of a
+// light while the renderer draws its shadow map. The molecule is placed in the world, and each
+// of them sees it from where it is.
+float4x4 modelView() { return mul(scene_transform.view, molecule.model); }
+
+// How long a length of the world is in the view, taken as the same in every direction: one,
+// unless the camera has a model transform that scales. The radii follow it.
+float viewScale()
+{
+    float4x4 view = scene_transform.view;
+    return pow(abs(determinant(float3x3(view[0].xyz, view[1].xyz, view[2].xyz))), 1.f / 3.f);
+}
+
+// A point of the view in the coordinates of the molecule. The normal matrix of the scene is the
+// transpose of the inverse of its view.
+float3 modelPosition(float3 positionVC)
+{
+    float3 origin = mul(scene_transform.view, float4(0.f, 0.f, 0.f, 1.f)).xyz;
+    float3 world  = mul(positionVC - origin, scene_transform.normal);
+    return mul(molecule.world_model, float4(world, 1.f)).xyz;
+}
 bool hasFlag(uint flag) { return (molecule.options.x & flag) != 0u; }
 uint bondColorMode() { return (molecule.options.x >> kBondColorShift) & kBondColorMask; }
 
@@ -167,7 +189,7 @@ float4 atomColor(AtomAttributes attributes)
     return hasFlag(kAtomScalarColors) ? unpackColor(attributes.color) : molecule.atom_color;
 }
 
-AtomPoint atomPoint(uint atom, float4 color)
+AtomPoint atomPoint(float4x4 modelToView, uint atom, float4 color)
 {
     VertexSample v = VertexSample();
     v.position    = atomPosition(atom);
@@ -175,7 +197,7 @@ AtomPoint atomPoint(uint atom, float4 color)
     v.pointId     = atom;
     v.cellId      = atom;
     v.primitiveId = atom;
-    v.modelToClip = mul(scene_transform.projection, molecule.model_view);
+    v.modelToClip = mul(scene_transform.projection, modelToView);
     VertexContext context;
     v = shadeVertex(shading, hookBlock.hooks, v, context);
 
@@ -183,7 +205,7 @@ AtomPoint atomPoint(uint atom, float4 color)
     // point of the view that projects to where the hook leaves it, with the radius it has in
     // the view. Only what the hook adds is brought back from clip coordinates, so an atom that
     // no hook moves stays exactly where it is.
-    float4 view  = mul(molecule.model_view, float4(v.position, 1.f));
+    float4 view  = mul(modelToView, float4(v.position, 1.f));
     float4 clip  = mul(scene_transform.projection, view);
     float4 moved = projectVertex(hookBlock.hooks, context, clip);
     view += mul(scene_transform.inverted_projection, moved - clip);
@@ -320,9 +342,9 @@ AtomVertexOutput atomVertex(uint vertex_id : SV_VertexID, uint instance_id : SV_
 {
     AtomVertexOutput output     = AtomVertexOutput();
     AtomAttributes   attributes = atom_attributes[instance_id];
-    AtomPoint atom = atomPoint(instance_id, atomColor(attributes));
+    AtomPoint atom = atomPoint(modelView(), instance_id, atomColor(attributes));
     float3 center = atom.view;
-    float  radius = atom.shown ? attributes.radius * molecule.sizes.x : 0.f;
+    float  radius = atom.shown ? attributes.radius * molecule.sizes.x * viewScale() : 0.f;
     output.sphere   = float4(center, radius);
     output.color    = atom.color;
     output.atom     = instance_id;
@@ -374,12 +396,13 @@ BondVertexOutput bondVertex(uint vertex_id : SV_VertexID, uint instance_id : SV_
     // A bond ends where its atoms are drawn. A modifier or a hook may go by the color of an
     // atom to move it, so each atom is given to them here as atomVertex() gives it to them. The
     // color of the bond, which may be another, goes through them by itself.
-    AtomPoint a = atomPoint(cylinder.begin, atomColor(begin));
-    AtomPoint b = atomPoint(cylinder.end, atomColor(end));
-    float4 colorA = atomPoint(
-        cylinder.begin, mode == kBondAtomColors ? unpackColor(begin.color) : single).color;
-    float4 colorB = atomPoint(
-        cylinder.end, mode == kBondAtomColors ? unpackColor(end.color) : single).color;
+    float4x4  modelToView = modelView();
+    AtomPoint a = atomPoint(modelToView, cylinder.begin, atomColor(begin));
+    AtomPoint b = atomPoint(modelToView, cylinder.end, atomColor(end));
+    float4 colorA = atomPoint(modelToView, cylinder.begin,
+        mode == kBondAtomColors ? unpackColor(begin.color) : single).color;
+    float4 colorB = atomPoint(modelToView, cylinder.end,
+        mode == kBondAtomColors ? unpackColor(end.color) : single).color;
 
     // The cylinders of a double or triple bond lie side by side across the bond, in a plane that
     // holds the z axis of the molecule.
@@ -395,20 +418,22 @@ BondVertexOutput bondVertex(uint vertex_id : SV_VertexID, uint instance_id : SV_
             side = cross(along, float3(1.f, 0.f, 0.f));
         float3 offset = normalize(side) * molecule.sizes.z *
             (float(cylinder.slot & 0xFFu) - 0.5f * float(count - 1u));
-        float3 offsetVC = mul(molecule.model_view, float4(offset, 0.f)).xyz;
+        float3 offsetVC = mul(modelToView, float4(offset, 0.f)).xyz;
         p0 += offsetVC;
         p1 += offsetVC;
     }
 
-    float  radius = a.shown && b.shown ? molecule.sizes.y : 0.f;
+    float  scale  = viewScale();
+    float  radius = a.shown && b.shown ? molecule.sizes.y * scale : 0.f;
     float  extent = distance(p0, p1);
     float  split  = 0.5f;
     if (hasFlag(kTrimBonds) && extent > 0.f) {
         // What is inside the two atoms is never seen, so it is not drawn. Fragments write their
         // own depth, which rules out the early depth test that would have discarded them.
-        float3 axis = (p1 - p0) / extent;
-        float  t0   = hiddenLength(c0, begin.radius * molecule.sizes.x, radius, distance(p0, c0));
-        float  t1   = hiddenLength(c1, end.radius * molecule.sizes.x, radius, distance(p1, c1));
+        float3 axis  = (p1 - p0) / extent;
+        float  atoms = molecule.sizes.x * scale;
+        float  t0    = hiddenLength(c0, begin.radius * atoms, radius, distance(p0, c0));
+        float  t1    = hiddenLength(c1, end.radius * atoms, radius, distance(p1, c1));
         if (t0 + t1 >= extent)
             radius = 0.f;
         else {
@@ -482,6 +507,7 @@ struct MoleculeSurface : ISurfaceSource
         return light;
     }
 
+
     float3 ambientRadiance(SurfaceSample s) { return float3(1.f); }
 
     // A hit that a hook or an output type turns down is not discarded here: the ray has another
@@ -524,8 +550,8 @@ FragmentOutput shadeHit(float4 fragCoord, float3 position, float3 normal, float3
 
     FragmentContext f = FragmentContext();
     f.positionVC  = float4(position, 1.f);
-    f.positionMC  = mul(molecule.view_model, float4(position, 1.f)).xyz;
-    f.modelToClip = mul(scene_transform.projection, molecule.model_view);
+    f.positionMC  = modelPosition(position);
+    f.modelToClip = mul(scene_transform.projection, modelView());
     f.viewport    = scene_transform.viewport.zw;
     f.depth       = clip.z / clip.w;
     f.fragCoord   = float4(fragCoord.xy, f.depth, fragCoord.w);

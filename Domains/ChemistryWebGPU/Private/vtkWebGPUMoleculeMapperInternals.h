@@ -9,9 +9,11 @@
  * molecule once, whatever the number of render windows, and each window's device holds a copy.
  * Each is rebuilt only when something it is made from changes.
  *
- * Everything else the shader needs is in one uniform block per actor and renderer: the camera,
+ * Everything else the shader needs of the mapper is in one uniform block per actor and renderer:
  * the actor's matrix and material, and the sizes and colors the mapper sets for the whole
- * molecule. It is compared with what the device holds and written when it differs.
+ * molecule. It is compared with what the device holds and written when it differs. The view and
+ * the projection come from the bind group of the renderer, which has those of the camera in a
+ * frame and those of a light while the renderer draws its shadow map.
  *
  * The bind group of an actor replaces the one vtkWebGPUActor binds for a surface, in the same
  * slot: the uniform block, the four buffers, and the fields of the Slang types that the actor's
@@ -70,7 +72,7 @@ public:
   };
 
   /**
-   * Bring the device up to date with the molecule, the mapper, the actor and the camera. Returns
+   * Bring the device up to date with the molecule, the mapper, the actor and the renderer. Returns
    * what the actor draws in this frame: impostors, or glyphs when impostors cannot be used, or
    * nothing when what the mapper draws of the molecule is too large for the device, which no
    * glyphs would fit either. The reason comes with the last two, unless it is that VTK was built
@@ -131,8 +133,8 @@ public:
    */
   struct Block
   {
-    float ModelView[16];
-    float ViewModel[16];
+    float Model[16];
+    float WorldModel[16];
     float AtomColor[4];
     float BondColor[4];
     float Specular[4];
@@ -309,8 +311,7 @@ private:
 
   vtkNew<vtkLookupTable> DefaultBondTable;
   vtkNew<vtkMatrix4x4> World;
-  vtkNew<vtkMatrix4x4> ModelView;
-  vtkNew<vtkMatrix4x4> ViewModel;
+  vtkNew<vtkMatrix4x4> WorldModel;
 
   std::map<vtkWebGPURenderWindow*, DeviceData> Devices;
   std::map<std::pair<vtkRenderer*, vtkActor*>, PropState> Props;
