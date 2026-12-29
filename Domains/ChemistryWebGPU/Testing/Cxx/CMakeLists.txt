@@ -6,6 +6,7 @@ vtk_add_test_cxx(vtkDomainsChemistryWebGPUCxxTests tests
   TestWebGPUMoleculeMapperGlyphs.cxx,NO_DATA,NO_VALID
   TestWebGPUMoleculeMapperHooks.cxx,NO_DATA,NO_VALID
   TestWebGPUMoleculeMapperSelection.cxx,NO_DATA,NO_VALID
+  TestWebGPUMoleculeMapperShadows.cxx,NO_DATA,NO_VALID
   TestWebGPUMoleculeMapperUpdates.cxx,NO_DATA,NO_VALID)
 
 vtk_test_cxx_executable(vtkDomainsChemistryWebGPUCxxTests tests
@@ -19,5 +20,6 @@ set_property(TEST
   VTK::DomainsChemistryWebGPUCxx-TestWebGPUMoleculeMapperGlyphs
   VTK::DomainsChemistryWebGPUCxx-TestWebGPUMoleculeMapperHooks
   VTK::DomainsChemistryWebGPUCxx-TestWebGPUMoleculeMapperSelection
+  VTK::DomainsChemistryWebGPUCxx-TestWebGPUMoleculeMapperShadows
   VTK::DomainsChemistryWebGPUCxx-TestWebGPUMoleculeMapperUpdates
   APPEND PROPERTY FAIL_REGULAR_EXPRESSION "Validation error")
