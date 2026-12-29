@@ -34,7 +34,6 @@ PRIVATE_DEPENDS
 OPTIONAL_DEPENDS
   VTK::ParallelMPI
 TEST_DEPENDS
-  VTK::FiltersGeneral
   VTK::FiltersSources
   VTK::FiltersTemporal
   VTK::IOExodus

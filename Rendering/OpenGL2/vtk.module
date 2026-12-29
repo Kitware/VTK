@@ -44,14 +44,12 @@ TEST_DEPENDS
   VTK::CommonColor
   VTK::CommonSystem
   VTK::FiltersExtraction
-  VTK::FiltersGeneral
   VTK::FiltersGeometry
   VTK::FiltersProgrammable
   VTK::FiltersSources
   VTK::FiltersTexture
   VTK::IOExodus
   VTK::IOExport
-  VTK::IOImage
   VTK::IOLegacy
   VTK::IOParallel
   VTK::IOPLY
@@ -59,7 +57,6 @@ TEST_DEPENDS
   VTK::ImagingGeneral
   VTK::ImagingSources
   VTK::InteractionStyle
-  VTK::glad
   VTK::RenderingAnnotation
   VTK::RenderingFreeType
   VTK::RenderingImage

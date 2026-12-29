@@ -25,7 +25,5 @@ PRIVATE_DEPENDS
   VTK::CommonTransforms
   VTK::vtksys
 TEST_DEPENDS
-  VTK::CommonDataModel
-  VTK::FiltersCellGrid
   VTK::TestingDataModel
   VTK::TestingCore

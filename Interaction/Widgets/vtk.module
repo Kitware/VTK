@@ -51,7 +51,6 @@ TEST_DEPENDS
   VTK::FiltersModeling
   VTK::FiltersProgrammable
   VTK::FiltersSelection
-  VTK::FiltersSources
   VTK::ImagingColor
   VTK::ImagingGeneral
   VTK::ImagingHybrid

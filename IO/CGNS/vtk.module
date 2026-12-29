@@ -18,7 +18,6 @@ DEPENDS
 PRIVATE_DEPENDS
   VTK::cgns
   VTK::FiltersExtraction
-  VTK::ParallelCore
   VTK::hdf5
   VTK::vtksys
 TEST_DEPENDS

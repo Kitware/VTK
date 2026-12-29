@@ -18,7 +18,6 @@ DEPENDS
 PRIVATE_DEPENDS
   VTK::CommonSystem
   VTK::hdf5
-  VTK::IOCore
   VTK::vtksys
   VTK::FiltersTemporal
   VTK::ParallelCore

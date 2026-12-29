@@ -14,12 +14,11 @@ SPDX_COPYRIGHT_TEXT
   Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
 DEPENDS
   VTK::FiltersCore
-  VTK::CommonCache # VTK_DEPRECATED_IN_9_7_0 vtkDataObjectMeshCache moved there
+  VTK::CommonCache # VTK_DEPRECATED_IN_9_7_0 vtkDataObjectMeshCache moved there; keep as a test dependency when removing
 PRIVATE_DEPENDS
   VTK::CommonCore
   VTK::CommonDataModel
 TEST_DEPENDS
-  VTK::CommonCache
   VTK::CommonExecutionModel
   VTK::FiltersGeneral
   VTK::FiltersHybrid

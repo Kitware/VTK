@@ -41,8 +41,6 @@ TEST_DEPENDS
   VTK::IOImport
   VTK::IOLegacy
   VTK::InteractionStyle
-  VTK::ParallelCore
-  VTK::RenderingOpenGL2
   VTK::TestingCore
   VTK::TestingRendering
 TEST_OPTIONAL_DEPENDS

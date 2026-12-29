@@ -29,7 +29,6 @@ PRIVATE_DEPENDS
   VTK::mpi
   VTK::netcdf
 TEST_DEPENDS
-  VTK::CommonExecutionModel
   VTK::FiltersGeometry
   VTK::InteractionStyle
   VTK::ParallelMPI

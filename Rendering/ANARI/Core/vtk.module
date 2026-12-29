@@ -36,7 +36,7 @@ TEST_DEPENDS
   VTK::FiltersModeling
   VTK::FiltersSources
   VTK::RenderingAnnotation
-  VTK::RenderingVolume
+  VTK::RenderingVolumeOpenGL2
   VTK::RenderingFreeType
   VTK::ImagingHybrid
 TEST_OPTIONAL_DEPENDS

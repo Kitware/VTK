@@ -17,7 +17,6 @@ PRIVATE_DEPENDS
   VTK::CommonDataModel
   VTK::CommonMath
   VTK::RenderingCore
-  VTK::RenderingOpenGL2
   VTK::gl2ps
 TEST_DEPENDS
   VTK::InteractionStyle

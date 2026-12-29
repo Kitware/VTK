@@ -49,7 +49,6 @@ TEST_DEPENDS
   VTK::InteractionWidgets
   VTK::RenderingAnnotation
   VTK::RenderingFreeType
-  VTK::RenderingVolume
   VTK::RenderingVolumeAMR
   VTK::RenderingVolumeOpenGL2
   VTK::TestingCore

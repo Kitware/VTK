@@ -13,7 +13,6 @@ DEPENDS
 PRIVATE_DEPENDS
   VTK::CommonMath
   VTK::CommonTransforms
-  VTK::RenderingOpenGL2
   VTK::glad
 TEST_DEPENDS
   VTK::FiltersGeometry
