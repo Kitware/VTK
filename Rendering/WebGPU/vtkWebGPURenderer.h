@@ -405,6 +405,15 @@ public:
   vtkGetMacro(RecordingTranslucentPass, bool);
 
   /**
+   * Returns true when the renderer draws shadows in this frame: UseShadows is on, or a render pass
+   * asked for shadow maps, a light casts shadows and a prop occludes it. The bind group of the
+   * renderer then has the shadow maps, and a mapper that binds pipelines of its own can read them
+   * as the surface shaders do. It is known once the renderer has configured its shadows, which it
+   * does before it asks its props to synchronize their device resources.
+   */
+  bool HasShadows() const;
+
+  /**
    * Ask for \a prop to be rendered again in the `RenderPostRasterization` stage, after the main
    * rasterization pass has been flushed to the device.
    *
@@ -498,12 +507,6 @@ private:
   // Where GetCurrentPropId() last found the prop a vtkRenderPass named. A pass names the props in
   // the order of the list, so the next one is usually there or one further.
   mutable std::size_t LastNamedProp = 0;
-
-  /**
-   * Returns true when the renderer draws shadows in this frame: UseShadows is on, a light casts
-   * shadows and a prop occludes it.
-   */
-  bool HasShadows() const;
 
   /**
    * Draw shadow maps of the given resolution in this frame, as UseShadows does. A render pass
