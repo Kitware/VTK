@@ -451,10 +451,12 @@ bool vtkWebGPUBoundaryEdges::Update(vtkRenderer* renderer, vtkActor* actor, WGPU
   parameters.Viewport[2] = static_cast<float>(width);
   parameters.Viewport[3] = static_cast<float>(height);
   auto* property = actor->GetProperty();
+  // The stroke covers half a pixel more than its half width. The shaders also take the derivative
+  // of the distance, from neighboring pixels that can lie in the next tile: reach a pixel further.
   parameters.Radius = 0.5f *
       static_cast<float>(property->GetUseLineWidthForEdgeThickness() ? property->GetLineWidth()
                                                                      : property->GetEdgeWidth()) +
-    0.5f;
+    1.5f;
   parameters.ClipCount = std::min(numberOfClippingPlanes, 6u);
   for (std::uint32_t i = 0; i < parameters.ClipCount; ++i)
   {

@@ -5507,6 +5507,8 @@ void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderEdges(GraphicsPipelineType pi
     let half_line_width: f32 = 0.5 * line_width;
     let coverage = clamp(half_line_width + 0.5 - d, 0.0, 1.0);
     let edge_weight = coverage * actor.render_options.edge_opacity;
+    // The screen direction away from the nearest edge. Framebuffer y points down, view y up.
+    let edge_gradient = vec2<f32>(dpdx(d), -dpdy(d));
 
     let draw_tubes = getRenderLinesAsTubes(actor.render_options.flags) &&
       isLightingEnabled(actor.render_options.flags_2) && scene_lights.count > 0u;
@@ -5514,10 +5516,22 @@ void vtkWebGPUPolyDataMapper::ReplaceFragmentShaderEdges(GraphicsPipelineType pi
     {
       diffuse_color = mix(diffuse_color, actor.color_options.edge_color, edge_weight);
       ambient_color = mix(ambient_color, actor.color_options.edge_color, edge_weight);
-      if (d < 1.1 * half_line_width)
+      // Turn the normal around a tube that lies along the edge, as vtkOpenGLPolyDataMapper does:
+      // from the surface normal at the middle of the edge to the direction away from the edge at
+      // the side of the tube.
+      let away = cross(normal_VC, cross(vec3<f32>(edge_gradient, 0.0), normal_VC));
+      // An edge without a width has no tube. The gradient is huge where a neighboring pixel found
+      // no edge, and says nothing about the direction then.
+      let away_squared = dot(away, away);
+      if (half_line_width > 0.0 && coverage > 0.0 && away_squared > 0.0 && away_squared < 1e30)
       {
-        // extend 10% to hide jagged artifacts on the edge-surface interface.
-        normal_VC.z = 1.0 - (d / half_line_width);
+        let tube_normal = normalize(away);
+        var r = d / half_line_width;
+        // Part of a real tube hides itself as the surface turns away from the eye.
+        let a = tube_normal.z;
+        r = 0.5 * r + 0.5 * (r + a) / (1.0 + abs(a));
+        let len_z = sqrt(clamp(1.0 - r * r, 0.0, 1.0));
+        normal_VC = mix(normal_VC, normalize(r * tube_normal + len_z * normal_VC), coverage);
       }
     }
     else

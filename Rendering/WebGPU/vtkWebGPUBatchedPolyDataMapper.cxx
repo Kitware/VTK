@@ -976,35 +976,36 @@ void vtkWebGPUBatchedPolyDataMapper::ReplaceFragmentShaderColors(GraphicsPipelin
       "//VTK::Colors::Impl",
     /*all=*/false);
 
+  // The block color replaces the colors computed after this point, so it would replace the
+  // vertex color of the points that vertex visibility draws over a surface. Those keep it; points
+  // drawn as the representation, or vertex cells, take the block color like other primitives.
+  std::string useBlockColor;
+  switch (pipelineType)
+  {
+    case GFX_PIPELINE_POINTS:
+    case GFX_PIPELINE_POINTS_HOMOGENEOUS_CELL_SIZE:
+    case GFX_PIPELINE_POINTS_SHAPED:
+    case GFX_PIPELINE_POINTS_SHAPED_HOMOGENEOUS_CELL_SIZE:
+      useBlockColor = "!getVertexVisibility(actor.render_options.flags)";
+      break;
+    default:
+      useBlockColor = "true";
+      break;
+  }
   if (hasScalarColors)
   {
-    vtkWebGPURenderPipelineCache::Substitute(fss, "//VTK::Colors::Impl",
-      R"(//VTK::Colors::Impl
-  if (hasCompositeColorOverride(composite_data_properties.flags))
-  {
-    ambient_color = composite_data_properties.ambient.rgb;
-    diffuse_color = composite_data_properties.diffuse.rgb;
-  })",
-      /*all=*/false);
+    useBlockColor += " && hasCompositeColorOverride(composite_data_properties.flags)";
   }
-  else
-  {
-    switch (pipelineType)
-    {
-      case GFX_PIPELINE_POINTS:
-      case GFX_PIPELINE_POINTS_HOMOGENEOUS_CELL_SIZE:
-      case GFX_PIPELINE_POINTS_SHAPED:
-      case GFX_PIPELINE_POINTS_SHAPED_HOMOGENEOUS_CELL_SIZE:
-        break;
-      default:
-        vtkWebGPURenderPipelineCache::Substitute(fss, "//VTK::Colors::Impl",
-          R"(//VTK::Colors::Impl
-    ambient_color = composite_data_properties.ambient.rgb;
-    diffuse_color = composite_data_properties.diffuse.rgb;)",
-          /*all=*/false);
-        break;
-    }
-  }
+  vtkWebGPURenderPipelineCache::Substitute(fss, "//VTK::Colors::Impl",
+    "//VTK::Colors::Impl\n"
+    "  if (" +
+      useBlockColor +
+      ")\n"
+      "  {\n"
+      "    ambient_color = composite_data_properties.ambient.rgb;\n"
+      "    diffuse_color = composite_data_properties.diffuse.rgb;\n"
+      "  }",
+    /*all=*/false);
   this->Superclass::ReplaceFragmentShaderColors(pipelineType, wgpuRenderer, wgpuActor, fss);
 }
 
