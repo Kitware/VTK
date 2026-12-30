@@ -10,12 +10,19 @@
 #include "vtkLookupTable.h"
 #include "vtkMolecule.h"
 #include "vtkObjectFactory.h"
+#include "vtkOverrideAttribute.h"
 #include "vtkPeriodicTable.h"
 #include "vtkTrivialProducer.h"
 
 //------------------------------------------------------------------------------
 VTK_ABI_NAMESPACE_BEGIN
 vtkStandardNewMacro(vtkOpenGLMoleculeMapper);
+
+//------------------------------------------------------------------------------
+vtkOverrideAttribute* vtkOpenGLMoleculeMapper::CreateOverrideAttributes()
+{
+  return vtkOverrideAttribute::CreateAttributeChain("RenderingBackend", "OpenGL", nullptr);
+}
 
 //------------------------------------------------------------------------------
 void vtkOpenGLMoleculeMapper::PrintSelf(ostream& os, vtkIndent indent)

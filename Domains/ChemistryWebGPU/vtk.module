@@ -1,0 +1,32 @@
+NAME
+  VTK::DomainsChemistryWebGPU
+LIBRARY_NAME
+  vtkDomainsChemistryWebGPU
+DESCRIPTION
+  WebGPU support for chemistry data
+GROUPS
+  Rendering
+IMPLEMENTS
+  VTK::DomainsChemistry
+SPDX_LICENSE_IDENTIFIER
+  BSD-3-Clause
+SPDX_COPYRIGHT_TEXT
+  Copyright (c) Ken Martin, Will Schroeder, Bill Lorensen
+DEPENDS
+  VTK::CommonCore
+  VTK::DomainsChemistry
+  VTK::RenderingWebGPU
+PRIVATE_DEPENDS
+  VTK::CommonDataModel
+  VTK::CommonExecutionModel
+  VTK::CommonMath
+  VTK::RenderingCore
+  VTK::RenderingSlang
+TEST_DEPENDS
+  VTK::CommonDataModel
+  VTK::FiltersSources
+  VTK::RenderingCore
+  VTK::RenderingSlang
+  VTK::RenderingUI
+  VTK::TestingCore
+  VTK::TestingRendering

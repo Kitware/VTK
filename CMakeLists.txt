@@ -426,6 +426,7 @@ else ()
   list(APPEND vtk_rejected_modules
     VTK::RenderingWebGPU
     VTK::RenderingSlang
+    VTK::DomainsChemistryWebGPU
     VTK::RenderingImageWebGPU
     VTK::RenderingVolumeWebGPU)
 endif ()
@@ -433,6 +434,8 @@ set("_vtk_module_reason_VTK::RenderingWebGPU"
   "via `VTK_ENABLE_WEBGPU`")
 set("_vtk_module_reason_VTK::RenderingSlang"
   "via `VTK_ENABLE_WEBGPU` and `VTK_USE_SLANG`")
+set("_vtk_module_reason_VTK::DomainsChemistryWebGPU"
+  "via `VTK_ENABLE_WEBGPU`")
 set("_vtk_module_reason_VTK::RenderingImageWebGPU"
   "via `VTK_ENABLE_WEBGPU`")
 set("_vtk_module_reason_VTK::RenderingVolumeWebGPU"
