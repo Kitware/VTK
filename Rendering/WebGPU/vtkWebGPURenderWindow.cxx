@@ -542,6 +542,7 @@ void vtkWebGPURenderWindow::Render()
     this->HardwareWindow->Render();
   }
   this->InRender = 0;
+  this->FrameStartTime.Modified();
   this->Superclass::Render();
 }
 

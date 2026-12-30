@@ -128,6 +128,7 @@ void vtkWebGPUActor::ShallowCopy(vtkProp* other)
     internals.Slang = otherInternals.Slang;
 
     internals.MCWCMatrix->DeepCopy(otherInternals.MCWCMatrix);
+    std::copy_n(otherInternals.CoordinateShift, 3, internals.CoordinateShift);
     internals.NormalMatrix->DeepCopy(otherInternals.NormalMatrix);
     internals.NormalTransform->DeepCopy(otherInternals.NormalTransform);
   }
@@ -326,6 +327,9 @@ void vtkWebGPUActor::SetMapper(vtkMapper* mapper)
     internals.MapperHasOpaqueGeometry = {};
     internals.MapperHasTranslucentPolygonalGeometry = {};
     internals.MapperSwappedTime.Modified();
+    // The new mapper may not shift its points, nor call SetCoordinateShift().
+    const double noShift[3] = { 0.0, 0.0, 0.0 };
+    this->SetCoordinateShift(noShift);
   }
   this->Superclass::SetMapper(mapper);
 }
@@ -345,6 +349,15 @@ bool vtkWebGPUActor::UpdateKeyMatrices()
     rwTime > internals.ModelTransformsLastUpdated || this->CoordinateSystem == DEVICE)
   {
     this->GetModelToWorldMatrix(internals.MCWCMatrix);
+    // The mapper subtracted CoordinateShift from the points: add it back before the matrix is
+    // converted to float, so that a large shift and a large translation cancel exactly.
+    const double* shift = internals.CoordinateShift;
+    double* elements = internals.MCWCMatrix->GetData();
+    for (int i = 0; i < 4; ++i)
+    {
+      double* row = elements + 4 * i;
+      row[3] += row[0] * shift[0] + row[1] * shift[1] + row[2] * shift[2];
+    }
 
     internals.MCWCMatrix->Transpose();
 
@@ -369,6 +382,19 @@ bool vtkWebGPUActor::UpdateKeyMatrices()
     return true;
   }
   return false;
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUActor::SetCoordinateShift(const double shift[3])
+{
+  auto& internals = (*this->Internals);
+  if (std::equal(shift, shift + 3, internals.CoordinateShift))
+  {
+    return;
+  }
+  std::copy_n(shift, 3, internals.CoordinateShift);
+  // Recompute the model to world matrix.
+  internals.ModelTransformsLastUpdated = vtkTimeStamp();
 }
 
 //------------------------------------------------------------------------------

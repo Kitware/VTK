@@ -4,12 +4,14 @@
 #include "vtkWebGPUBatchedPolyDataMapper.h"
 #include "Private/vtkWebGPUHandle.h"
 #include "Private/vtkWebGPUHelpersPrivate.h"
+#include "vtkBoundingBox.h"
 #include "vtkColorTransferFunction.h"
 #include "vtkCompositePolyDataMapper.h"
 #include "vtkDataArray.h"
 #include "vtkFloatArray.h"
 #include "vtkImageData.h"
 #include "vtkLookupTable.h"
+#include "vtkMath.h"
 #include "vtkObjectFactory.h"
 #include "vtkPointData.h"
 #include "vtkPoints.h"
@@ -203,8 +205,10 @@ void vtkWebGPUBatchedPolyDataMapper::RenderPiece(vtkRenderer* renderer, vtkActor
       // Points can move, or be replaced by another array, without modifying the point data.
       const auto points = ::GetPointsSources(this->GetVisibleMeshes());
       const bool pointsChanged = points != this->SyncedPoints;
+      // A new shift, such as one that follows the camera, needs the points written again.
+      const bool shiftChanged = this->UpdateCoordinateShift(renderer, actor);
       if (this->GetMTime() > this->ResourcesSyncTimeStamp || pointDataChanged || pointsChanged ||
-        this->SyncedForPointSelection != this->SelectingPoints ||
+        shiftChanged || this->SyncedForPointSelection != this->SelectingPoints ||
         this->SyncedForTranslucentGeometry != translucent)
       {
         vtkLogScopeF(TRACE, "SyncDeviceResources");
@@ -312,6 +316,36 @@ void vtkWebGPUBatchedPolyDataMapper::RenderPiece(vtkRenderer* renderer, vtkActor
 bool vtkWebGPUBatchedPolyDataMapper::ShouldReleaseGraphicsResourcesOnSync()
 {
   return (this->GetMTime() > this->ResourcesSyncTimeStamp);
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUBatchedPolyDataMapper::GetCoordinateShiftBounds(double bounds[6])
+{
+  if (this->Parent)
+  {
+    // The parent can split its blocks among several of these mappers, which share one actor and
+    // so one shift. They all have to choose it from the same bounds.
+    this->Parent->GetBounds(bounds);
+    return vtkMath::AreBoundsInitialized(bounds) != 0;
+  }
+  vtkBoundingBox bbox;
+  for (const auto& iter : this->VTKPolyDataToBatchElement)
+  {
+    const auto& batchElement = iter.second;
+    if (batchElement->Visibility && batchElement->PolyData->GetPoints() &&
+      batchElement->PolyData->GetNumberOfPoints() > 0)
+    {
+      double blockBounds[6];
+      batchElement->PolyData->GetPoints()->GetBounds(blockBounds);
+      bbox.AddBounds(blockBounds);
+    }
+  }
+  if (!bbox.IsValid())
+  {
+    return false;
+  }
+  bbox.GetBounds(bounds);
+  return true;
 }
 
 //------------------------------------------------------------------------------

@@ -10,6 +10,7 @@
 
 #include "vtkArrayDispatch.h"
 #include "vtkArrayDispatchDataSetArrayList.h"
+#include "vtkCamera.h"
 #include "vtkCellArray.h"
 #include "vtkCellArrayIterator.h"
 #include "vtkCellData.h"
@@ -703,6 +704,28 @@ struct WriteTypedArrayWithScale
     this->NewWatermark = this->LastWatermark + sizeBytes;
   }
 };
+
+// Subtract a shift from 3-component points in double precision, then convert them to float.
+struct ShiftPoints
+{
+  const double* Shift;
+  std::vector<vtkTypeFloat32>& Values;
+
+  template <typename ArrayT>
+  void operator()(ArrayT* array)
+  {
+    const auto tuples = vtk::DataArrayTupleRange<3>(array);
+    this->Values.resize(tuples.size() * 3);
+    auto out = this->Values.begin();
+    for (const auto tuple : tuples)
+    {
+      for (int i = 0; i < 3; ++i)
+      {
+        *out++ = static_cast<vtkTypeFloat32>(static_cast<double>(tuple[i]) - this->Shift[i]);
+      }
+    }
+  }
+};
 }
 
 //------------------------------------------------------------------------------
@@ -861,6 +884,7 @@ void vtkWebGPUPolyDataMapper::RenderPiece(vtkRenderer* renderer, vtkActor* actor
           << "Unable to render. Failed to allocate buffers for point and cell attributes.");
         return;
       }
+      this->UpdateCoordinateShift(renderer, actor);
       this->BeginUpdateMeshGeometryBuffers();
       // update (i.e, write) GPU buffers if the data is outdated.
       this->UpdateMeshGeometryBuffers(wgpuConfiguration);
@@ -2298,7 +2322,22 @@ void vtkWebGPUPolyDataMapper::UploadAttributeToGPUBuffer(vtkWebGPUConfiguration*
         dataArray, this->PointAttributesBuildTimestamp[attributeType].GetMTime()))
   {
     using DispatchT = vtkArrayDispatch::DispatchByArray<vtkArrayDispatch::PointArrays>;
-    if (denominator != 1.0f)
+    const double* shift = this->CoordinateShift;
+    if (attributeType == POINT_POSITIONS && dataArray->GetNumberOfComponents() == 3 &&
+      (shift[0] != 0.0 || shift[1] != 0.0 || shift[2] != 0.0))
+    {
+      std::vector<vtkTypeFloat32> values;
+      ::ShiftPoints worker{ shift, values };
+      if (!DispatchT::Execute(dataArray, worker))
+      {
+        worker(dataArray);
+      }
+      const std::size_t sizeBytes = values.size() * sizeof(vtkTypeFloat32);
+      wgpuConfiguration->WriteBuffer(
+        attribBuffer.Buffer, attribBuffer.Watermark, values.data(), sizeBytes, label);
+      attribBuffer.Watermark += sizeBytes;
+    }
+    else if (denominator != 1.0f)
     {
       ::WriteTypedArrayWithScale<vtkTypeFloat32> writer{ attribBuffer.Buffer, wgpuConfiguration,
         denominator, attribBuffer.Watermark };
@@ -2366,6 +2405,130 @@ void vtkWebGPUPolyDataMapper::UploadAttributeToGPUBuffer(vtkWebGPUConfiguration*
   {
     attribBuffer.Watermark += dataArray->GetDataSize() * sizeof(vtkTypeFloat32);
   }
+}
+
+//------------------------------------------------------------------------------
+void vtkWebGPUPolyDataMapper::SetVBOShiftScaleMethod(int method)
+{
+  if (this->ShiftScaleMethod == method)
+  {
+    return;
+  }
+  this->ShiftScaleMethod = method;
+  this->Modified();
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUPolyDataMapper::GetCoordinateShiftBounds(double bounds[6])
+{
+  if (!this->CurrentInput || !this->CurrentInput->GetPoints() ||
+    this->CurrentInput->GetNumberOfPoints() == 0)
+  {
+    return false;
+  }
+  this->CurrentInput->GetPoints()->GetBounds(bounds);
+  return true;
+}
+
+//------------------------------------------------------------------------------
+bool vtkWebGPUPolyDataMapper::UpdateCoordinateShift(vtkRenderer* renderer, vtkActor* actor)
+{
+  double shift[3] = { 0.0, 0.0, 0.0 };
+  std::copy_n(this->CoordinateShift, 3, shift);
+  // Compute passes that read or write the point coordinates expect them unshifted. The mapper does
+  // not own these buffers, so one can be gone already.
+  const auto usesPositions = [](const auto& buffer)
+  { return buffer && buffer->GetPointBufferAttribute() == POINT_POSITIONS; };
+  const bool positionsUsedOnGPU = std::any_of(this->SetupComputeRenderBuffers.begin(),
+                                    this->SetupComputeRenderBuffers.end(), usesPositions) ||
+    std::any_of(this->NotSetupComputeRenderBuffers.begin(),
+      this->NotSetupComputeRenderBuffers.end(), usesPositions);
+  // A vertex hook that places the points itself takes them in their own coordinates.
+  const bool positionsPlacedByHook =
+    this->NumberOfInstances > 1 || vtkMath::AreBoundsInitialized(this->DrawnBounds);
+  // The camera methods depend on the actor and the renderer, but all of those that share this
+  // mapper draw the same points, after the whole frame is synchronized. The first one chooses.
+  auto* window =
+    vtkWebGPURenderWindow::SafeDownCast(renderer ? renderer->GetRenderWindow() : nullptr);
+  const bool shiftFollowsCamera =
+    this->ShiftScaleMethod == ShiftScaleMethodType::NEAR_PLANE_SHIFT_SCALE ||
+    this->ShiftScaleMethod == ShiftScaleMethodType::FOCAL_POINT_SHIFT_SCALE;
+  const bool shiftChosenInFrame =
+    shiftFollowsCamera && window && this->CameraShiftTime > window->FrameStartTime;
+  double bounds[6];
+  if (positionsUsedOnGPU || positionsPlacedByHook || !this->GetCoordinateShiftBounds(bounds))
+  {
+    shift[0] = shift[1] = shift[2] = 0.0;
+  }
+  else if (!(shiftFollowsCamera && this->PauseShiftScale) && !shiftChosenInFrame)
+  {
+    shift[0] = shift[1] = shift[2] = 0.0;
+    double center[3];
+    double diag2 = 0.0;
+    double dist2 = 0.0;
+    for (int i = 0; i < 3; ++i)
+    {
+      center[i] = 0.5 * (bounds[2 * i] + bounds[2 * i + 1]);
+      const double delta = bounds[2 * i + 1] - bounds[2 * i];
+      diag2 += delta * delta;
+      dist2 += center[i] * center[i];
+    }
+    vtkCamera* camera = renderer ? renderer->GetActiveCamera() : nullptr;
+    switch (this->ShiftScaleMethod)
+    {
+      case ShiftScaleMethodType::DISABLE_SHIFT_SCALE:
+      case ShiftScaleMethodType::MANUAL_SHIFT_SCALE:
+        break;
+      case ShiftScaleMethodType::AUTO_SHIFT_SCALE:
+        // Shift points that are far from the origin relative to their size, or a single point far
+        // from the origin. Unlike vtkOpenGLVertexBufferObject, do not shift points for spanning a
+        // very large or small size: that is for scaling, which this mapper does not do.
+        if ((diag2 > 0 && dist2 / diag2 > 1.0e6) || (diag2 == 0 && dist2 > 1.0e6))
+        {
+          std::copy_n(center, 3, shift);
+        }
+        break;
+      case ShiftScaleMethodType::NEAR_PLANE_SHIFT_SCALE:
+      case ShiftScaleMethodType::FOCAL_POINT_SHIFT_SCALE:
+        if (camera && actor)
+        {
+          // The camera snaps these points, so the shift changes only when the view moves far.
+          const double* worldShift =
+            this->ShiftScaleMethod == ShiftScaleMethodType::FOCAL_POINT_SHIFT_SCALE
+            ? camera->GetFocalPointShift()
+            : camera->GetNearPlaneShift();
+          vtkNew<vtkMatrix4x4> worldToModel;
+          actor->GetModelToWorldMatrix(worldToModel);
+          worldToModel->Invert();
+          double point[4] = { worldShift[0], worldShift[1], worldShift[2], 1.0 };
+          worldToModel->MultiplyPoint(point, point);
+          if (point[3] != 0.0)
+          {
+            for (int i = 0; i < 3; ++i)
+            {
+              shift[i] = point[i] / point[3];
+            }
+          }
+          this->CameraShiftTime.Modified();
+        }
+        break;
+      default:
+        std::copy_n(center, 3, shift);
+        break;
+    }
+  }
+  const bool changed = !std::equal(shift, shift + 3, this->CoordinateShift);
+  if (changed)
+  {
+    std::copy_n(shift, 3, this->CoordinateShift);
+    // Write the point coordinates again, even those whose arrays did not change.
+    this->PointBuffers[POINT_POSITIONS].Uploads.clear();
+  }
+  if (auto* wgpuActor = vtkWebGPUActor::SafeDownCast(actor))
+  {
+    wgpuActor->SetCoordinateShift(this->CoordinateShift);
+  }
+  return changed;
 }
 
 //------------------------------------------------------------------------------
@@ -2590,6 +2753,8 @@ bool vtkWebGPUPolyDataMapper::UpdateClippingPlanesBuffer(
   {
     double planeEquation[4];
     this->GetClippingPlaneInDataCoords(modelToWorld, i, planeEquation);
+    // The shader tests the shifted point coordinates.
+    planeEquation[3] += vtkMath::Dot(planeEquation, this->CoordinateShift);
     std::copy_n(planeEquation, 4, data.PlaneEquations[i]);
   }
   // Drop the planes of destroyed actors; a new actor can reuse an address.
@@ -3952,7 +4117,7 @@ bool vtkWebGPUPolyDataMapper::UpdateBoundaryEdges(vtkRenderer* renderer, vtkActo
   const bool resourcesChanged = this->BoundaryEdges->Update(renderer, actor,
     this->PointBuffers[POINT_POSITIONS].Buffer, this->ClippingPlanesData.PlaneEquations,
     this->GetNumberOfClippingPlanes() > 0 ? this->ClippingPlanesData.PlaneCount : 0,
-    positionsComputedOnGPU, storageBufferCounts);
+    this->CoordinateShift, positionsComputedOnGPU, storageBufferCounts);
   const bool changed = resourcesChanged || wasActive != this->HasBoundaryEdges();
   // View buffers can change without changing their layout. Only the render
   // bundle must be rerecorded in that case; reuse the compiled pipelines.
@@ -4244,9 +4409,21 @@ void vtkWebGPUPolyDataMapper::ReplaceVertexShaderCamera(
   GraphicsPipelineType vtkNotUsed(pipelineType), vtkWebGPURenderer* vtkNotUsed(wgpuRenderer),
   vtkWebGPUActor* vtkNotUsed(wgpuActor), std::string& vss)
 {
+  // Compose the model and view first. Their translations largely cancel, which keeps the
+  // precision of large coordinates, and the Slang shaders compose them in the same order. Some
+  // drivers reorder a product of matrices despite parentheses, so multiply column by column.
   vtkWebGPURenderPipelineCache::Substitute(vss, "//VTK::Camera::Impl",
-    "let model_view_projection = scene_transform.projection * scene_transform.view * "
-    "actor.transform.world;",
+    R"(let world = actor.transform.world;
+  let model_view = mat4x4<f32>(
+    scene_transform.view * world[0],
+    scene_transform.view * world[1],
+    scene_transform.view * world[2],
+    scene_transform.view * world[3]);
+  let model_view_projection = mat4x4<f32>(
+    scene_transform.projection * model_view[0],
+    scene_transform.projection * model_view[1],
+    scene_transform.projection * model_view[2],
+    scene_transform.projection * model_view[3]);)",
     /*all=*/true);
 }
 

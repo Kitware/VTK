@@ -27,9 +27,11 @@ class VTKRENDERINGWEBGPU_NO_EXPORT vtkWebGPUBoundaryEdges
 {
 public:
   bool UpdateTopology(const std::vector<vtkPolyData*>& meshes);
+  // The coordinate shift is what the mapper subtracted from the points in the positions buffer.
   bool Update(vtkRenderer* renderer, vtkActor* actor, WGPUBuffer positions,
     const float (*clippingPlanes)[4], std::uint32_t numberOfClippingPlanes,
-    bool positionsComputedOnGPU, const std::array<std::uint32_t, 2>& storageBufferCounts);
+    const double coordinateShift[3], bool positionsComputedOnGPU,
+    const std::array<std::uint32_t, 2>& storageBufferCounts);
   void ReleaseGraphicsResources();
   void InvalidateRenderBindGroups();
   bool HasTopology() const { return this->SegmentCount != 0 && this->Valid; }
@@ -98,6 +100,7 @@ private:
     Parameters LastParameters{};
     WGPUBuffer LastPositions = nullptr;
     std::vector<vtkMTimeType> LastPointsTimes;
+    std::array<double, 3> LastCoordinateShift{};
     std::uint64_t Generation = 0;
     std::uint64_t BufferBytes = 0;
     bool ProjectedValid = false;

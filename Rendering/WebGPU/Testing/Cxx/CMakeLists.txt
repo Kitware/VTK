@@ -67,6 +67,7 @@ vtk_add_test_cxx(vtkRenderingWebGPUCxxTests tests
   TestRenderBundleReuse.cxx,NO_DATA,NO_VALID
   TestIndexedTriangles.cxx,NO_DATA,NO_VALID
   TestConditionalFragmentDepth.cxx,NO_DATA,NO_VALID
+  TestCoordinateShift.cxx,NO_DATA,NO_VALID
   TestLowPowerRenderWindow.cxx,NO_DATA,NO_SERDES
   TestPBRDebugView.cxx,NO_DATA,NO_VALID
   TestPolygonCellIdOffset.cxx,NO_DATA,NO_VALID
@@ -161,6 +162,7 @@ set_property(TEST
   VTK::RenderingWebGPUCxx-TestSurfaceBoundaryEdgesBindingRecovery
   VTK::RenderingWebGPUCxx-TestSurfaceBoundaryEdgesStrips
   VTK::RenderingWebGPUCxx-TestClippingPlanesUpdate
+  VTK::RenderingWebGPUCxx-TestCoordinateShift
   VTK::RenderingWebGPUCxx-TestDeepFramebufferImageBasedLighting
   VTK::RenderingWebGPUCxx-TestDeepFramebufferOpaqueOcclusion
   VTK::RenderingWebGPUCxx-TestDeepFramebufferRenderPasses

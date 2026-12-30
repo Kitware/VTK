@@ -340,7 +340,8 @@ bool vtkWebGPUBoundaryEdges::SelectAnyView()
 
 bool vtkWebGPUBoundaryEdges::Update(vtkRenderer* renderer, vtkActor* actor, WGPUBuffer positions,
   const float (*clippingPlanes)[4], std::uint32_t numberOfClippingPlanes,
-  bool positionsComputedOnGPU, const std::array<std::uint32_t, 2>& storageBufferCounts)
+  const double coordinateShift[3], bool positionsComputedOnGPU,
+  const std::array<std::uint32_t, 2>& storageBufferCounts)
 {
   if (!this->HasTopology() || !positions)
   {
@@ -430,6 +431,15 @@ bool vtkWebGPUBoundaryEdges::Update(vtkRenderer* renderer, vtkActor* actor, WGPU
   Parameters parameters{};
   vtkNew<vtkMatrix4x4> model;
   actor->GetModelToWorldMatrix(model);
+  // Add the shift back in double precision, as vtkWebGPUActor does for the surface.
+  const std::array<double, 3> shift = { coordinateShift[0], coordinateShift[1],
+    coordinateShift[2] };
+  for (int i = 0; i < 4; ++i)
+  {
+    model->SetElement(i, 3,
+      model->GetElement(i, 3) + model->GetElement(i, 0) * shift[0] +
+        model->GetElement(i, 1) * shift[1] + model->GetElement(i, 2) * shift[2]);
+  }
   auto* camera = renderer->GetActiveCamera();
   auto* cameraView = camera->GetModelViewTransformMatrix();
   auto* projection = camera->GetProjectionTransformMatrix(renderer->GetTiledAspectRatio(), 0, 1);
@@ -511,6 +521,7 @@ bool vtkWebGPUBoundaryEdges::Update(vtkRenderer* renderer, vtkActor* actor, WGPU
     return resourcesChanged;
   }
   if (!positionsComputedOnGPU && view.ProjectedValid && view.LastPointsTimes == this->PointsTimes &&
+    view.LastCoordinateShift == shift &&
     std::memcmp(&parameters, &view.LastParameters, sizeof(parameters)) == 0)
   {
     return resourcesChanged;
@@ -538,6 +549,7 @@ bool vtkWebGPUBoundaryEdges::Update(vtkRenderer* renderer, vtkActor* actor, WGPU
   wgpuComputePassEncoderEnd(pass);
   view.LastParameters = parameters;
   view.LastPointsTimes = this->PointsTimes;
+  view.LastCoordinateShift = shift;
   view.ProjectedValid = true;
   return resourcesChanged;
 }

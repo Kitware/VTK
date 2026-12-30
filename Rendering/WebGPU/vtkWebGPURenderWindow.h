@@ -527,6 +527,8 @@ private:
   friend class vtkWebGPUFXAAFilter;
   friend class vtkWebGPUSharedTexture;
   friend class vtkWebGPUSurfaceLIC;
+  // For the mapper to query FrameStartTime
+  friend class vtkWebGPUPolyDataMapper;
 
   vtkWebGPURenderWindow(const vtkWebGPURenderWindow&) = delete;
   void operator=(const vtkWebGPURenderWindow&) = delete;
@@ -845,6 +847,8 @@ private:
   };
   vtkWGPUStereoCompositor StereoCompositing;
   bool EyeCompleted = false;
+  // When the latest Render() began. All of its renderers draw from the same buffers.
+  vtkTimeStamp FrameStartTime;
 
   vtkSmartPointer<vtkWebGPUConfiguration> WGPUConfiguration;
   vtkNew<vtkWebGPUShaderDatabase> WGPUShaderDatabase;

@@ -77,6 +77,9 @@ protected:
    * Override to detect changes in the polydata batch.
    */
   bool ShouldReleaseGraphicsResourcesOnSync() override;
+  // The bounds of all the blocks of the composite mapper, even those that other batched mappers
+  // draw: every block drawn with an actor has to have the same shift.
+  bool GetCoordinateShiftBounds(double bounds[6]) override;
 
   /**
    * Override to ensure batch is not empty.

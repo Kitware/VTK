@@ -896,7 +896,6 @@ if ("$ENV{CMAKE_CONFIGURATION}" MATCHES "webgpu")
     # RenderingCoreCxx tests that fail with WebGPU.
     # see https://gitlab.kitware.com/vtk/vtk/-/issues/19921
     "^VTK::RenderingCoreCxx-WebGPU-TestCompositePolyDataMapperBlockTextures$"
-    "^VTK::RenderingCoreCxx-WebGPU-TestCompositePolyDataMapperCameraShiftScale$"
     "^VTK::RenderingCoreCxx-WebGPU-TestCompositePolyDataMapperCustomShader$"
     "^VTK::RenderingCoreCxx-WebGPU-TestLabeledContourMapper$"
     "^VTK::RenderingCoreCxx-WebGPU-TestLabeledContourMapperNoLabels$"
